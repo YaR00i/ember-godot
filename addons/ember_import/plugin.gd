@@ -426,6 +426,11 @@ func _apply_water_preview_settings(scene_path: String, node_path: NodePath, valu
 
 
 func _exit_tree() -> void:
+	# Godot 4.8 legacy main-screen docks are detached but not disposed by
+	# the adapter. The plugin still owns this automatically created wrapper.
+	if has_meta("_dock"):
+		var main_screen_dock := get_meta("_dock") as Node
+		if is_instance_valid(main_screen_dock): main_screen_dock.queue_free()
 	_clear_mechanism_inspector()
 	var mechanism_selection := EditorInterface.get_selection()
 	if mechanism_selection != null and mechanism_selection.selection_changed.is_connected(_refresh_mechanism_selection):
@@ -747,7 +752,7 @@ func _open_voxel_assembly(group: Node3D) -> void:
 	if not session.open(group,EditorInterface.get_edited_scene_root(),get_undo_redo()):
 		push_warning(session.error)
 		return
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if workspace == null:
 		push_warning("Surface Canvas отключён.")
 		return
@@ -765,7 +770,7 @@ func _open_voxel_object(prop: EmberVoxelProp, shared: bool) -> void:
 	if not session.open(prop, get_editor_interface().get_edited_scene_root(), get_undo_redo(), shared):
 		push_warning(session.error)
 		return
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 	if workspace == null:
 		push_warning("Surface Canvas отключён. Включите его editor plugin.")
 		return
@@ -796,7 +801,7 @@ func _open_surface_canvas(
 	surface_path: String,
 	region_blocks := Rect2i(),
 ) -> void:
-	var main_screen := EditorInterface.get_editor_main_screen()
+	var main_screen := EditorInterface.get_base_control()
 	var workspace := main_screen.find_child(
 		SURFACE_WORKSPACE_NODE, true, false
 	) as EmberVoxelSculptWorkspace
@@ -835,7 +840,7 @@ func _rebuild_from_inspector(prop: EmberVoxelProp) -> void:
 
 
 func _voxel_refresh_guard() -> String:
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 	if workspace != null and workspace.has_unsaved_changes():
 		return "Сначала сохраните или отмените ручные изменения Canvas. Они не заменены."
 	return ""
@@ -1013,7 +1018,8 @@ func _get_unsaved_status(for_scene: String) -> String:
 	return _world_editor.unsaved_status(for_scene) if is_instance_valid(_world_editor) else ""
 
 func _apply_changes() -> void:
-	var canvas:=EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	if is_instance_valid(_world_editor): _world_editor.prepare_plan_surface_save()
+	var canvas:=EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if canvas!=null and canvas._canvas_forms!=null:canvas._forms_panel.finish_input()
 	# Godot calls this before serializing a scene. West/north preview temporarily
 	# offsets displayed groups, so restore them before scene data is packed.
@@ -1532,7 +1538,7 @@ func _new_voxel_tree_variant(model_id: String) -> void:
 		return
 	if not preload("res://addons/ember_import/ember_voxel_generator.gd").editing_fields(recipe).is_empty():
 		_edit_voxel_library_template(model_id)
-		var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+		var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 		if workspace != null and workspace._resource != null and workspace._resource.model_id == model_id:
 			workspace._sidebar_tabs.current_tab = 2
 		return
@@ -1587,7 +1593,7 @@ func _bind_generation_workshop() -> void:
 
 
 func _voxel_canvas_is_clean() -> bool:
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	return workspace == null or not workspace.has_unsaved_changes()
 
 func _open_selected_canvas(separating := false) -> void:
@@ -1601,7 +1607,7 @@ func _open_selected_canvas(separating := false) -> void:
 		return
 	if not _world_editor.open_object_canvas(selection[0]):return
 	if separating or selection.size()>1:
-		var workspace:=EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		var workspace:=EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		workspace.open_scene_forms(selection,separating)
 
 
@@ -1729,7 +1735,7 @@ func _stop_scene_object_brush() -> void:
 		_object_brush.deactivate()
 
 
-func _activate_detail_brush() -> void:
+func _activate_detail_brush(kind_index := -1) -> void:
 	if not is_instance_valid(_world_editor) or not _world_editor.can_leave_panel(): return
 	var scene := EditorInterface.get_edited_scene_root() as Node3D
 	var map := scene.find_child("Map", true, false) as EmberMapLoader if scene != null else null
@@ -1740,6 +1746,9 @@ func _activate_detail_brush() -> void:
 	if is_instance_valid(_walk_surface_panel) and _walk_surface_panel.get("_brush") != null: _walk_surface_panel.get("_brush").select(0)
 	if not _world_editor._panel_host.open("details"): return
 	if _detail_brush.activate_details(scene, map, get_undo_redo()):
+		if kind_index >= 0:
+			_detail_brush.controls.kind.select(kind_index)
+			_detail_brush.select_kind(kind_index)
 		_world_editor.plugin._world_editor_dock.make_visible()
 
 

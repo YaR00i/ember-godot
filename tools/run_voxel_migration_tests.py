@@ -23,8 +23,57 @@ TESTS = ("test_voxel_migration_queue.gd", "test_voxel_migration_batch.gd")
 IDS = ("migration_fixture_json", "migration_fixture_vox")
 
 
+def _copy_fixed_preloads(destination):
+    """Follow parse-time dependencies without copying author maps/libraries.
+
+    New shared types may preload presets and textures. Copy those dependencies,
+    including their existing image import data, instead of a growing whitelist.
+    """
+    pending = list(destination.rglob('*.gd'))
+    scanned = set()
+    while pending:
+        local = pending.pop()
+        relative = local.relative_to(destination).as_posix()
+        if relative in scanned:
+            continue
+        scanned.add(relative)
+        text = local.read_text(encoding='utf-8-sig', errors='replace')
+        constants = dict(re.findall(r'''(?m)^\s*const\s+(\w+)(?:\s*:\s*\w+)?\s*:?=\s*["'](res://[^"']+)["']''', text))
+        references = re.findall(r'''path=["'](res://[^"']+)["']''', text)
+        for expression in re.findall(r'\bpreload\(\s*([^\)]+)\)', text):
+            value = expression.strip().strip('"\'')
+            path = value if value.startswith('res://') else constants.get(value, '')
+            if path:
+                references.append(path)
+        references.extend(re.findall(r'''#include\s+["'](res://[^"']+)["']''', text))
+        # Shared renderers also load these fixed presets/textures lazily.
+        references.extend(path for path in re.findall(r'''["'](res://(?:content/terrain_materials|materials|shaders)/[^"']+)["']''', text)
+                          if (ROOT / path.removeprefix('res://')).is_file())
+        for reference in references:
+            name = reference.removeprefix('res://')
+            source = (ROOT / name).resolve()
+            if not source.is_relative_to(ROOT.resolve()) or not source.is_file():
+                raise RuntimeError('Missing fixed fixture dependency: ' + reference)
+            target = destination / name
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+            if target.suffix in ('.gd', '.tres', '.tscn', '.gdshader', '.gdshaderinc'):
+                pending.append(target)
+            sidecar = source.with_name(source.name + '.import')
+            if sidecar.is_file():
+                shutil.copyfile(sidecar, target.with_name(target.name + '.import'))
+                for imported in re.findall(r'"(res://\.godot/imported/[^"\n]+)"', sidecar.read_text(encoding='utf-8')):
+                    cache_source = ROOT / imported.removeprefix('res://')
+                    cache_target = destination / imported.removeprefix('res://')
+                    if not cache_source.is_file():
+                        raise RuntimeError('Missing imported fixture dependency: ' + imported)
+                    cache_target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(cache_source, cache_target)
+
+
 def copy_code(destination):
-    for folder in ("scripts", "addons/ember_import", "addons/ember_surface_canvas", "shaders", "tools/prototypes"):
+    for folder in ("scripts", "addons/ember_import", "addons/ember_surface_canvas", "addons/animation_workshop", "shaders", "tools/prototypes"):
         for source in (ROOT / folder).rglob("*"):
             if source.is_file() and source.suffix in (".gd", ".uid", ".gdshader", ".gdshaderinc", ".glsl"):
                 target = destination / source.relative_to(ROOT)
@@ -47,7 +96,7 @@ def copy_code(destination):
             "language": "GDScript", "path": "res://" + source.relative_to(destination).as_posix(),
         }))
     cache = destination / ".godot" / "global_script_class_cache.cfg"
-    cache.parent.mkdir()
+    cache.parent.mkdir(exist_ok=True)
     cache.write_text("list=[" + ",\n".join(entries) + "]\n", encoding="utf-8")
     # The action owner's type dependencies include combat scripts with fixed
     # preloads. Copy their small non-voxel fixtures, never the author libraries.
@@ -57,6 +106,7 @@ def copy_code(destination):
     npc_visual = Path("prefabs/items/shore_keeper_visual.tscn")
     (destination / npc_visual.parent).mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / npc_visual, destination / npc_visual)
+    _copy_fixed_preloads(destination)
 
 
 def chunk(name, content):

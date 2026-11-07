@@ -144,14 +144,15 @@ func _run_history(errors: Array[String], scene: Node) -> void:
 
 	var map := scene.get_node_or_null("Map") as EmberMapLoader
 	if map == null:
-		errors.append("editor_fixture_a Map missing before reimport survival check")
+		errors.append("editor_fixture_a Map missing before content replacement")
 	else:
-		# Full reimport starts by clearing every generated child below Map.
-		# Calling that stage directly keeps this detached editor fixture free of
-		# runtime lighting work while proving the ownership boundary we rely on.
-		map._clear_generated()
+		# Replacing map-owned content must preserve root-owned author triggers.
+		# The legacy JSON reimporter no longer exists in MapLoader.
+		for child in map.get_children():
+			map.remove_child(child)
+			child.free()
 		if scene.get_node_or_null("AuthoredTriggers/%s" % interact.name) != interact:
-			errors.append("Map reimport deleted root-owned standalone trigger")
+			errors.append("Map content replacement deleted root-owned standalone trigger")
 
 	var saved := PackedScene.new()
 	if saved.pack(scene) != OK or ResourceSaver.save(saved, TEMP_SCENE) != OK:

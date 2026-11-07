@@ -36,7 +36,7 @@
 - `EmberVoxelVisuals` проецирует native-only `EmberVoxelCatalog`. Модели читаются из `content/voxel_models/*.tres/.res` и export remaps; historical `.json/.vox` доступны только явному importer/migration report и не попадают на полку. Один main-thread `SubViewport` размером 128×128 рендерит готовый PackedScene либо transient instance из того же resolved source. Текстуры кэшируются только в памяти по prefab/source mtime. `◇` означает лишь отсутствие собранного prefab.
 - выбор voxel-плитки создаёт один scene-owned instance в `Map/Props` с новым `placement_id`, обычным transform-gizmo и Editor Undo/Redo. Каталог не получает нового registry, а UI не запускает массовую пересборку prefabs.
 - headless не создаёт GPU texture, но тестирует исходный `Image`, catalog IDs и ItemList contract.
-- `EmberMapVisuals` строит производную 96×96 схему карты через общий `EmberTileMesher.surface_grid()`: это та же top-surface проекция, которую использует runtime mesh. Цвета берутся из canonical tileset, voxel props помечаются точками, выбранный region — золотой рамкой. Door form и action `change_map` открывают общий picker кнопкой `▦`, сохраняя только прежние `targetMapId/targetRegionId`.
+- `EmberMapVisuals` строит производную CPU-схему 96×96 по native scene snapshot/границам карты и сохранённым регионам, без запуска сцены и без старого tile JSON mesher. Выбранный region выделяется рамкой. Door form и action `change_map` открывают общий picker кнопкой `▦`, сохраняя только прежние `targetMapId/targetRegionId`.
 
 ## Порядок расширения
 

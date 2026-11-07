@@ -1,0 +1,19 @@
+{
+  "canvas": [32, 64],
+  "frames": 1,
+  "bbox_xywh": [1, 4, 30, 57],
+  "opaque_colors": 31,
+  "binary_alpha": true,
+  "author_base_head_cels_preserved": true,
+  "visible_face_x10_21_y18_23_exact": true,
+  "effects_masked": true,
+  "effect_toggles_isolated": true,
+  "save_reopen_rgba_exact": true,
+  "clothes_shadow_pixels": 39,
+  "clothes_light_pixels": 15,
+  "hat_shadow_pixels": 12,
+  "hat_light_pixels": 8,
+  "source_sha256": "B992F0C0B360742A6767DA9D309FC5FA770A5AA1734493197DD8FF673FB05A46",
+  "source_unchanged": true,
+  "manual_art_acceptance": "pending"
+}

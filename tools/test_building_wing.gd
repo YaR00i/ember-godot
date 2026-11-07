@@ -97,8 +97,8 @@ func run():
 	# Existing generated assets must still pass the transaction's manual-edit guard.
 	for id in ["vox_coastal_house","vox_coastal_house_layout","vox_coastal_house_wing"]:
 		var source:EmberVoxelModelResource=load("res://content/voxel_models/"+id+".tres")
-		var recipe=Creation.load_recipe(id);var result=Generator.build(recipe,Color.WHITE,{},source.display_name,id)
-		check(not result.has("error") and Creation._same_generated_source(result.get("geometry"),source),"unchanged saved house "+id)
+		var recipe=Creation.load_recipe(id)
+		check(Creation.matches_saved_generated_source(recipe,source),"unchanged saved house "+id)
 	var recipe=Generator.default_recipe(Generator.BUILDING);recipe.structure=Layout.defaults(1);recipe.parameters.fence=true
 	var rectangle=build(recipe,"rectangle")
 	for side in [1,2]:
@@ -209,8 +209,12 @@ func run():
 	var shifted_origin := Layout.model_offset(prepared_parameters) * 16 + Vector2(shifted_grid.x, shifted_grid.z) * 0.5
 	var vacant := Vector2(wing_before.end.x - 0.25, shifted.get_center().y) * 16 + shifted_origin
 	check(sample(prepared_source, Vector3(vacant.x, 10.0, vacant.y)) == 0, "old wing footprint is open")
-	var window := Layout.point(data.windows.back(), prepared_parameters.width_m, prepared_parameters.depth_m, prepared_parameters) * 16 + shifted_origin
-	check(sample(prepared_source, Vector3(window.x + 1.0, 27.0, window.y)) == 5, "wing window is painted at its shifted position")
+	var opening: Dictionary = data.windows.back()
+	var window := (Layout.point(opening, prepared_parameters.width_m, prepared_parameters.depth_m, prepared_parameters) * 16 + shifted_origin).round()
+	var normal: Vector3 = Layout.edge(opening.side, prepared_parameters).normal
+	var window_center := Vector3(window.x, 27.0, window.y)
+	check(sample(prepared_source, window_center - normal * 2.5) == 0
+		and sample(prepared_source, window_center - normal * 4.5) == 5, "shifted wing keeps the recess in front of its glass")
 	check(panel.save_variant(),"update annex variant")
 	for path in ["Mesh", "Collision/Shape"]:
 		check(world_front_corner(instance, prepared_source, prepared_parameters, path).is_equal_approx(initial_corner), "save keeps world corner on " + path)

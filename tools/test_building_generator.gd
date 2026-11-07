@@ -3,6 +3,7 @@ extends SceneTree
 const Generator=preload("res://addons/ember_import/ember_voxel_generator.gd")
 const Creation=preload("res://addons/ember_import/ember_voxel_tree_object_creation.gd")
 const Solid=preload("res://scripts/ember_voxel_solid_surface.gd")
+const Layout=preload("res://addons/ember_import/ember_building_layout.gd")
 var errors:Array[String]=[]
 func _initialize()->void:run.call_deferred()
 func check(ok:bool,label:String)->void:
@@ -19,6 +20,13 @@ func run()->void:
 	if creation.packed==null:quit(1);return
 	var source:EmberVoxelModelResource=creation.source
 	check(source.validation_errors().is_empty(),"source validates")
+	for width: float in [3.0, 3.25, 3.75, 4.0, 5.5]:
+		var settings: Dictionary = recipe.parameters.duplicate()
+		settings.width_m = width
+		var layout := Layout.data({}, 1, width)
+		var front: Array = layout.windows.filter(func(window: Dictionary) -> bool: return window.side == 0)
+		check(front.size() == (1 if width < 4.0 else 2) and Layout.errors(layout, settings).is_empty(),
+			"automatic front openings fit %.2f m" % width)
 	var repeat:Dictionary=Generator.build(recipe,Color.WHITE,{},"Дом QA","building_fixture")
 	check(repeat.geometry.voxels==source.voxels and repeat.geometry.solid_surface==source.solid_surface,"deterministic source and guides")
 	# A part's support corner must not take the neighbouring roof/window colour.

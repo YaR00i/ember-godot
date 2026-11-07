@@ -153,6 +153,8 @@ func _build_actions() -> void:
 		actions.add_child(rebuild)
 	if actions.get_child_count() > 0:
 		add_child(actions)
+	else:
+		actions.free()
 
 
 func _component_card(component: Dictionary) -> Control:

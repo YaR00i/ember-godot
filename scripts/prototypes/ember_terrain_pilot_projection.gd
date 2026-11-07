@@ -197,11 +197,14 @@ func _publish_overview(key:Vector2i,covered:Dictionary)->void:
 	var ground:MeshInstance3D=entry.node.get_node("Ground")
 	_update_overview_ground(entry,covered)
 	ground.material_override=_far_material(ground_material)
+	_apply_battle_grid_overlay(ground)
 	var join:=entry.node.get_node_or_null("ResidencyEdge") as MeshInstance3D
 	var closure:=MeshBuilder.overview_edge(document,entry.data,covered)
 	if join==null and closure.get_surface_count()>0:
 		join=MeshInstance3D.new();join.name="ResidencyEdge";join.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;entry.node.add_child(join)
-	if join!=null:join.mesh=closure;join.material_override=ground.material_override
+	if join!=null:
+		join.mesh=closure;join.material_override=ground.material_override
+		_apply_battle_grid_overlay(join)
 	var water:MeshInstance3D=entry.node.get_node("Water")
 	water.mesh=_overview_mesh(entry.data.water_arrays,entry.data.water_patches,covered)
 	_track_water(water)
@@ -688,6 +691,8 @@ var _column_revision := 0
 var _editor_hidden_edge_keys := {}
 var _editor_hover_overlay: Material
 var _editor_hover_tiles := {}
+var _battle_grid_overlay: Material
+var _battle_grid_bounds := Rect2()
 var _profile: Dictionary = {}
 var _water_regions := {}
 var _staged_water_fields: RefCounted
@@ -1643,7 +1648,7 @@ func _rebuild_tile(key: Vector2i, prepared: Dictionary = {}, prepared_smooth: Di
 	(tile.get_node("Ground") as MeshInstance3D).mesh = ground_mesh
 	_look_meshes[key] = {0: ground_mesh}
 	_apply_tile_look(key)
-	(tile.get_node("Ground") as MeshInstance3D).material_overlay = _editor_hover_overlay if _editor_hover_tiles.has(key) else null
+	_apply_battle_grid_overlay(tile.get_node("Ground"), _editor_hover_overlay if _editor_hover_tiles.has(key) else null)
 	_apply_ground_lod_bias(key)
 	var water_mesh := _queue_water_lod(key, generated["water"] as ArrayMesh, generated.get("water_arrays", []))
 	if water_mesh.get_surface_count() > 0:
@@ -1679,6 +1684,7 @@ func _rebuild_tile(key: Vector2i, prepared: Dictionary = {}, prepared_smooth: Di
 		edge.mesh=MeshBuilder.publish_residency_edge(edge_arrays) if not edge_arrays.is_empty() else MeshBuilder.residency_edge(document,Rect2i(begin,Vector2i(mini(TILE_SIZE,document.width-begin.x),mini(TILE_SIZE,document.depth-begin.y))),_smooth_fields.get(key,{}))
 		generated.erase("residency_edge_upload")
 		edge.material_override=_far_material(_region_ground_material(_overview_section(key)))
+		_apply_battle_grid_overlay(edge)
 		_overview_dirty[_overview_section(key)]=true
 	elif _opening_overview and _overviews.has(_overview_section(key)):
 		_overview_dirty[_overview_section(key)] = true
@@ -1807,6 +1813,30 @@ func _apply_ground_lod_bias(key:Vector2i)->void:
 	ground.lod_bias=EDIT_GROUND_LOD_BIAS if _editor_hover_tiles.has(key) or not detail_policy.ground_lod_enabled else RUNTIME_GROUND_LOD_BIAS
 
 
+func set_battle_grid_overlay(overlay: Material, world_bounds: Rect2) -> void:
+	# Presentation only. Keep the current mesh/LOD/physics and restore the editor
+	# overlay when combat ends. Newly published fine and overview tiles inherit it.
+	_battle_grid_overlay = overlay
+	_battle_grid_bounds = world_bounds
+	for key: Vector2i in _tiles:
+		_apply_battle_grid_overlay(_tiles[key].get_node("Ground"), _editor_hover_overlay if _editor_hover_tiles.has(key) else null)
+		var edge := _tiles[key].get_node_or_null("ResidencyEdge") as MeshInstance3D
+		if edge != null: _apply_battle_grid_overlay(edge)
+	for entry: Dictionary in _overviews.values():
+		_apply_battle_grid_overlay(entry.node.get_node("Ground"))
+		var edge := entry.node.get_node_or_null("ResidencyEdge") as MeshInstance3D
+		if edge != null: _apply_battle_grid_overlay(edge)
+
+
+func _apply_battle_grid_overlay(ground: MeshInstance3D, editor_overlay: Material = null) -> void:
+	var overlay := editor_overlay
+	if _battle_grid_overlay != null and ground.mesh != null:
+		var box := ground.global_transform * ground.get_aabb()
+		if _battle_grid_bounds.intersects(Rect2(Vector2(box.position.x, box.position.z), Vector2(box.size.x, box.size.z)), true):
+			overlay = _battle_grid_overlay
+	ground.material_overlay = overlay
+
+
 func set_editor_hover_overlay(overlay: Material, tile_keys: Array[Vector2i]) -> int:
 	# Editor-only presentation. The terrain Resource, mesh, and collision remain
 	# unchanged; rebuilt tiles inherit the overlay while they are in range.
@@ -1819,13 +1849,13 @@ func set_editor_hover_overlay(overlay: Material, tile_keys: Array[Vector2i]) -> 
 		if requested.has(key): continue
 		var tile := _tiles.get(key) as Node3D
 		if tile != null:
-			(tile.get_node("Ground") as MeshInstance3D).material_overlay = null
+			_apply_battle_grid_overlay(tile.get_node("Ground"))
 			changes += 1
 	for key in requested:
 		if _editor_hover_tiles.has(key) and overlay == _editor_hover_overlay: continue
 		var tile := _tiles.get(key) as Node3D
 		if tile != null:
-			(tile.get_node("Ground") as MeshInstance3D).material_overlay = overlay
+			_apply_battle_grid_overlay(tile.get_node("Ground"), overlay)
 			changes += 1
 	var affected:=_editor_hover_tiles.duplicate()
 	affected.merge(requested)

@@ -119,5 +119,133 @@ func run() -> void:
 	# Ordinary material editor keeps its normal controls.
 	var normal=preload("res://addons/ember_import/ember_compact_material_pattern_dialog.gd").new();root.add_child(normal)
 	check(not normal._cover_mode and normal._channel_choice.visible,"ordinary material UI preserved");normal.free()
+	await check_planting_bed()
 	print("FLOWER_COVER_TEST ",JSON.stringify({"pass":errors.is_empty(),"errors":errors,"instances":saved_count,"vertices":Cover.mesh().surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size(),"output":ProjectSettings.globalize_path(output)}))
 	brush.deactivate();history.clear_history();history.free();quit(0 if errors.is_empty() else 1)
+
+
+func check_planting_bed() -> void:
+	var patch := preload("res://scripts/ember_grass_patch.gd").new()
+	patch.name = "RaisedPlantingBed"
+	patch.detail_kind = 3
+	patch.painted_only = true
+	patch.cover_pattern = load(Cover.SETS[1][1])
+	patch.planting_bounds = Rect2(0.0, 0.0, 0.9, 0.25)
+	patch.tuft_size = 0.78
+	patch.density_cells = {Vector2i(0,0):90.0,Vector2i(1,0):90.0,Vector2i(2,0):90.0,Vector2i(3,0):90.0}
+	patch.position = Vector3(32.0, 40.0, 32.0)
+	var props := map.get_node("Props")
+	props.add_child(patch)
+	patch.owner = scene
+	await settle()
+	check(patch.validation_errors().is_empty() and patch._visual.multimesh != null
+		and patch._visual.multimesh.instance_count > 0, "shared flower scatter supports an elevated soil bed")
+	if patch._visual.multimesh == null:
+		return
+	var upright_triangles := patch._visual.multimesh.mesh.get_faces().size() / 3
+	var upright_count := patch._visual.multimesh.instance_count
+	patch.flower_growth = 1
+	patch.density_cells = {Vector2i(0,0):200.0,Vector2i(1,0):200.0,Vector2i(2,0):200.0,Vector2i(3,0):200.0}
+	await settle()
+	for shape in [0,1,2,3,4,6,7,8]:
+		var pattern: Resource = load(Cover.SETS[shape][1])
+		check(Cover.validation_errors(pattern).is_empty(), "plant library entry validates with its artwork")
+		var texture_size: Vector2 = pattern.albedo_texture.get_size()
+		check(absf(texture_size.x - texture_size.y * 2.0) <= 2.0, "plant atlas keeps the shared leaf/head layout")
+		var heads: ArrayMesh = Cover.mesh(pattern, 1)
+		for uv: Vector2 in heads.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]:
+			check(uv.x >= 0.5, "mound flowers contain only heads, no stem or leaf atlas region")
+		check(heads.get_aabb().end.y < 0.03, "flower heads stay close to the planting surface")
+	check(patch._visual.multimesh.mesh == Cover.mesh(patch.cover_pattern, 1),
+		"cushion growth uses the same plant source and scatter")
+	check(patch._visual.multimesh.mesh.get_faces().size() / 3 < upright_triangles,
+		"cushion cluster reduces geometry")
+	check(is_instance_valid(patch._mound_visual), "continuous leaf mound is built once per bed")
+	var mound_triangles := 0
+	for key in ["Interior", "Leaves"]:
+		var layer := patch._mound_visual.get_node(key) as MeshInstance3D
+		mound_triangles += layer.mesh.get_faces().size() / 3
+	var leaf_material := patch._mound_visual.get_node("Leaves").material_override as ShaderMaterial
+	check(leaf_material.shader.resource_path == "res://shaders/ember_hedge_leaf_atlas.gdshader"
+		and leaf_material.get_shader_parameter("leaf_atlas").resource_path == patch.FoliageVolume.SUMMER_LEAVES,
+		"mound uses the summer hedge leaf material")
+	print("PLANTING_GEOMETRY ",upright_count * upright_triangles," -> ",
+		mound_triangles + patch._visual.multimesh.instance_count * patch._visual.multimesh.mesh.get_faces().size() / 3,
+		" including foliage; render batches=3")
+	for bounds: Rect2 in [Rect2(0,0,0.25,0.25),Rect2(0,0,3.6,0.3),Rect2(0.1,0.2,0.3,3.0)]:
+		var shape: ArrayMesh = patch.FoliageVolume.mound_mesh(bounds, 0.14, 1.0)
+		check(shape.get_aabb().position.is_equal_approx(Vector3(bounds.position.x,0,bounds.position.y))
+			and shape.get_aabb().size.is_equal_approx(Vector3(bounds.size.x,0.14,bounds.size.y)),
+			"rounded mound follows square, long and rotated bed dimensions")
+		var faces := shape.get_faces()
+		for index in range(0, faces.size(), 3):
+			var a: Vector3 = faces[index]
+			var b: Vector3 = faces[index + 1]
+			var c: Vector3 = faces[index + 2]
+			var center := (a + b + c) / 3.0
+			var outward := center - Vector3(bounds.get_center().x, 0, bounds.get_center().y)
+			check((b-a).cross(c-a).dot(outward) <= 0.00001,
+				"opaque foliage mound has outward Godot front faces")
+		for p: Vector3 in shape.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var expected: float = patch.FoliageVolume.mound_height(bounds, Vector2(p.x,p.z), 0.14)
+			# Packed mesh vertices lose precision at the capsule rim (sqrt near zero).
+			check(absf(p.y - expected) < 0.0005, "mound mesh and flower support share one surface")
+	var before: Array[Transform3D] = []
+	check(patch._visual.multimesh.instance_count > upright_count, "flower heads densely cover the mound")
+	for i in patch._visual.multimesh.instance_count:
+		var placed := patch._visual.multimesh.get_instance_transform(i)
+		var scale_value := placed.basis.y.length() / map.imported_tile_size
+		check(scale_value >= patch.tuft_size * (1.0 - patch.detail_variation) - 0.0001
+			and scale_value <= patch.tuft_size * (1.0 + patch.detail_variation) + 0.0001,
+			"gap fitting respects the authored size variation")
+		before.append(placed)
+	for i in before.size():
+		for j in i:
+			var radius_i := Cover.head_radius(patch.cover_pattern) * before[i].basis.y.length()
+			var radius_j := Cover.head_radius(patch.cover_pattern) * before[j].basis.y.length()
+			check(before[i].origin.distance_to(before[j].origin) + 0.0001 >= radius_i + radius_j,
+				"flower head bounds never intersect, including size variation")
+	for sample in 9:
+		var x: float = lerpf(0.125,0.775,sample / 8.0)
+		var point := Vector3(x,patch.FoliageVolume.mound_height(patch.planting_bounds,Vector2(x,0.125),patch.planting_mound_height),0.125) * map.imported_tile_size
+		var distance := INF
+		for transform: Transform3D in before: distance = minf(distance, transform.origin.distance_to(point))
+		check(distance < 0.16 * map.imported_tile_size, "dense planting leaves no large empty gap along its crown")
+	patch.position += Vector3(16.0, 48.0, 8.0)
+	patch.rotation.y = PI / 3.0
+	await settle()
+	check(patch._visual.multimesh.instance_count == before.size(), "moving the bed preserves its flower population")
+	for i in patch._visual.multimesh.instance_count:
+		var transform := patch._visual.multimesh.get_instance_transform(i)
+		if i < before.size():
+			check(transform.is_equal_approx(before[i]), "moving and rotating the bed preserves its local flower placement")
+		var point := transform.origin
+		var at := Vector2(point.x,point.z) / map.imported_tile_size
+		var expected: float = patch.FoliageVolume.mound_height(patch.planting_bounds, at, patch.planting_mound_height)
+		var normal: Vector3 = patch.FoliageVolume.mound_normal(patch.planting_bounds, at, patch.planting_mound_height)
+		check(transform.basis.y.normalized().is_equal_approx(normal), "flower heads follow the rounded surface orientation")
+		check(absf(point.y - expected * map.imported_tile_size) < 0.001 and patch.planting_bounds.has_point(at),
+			"flower roots follow the rounded foliage surface")
+	var outside := patch.to_global(Vector3(-1.0, 0.0, 0.0))
+	check(not patch._detail_surface_sample(outside,map,[]).solid, "bed rejects samples outside its soil")
+	var packed := PackedScene.new()
+	check(packed.pack(scene) == OK, "soil bed parameters can be packed with the map")
+	var reopened := packed.instantiate()
+	var saved: Node = reopened.get_node("Map/Props/RaisedPlantingBed")
+	check(saved.planting_bounds == patch.planting_bounds and saved.cover_pattern == patch.cover_pattern
+		and saved.density_cells == patch.density_cells and saved.flower_growth == 1
+		and saved.planting_mound_height == patch.planting_mound_height and not saved.has_node("DerivedGrass"),
+		"reopen preserves the bed, flower source, growth and density")
+	reopened.free()
+	var mound_host: Node3D = patch._mound_visual
+	patch._release_planting_mound()
+	check(patch._mound_visual.get_node("Leaves").mesh == null and not patch._mound_visual.visible,
+		"evicting a bed releases derived foliage geometry")
+	patch._sync_planting_mound(map.imported_tile_size)
+	check(patch._mound_visual == mound_host and patch._mound_visual.get_node("Leaves").mesh != null,
+		"returning to the bed restores geometry without new scene hosts")
+	patch.flower_growth = 0
+	await settle()
+	check(not patch._mound_visual.visible and patch._visual.multimesh.mesh == Cover.mesh(patch.cover_pattern),
+		"meadow growth hides the mound and restores the original flowers")
+	patch.free()

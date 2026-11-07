@@ -66,7 +66,7 @@ func check_inset(wall: Node3D, part: String) -> void:
 	var plaster := wall.get_node("Wall/PlasterLeft") as MeshInstance3D
 	var frame_depth := frame.get_aabb().size.z
 	var fill_depth := (fill.mesh as BoxMesh).size.z
-	check(is_zero_approx(fill.position.z) and fill_depth < frame_depth and frame_depth < (plaster.mesh as BoxMesh).size.z,
+	check(is_zero_approx(fill.position.z) and fill_depth < frame_depth and is_equal_approx(frame_depth, (plaster.mesh as BoxMesh).size.z),
 		part + " is recessed inside the frame and the wall")
 	check(is_equal_approx(fill.position.y - (fill.mesh as BoxMesh).size.y * 0.5,
 		bottom.position.y + (bottom.mesh as BoxMesh).size.y * 0.5), part + " meets the lower frame")
@@ -404,6 +404,77 @@ func check_pilasters(map: EmberMapLoader, plot_id: String) -> void:
 		check(axis == [13.25, 20.25, 29.25], "three aligned pilasters on the floor")
 
 
+func check_editable_house_geometry() -> void:
+	var foundation := {"width_m":3.25,"depth_m":3.0}
+	var mild := func(p: Vector2) -> Vector3: return Vector3(p.x*16.0,12.0+(p.y+1.5),p.y*16.0)
+	check(is_equal_approx(Plot.house_ground_y(foundation,Transform2D.IDENTITY,mild,12.9,16.0),13.0),
+		"foundation chooses the nearest plane supporting its entire perimeter")
+	check(not is_finite(Plot.house_ground_y(foundation,Transform2D.IDENTITY,
+		func(p: Vector2) -> Vector3: return Vector3(p.x*16.0,p.y*4.0,p.y*16.0),0.0,16.0)),
+		"foundation rejects a site beyond the shared wall support tolerance")
+	check(not is_finite(Plot.house_ground_y(foundation,Transform2D.IDENTITY,
+		func(_p: Vector2) -> Vector3: return Vector3.INF,0.0,16.0)),"foundation rejects missing or wet support")
+	var layout_owner := preload("res://addons/ember_import/ember_building_layout.gd")
+	var recipe_owner := preload("res://addons/ember_import/ember_voxel_building_generator.gd")
+	var tile := 16.0
+	var frame := Transform2D(PI / 3.0, Vector2(12.0, 6.0))
+	var surface := func(point: Vector2) -> Vector3: return Vector3(point.x, 0.0, point.y) * tile
+	for width in [3.0, 5.5, 3.25]:
+		var floors := 1 if width == 3.0 else 2
+		var settings := recipe_owner.normalize({"width_m": width, "depth_m": 3.0, "floors": floors, "corner_posts": width != 3.25})
+		var finish_id := 3 if width == 5.5 else 0
+		settings.wall_finish = finish_id
+		var layout := layout_owner.defaults(floors, width)
+		var pieces := Plot.make_editable_house(settings, layout, frame, surface, 0.0, tile)
+		var doors := 0
+		var windows := 0
+		var slabs := 0
+		var posts := 0
+		var bands := 0
+		var roofs := 0
+		for piece in pieces:
+			var level := int(piece.get_meta(Plot.LEVEL_META, -1))
+			var level_y := (Plot.HOUSE_PLINTH_HEIGHT + level * Plot.WALL_HEIGHT_M) * tile
+			check(level >= 0 and level < floors, "generated piece belongs to a supported level")
+			if piece.has_node("Roof"):
+				roofs += 1
+				var cap := Plot.editable_house_envelope(settings).end.y * tile
+				check(level == floors - 1 and is_equal_approx(piece.position.y + settings.roof_height_m * tile, cap),
+					"the preview height includes the stone base, every storey and the roof")
+				var gable := piece.get_node("Roof/GableFront") as MeshInstance3D
+				check(Plot.wall_finish_id(gable.get_active_material(0)) == finish_id, "gable uses the house wall finish")
+			else:
+				var expected_y := level_y + (Plot.WALL_HEIGHT_M * tile if piece.has_node("Cornice/Band") else 0.0)
+				check(is_equal_approx(piece.position.y, expected_y), "generated piece follows the shared construction datum")
+			if piece.has_node("Slab"):
+				slabs += 1
+				check(piece.has_node("Slab/FloorShape") and piece.has_meta(Plot.HOUSE_PLINTH_META) == (level == 0),
+					"foundation and upper deck use the editable slab with collision")
+			if piece.has_node("Column"):
+				posts += 1
+				check(piece.has_node("Column/CornerReturn") and Plot.finish_parts(piece).size() == 2,
+					"thin corner trim can be selected and finished on either face")
+			if piece.has_node("Cornice/Band"):
+				bands += 1
+				check(Plot.piece_finish(piece, tile).trim_width == Plot.STOREY_BAND_WIDTH,
+					"storey band exposes an editable width")
+			if piece.has_node("Wall"):
+				check(Plot.piece_finish(piece, tile).finish == finish_id, "assembled walls use the shared material palette")
+			match Plot.placed_opening_kind(piece):
+				Plot.WALL_DOOR:
+					doors += 1
+					check(level == 0, "only the ground floor receives an entrance")
+				Plot.WALL_WINDOW:
+					windows += 1
+			piece.free()
+		check(doors == 1 and windows == layout.windows.size() and roofs == 1 and slabs == floors
+			and bands == 4 * (floors - 1)
+			and posts == (4 * floors if settings.corner_posts else 0), "generated house assembles every required part")
+		var wet_surface := func(_point: Vector2) -> Vector3: return Vector3.INF
+		check(Plot.make_editable_house(settings, layout, frame, wet_surface, 0.0, tile).is_empty(),
+			"invalid ground rejects the whole generated house")
+
+
 func check_roof_geometry() -> void:
 	for form in Plot.ROOF_FINISHES.size():
 		var roof := Plot.make_roof(Vector2(4, 6), form, 1.75, Plot.ROOF_COLOR, 16.0)
@@ -424,6 +495,34 @@ func check_roof_geometry() -> void:
 			check(is_equal_approx(roof_mesh.get_aabb().position.z / 16.0, -Plot.ROOF_OVERHANG)
 				and Plot.ROOF_OVERHANG > 0.39 and Plot.ROOF_EAVE > 0.125, "front eave clears the cornice")
 		roof.free()
+	var size := Vector2(5.5, 3.0)
+	var gable := {"wall": Color.BEIGE, "timber": Color.SADDLE_BROWN, "trim": true, "dormer": 2}
+	var roof := Plot.make_roof(size, Plot.BuildingLayout.ROOF_GABLE, 1.875, Plot.ROOF_COLOR, 16.0, {}, gable)
+	var body := roof.get_node("Roof")
+	var slopes := (body.get_node("SlopesShape") as CollisionShape3D).shape as ConcavePolygonShape3D
+	var dormer := body.get_node("Dormer") as Node3D
+	var opening := dormer.position - Vector3(dormer.basis.z.x, 0.0, dormer.basis.z.z) * 3.0
+	var solid := opening + Vector3(0, 0, 18)
+	for ray in [opening, solid]:
+		var hit := false
+		var faces := slopes.get_faces()
+		for index in range(0, faces.size(), 3):
+			if Geometry3D.ray_intersects_triangle(ray + Vector3.UP * 80.0, Vector3.DOWN,
+					faces[index], faces[index + 1], faces[index + 2]) != null:
+				hit = true
+				break
+		check(hit == (ray == solid), "dormer opening cuts collision only under its own footprint")
+	var scene := Node3D.new()
+	scene.name = "RoofFixture"
+	Plot.attach(scene, scene, roof)
+	var packed := PackedScene.new()
+	check(packed.pack(scene) == OK, "construction roof can be packed with nested geometry")
+	var reopened := packed.instantiate()
+	check(reopened.has_node("PlotRoof/Roof/Dormer/WindowPane")
+		and reopened.has_node("PlotRoof/Roof/Dormer/DormerRoof/SlopesShape"),
+		"dormer window and nested roof collider survive packing")
+	reopened.free()
+	scene.free()
 
 
 func check_roofs(map: EmberMapLoader, plot_id: String, shape: int, height: float, color: Color) -> void:
@@ -529,6 +628,7 @@ func _run() -> void:
 	if OS.get_environment("EMBER_PLOT_EVIDENCE").is_empty() or not ProjectSettings.globalize_path("res://").contains("ember-entry-"):
 		return
 	check_roof_geometry()
+	check_editable_house_geometry()
 	check_double_door_profiles()
 	await frames(30)
 	var importer := get_parent().get_node_or_null("EmberImportPlugin")

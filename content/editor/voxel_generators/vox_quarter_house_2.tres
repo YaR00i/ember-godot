@@ -1,0 +1,163 @@
+[gd_resource type="Resource" format=3]
+
+
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_fcgu4"]
+
+
+
+[resource]
+
+script = ExtResource("1_fcgu4")
+
+generator_id = "building"
+
+parameters = {
+
+"balcony_depth_m": 0.875,
+
+"balcony_width_m": 1.5,
+
+"corner_posts": true,
+
+"density": 16,
+
+"editable_finish": {
+"planter_finish": 14,
+
+"frame_finish": 14,
+
+"shutter_finish": 15,
+
+"timber_finish": 14,
+
+"timber_tint": Color(0.5019608, 0.3764706, 0.2784314, 1),
+
+"braces": true,
+
+"chimney": true,
+
+"dormer": 2,
+
+"door_color": Color(0.73, 0.59, 0.45, 1),
+
+"door_finish": 7,
+
+"frame_color": Color(0.40, 0.29, 0.21, 1),
+
+"flower_kind": 7,
+
+"flower_growth": 1,
+
+"plinth_color": Color(0.73, 0.72, 0.68, 1),
+
+"plinth_finish": 2,
+
+"roof_finish": 9,
+
+"roof_rise": 1.875,
+
+"roof_tint": Color(0.9, 0.81, 0.75, 1),
+
+"shutter_color": Color(0.30, 0.39, 0.31, 1),
+
+"wall_finish": 4,
+
+"wall_tint": Color(0.94, 0.83, 0.66, 1),
+
+"upper_window_grid": 4,
+
+"upper_window_width": 1.125,
+
+"window_boxes": true,
+
+"window_grid": 2,
+
+"window_shutters": 1
+
+},
+
+"depth_m": 3.0,
+
+"entry_canopy": false,
+
+"entry_style": 0,
+
+"facade_style": 0,
+
+"fence": false,
+
+"fence_bay_m": 1.5,
+
+"fence_bay_position": 0.5,
+
+"fence_bay_side": 0,
+
+"fence_custom": false,
+
+"fence_front_m": 0.0,
+
+"fence_left_m": 0.0,
+
+"fence_rear_m": 0.0,
+
+"fence_right_m": 0.0,
+
+"fence_style": 0,
+
+"floor_height_m": 2.75,
+
+"floors": 2,
+
+"gable_timbers": true,
+
+"gate_style": 0,
+
+&"opening_casing": true,
+
+"opposite_inset_m": 0.0,
+
+"opposite_length_m": 2.0,
+
+"opposite_roof": 1,
+
+"opposite_width_m": 1.5,
+
+"opposite_wing": false,
+
+"overhang_m": 0.375,
+
+"roof_color": Color(0.46666667, 0.32156864, 0.2784314, 1),
+
+"roof_height_m": 1.25,
+
+"roof_shape": 0,
+
+"timber_color": Color(0.29803923, 0.2509804, 0.20784314, 1),
+
+"wall_color": Color(0.7019608, 0.6509804, 0.5176471, 1),
+
+"width_m": 5.5,
+
+&"window_sill": true,
+
+"window_style": 0,
+
+"wing_inset_m": 0.0,
+
+"wing_length_m": 2.0,
+
+"wing_on_side": false,
+
+"wing_roof": 0,
+
+"wing_side": 0,
+
+"wing_width_m": 2.0
+
+}
+
+family_id = "vox_quarter_house_2"
+
+family_title = "Дом с широким фасадом"
+

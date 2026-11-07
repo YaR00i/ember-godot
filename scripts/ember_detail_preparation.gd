@@ -17,27 +17,59 @@ const READ_QUEUE_LIMIT := 2 # Includes completed payloads waiting for a budget t
 static var cache_root := ROOT
 static var _contexts: Dictionary = {}
 static var _detail_shaders: Dictionary = {} # At most two private-material templates, shared shaders.
+static var _shader_tree: WeakRef
+
+static func _watch_shader_requests(tree: SceneTree) -> void:
+	_shader_tree = weakref(tree)
+	if not tree.process_frame.is_connected(_poll_shader_requests): tree.process_frame.connect(_poll_shader_requests)
+	if not tree.root.tree_exiting.is_connected(_drain_shader_requests): tree.root.tree_exiting.connect(_drain_shader_requests, CONNECT_ONE_SHOT)
+	_poll_shader_requests()
+
+static func _stop_shader_poll() -> void:
+	var tree: SceneTree = _shader_tree.get_ref() if _shader_tree != null else null
+	if tree != null and tree.process_frame.is_connected(_poll_shader_requests): tree.process_frame.disconnect(_poll_shader_requests)
+
+static func _poll_shader_requests() -> void:
+	var pending := false
+	for path: String in _detail_shaders.keys():
+		if _detail_shaders[path] != null: continue
+		var status := ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			pending = true
+		elif status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			_detail_shaders.erase(path)
+		else:
+			# Every successful request needs one get, including failed loads and
+			# requests whose original GrassPatch stopped waiting.
+			var material := ResourceLoader.load_threaded_get(path) as ShaderMaterial
+			if material != null: _detail_shaders[path] = material
+			else: _detail_shaders.erase(path)
+	if not pending: _stop_shader_poll()
+
+static func _drain_shader_requests() -> void:
+	_stop_shader_poll()
+	for path: String in _detail_shaders.keys():
+		if _detail_shaders[path] == null and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_get(path)
+	_detail_shaders.clear()
+	_shader_tree = null
 
 static func prepare_shader(flower: bool, host: Node, cancelled: Callable) -> bool:
 	# Loading just Shader postpones its first parameter reflection until binding,
 	# still blocking the main thread. The template loads those defaults as well.
 	var path: String = Materials.FLOWER_MATERIAL_PATH if flower else Materials.GRASS_MATERIAL_PATH
+	if not is_instance_valid(host) or not host.is_inside_tree() or not cancelled.is_valid(): return false
 	if not _detail_shaders.has(path):
 		var error := ResourceLoader.load_threaded_request(path,"ShaderMaterial")
 		if error != OK: return false
 		_detail_shaders[path] = null
+		_watch_shader_requests(host.get_tree())
 	while _detail_shaders.get(path) == null:
 		if not _detail_shaders.has(path):return false
+		if not is_instance_valid(host) or host.is_queued_for_deletion() or not host.is_inside_tree() or not cancelled.is_valid():return false
 		if cancelled.call(): return false
-		var status := ResourceLoader.load_threaded_get_status(path)
-		if status == ResourceLoader.THREAD_LOAD_LOADED:
-			_detail_shaders[path] = ResourceLoader.load_threaded_get(path)
-		elif status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			await host.get_tree().process_frame
-		else:
-			_detail_shaders.erase(path)
-			return false
-	return not cancelled.call()
+		await host.get_tree().process_frame
+	return is_instance_valid(host) and not host.is_queued_for_deletion() and host.is_inside_tree() and cancelled.is_valid() and not cancelled.call()
 var projection_ref: WeakRef
 var disk := Storage.new()
 var hits := 0
@@ -285,8 +317,10 @@ func _poll_budget_waiters() -> void:
 	_frame=frame;_deadline=Time.get_ticks_usec()+maxi(0,frame_budget_us()-foreground_us)
 	# Ordering also costs CPU: do not inspect a spatial queue after ground has
 	# exhausted this frame's existing allowance. Explicit cancellation stays synchronous.
-	if not available():return
 	_budget_dispatching=true
+	if not available():
+		_budget_dispatching=false
+		return
 	_order_budget_waiters()
 	var remaining:=_budget_waiters.size()
 	while not _released and remaining>0 and not _budget_waiters.is_empty() and available():
@@ -638,11 +672,17 @@ func available() -> bool:
 		_frame = frame
 		var foreground_us:int=_foreground_us if _foreground_frame==frame else 0
 		_deadline = now + maxi(0,frame_budget_us()-foreground_us)
-	return now < _deadline
+	return now < _deadline - _queued_work_reserve_us()
+
+func _queued_work_reserve_us() -> int:
+	# Foreground callers and queued publication share the same allowance.
+	# A permanently busy foreground must leave a bounded turn for queued work,
+	# rather than consuming the entire allowance on every frame forever.
+	return mini(1000, frame_budget_us() / 3) if not _budget_dispatching and has_pending_work() else 0
 
 func remaining_us() -> int:
 	available()
-	return maxi(0,_deadline-Time.get_ticks_usec())
+	return maxi(0,_deadline-Time.get_ticks_usec()-_queued_work_reserve_us())
 
 func content_key(projection: Node3D, stamp: Array, inputs: Array, host: Node, cancelled: Callable) -> String:
 	if disk.directory.is_empty(): return ""

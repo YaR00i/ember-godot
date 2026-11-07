@@ -8,7 +8,10 @@ const Materials = preload("res://scripts/ember_voxel_surface_materials.gd")
 const Detail = preload("res://scripts/ember_detail_scatter.gd")
 const PatternBake = preload("res://scripts/ember_detail_pattern_bake.gd")
 const FlowerCover = preload("res://scripts/ember_flowered_grass.gd")
+const FoliageVolume = preload("res://scripts/ember_foliage_volume.gd")
 const LeafCover = preload("res://scripts/ember_ground_leaf_cover.gd")
+const SurfaceCover := preload("res://scripts/ember_surface_cover.gd")
+const CrystalGrowth := preload("res://scripts/ember_crystal_growth.gd")
 const Moss = preload("res://scripts/ember_object_moss.gd")
 const GrassProfile = preload("res://scripts/ember_grass_profile.gd")
 const GRASS_CARD_ATLAS = preload("res://content/terrain_materials/textures/grass-cards-runtime.png")
@@ -23,7 +26,7 @@ static func grass_render_mesh() -> ArrayMesh:
 const Preparation = preload("res://scripts/ember_detail_preparation.gd")
 @export_storage var detail_kind := 0:
 	set(value):
-		detail_kind = clampi(value, 0, Moss.GROUND_KIND); _coloured_meshes.clear(); _dirty = true
+		detail_kind = clampi(value, 0, SurfaceCover.SNOW); _coloured_meshes.clear(); _dirty = true
 		if is_inside_tree(): _sync_cover_tile()
 @export_storage var cover_pattern: EmberCompactTerrainPattern:
 	set(value):
@@ -46,6 +49,25 @@ var _cover_preview: EmberCompactTerrainPattern
 		_pattern_changed()
 @export_storage var detail_variant := 0
 @export_storage var detail_mixed := true
+@export_storage var flower_growth := 0:
+	set(value):
+		flower_growth = value
+		_dirty = true
+		_wake_preparation()
+@export_storage var planting_mound_height := 0.14:
+	set(value):
+		planting_mound_height = value
+		_dirty = true
+		_wake_preparation()
+var _mound_visual: Node3D
+var _mound_signature: Array = []
+## Local soil rectangle in metres. Empty keeps sampling the map/object surface.
+@export_storage var planting_bounds := Rect2():
+	set(value):
+		planting_bounds = value
+		_dirty = true
+		_area_valid = false
+		if is_inside_tree(): _wake_preparation()
 var _pattern_data: Dictionary = {}
 @export_storage var painted_only := false:
 	set(value):
@@ -198,20 +220,24 @@ func _ready() -> void:
 	if painted_only and _map() != null: _look = maxi(0, _map().world_look)
 	_register_detail_poll.call_deferred()
 
+func _is_ground_cover() -> bool:
+	return detail_kind == LeafCover.KIND or detail_kind >= Moss.GROUND_KIND
+
+
 func _enter_tree() -> void:
-	if detail_kind in [Moss.GROUND_KIND, LeafCover.KIND]:
+	if _is_ground_cover():
 		_sync_cover_tile()
 
 
 func _moss_group(address: Vector2i) -> StringName:
-	return Detail.ground_cover_group(_map().get_instance_id(), Moss.GROUND_KIND, address)
+	return Detail.ground_cover_group(_map().get_instance_id(), _cover_tile_kind, address)
 
 
 func _sync_cover_tile() -> void:
 	var map := _map()
 	var group := &""
 	var address := Vector2i.ZERO
-	if detail_kind in [Moss.GROUND_KIND, LeafCover.KIND] and painted_only and map != null:
+	if _is_ground_cover() and painted_only and map != null:
 		set_notify_transform(true)
 		var origin := map.to_local(global_position) / (map.imported_tile_size * Detail.PATCH_M)
 		address = Vector2i(roundi(origin.x), roundi(origin.z))
@@ -235,7 +261,7 @@ func _unregister_cover_tile() -> void:
 
 func _moss_neighbors() -> Dictionary:
 	var result := {}
-	if _cover_tile_kind != Moss.GROUND_KIND or _cover_tile_group == &"" or not is_inside_tree() or _map() == null: return result
+	if _cover_tile_kind < Moss.GROUND_KIND or _cover_tile_group == &"" or not is_inside_tree() or _map() == null: return result
 	for z in range(-1, 2):
 		for x in range(-1, 2):
 			var offset := Vector2i(x, z)
@@ -291,7 +317,7 @@ func _register_detail_poll() -> void:
 		Preparation.for_projection(projection).sleep_patch(self)
 
 func _notification(what:int)->void:
-	if what == NOTIFICATION_TRANSFORM_CHANGED and detail_kind in [Moss.GROUND_KIND, LeafCover.KIND] and is_inside_tree():
+	if what == NOTIFICATION_TRANSFORM_CHANGED and _is_ground_cover() and is_inside_tree():
 		_sync_cover_tile()
 	if what==NOTIFICATION_TRANSFORM_CHANGED and _detail_poll_projection_id!=0 and is_inside_tree():
 		Preparation.moved_sleeping_patch(self)
@@ -319,6 +345,7 @@ func _world_area()->Rect2:
 	if _area_valid and _area_map_id==map_id and _area_unit==unit and _area_transform==current_transform and _area_painted==painted_only and _area_size==size_blocks and _area_tuft_size==tuft_size:
 		return _area_bounds
 	var area:=Rect2(Vector2.ZERO,Vector2.ONE*Detail.PATCH_M) if painted_only else Rect2(-size_blocks*0.5,size_blocks)
+	if planting_bounds.has_area(): area = planting_bounds
 	var low:=Vector2.INF;var high:=-low
 	for p in [area.position,Vector2(area.end.x,area.position.y),area.end,Vector2(area.position.x,area.end.y)]:
 		var world:=to_global(Vector3(p.x*unit,0,p.y*unit));var q:=Vector2(world.x,world.z)
@@ -418,7 +445,7 @@ func is_detail_stone() -> bool:
 
 
 func prepared_look_mesh(look: int) -> ArrayMesh:
-	if detail_kind == 3: return FlowerCover.mesh(_cover_preview if _cover_preview != null else cover_pattern) # Painted foliage stays thin in every world.
+	if detail_kind == 3: return FlowerCover.mesh(_cover_preview if _cover_preview != null else cover_pattern, flower_growth)
 	# Small ground stones keep their faceted shape; the voxel world omits this decoration.
 	if is_detail_stone(): look = 1
 	if detail_kind == 2: return _pattern_data.variants[detail_variant].meshes[look] if not _pattern_data.is_empty() else ArrayMesh.new()
@@ -470,7 +497,13 @@ func _process(_delta: float) -> void:
 	# Size edits mark dirty; paint mode, transforms and map scale are checked here.
 	# Thus unchanged residents need no bounds query, including its map lookup.
 	if epoch>=0 and epoch==_detail_poll_epoch and _detail_resident and not _dirty and _revision==projection.column_revision() and global_transform==_transform and _area_valid and painted_only==_area_painted and map.imported_tile_size==_area_unit:
-		if detail_kind in [LeafCover.KIND, Moss.GROUND_KIND]:
+		# A queued rebuild already owns admission for this unchanged epoch.
+		# Repeating bounds/residency checks for every cold patch can consume the
+		# entire shared budget before any queued rebuild receives a turn.
+		if _rebuilding:
+			context.finish_detail(began)
+			return
+		if _is_ground_cover():
 			context.finish_detail(began)
 			return
 		if is_instance_valid(_visual) and _visual.material_override is ShaderMaterial and _detail_fade_state.size()==6:
@@ -498,6 +531,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 				_visual.material_override=null
 				_visual.hide()
 			_clear_leaf_cover()
+			_release_planting_mound()
 			_detail_fade_state.clear()
 			_detail_native_visible=false
 			_notify_detail_scatter()
@@ -505,7 +539,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 			Preparation.for_projection(projection).sleep_patch(self)
 		return
 	_detail_resident=true
-	_watch_object_surface(map, detail_kind not in [LeafCover.KIND, Moss.GROUND_KIND])
+	_watch_object_surface(map, not _is_ground_cover())
 	_update_detail_fade(projection,map)
 	if _rebuilding:return
 	if projection._live_brush_active: return
@@ -565,6 +599,9 @@ func _surface_signature(projection:Node3D)->Array:
 	var source=projection.document
 	var map:=_map()
 	var unit:float=map.imported_tile_size
+	if planting_bounds.has_area():
+		return [projection.get_instance_id(), "local-soil-v6", planting_bounds, flower_growth, planting_mound_height, global_transform,
+			source.palette_surface_roles.duplicate(), source.palette_material_ids.duplicate(), source.palette.duplicate()]
 	var area:=Rect2(Vector2.ZERO,Vector2.ONE*Detail.PATCH_M) if painted_only else Rect2(-size_blocks*0.5,size_blocks)
 	var radius:=0.25 if painted_only else 0.128*1.18*tuft_size+0.035
 	if painted_only and detail_kind==2:
@@ -582,7 +619,7 @@ func _surface_signature(projection:Node3D)->Array:
 	# Four raw columns beyond the sampled footprint cover material blending too.
 	low=(low-Vector2.ONE*4).max(Vector2.ZERO);high=(high+Vector2.ONE*4).min(Vector2(source.width-1,source.depth-1))
 	var result:Array=[projection.get_instance_id(),projection.global_transform,projection.ground_style,source.width,source.depth,source.origin_y,source.palette_surface_roles.duplicate(),source.palette_material_ids.duplicate(),source.palette.duplicate()]
-	if painted_only and detail_kind not in [LeafCover.KIND, Moss.GROUND_KIND]:
+	if painted_only and not _is_ground_cover():
 		var objects:Array=[];var world_area:=_world_area()
 		var bounds:=AABB(Vector3(world_area.position.x,0,world_area.position.y),Vector3(world_area.size.x,0,world_area.size.y))
 		for prop in map._solid_floor_candidates(bounds):
@@ -616,7 +653,7 @@ func _bind_grass_cards(material: ShaderMaterial, slot: int) -> void:
 
 func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 	if not await _wait_preparation(map,projection): return
-	if detail_kind in [LeafCover.KIND, Moss.GROUND_KIND]:
+	if _is_ground_cover():
 		await _rebuild_ground_cover(map, projection)
 		return
 	if is_instance_valid(_leaf_decal) or is_instance_valid(_folded_leaves): _clear_leaf_cover()
@@ -719,7 +756,7 @@ func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 
 
 func preview_moss_details(detail: Vector3) -> void:
-	if detail_kind != Moss.GROUND_KIND: return
+	if detail_kind < Moss.GROUND_KIND: return
 	_moss_preview = detail
 	_dirty = true
 	_wake_preparation()
@@ -734,7 +771,16 @@ func preview_leaf_details(detail: Vector3) -> void:
 
 func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 	var moss := detail_kind == Moss.GROUND_KIND
-	add_to_group(Moss.PAINTED_GROUP if moss else LeafCover.PAINTED_GROUP)
+	var elemental := SurfaceCover.is_elemental(detail_kind)
+	var fire := detail_kind == SurfaceCover.FIRE
+	var crystal := detail_kind == SurfaceCover.CRYSTAL
+	var smolder := SurfaceCover.is_smolder(detail_kind)
+	var snow := detail_kind == SurfaceCover.SNOW
+	if snow: add_to_group(SurfaceCover.SNOW_GROUP)
+	var projected_surface := fire or crystal or smolder or snow
+	if fire: add_to_group(SurfaceCover.FIRE_PATCHES)
+	var tiled := moss or elemental
+	if not elemental: add_to_group(Moss.PAINTED_GROUP if moss else LeafCover.PAINTED_GROUP)
 	var cells: Dictionary = _detail_preview.get("cells", density_cells)
 	_visual.hide()
 	if not painted_only or not Detail.validation_errors(cells).is_empty() or not validation_errors().is_empty():
@@ -782,9 +828,9 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 		var tile_seed := hash([_detail_preview.get("seed", scatter_seed), name])
 		var leaf_size: float = _detail_preview.get("size", tuft_size)
 		var texture: Texture2D
-		if moss:
+		if tiled:
 			_leaf_layer_stamp.clear()
-			texture = Moss.ground_texture(dry_cells, _moss_halo(projection, span))
+			texture = Moss.ground_texture(dry_cells, _moss_halo(projection, span), detail_kind, _cover_tile_address)
 		else:
 			var stamp := [dry_cells, tile_seed, leaf_size]
 			if stamp == _leaf_layer_stamp and is_instance_valid(_leaf_decal):
@@ -797,27 +843,59 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 		var details: ArrayMesh
 		if moss:
 			details = Moss.ground_tuft_mesh(moss_hits, dry_cells, global_transform, unit, tile_seed, moss_detail)
-		else:
+		elif not elemental:
 			var density := _leaf_density_preview if _leaf_density_preview >= 0.0 else LeafCover.preset.detail_density
 			details = LeafCover.folded_mesh(dry_cells, global_transform, projection.floor_surface_sample, unit, tile_seed, leaf_size, density)
+		var film_material: ShaderMaterial
+		if detail_kind == SurfaceCover.WET or projected_surface:
+			var patch_width := Detail.PATCH_M * unit
+			var apron := float(Moss.GROUND_APRON) / Moss.GROUND_TEXTURE_SIZE
+			if snow:
+				details=await SurfaceCover.projected_film_budgeted(self,projection,global_transform,patch_width,
+					texture,apron,64,preparation,_wait_preparation.bind(map,projection),_scatter_current.bind(map,projection))
+				if not _scatter_current(map,projection):_rebuilding=false;_dirty=true;return
+			else:
+				details = SurfaceCover.projected_film(projection, global_transform, patch_width, texture, apron, projected_surface)
+			film_material = ShaderMaterial.new()
+			film_material.shader = preload("res://shaders/ember_ground_wet_film.gdshader") if detail_kind == SurfaceCover.WET else preload("res://shaders/ember_battle_surface_cover.gdshader")
+			if snow: film_material.shader=SurfaceCover.snow_shader()
+			film_material.set_shader_parameter("coverage_map", texture)
+			if projected_surface:
+				film_material.set_shader_parameter("fire", fire)
+				film_material.set_shader_parameter("crystal", crystal)
+				film_material.set_shader_parameter("smolder", smolder)
+				film_material.set_shader_parameter("pattern_unit", unit)
+				film_material.set_shader_parameter("snow", snow)
+				if snow:
+					SurfaceCover.bind_snow(film_material, unit)
+					film_material.set_shader_parameter("snow_patch_extent", Vector2.ONE * patch_width * (1.0 + apron * 2.0))
+				if smolder: SurfaceCover.bind_smolder(film_material, detail_kind)
+			if crystal and details != null:
+				details.surface_set_material(0, film_material)
+				var tile := Rect2(Vector2.ZERO, Vector2.ONE * patch_width)
+				details = CrystalGrowth.project(global_transform, tile, tile.grow(patch_width * apron), texture,
+					projection.floor_surface_sample, unit, 24, details)
+				film_material = null
 		if not is_instance_valid(_leaf_decal):
 			_leaf_decal = Decal.new()
 			_leaf_decal.name = "DerivedGroundCover"
 			_leaf_decal.cull_mask = LeafCover.GROUND_LAYER
 			_leaf_decal.normal_fade = 0.4
 			add_child(_leaf_decal, false, Node.INTERNAL_MODE_BACK)
-		_leaf_decal.modulate = Color.WHITE if moss else Color(0.78, 0.67, 0.57, 0.9)
-		_leaf_decal.distance_fade_enabled = not moss
+		_leaf_decal.modulate = Color.WHITE if tiled else Color(0.78, 0.67, 0.57, 0.9)
+		_leaf_decal.distance_fade_enabled = not tiled
 		_leaf_decal.distance_fade_begin = 20.0 * unit
 		_leaf_decal.distance_fade_length = 10.0 * unit
-		_leaf_decal.upper_fade = 0.0 if moss else 0.3
-		_leaf_decal.lower_fade = 0.0 if moss else 0.3
+		_leaf_decal.upper_fade = 0.0 if tiled else 0.3
+		_leaf_decal.lower_fade = 0.0 if tiled else 0.3
 		var width := Detail.PATCH_M * unit
 		_leaf_decal.position = Vector3(width * 0.5, (lower + upper) * 0.5, width * 0.5)
-		var projected_width := width * (1.0 + 2.0 * Moss.GROUND_APRON / Moss.GROUND_TEXTURE_SIZE) if moss else width
+		var projected_width := width * (1.0 + 2.0 * Moss.GROUND_APRON / Moss.GROUND_TEXTURE_SIZE) if tiled else width
 		_leaf_decal.size = Vector3(projected_width, upper - lower + unit, projected_width)
 		_leaf_decal.texture_albedo = texture
-		_leaf_decal.show()
+		_leaf_decal.albedo_mix = 0.28 if detail_kind == SurfaceCover.WET else 1.0
+		_leaf_decal.texture_orm = SurfaceCover.ground_roughness(texture, detail_kind) if elemental and not projected_surface else null
+		_leaf_decal.visible = not projected_surface
 		if details != null and not is_instance_valid(_folded_leaves):
 			_folded_leaves = MeshInstance3D.new()
 			_folded_leaves.name = "DerivedGroundDetails"
@@ -825,12 +903,29 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 			_folded_leaves.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			add_child(_folded_leaves, false, Node.INTERNAL_MODE_BACK)
 		if is_instance_valid(_folded_leaves):
-			_folded_leaves.material_override = null if moss else LeafCover.folded_material()
+			_folded_leaves.material_override = film_material if elemental else null if moss else LeafCover.folded_material()
 			_folded_leaves.visibility_range_end = (12.0 if moss else 15.0) * unit
 			_folded_leaves.visibility_range_end_margin = 3.0 * unit
 			_folded_leaves.mesh = details
 			_folded_leaves.visible = details != null
+			if snow and details != null and not Engine.is_editor_hint():
+				load("res://scripts/ember_snow_runtime.gd").ensure(map).register_patch(self, film_material, float(Moss.GROUND_APRON)/Moss.GROUND_TEXTURE_SIZE)
+		if fire: refresh_fire_battle_area()
 	_rebuilding = false
+
+
+func refresh_snow_settings() -> void:
+	if detail_kind != SurfaceCover.SNOW or not is_instance_valid(_folded_leaves): return
+	var material := _folded_leaves.material_override as ShaderMaterial
+	if material != null: SurfaceCover.bind_snow(material, _map().imported_tile_size)
+
+
+func refresh_fire_battle_area() -> void:
+	if not is_instance_valid(_folded_leaves) or _folded_leaves.material_override == null: return
+	var map := _map()
+	if map == null: return
+	var area: Rect2 = map.get_meta(SurfaceCover.FIRE_BATTLE_AREA, Rect2())
+	_folded_leaves.material_override.set_shader_parameter("suppression", Vector4(area.position.x, area.position.y, area.end.x, area.end.y))
 
 
 func _clear_leaf_cover() -> void:
@@ -838,6 +933,7 @@ func _clear_leaf_cover() -> void:
 	if is_instance_valid(_leaf_decal):
 		_leaf_decal.hide()
 		_leaf_decal.texture_albedo = null
+		_leaf_decal.texture_orm = null
 	if is_instance_valid(_folded_leaves):
 		_folded_leaves.hide()
 		_folded_leaves.mesh = null
@@ -878,9 +974,19 @@ func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, materi
 
 func validation_errors() -> Array[String]:
 	var errors := Detail.validation_errors(density_cells)
+	if planting_bounds != Rect2():
+		if (not planting_bounds.position.is_finite() or not planting_bounds.size.is_finite()
+				or not planting_bounds.has_area() or planting_bounds.position.x < 0.0 or planting_bounds.position.y < 0.0
+				or planting_bounds.end.x > Detail.PATCH_M or planting_bounds.end.y > Detail.PATCH_M):
+			errors.append("Посадочная поверхность должна быть внутри участка деталей 4×4 м.")
+		if not painted_only or detail_kind not in [0, 3]:
+			errors.append("Посадочная поверхность поддерживает траву и цветы.")
 	if not _density_decode_error.is_empty():errors.append(_density_decode_error)
-	if detail_kind not in [0, 1, 2, 3, LeafCover.KIND, Moss.GROUND_KIND]: errors.append("Неизвестный набор деталей.")
+	if detail_kind not in [0, 1, 2, 3] and not _is_ground_cover(): errors.append("Неизвестный набор деталей.")
 	if detail_kind == 3: errors.append_array(FlowerCover.validation_errors(cover_pattern))
+	if flower_growth not in [0, 1]: errors.append("Неизвестная форма роста цветов.")
+	if not is_finite(planting_mound_height) or planting_mound_height < 0.0 or planting_mound_height > Detail.PATCH_M:
+		errors.append("Некорректная высота посадочной горки.")
 	if detail_kind == 2:
 		errors.append_array(PatternBake.validation_errors(detail_preset))
 		if detail_variant < 0 or detail_variant >= 8: errors.append("Некорректный вариант набора.")
@@ -906,7 +1012,7 @@ func _cover_changed() -> void:
 	if detail_kind != 3 or _visual == null or _visual.material_override == null: _dirty = true; return
 	var pattern := _cover_preview if _cover_preview != null else cover_pattern
 	if not FlowerCover.validation_errors(pattern).is_empty(): _dirty=true; _visual.hide(); return
-	if _visual.multimesh.mesh != FlowerCover.mesh(pattern):
+	if _visual.multimesh.mesh != FlowerCover.mesh(pattern, flower_growth):
 		_dirty = true; return # Existing rebuild invalidates sphere geometry when the authored shape changes.
 	var map := _map()
 	if map == null or map._visual_surface_projection == null: return
@@ -950,8 +1056,10 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 			_visual.hide(); _rebuilding = false; return
 	if not await _wait_preparation(map,projection): return
 	var unit := map.imported_tile_size
+	_sync_planting_mound(unit)
 	var slot: int = projection.document.palette_surface_roles.find("grass") if detail_kind in [0,3] else 0
 	if slot < 0: _visual.hide(); _rebuilding = false; return
+	var flower_mound := detail_kind == 3 and flower_growth == 1 and planting_bounds.has_area() and planting_mound_height > 0.0
 	if detail_kind in [0,3]:
 		if not await Preparation.prepare_shader(detail_kind == 3 or _look == 0,self,func():return not _scatter_current(map,projection)):
 			_rebuilding=false;_dirty=true;return
@@ -989,13 +1097,13 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 	var variation: float = _detail_preview.get("variation", detail_variation)
 	var yaw_range: float = _detail_preview.get("yaw", detail_yaw)
 	_surface_stamp=_surface_signature(projection)
-	var cache_key := hash([cells,seed_value,size_value,jitter,variation,yaw_range,detail_kind,_pattern_data.get("key",""),detail_variant,detail_mixed,_surface_stamp,global_transform,unit])
+	var cache_key := hash([cells,seed_value,size_value,jitter,variation,yaw_range,detail_kind,flower_growth,_pattern_data.get("key",""),detail_variant,detail_mixed,_surface_stamp,global_transform,unit])
 	if cache_key == _detail_cache_key and _detail_transform_cache.has(_look):
 		_visual.show(); await _publish_scatter(_detail_transform_cache[_look], colored, material, map, projection); return
 	var detailed: Array[Transform3D] = []; var low_poly: Array[Transform3D] = []; var voxel: Array[Transform3D] = []
 	var variants := {0:detailed,1:low_poly,2:voxel}
 	var patch_origin := map.to_local(global_position) / unit
-	var absolute_cell := Detail.cell_address(Vector2(patch_origin.x, patch_origin.z))
+	var absolute_cell := Vector2i.ZERO if planting_bounds.has_area() else Detail.cell_address(Vector2(patch_origin.x, patch_origin.z))
 	var preparation = Preparation.for_projection(projection)
 	_pending_material=material
 	# Tightening the render silhouette must not change placement/support samples.
@@ -1011,7 +1119,9 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 	# Footprint roots are only consumed by a new scatter. A valid disk hit
 	# must not read back and scan every look mesh for every painted patch.
 	var roots:=PackedVector3Array()
-	if detail_kind in [0,3]:
+	if flower_mound:
+		roots.append(Vector3.ZERO)
+	elif detail_kind in [0,3]:
 		for variant in 3:
 			var mesh:=Fixture.grass_card_mesh() if detail_kind==0 and variant==0 else prepared_coloured_look_mesh(variant,slot)
 			var low_y:=mesh.get_aabb().position.y
@@ -1024,11 +1134,12 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 	for root_point in roots:
 		probe_radius = maxf(probe_radius,root_point.length() * 1.6 * size_value * (1.0 + variation) * unit)
 	var world_area := _world_area().grow(probe_radius)
-	var candidates := map._solid_floor_candidates(AABB(Vector3(world_area.position.x,0,world_area.position.y),Vector3(world_area.size.x,0,world_area.size.y)))
+	var candidates: Array = [] if planting_bounds.has_area() else map._solid_floor_candidates(
+		AABB(Vector3(world_area.position.x,0,world_area.position.y),Vector3(world_area.size.x,0,world_area.size.y)))
 	var terrain_job:RefCounted=null
 	var foreground_cells:Dictionary=cells
 	var worker_variants:Dictionary={};var foreground_ranges:Dictionary={}
-	var terrain_cells:Dictionary=_terrain_only_cells(cells,candidates,unit,jitter) if detail_kind in [0,3] else {}
+	var terrain_cells:Dictionary=_terrain_only_cells(cells,candidates,unit,jitter) if detail_kind in [0,3] and not planting_bounds.has_area() else {}
 	if not terrain_cells.is_empty():
 		while not preparation.terrain_job_available():
 			if not await preparation.wait_for_turn(self) or not _scatter_current(map,projection):
@@ -1049,20 +1160,26 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 			if foreground_cells.is_empty():variants=terrain_job.result
 			else:worker_variants=terrain_job.result
 	if not foreground_cells.is_empty():
+		var occupied: Dictionary = {}
+		var head_radius := FlowerCover.head_radius(cover_pattern) if flower_mound else 0.0
+		var spacing_cell := maxf(0.001, head_radius * size_value * (1.0 + variation) * 2.0 + 0.002)
 		var ordered := foreground_cells.keys(); ordered.sort()
 		for cell: Vector2i in ordered:
 			var begin:int=variants[0].size()
 			var density := float(cells[cell])
-			for candidate in Detail.CANDIDATES:
+			var candidate_count := 64 if flower_mound else Detail.CANDIDATES
+			var divisions := 8 if flower_mound else 4
+			for candidate in candidate_count:
 				if not preparation.available() and not await _wait_preparation(map,projection): return
 				if detail_kind == 2 and detail_mixed and Detail.sample_variant(cell + absolute_cell,candidate,seed_value,_pattern_data.variants.size()) != detail_variant: continue
 				var rng := RandomNumberGenerator.new(); rng.seed = Detail.sample_seed(cell + absolute_cell, candidate, seed_value)
-				if rng.randf() >= density * Detail.CELL_M * Detail.CELL_M / Detail.CANDIDATES: continue
-				var offset := Vector2(candidate % 4 + 0.5, floori(candidate / 4.0) + 0.5)
+				var probability := density / Detail.MAX_DENSITY if flower_mound else density * Detail.CELL_M * Detail.CELL_M / Detail.CANDIDATES
+				if rng.randf() >= probability: continue
+				var offset := Vector2(candidate % divisions + 0.5, floori(candidate / float(divisions)) + 0.5)
 				offset += Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * jitter
-				var p := Vector2(cell) * Detail.CELL_M + offset * Detail.CELL_M / 4.0
+				var p := Vector2(cell) * Detail.CELL_M + offset * Detail.CELL_M / float(divisions)
 				var point := to_global(Vector3(p.x * unit, 0, p.y * unit))
-				var hit: Dictionary = map.surface_floor_sample_with_candidates(point,candidates)
+				var hit := _detail_surface_sample(point, map, candidates)
 				if not hit.get("solid", false): continue
 				if hit.has("object") and detail_kind not in [0,3]:continue
 				if detail_kind in [0,3] and hit.get("material_role") not in ["grass", "soil"]: continue
@@ -1077,7 +1194,18 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 				if not on_object and not _footprint_clear(point, footprint * unit * size_random, projection, unit): continue
 				var shape_scale := Vector3(1, 1.6, 1) if detail_kind == 0 else Vector3(1,0.35,1) if detail_kind == 1 else Vector3.ONE
 				var basis := Basis(Vector3.UP, yaw).scaled(shape_scale * size_random * unit)
-				if on_object and (hit.normal.y<0.55 or not _object_roots_clear(point,basis,roots,map,unit,candidates)):continue
+				if flower_mound:
+					var local_normal: Vector3 = (global_basis.transposed() * hit.normal).normalized()
+					basis = Basis(Quaternion(Vector3.UP, local_normal)) * basis
+				if planting_bounds.has_area():
+					basis = global_basis * basis
+				if on_object and ((not flower_mound and hit.normal.y<0.55) or not _object_roots_clear(point,basis,roots,map,unit,candidates)):continue
+				if flower_mound:
+					var local_point := to_local(point) / unit
+					var fitted := Detail.fit_spaced(local_point, head_radius * size_random + 0.001,
+						head_radius * size_value * (1.0 - variation) + 0.001, occupied, spacing_cell)
+					if fitted <= 0.0: continue
+					basis = basis.scaled(Vector3.ONE * ((fitted - 0.001) / (head_radius * size_random)))
 				var outward:=_edge_direction(point,map,unit,candidates) if on_object and detail_kind==0 else Vector3.ZERO
 				for variant in [0,1,2]:
 					var placed := point
@@ -1165,10 +1293,59 @@ func _wait_preparation(map: EmberMapLoader, projection: Node3D) -> bool:
 		_rebuilding=false; _dirty=true; return false
 	return true
 
+func _detail_surface_sample(point: Vector3, map: EmberMapLoader, candidates: Variant) -> Dictionary:
+	if not planting_bounds.has_area():
+		return map.surface_floor_sample_with_candidates(point, candidates)
+	var local := to_local(point) / map.imported_tile_size
+	if not planting_bounds.has_point(Vector2(local.x, local.z)):
+		return {"solid": false}
+	var height := 0.0
+	var normal := Vector3.UP
+	if detail_kind == 3 and flower_growth == 1 and planting_mound_height > 0.0:
+		height = FoliageVolume.mound_height(planting_bounds, Vector2(local.x, local.z), planting_mound_height)
+		if height <= 0.0001: return {"solid": false}
+		normal = FoliageVolume.mound_normal(planting_bounds, Vector2(local.x, local.z), planting_mound_height)
+	return {"solid": true, "object": self, "material_role": "soil", "submerged": false,
+		"position": to_global(Vector3(local.x, height, local.z) * map.imported_tile_size),
+		"normal": (global_basis.inverse().transposed() * normal).normalized()}
+
+
+func _sync_planting_mound(unit: float) -> void:
+	var active := detail_kind == 3 and flower_growth == 1 and planting_bounds.has_area() and planting_mound_height > 0.0
+	if is_instance_valid(_mound_visual): _mound_visual.visible = active
+	if not active: return
+	var signature := [planting_bounds, planting_mound_height, unit]
+	if signature == _mound_signature and is_instance_valid(_mound_visual): return
+	if not is_instance_valid(_mound_visual):
+		_mound_visual = Node3D.new()
+		_mound_visual.name = "LeafMound"
+		_visual.add_child(_mound_visual, false, Node.INTERNAL_MODE_BACK)
+		for key in ["Interior", "Leaves"]:
+			var layer := MeshInstance3D.new()
+			layer.name = key
+			layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			layer.material_override = FoliageVolume.interior_material() if key == "Interior" else FoliageVolume.summer_material(0.24)
+			_mound_visual.add_child(layer, false, Node.INTERNAL_MODE_BACK)
+	var interior := _mound_visual.get_node("Interior") as MeshInstance3D
+	var margin := minf(0.008, minf(planting_bounds.size.x, planting_bounds.size.y) * 0.04)
+	interior.mesh = FoliageVolume.mound_mesh(planting_bounds.grow(-margin), planting_mound_height * 0.92, unit)
+	var leaves := _mound_visual.get_node("Leaves") as MeshInstance3D
+	leaves.mesh = FoliageVolume.mound_mesh(planting_bounds, planting_mound_height, unit)
+	_mound_signature = signature
+
+
+func _release_planting_mound() -> void:
+	if not is_instance_valid(_mound_visual): return
+	for key in ["Interior", "Leaves"]:
+		_mound_visual.get_node(key).mesh = null
+	_mound_visual.hide()
+	_mound_signature.clear()
+
+
 func _object_roots_clear(point:Vector3,basis:Basis,roots:PackedVector3Array,map:EmberMapLoader,unit:float,candidates:Variant=null)->bool:
 	for root_point in roots:
 		var root_world:=point+basis*root_point
-		var sample:=map.surface_floor_sample_with_candidates(root_world,candidates)
+		var sample := _detail_surface_sample(root_world, map, candidates)
 		if not sample.get("solid",false) or sample.get("material_role") not in ["grass","soil"] or sample.get("submerged",false) or absf(sample.position.y-root_world.y)>0.04*unit:return false
 	return true
 

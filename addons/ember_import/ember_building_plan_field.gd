@@ -52,7 +52,7 @@ func add_tools(parent:Node,allow_3d:=true)->void:
 
 func configure(p:Dictionary,s:Dictionary)->void:
 	_drag=false;_draft={};_beam_draft={};_fence_side=-1
-	parameters=p.duplicate(true);structure=Layout.data(s,int(p.floors))
+	parameters=p.duplicate(true);structure=Layout.data(s,int(p.floors),float(p.width_m))
 	_yard_plan = _yard(parameters)
 	queue_redraw();_draw_wire()
 

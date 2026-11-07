@@ -1,0 +1,48 @@
+{
+  "sourceSha256": "92ea17547c74c0387d94ec6ad89fa1075a679bb980b55e8d7b9b04fde06954cd",
+  "sourceUnchanged": true,
+  "width": 1254,
+  "height": 1254,
+  "groups": 6,
+  "pixelLayers": 36,
+  "retainedOriginalPixels": 603735,
+  "removedBorderBackgroundPixels": 968781,
+  "neutralAssemblyExact": true,
+  "blinkChangedPixels": 20748,
+  "blinkChangesRestrictedToEyePolygons": true,
+  "paintedHiddenSkinPixels": 110427,
+  "seamBleedPixels": 25911,
+  "seamBleedRadius": 4,
+  "headOwnership": "imagegen material-label mask, nearest-label at raster boundary mismatch",
+  "seamTest": "front locks +/-3px X; main hair and hat -2px Y; diagnostic PNG, not a rig",
+  "psd": "RGB8, normal blend, cropped RGBA layers, groups, merged alpha",
+  "limitations": [
+    "Generated material-mask boundaries require visual acceptance; not hand-traced perfect outlines.",
+    "Border-connected white background removed; anti-aliased white fringe still needs edge cleanup.",
+    "Painted hidden forehead and 4px seam bleed only; not fully reconstructed hidden hair/clothing.",
+    "Iris visible portions only; not ready for translating gaze.",
+    "Previously accepted closed-eye patches retained exactly; new separation needs visual acceptance.",
+    "No Cubism import or rig has been verified."
+  ],
+  "psdIndependentParser": "ag-psd 31.0.2",
+  "psdLayersAndMergedPixelsExact": true,
+  "asepriteNativeConstructionExact": true,
+  "asepriteSaveReopenExact": true,
+  "asepriteBlinkToggleExact": true,
+  "asepriteDirectPsdImport": false,
+  "cubismImportVerified": false,
+  "seamDiagnostic": {
+    "head": {
+      "v1InternalTransparentPixels": 3488,
+      "v2InternalTransparentPixels": 11,
+      "excludedExteriorBandPx": 6,
+      "rigidShiftOnly": true
+    },
+    "body": {
+      "v1InternalTransparentPixels": 1118,
+      "v2InternalTransparentPixels": 0,
+      "excludedExteriorBandPx": 6,
+      "rigidShiftOnly": true
+    }
+  }
+}

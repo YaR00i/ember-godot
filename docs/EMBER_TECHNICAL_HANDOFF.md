@@ -241,8 +241,8 @@ region/footprint hydration или legacy roof build. Native сценам old pac
 для этих paths. EmberPack при пустом pack_path всё ещё ищет sibling JOI для явных
 offline import/migration tools. Активные editor open/selection/Canvas/rebuild/
 diagnostics не читают pack; UI reimport/legacy links/migration batches удалены.
-Missing native source не запускает импорт и не меняет готовый объект. Старые
-load_map/EmberPack helpers и offline migration APIs ещё физически существуют;
+Missing native source не запускает импорт и не меняет готовый объект. Неиспользуемые
+MapLoader.load_map, JSON builders и TileMesher удалены07.11. EmberPack и offline migration APIs сохранены;
 export boundary, retired references и physical G4/G5 требуют отдельной сверки. Retired контент не переносится целиком.
 Текущий статус/архив — JOI Exit Plan и NOW; old baseline ниже не заменяет их.
 
@@ -2639,8 +2639,8 @@ generation, placement, publication и scene-authoring пути.
   `MapLoader.refresh_region_runtime`: только native bindings/visuals всех Regions,
   включая вложенные; JSON никогда не дополняет их saved свойства при startup.
   ExploreScene не вызывает load_map для пустой сцены; footprint использует saved
-  extent/import stats, ZERO при десериализации не запускает JSON lookup. Явный
-  старый load_map helper сохранён для tools; editor reimport UI удалён. Старые
+  extent/import stats, ZERO при десериализации не запускает JSON lookup. Неиспользуемый
+  load_map с импортными builders удалён07.11; editor reimport UI отсутствует. Старые
   hydration flags не меняют runtime behavior.
   `refresh_cutaway_runtime` связывает saved Cutaways volumes, включая вложенные,
   не создаёт roofs из JSON и не удаляет authored nodes. EmberCutawayVolume на
@@ -2712,6 +2712,29 @@ generation, placement, publication и scene-authoring пути.
 
 ### Party, save и переход в бой
 
+- Полевой рисунок сетки07.11: `EmberCombatGrid3DWorld` создаёт временный
+  `ember_combat_surface_grid.gd`; `EmberTerrainPilotProjection.set_battle_grid_overlay`
+  применяет материал к существующей земле, временный узел — к твёрдым опорам.
+  Превью обновляет текстуру подсветки, выход возвращает прежние overlays.
+  Математика линий общая с кистью; физика/GridMap/resolver/save не меняются.
+  Вид принят07.11; свой ввод/120FPS открыты — World Authoring → покрытия.
+- Снег07.11: SNOW=12 через SurfaceCover/GrassPatch/MeshMossTarget; исходная земля —
+  `snow_powder.tres` в прежней палитре. MeshMossTarget привязывает маску к копиям
+  прежних материалов дерева/solid-камня(slot−1 для material_override), обновляется
+  от `surface_materials_changed`. Compact terrain body использует существующий
+  native snow hook: на камне нет конфликтующего с POM/depth второго меша.
+  Текстуры/привязки производные, сохраняются прежние маски; навигация/physics прежние.
+  Общий finish земли/мешей/боя — `ember_snow_cover.gdshaderinc`: triplanar зерно
+  с группами/просветами/domain warp и фильтрацией по footprint.
+  DetailBrush показывает насыщенность0–100%, внутри
+  прежняя density_per_m2=0–200 и прежние masks; новых полей сохранения нет.
+  `EmberSnowRuntime` читает реальные HoshiVisual bones/contact phase без правок
+  анимационного owner. DrawableTexture2D хранит уплотнение, общий близкий PlaneMesh
+  читает его displacement; floor подготовлен через EmberDetailPreparation.
+  Runtime-поля не сохраняются в authoring .tscn; CPU-копии восстанавливают GPU
+  после release/return. Настройки cover_depth_m/cover_grain_m — в прежнем рецепте
+  с preview/Undo/save у DetailBrush. Ограничения/открытые вид/input/120FPS —
+  World Authoring → покрытия.
 - Квестовые действия05.11: прежние QuestStore/Graph/QuestEditor/QuestCatalog принимают
   `world_action` (destroy/reveal_leaves/cut_grass/collect/craft + target/count).
   WorldItem/LeafPile/CuttableGrass/BerryBush/recipe commit → ExploreState → прежние

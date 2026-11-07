@@ -12,6 +12,7 @@ render_mode cull_back;
 #endif
 
 uniform int toon_steps : hint_range(3, 5) = 4;
+#include "res://shaders/ember_object_snow.gdshaderinc"
 #ifdef EMBER_OBJECT_FACETED_LEAVES
 uniform sampler2D faceted_leaf_shape : filter_linear_mipmap, repeat_disable;
 uniform float faceted_leaf_shape_amount : hint_range(0.0,1.0) = 0.0;
@@ -123,6 +124,8 @@ void fragment() {
 		}
 	}
 #endif
+	ember_object_snow(surface_local_position, (INV_VIEW_MATRIX * vec4(VERTEX,1.0)).xyz,
+		mat3(INV_VIEW_MATRIX) * normalize(NORMAL), ALBEDO, ROUGHNESS, SPECULAR);
  // Extrapolate the continuous view position; never reconstruct it through world space.
  vec3 local_normal = normalize(cross(dFdx(surface_local_position), dFdy(surface_local_position)) + vec3(0.0000001));
  vec3 sample_delta = ember_texel_sample(surface_local_position, surface_local_position, local_normal, voxel_light_cell, 0.0);

@@ -1,0 +1,117 @@
+{
+  "regions": [
+    {
+      "seed": [
+        323,
+        475
+      ],
+      "pixels": 816,
+      "bounds": [
+        309,
+        456,
+        339,
+        494
+      ]
+    },
+    {
+      "seed": [
+        348,
+        540
+      ],
+      "pixels": 1007,
+      "bounds": [
+        333,
+        509,
+        364,
+        566
+      ]
+    },
+    {
+      "seed": [
+        366,
+        517
+      ],
+      "pixels": 381,
+      "bounds": [
+        359,
+        496,
+        373,
+        537
+      ]
+    },
+    {
+      "seed": [
+        383,
+        602
+      ],
+      "pixels": 86,
+      "bounds": [
+        379,
+        591,
+        393,
+        613
+      ]
+    },
+    {
+      "seed": [
+        451,
+        662
+      ],
+      "pixels": 238,
+      "bounds": [
+        441,
+        651,
+        461,
+        677
+      ]
+    },
+    {
+      "seed": [
+        797,
+        666
+      ],
+      "pixels": 94,
+      "bounds": [
+        783,
+        660,
+        804,
+        676
+      ]
+    }
+  ],
+  "seeds": [
+    [
+      323,
+      475
+    ],
+    [
+      348,
+      540
+    ],
+    [
+      366,
+      517
+    ],
+    [
+      383,
+      602
+    ],
+    [
+      451,
+      662
+    ],
+    [
+      797,
+      666
+    ],
+    [
+      787,
+      674
+    ]
+  ],
+  "disconnectedNeutralSpecks": 33,
+  "removedBackgroundPixels": 2655,
+  "removedLayerPixels": 2862,
+  "onlyAlphaChanged": true,
+  "previousAnimationSha256": "06e73644a2e63974eabaec99da25fb8b5e2b34000e4756498ab966d3b7b54971"
+}

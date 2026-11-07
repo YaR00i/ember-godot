@@ -1,6 +1,8 @@
 @tool
 class_name EmberVoxelProp
 extends Node3D
+
+signal surface_materials_changed
 ## Instance of a voxel PackedScene on an authored map.
 
 const WaterContact := preload("res://scripts/ember_water_contact_3d.gd")
@@ -316,6 +318,7 @@ func apply_voxel_light_settings(map: EmberMapLoader) -> void:
 		var material := visual.get_active_material(0) as ShaderMaterial
 		map.bind_voxel_light(material, _world_look, 1.0)
 		map.bind_material_depth_distance(material, block_world_size / load("res://scripts/ember_voxel_solid_surface.gd").AUTHORED_BLOCK_M)
+	surface_materials_changed.emit()
 
 
 func _bind_map_lighting() -> void:

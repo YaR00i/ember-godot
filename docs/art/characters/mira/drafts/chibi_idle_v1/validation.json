@@ -1,0 +1,29 @@
+{
+  "frames": 50,
+  "durationMs": 4000,
+  "frameDurationMs": 80,
+  "loop": true,
+  "closedFrames": [
+    27,
+    28
+  ],
+  "blinkDurationMs": 160,
+  "sourceGroups": 6,
+  "sourcePixelLayers": 36,
+  "keyframesMatchSourceLayerComposition": true,
+  "saveReopenKeyframesExact": true,
+  "neutralFrameMatchesApprovedCutout": true,
+  "loopEndpointsExact": true,
+  "gifDimensions": [
+    1254,
+    1254
+  ],
+  "sourceAsepriteSha256": "8123cb36c3bb5c8400a8d03866938017f36267b2403c57cb018c8686bb505f0b",
+  "motion": "integer cel translations, head 0..-4px, torso 0..-2px, front locks +/-1px; no rotation or deformation",
+  "limitations": [
+    "Aseprite paper-cut animation study, NOT Cubism rig.",
+    "Blink swaps two accepted poses; no intermediate lid deformation.",
+    "GIF palette quantization; original source pixels remain in editable Aseprite.",
+    "White fringe and fine-strand ownership still need cleanup. Imagegen extraction rejected: RGB checkerboard, no alpha."
+  ]
+}

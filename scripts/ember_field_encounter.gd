@@ -148,10 +148,16 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		var label := actor.get_node_or_null("Status") as Node3D
 		if label == null: label = actor.get_node_or_null("Prompt") as Node3D
 		if label != null: label_offsets[unit_id] = label.position.y/scale_factor-0.36
+	var cover_map: Node3D = world.get("_map")
+	var painted := painted_surface_cells(cover_map, encounter.battlefield.width, encounter.battlefield.height, active_corner, geometry)
 	hud.in_place_context = {"initiative":_initiative, "unitVisuals":unit_visual_scenes,
 		"worldItems":item_snapshot,
 		"fieldGeometry": geometry, "fieldPartySlots": party_slots,
 		"wetCells": _wet_surface_cells(encounter, active_corner, geometry),
+		"paintedSurfaceCells": painted,
+		"surfaceFloor": Callable(world.get("_map"), "surface_floor_sample"),
+		"surfacePaint": func(point: Vector3, kind: int) -> float:
+			return preload("res://scripts/ember_surface_cover.gd").painted_density_at(cover_map, point, kind),
 		"dryLeavesCell": _dry_leaves_cell(active_corner),
 		"continuousEntry":true,"worldActorIds":_world_actors.keys(),"labelOffsets":label_offsets,
 		"transform":Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_factor),Vector3(active_corner.x,ground-0.32*scale_factor,active_corner.z))}
@@ -186,6 +192,9 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	_entry_running = true
 	process_priority = 100
 	hud.presentation_ready.connect(_jump_to_formation, CONNECT_ONE_SHOT)
+	if "burning_leaves" in painted.values():
+		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(cover_map,
+			Rect2(Vector2(active_corner.x, active_corner.z), Vector2(encounter.battlefield.width, encounter.battlefield.height) * 16.0))
 	_install_visible_battle.call_deferred()
 	return OK
 
@@ -318,6 +327,8 @@ func finish_in_place() -> void:
 	_world_items.clear();_item_return.clear()
 	if is_instance_valid(_camera): _camera.make_current()
 	var world := get_tree().current_scene
+	if is_instance_valid(world):
+		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
 	if world.has_method("_resume_combat_return_action"): world._resume_combat_return_action()
 
 func _dry_leaves_cell(corner: Vector3) -> Vector2i:
@@ -326,6 +337,64 @@ func _dry_leaves_cell(corner: Vector3) -> Vector2i:
 		return Vector2i(-1, -1)
 	var offset := (leaves.global_position - corner) / 16.0
 	return Vector2i(floori(offset.x), floori(offset.z))
+
+
+static func painted_surface_cells(map: Node3D, width: int, height: int, corner: Vector3, geometry: Dictionary) -> Dictionary:
+	var result := {}
+	if map == null: return result
+	const Cover := preload("res://scripts/ember_surface_cover.gd")
+	var unit: float = map.imported_tile_size
+	var blocked: Dictionary = geometry.get("blocked", {})
+	for y in height:
+		for x in width:
+			var cell := Vector2i(x, y)
+			if blocked.has(cell): continue
+			var point := corner + Vector3(x + 0.5, 0.0, y + 0.5) * 16.0
+			if Cover.painted_at(map, unit, point, Cover.ICE): result[cell] = "frozen"
+			elif Cover.painted_at(map, unit, point, Cover.WET): result[cell] = "wet"
+			elif Cover.painted_at(map, unit, point, Cover.FIRE): result[cell] = "burning_leaves"
+			else:
+				for tag: String in Cover.VISUAL_COVERS:
+					if Cover.painted_at(map, unit, point, Cover.VISUAL_COVERS[tag]):
+						result[cell] = tag
+						break
+	return result
+
+
+static func install_painted_surfaces(state: Dictionary, surfaces: Dictionary) -> void:
+	const Cover := preload("res://scripts/ember_surface_cover.gd")
+	var pending := surfaces.duplicate()
+	var grid: Dictionary = state.grid.cells
+	while not pending.is_empty():
+		var origin: Vector2i = pending.keys()[0]
+		var tag: String = pending[origin]
+		var group := "painted_%s_%d_%d" % [tag, origin.x, origin.y]
+		var frontier: Array[Vector2i] = [origin]
+		pending.erase(origin)
+		while not frontier.is_empty():
+			var cell: Vector2i = frontier.pop_back()
+			var key := EmberCombatTerrain.cell_key(cell)
+			if not grid.has(key) or grid[key].get("blocked", false): continue
+			var row: Dictionary = grid[key]
+			if Cover.VISUAL_COVERS.has(tag):
+				row["visualCover"] = tag
+			else:
+				var tags: Array = row.get("tags", []).duplicate()
+				tags.erase("wet")
+				tags.erase("frozen")
+				tags.erase("burning_leaves")
+				tags.append(tag)
+				row["tags"] = tags
+				row["group"] = group
+				row["terrain"] = {
+					"wet": EmberBattlefieldResource.TerrainKind.WET,
+					"frozen": EmberBattlefieldResource.TerrainKind.FROZEN,
+				}.get(tag, EmberBattlefieldResource.TerrainKind.NEUTRAL)
+			for offset: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var neighbor := cell + offset
+				if pending.get(neighbor) != tag: continue
+				pending.erase(neighbor)
+				frontier.append(neighbor)
 
 
 func _wet_surface_cells(encounter: EmberEncounterResource, corner: Vector3, geometry: Dictionary) -> Array[Vector2i]:

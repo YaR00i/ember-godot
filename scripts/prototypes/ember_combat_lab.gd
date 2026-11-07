@@ -267,6 +267,8 @@ func _install_encounter_arena() -> bool:
 	arena.battlefield = _authored_encounter.battlefield
 	if not in_place_context.is_empty():
 		arena.existing_world_surface = true
+		arena.world_surface_floor = in_place_context.get("surfaceFloor", Callable())
+		arena.world_surface_paint = in_place_context.get("surfacePaint", Callable())
 		arena.transform = in_place_context.transform
 		arena.unit_visual_scenes = in_place_context.get("unitVisuals", {})
 		arena.external_actor_ids.assign(in_place_context.get("worldActorIds",[]))
@@ -1122,6 +1124,8 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 			row["tags"] = ["wet"]
 			row["group"] = "field_puddle"
 			row["terrain"] = EmberBattlefieldResource.TerrainKind.WET
+		var painted_surfaces: Dictionary = in_place_context.get("paintedSurfaceCells", {})
+		preload("res://scripts/ember_field_encounter.gd").install_painted_surfaces(_state, painted_surfaces)
 		var leaves_key := EmberCombatTerrain.cell_key(in_place_context.get("dryLeavesCell", Vector2i(-1, -1)))
 		if _state.grid.cells.has(leaves_key):
 			var leaves: Dictionary = _state.grid.cells[leaves_key]
@@ -1129,6 +1133,10 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 				leaves["tags"] = ["dry_leaves"]
 		if not wet_cells.is_empty() and _authored_encounter != null and _authored_encounter.encounter_id == "tide_pressure":
 			_add_lab_effect_actions("mira", ["spark", "chill"])
+		elif "wet" in painted_surfaces.values():
+			_add_lab_effect_actions("mira", ["chill"])
+		if "burning_leaves" in painted_surfaces.values():
+			_add_lab_effect_actions("mira", ["douse"])
 	if _authored_encounter == null and _is_grid_mode():
 		_add_lab_effect_actions("mira", ["earth_raise", "earth_wall", "wind_spread"])
 	var battle_inventory := (

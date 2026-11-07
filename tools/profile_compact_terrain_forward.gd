@@ -3,7 +3,7 @@ extends SceneTree
 
 const TerrainResource = preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
 const Diagnostics = preload("res://addons/ember_import/ember_terrain_diagnostics.gd")
-const FLAT := "res://content/world_terrains/large_landscape_test.res"
+const FLAT := "res://tools/fixtures/terrain/sculpted_stress_120x96.res"
 const BEACH := "res://content/terrain_pilot/beach_region.res"
 const OUTPUT := "user://ember_terrain_diagnostics"
 

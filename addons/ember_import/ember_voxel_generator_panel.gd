@@ -33,9 +33,16 @@ var _source_id := ""
 var _building_plan:Control
 
 
-func _exit_tree() -> void:
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE or not is_instance_valid(history):
+		return
+	# Tree exit also occurs on reparenting. Keep Undo/Redo until actual disposal,
+	# and never synchronize UI while its child controls are being destroyed.
+	if history.version_changed.is_connected(_sync_controls):
+		history.version_changed.disconnect(_sync_controls)
 	history.clear_history()
 	history.free()
+	history = null
 
 
 func _ready() -> void:

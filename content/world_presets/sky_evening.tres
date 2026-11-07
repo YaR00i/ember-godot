@@ -1,4 +1,4 @@
-[gd_resource type="Sky" format=3]
+[gd_resource type="Sky" format=3 uid="uid://bqi6dx1fvyvfi"]
 
 [sub_resource type="ProceduralSkyMaterial" id="evening_material"]
 sky_top_color = Color(0.24, 0.32, 0.48, 1)

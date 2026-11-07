@@ -663,7 +663,7 @@ Stock `EditorResourcePreview` вернул `null` для generated PackedScenes 
 
 ### I2.39 — visual map/region destinations
 
-Door form и action-card `change_map` сохраняют compact `OptionButton`, но получают рядом общий `▦` picker. `EmberMapVisuals` является read-only адаптером canonical map resolver: runtime и preview используют одну pure `EmberTileMesher.surface_grid()`, затем editor рисует CPU-схему поверхности, prop markers и region outline. Выбор возвращает только существующие `targetMapId/targetRegionId`; Popup, texture cache и layout не сериализуются. Scene execution, screenshot cache, новый registry и второй map format не вводятся.
+Door form и action-card `change_map` сохраняют compact `OptionButton`, но получают рядом общий `▦` picker. `EmberMapVisuals` является read-only адаптером canonical map resolver: snapshot читает saved native scene/регионы, затем editor рисует CPU-схему границ карты и region outline без запуска сцены и без старого tile JSON mesher. Выбор возвращает только существующие `targetMapId/targetRegionId`; Popup, texture cache и layout не сериализуются. Scene execution, screenshot cache, новый registry и второй map format не вводятся.
 
 ### I3.0 — quest description authoring
 

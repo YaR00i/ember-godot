@@ -20,7 +20,7 @@ TESTS = ('test_quest_handover.gd', 'test_quest_purchase.gd', 'test_story_authori
 def prepare_project(destination):
     copy_code(destination)
     for folder in ('content/items', 'content/item_icons', 'content/game_start', 'materials', 'tools/fixtures', 'assets/world_markers'):
-        shutil.copytree(ROOT / folder, destination / folder)
+        shutil.copytree(ROOT / folder, destination / folder, dirs_exist_ok=True)
     for name in TESTS:
         shutil.copyfile(ROOT / 'tools' / name, destination / 'tools' / name)
     shutil.copytree(ROOT / "scenes/combat/arenas", destination / "scenes/combat/arenas")
@@ -53,6 +53,14 @@ EmberExploreProgress="*res://scripts/ember_explore_state.gd"
 [rendering]
 renderer/rendering_method="gl_compatibility"
 ''', encoding='utf-8')
+    # Native UIDs and image imports belong to this disposable project. A class
+    # list alone cannot register Resource UIDs or import new shared textures.
+    result = subprocess.run([str(ROOT / 'tools/godot/Godot_v4.7.2-stable_win64.exe'),
+                             '--headless', '--editor', '--import', '--path', str(destination)],
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=90)
+    output = result.stdout + result.stderr
+    if result.returncode or 'ERROR:' in output:
+        raise RuntimeError('Disposable fixture import failed:\n' + output)
 
 
 def run_gate(godot, test):

@@ -132,6 +132,21 @@ static func sample_seed(cell: Vector2i, candidate: int, seed_value: int) -> int:
 static func sample_variant(cell: Vector2i, candidate: int, seed_value: int, count: int) -> int:
 	return posmod(hash([cell,candidate,seed_value,0x51A7]),maxi(1,count))
 
+static func fit_spaced(point: Vector3, radius: float, minimum: float, occupied: Dictionary, cell_size: float) -> float:
+	# Shared local-space exclusion grid; callers own deterministic candidate order.
+	# cell_size must enclose the largest possible pair of radii.
+	var address := Vector3i(floori(point.x / cell_size), floori(point.y / cell_size), floori(point.z / cell_size))
+	for z in range(-1, 2):
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				for neighbor: Vector4 in occupied.get(address + Vector3i(x,y,z), []):
+					radius = minf(radius, point.distance_to(Vector3(neighbor.x,neighbor.y,neighbor.z)) - neighbor.w)
+					if radius < minimum: return 0.0
+	if not occupied.has(address): occupied[address] = []
+	occupied[address].append(Vector4(point.x,point.y,point.z,radius))
+	return radius
+
+
 static func validation_errors(cells: Dictionary) -> Array[String]:
 	var errors: Array[String] = []
 	if cells.size() > CELLS * CELLS: errors.append("Слишком большая плитка деталей.")

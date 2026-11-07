@@ -1,0 +1,393 @@
+{
+  "width": 1254,
+  "height": 1254,
+  "groups": [
+    {
+      "name": "EyesClosed",
+      "visible": false,
+      "layers": [
+        {
+          "name": "Eye_ViewerLeft_ClosedPatch",
+          "file": "parts/Eye_ViewerLeft_ClosedPatch.png",
+          "x": 477,
+          "y": 433,
+          "width": 114,
+          "height": 108,
+          "visible": false,
+          "pixels": 9858
+        },
+        {
+          "name": "Eye_ViewerRight_ClosedPatch",
+          "file": "parts/Eye_ViewerRight_ClosedPatch.png",
+          "x": 665,
+          "y": 433,
+          "width": 127,
+          "height": 110,
+          "visible": false,
+          "pixels": 10899
+        }
+      ]
+    },
+    {
+      "name": "EyesOpen",
+      "visible": true,
+      "layers": [
+        {
+          "name": "Eye_ViewerLeft_Lashes",
+          "file": "parts/Eye_ViewerLeft_Lashes.png",
+          "x": 478,
+          "y": 442,
+          "width": 104,
+          "height": 59,
+          "visible": true,
+          "pixels": 1405
+        },
+        {
+          "name": "Eye_ViewerLeft_IrisVisible",
+          "file": "parts/Eye_ViewerLeft_IrisVisible.png",
+          "x": 515,
+          "y": 452,
+          "width": 71,
+          "height": 87,
+          "visible": true,
+          "pixels": 4721
+        },
+        {
+          "name": "Eye_ViewerLeft_WhiteSkinRim",
+          "file": "parts/Eye_ViewerLeft_WhiteSkinRim.png",
+          "x": 477,
+          "y": 433,
+          "width": 114,
+          "height": 108,
+          "visible": true,
+          "pixels": 3732
+        },
+        {
+          "name": "Eye_ViewerRight_Lashes",
+          "file": "parts/Eye_ViewerRight_Lashes.png",
+          "x": 679,
+          "y": 444,
+          "width": 108,
+          "height": 57,
+          "visible": true,
+          "pixels": 1491
+        },
+        {
+          "name": "Eye_ViewerRight_IrisVisible",
+          "file": "parts/Eye_ViewerRight_IrisVisible.png",
+          "x": 675,
+          "y": 452,
+          "width": 71,
+          "height": 87,
+          "visible": true,
+          "pixels": 4721
+        },
+        {
+          "name": "Eye_ViewerRight_WhiteSkinRim",
+          "file": "parts/Eye_ViewerRight_WhiteSkinRim.png",
+          "x": 665,
+          "y": 433,
+          "width": 127,
+          "height": 110,
+          "visible": true,
+          "pixels": 4687
+        }
+      ]
+    },
+    {
+      "name": "Hat",
+      "visible": true,
+      "layers": [
+        {
+          "name": "Hat_Charm",
+          "file": "parts/Hat_Charm.png",
+          "x": 987,
+          "y": 242,
+          "width": 78,
+          "height": 164,
+          "visible": true,
+          "pixels": 6638
+        },
+        {
+          "name": "Hat_MainVisible",
+          "file": "parts/Hat_MainVisible.png",
+          "x": 178,
+          "y": 18,
+          "width": 875,
+          "height": 572,
+          "visible": true,
+          "pixels": 180868
+        }
+      ]
+    },
+    {
+      "name": "Hair",
+      "visible": true,
+      "layers": [
+        {
+          "name": "Hair_FrontLock_ViewerLeft",
+          "file": "parts/Hair_FrontLock_ViewerLeft.png",
+          "x": 382,
+          "y": 433,
+          "width": 139,
+          "height": 257,
+          "visible": true,
+          "pixels": 20801
+        },
+        {
+          "name": "Hair_FrontLock_ViewerRight",
+          "file": "parts/Hair_FrontLock_ViewerRight.png",
+          "x": 736,
+          "y": 438,
+          "width": 131,
+          "height": 252,
+          "visible": true,
+          "pixels": 18025
+        },
+        {
+          "name": "Hair_MainVisible",
+          "file": "parts/Hair_MainVisible.png",
+          "x": 293,
+          "y": 280,
+          "width": 607,
+          "height": 418,
+          "visible": true,
+          "pixels": 81369
+        }
+      ]
+    },
+    {
+      "name": "Face",
+      "visible": true,
+      "layers": [
+        {
+          "name": "Face_Mouth",
+          "file": "parts/Face_Mouth.png",
+          "x": 597,
+          "y": 550,
+          "width": 65,
+          "height": 25,
+          "visible": true,
+          "pixels": 1625
+        },
+        {
+          "name": "Face_Nose",
+          "file": "parts/Face_Nose.png",
+          "x": 614,
+          "y": 513,
+          "width": 28,
+          "height": 31,
+          "visible": true,
+          "pixels": 868
+        },
+        {
+          "name": "Face_Brow_ViewerLeft",
+          "file": "parts/Face_Brow_ViewerLeft.png",
+          "x": 512,
+          "y": 383,
+          "width": 81,
+          "height": 29,
+          "visible": true,
+          "pixels": 2349
+        },
+        {
+          "name": "Face_Brow_ViewerRight",
+          "file": "parts/Face_Brow_ViewerRight.png",
+          "x": 679,
+          "y": 382,
+          "width": 79,
+          "height": 30,
+          "visible": true,
+          "pixels": 2370
+        },
+        {
+          "name": "Face_BaseVisible",
+          "file": "parts/Face_BaseVisible.png",
+          "x": 478,
+          "y": 347,
+          "width": 301,
+          "height": 270,
+          "visible": true,
+          "pixels": 27243
+        },
+        {
+          "name": "Face_EyeFoundation_ViewerLeft",
+          "file": "parts/Face_EyeFoundation_ViewerLeft.png",
+          "x": 477,
+          "y": 433,
+          "width": 114,
+          "height": 108,
+          "visible": true,
+          "pixels": 9858
+        },
+        {
+          "name": "Face_EyeFoundation_ViewerRight",
+          "file": "parts/Face_EyeFoundation_ViewerRight.png",
+          "x": 665,
+          "y": 433,
+          "width": 127,
+          "height": 110,
+          "visible": true,
+          "pixels": 10899
+        }
+      ]
+    },
+    {
+      "name": "Costume",
+      "visible": true,
+      "layers": [
+        {
+          "name": "Costume_CollarNeck",
+          "file": "parts/Costume_CollarNeck.png",
+          "x": 555,
+          "y": 612,
+          "width": 142,
+          "height": 60,
+          "visible": true,
+          "pixels": 6757
+        },
+        {
+          "name": "Costume_ChestCharm",
+          "file": "parts/Costume_ChestCharm.png",
+          "x": 595,
+          "y": 666,
+          "width": 62,
+          "height": 86,
+          "visible": true,
+          "pixels": 3729
+        },
+        {
+          "name": "Costume_Satchel",
+          "file": "parts/Costume_Satchel.png",
+          "x": 675,
+          "y": 810,
+          "width": 106,
+          "height": 98,
+          "visible": true,
+          "pixels": 7136
+        },
+        {
+          "name": "Costume_Hand_ViewerLeft",
+          "file": "parts/Costume_Hand_ViewerLeft.png",
+          "x": 313,
+          "y": 828,
+          "width": 80,
+          "height": 85,
+          "visible": true,
+          "pixels": 4177
+        },
+        {
+          "name": "Costume_Hand_ViewerRight",
+          "file": "parts/Costume_Hand_ViewerRight.png",
+          "x": 846,
+          "y": 830,
+          "width": 86,
+          "height": 83,
+          "visible": true,
+          "pixels": 4614
+        },
+        {
+          "name": "Costume_Arm_ViewerLeft",
+          "file": "parts/Costume_Arm_ViewerLeft.png",
+          "x": 355,
+          "y": 732,
+          "width": 176,
+          "height": 155,
+          "visible": true,
+          "pixels": 12597
+        },
+        {
+          "name": "Costume_Arm_ViewerRight",
+          "file": "parts/Costume_Arm_ViewerRight.png",
+          "x": 723,
+          "y": 730,
+          "width": 176,
+          "height": 147,
+          "visible": true,
+          "pixels": 10526
+        },
+        {
+          "name": "Costume_Cape_ViewerLeft",
+          "file": "parts/Costume_Cape_ViewerLeft.png",
+          "x": 394,
+          "y": 628,
+          "width": 203,
+          "height": 136,
+          "visible": true,
+          "pixels": 12758
+        },
+        {
+          "name": "Costume_Cape_ViewerRight",
+          "file": "parts/Costume_Cape_ViewerRight.png",
+          "x": 656,
+          "y": 629,
+          "width": 196,
+          "height": 135,
+          "visible": true,
+          "pixels": 12251
+        },
+        {
+          "name": "Costume_LegBoot_ViewerLeft",
+          "file": "parts/Costume_LegBoot_ViewerLeft.png",
+          "x": 495,
+          "y": 990,
+          "width": 128,
+          "height": 247,
+          "visible": true,
+          "pixels": 22979
+        },
+        {
+          "name": "Costume_LegBoot_ViewerRight",
+          "file": "parts/Costume_LegBoot_ViewerRight.png",
+          "x": 634,
+          "y": 990,
+          "width": 132,
+          "height": 247,
+          "visible": true,
+          "pixels": 22987
+        },
+        {
+          "name": "Costume_TorsoBelts",
+          "file": "parts/Costume_TorsoBelts.png",
+          "x": 507,
+          "y": 708,
+          "width": 221,
+          "height": 151,
+          "visible": true,
+          "pixels": 23999
+        },
+        {
+          "name": "Costume_SkirtRuffle",
+          "file": "parts/Costume_SkirtRuffle.png",
+          "x": 379,
+          "y": 821,
+          "width": 484,
+          "height": 213,
+          "visible": true,
+          "pixels": 58050
+        },
+        {
+          "name": "Costume_RearCape_ViewerLeft",
+          "file": "parts/Costume_RearCape_ViewerLeft.png",
+          "x": 336,
+          "y": 698,
+          "width": 264,
+          "height": 436,
+          "visible": true,
+          "pixels": 17716
+        },
+        {
+          "name": "Costume_RearCape_ViewerRight",
+          "file": "parts/Costume_RearCape_ViewerRight.png",
+          "x": 628,
+          "y": 699,
+          "width": 281,
+          "height": 530,
+          "visible": true,
+          "pixels": 20546
+        }
+      ]
+    }
+  ],
+  "sourceSha256": "92ea17547c74c0387d94ec6ad89fa1075a679bb980b55e8d7b9b04fde06954cd"
+}

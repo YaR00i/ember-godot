@@ -143,7 +143,36 @@ func _make_hoshi_visual(node_name: String, clips: AnimationLibrary, use_mira_out
 		visual.queue_free()
 		return null
 	visual.spell_released.connect(_launch_staff_shot.bind(visual))
+	visual.animation_marker.connect(_assignment_marker.bind(visual))
 	return visual
+
+## Same assignment library as the Animation catalog; transient until the author
+## saves a scene/resource. Does not alter the party or production asset files.
+func apply_animation_profile(library:AnimationLibrary)->bool:
+	var replacement:=_make_hoshi_visual("AnimationProfile",library,false)
+	if replacement==null:return false
+	if controlled_hero_id=="mira":
+		if is_instance_valid(_mira_visual):_mira_visual.queue_free()
+		_mira_visual=replacement
+	else:
+		if is_instance_valid(_kai_visual):_kai_visual.queue_free()
+		_kai_visual=replacement
+	_hoshi_visual=replacement
+	_refresh_active_visual()
+	return true
+
+func play_assigned_animation(clip_id:StringName)->String:
+	if not is_instance_valid(_hoshi_visual):return "Не выбран персонаж."
+	var error:String=_hoshi_visual.play_animation_action(clip_id)
+	if error.is_empty() and _hoshi_visual.animation_runtime!=null:
+		var assignment:Dictionary=preload("res://addons/animation_workshop/action.gd").settings(_hoshi_visual.animation_runtime.library.get_animation(clip_id))
+		if assignment.get("slot")=="cast":_staff_shot_pending=true
+	return error
+
+func _assignment_marker(marker:StringName,clip_id:StringName,visual:Node)->void:
+	if marker!=&"impact" or visual!=_hoshi_visual or visual.animation_runtime==null:return
+	var assignment:Dictionary=preload("res://addons/animation_workshop/action.gd").settings(visual.animation_runtime.library.get_animation(clip_id))
+	if assignment.get("slot")=="strike":_resolve_world_strike(interaction_forward())
 
 func _ensure_mira_visual() -> void:
 	if is_instance_valid(_mira_visual) or not _mira_model_available:
@@ -292,6 +321,10 @@ func world_strike() -> bool:
 	if _mantle_duration > 0.0 or is_instance_valid(_reaching_door) or _ui_blocks_movement() or flight_motion != null or _trial_swimming or (state != null and state.combat_party_locked): return false
 	if has_meta("ember_carried_item") or Time.get_ticks_msec() < _next_world_strike_ms: return false
 	var direction := interaction_forward()
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.animation_runtime!=null:
+		var primary:String=_hoshi_visual.animation_profile.get("primary_action","")
+		if primary.is_empty():return false
+		return play_assigned_animation(primary).is_empty()
 	if uses_trial_staff():
 		if _hoshi_visual.staff_action_active(): return false
 		var enemy := _visible_field_strike_target()

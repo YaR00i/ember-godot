@@ -1,0 +1,29 @@
+{
+  "sourceSha256": "92ea17547c74c0387d94ec6ad89fa1075a679bb980b55e8d7b9b04fde06954cd",
+  "sourceUnchanged": true,
+  "width": 1254,
+  "height": 1254,
+  "groups": 6,
+  "pixelLayers": 35,
+  "retainedOriginalPixels": 603735,
+  "removedBorderBackgroundPixels": 968781,
+  "neutralAssemblyExact": true,
+  "blinkChangedPixels": 20748,
+  "blinkChangesRestrictedToEyePolygons": true,
+  "psd": "RGB8, normal blend, cropped RGBA layers, groups, merged alpha",
+  "limitations": [
+    "First-pass contour masks still need manual refinement at hair/hat/collar overlaps.",
+    "Border-connected white background removed; anti-aliased white fringe still needs edge cleanup.",
+    "Visible-only silhouette cuts: not fully reconstructed hidden anatomy/hair/clothing.",
+    "Iris visible portions only; not ready for translating gaze.",
+    "Generated closed-eye/skin patches require manual visual acceptance.",
+    "No Cubism import or rig has been verified."
+  ],
+  "psdIndependentParser": "ag-psd 31.0.2",
+  "psdLayersAndMergedPixelsExact": true,
+  "asepriteNativeConstructionExact": true,
+  "asepriteSaveReopenExact": true,
+  "asepriteBlinkToggleExact": true,
+  "asepriteDirectPsdImport": false,
+  "cubismImportVerified": false
+}

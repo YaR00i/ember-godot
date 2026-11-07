@@ -20,19 +20,23 @@ func _enter_tree() -> void:
 	_catalog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_catalog.timeline_requested.connect(_open_timeline)
 	_catalog.workshop_requested.connect(_open_workshop)
+	_catalog.game_requested.connect(_preview_game)
 	_socket_inspector = SocketInspector.new()
 	add_inspector_plugin(_socket_inspector)
 	_menu = MenuButton.new()
 	_menu.text = SCREEN
 	_menu.get_popup().add_item("Открыть мастерскую", 0)
 	_menu.get_popup().add_item("Из выбранного AnimationPlayer", 1)
-	_menu.get_popup().add_item("Мира · крепление посоха", 2)
-	_menu.get_popup().add_item("Мира · позы посоха", 3)
 	_menu.get_popup().id_pressed.connect(_menu_selected)
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, _menu)
 	add_tool_menu_item("Ember: Анимации", _show_screen)
 
 func _exit_tree() -> void:
+	# Godot 4.8 legacy main-screen docks are detached but not disposed by
+	# the adapter. The plugin still owns this automatically created wrapper.
+	if has_meta("_dock"):
+		var main_screen_dock := get_meta("_dock") as Node
+		if is_instance_valid(main_screen_dock): main_screen_dock.queue_free()
 	remove_tool_menu_item("Ember: Анимации")
 	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, _menu)
 	_menu.queue_free()
@@ -66,7 +70,7 @@ func _menu_selected(id: int) -> void:
 		1:
 			for node in EditorInterface.get_selection().get_selected_nodes():
 				if node is AnimationPlayer:
-					_catalog.show_library(node)
+					_catalog.refresh_libraries()
 					_show_screen()
 					return
 			push_warning("Выбери AnimationPlayer в дереве сцены.")
@@ -74,15 +78,13 @@ func _menu_selected(id: int) -> void:
 		3: _entry.open(self, "")
 
 func _open_workshop() -> void:
-	if _opening:
-		return
-	_opening = true
-	var opened := await _entry.open(self, "", false)
-	_opening = false
-	if not opened:
-		return
-	var root := EditorInterface.get_edited_scene_root()
-	_catalog.show_library(root.get_node_or_null(root.get("player_path")) as AnimationPlayer)
+	_catalog.refresh_libraries()
+
+func _preview_game(library:AnimationLibrary)->void:
+	var path:="user://animation-workshop/game-preview.tres"
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if ResourceSaver.save(library,path)==OK:
+		OS.create_process("powershell.exe",PackedStringArray(["-NoProfile","-ExecutionPolicy","Bypass","-File",ProjectSettings.globalize_path("res://tools/animation_workshop_review.ps1"),"-Library",ProjectSettings.globalize_path(path)]))
 
 func _open_timeline(motion: AnimationPlayer) -> void:
 	EditorInterface.set_main_screen_editor("3D")

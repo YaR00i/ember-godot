@@ -124,6 +124,7 @@ varying flat vec3 smooth_slots;
 
 #ifndef EMBER_GRASS_COVER
 #include "res://shaders/ember_object_moss.gdshaderinc"
+#include "res://shaders/ember_object_snow.gdshaderinc"
 #endif
 #ifdef EMBER_SOLID_MATERIAL_LAYERS
 #include "res://shaders/ember_solid_material_layers.gdshaderinc"
@@ -799,9 +800,10 @@ void fragment() {
 #ifndef EMBER_GRASS_COVER
 	float submerged_side = submerged_side_weight();
 	vec4 coast = coastal_info(terrain_world_position.xz);
-	float wetness = coastal_state(terrain_world_position.xz).b * coast.a * sand_wet_strength;
-	ALBEDO *= 1.0 - wetness * 0.36;
-	ROUGHNESS = mix(ROUGHNESS, 0.35, wetness);
+	float wetness = (smooth_surface_enabled ? coastal_wetness(terrain_world_position.xz)
+		: coastal_state(terrain_world_position.xz).b) * coast.a * sand_wet_strength;
+	ALBEDO *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), wetness);
+	ROUGHNESS = mix(ROUGHNESS, 0.27, wetness);
 	// A vertical submerged face receives blue ambient bounce and less direct
 	// seabed light; the refraction camera must not turn shaded sides pale sand.
 	ALBEDO *= mix(vec3(1.0), vec3(0.28, 0.45, 0.55), submerged_side);
@@ -881,6 +883,7 @@ void fragment() {
 #endif
 #ifndef EMBER_GRASS_COVER
 	ember_object_moss(terrain_position, ALBEDO, ROUGHNESS, SPECULAR);
+	ember_object_snow(terrain_position, terrain_world_position, normalize(terrain_world_normal), ALBEDO, ROUGHNESS, SPECULAR);
 #endif
 }
 

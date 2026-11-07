@@ -1,0 +1,191 @@
+[gd_scene format=4]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_snq2v"]
+resource_name = "Material_1"
+albedo_color = Color(0.81999993, 0.5799999, 0.27, 1)
+metallic = 0.3
+roughness = 0.52
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_pn2n4"]
+resource_name = "staff_Mesh_3_001"
+_surfaces = [{
+"aabb": AABB(-0.017, -0.025, -0.017, 0.034, 0.05, 0.034),
+"attribute_data": PackedByteArray("AAAAAP8fAAD/PwAA/18AAP9/AAD/nwAA/78AAP/fAAD//wAAAAD/f/8f/3//P/9//1//f/9//3//n/9//7//f//f/3////9//z//v/8///9AbUDt/3//v0BtvpL/P/9/vhK+kgAA/7++EkDt/z////+//7//v/9/QO2+kv///79A7UDt/7///76SQO3/f/+/vpK+kv+//38="),
+"format": 34896613399,
+"index_count": 96,
+"index_data": PackedByteArray("CQAAAAEACQABAAoACgABAAIACgACAAsACwACAAMACwADAAwADAADAAQADAAEAA0ADQAEAAUADQAFAA4ADgAFAAYADgAGAA8ADwAGAAcADwAHABAAEAAHAAgAEAAIABEAEwASABQAFAASABUAFQASABYAFgASABcAFwASABgAGAASABkAGQASABoAGgASABsAHgAcAB0AHwAcAB4AIAAcAB8AIQAcACAAIgAcACEAIwAcACIAJAAcACMAJQAcACQA"),
+"material": SubResource("StandardMaterial3D_snq2v"),
+"name": "Material_1",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 38,
+"vertex_data": PackedByteArray("/3///3f4BMAu1f//LtVT6Xf4////f///LtX//9Aq5/X/f///hwdr/9Aq///QKu7hhwf///9/A8DQKv//LtWeqP9///93+APA/38AAP//BMCB2gAAgdpT6f//AAD/f///gdoAAH0l5/X/fwAAAABr/30lAAB9Je7hAAAAAP9/A8B9JQAAgdqeqP9/AAD//wPA/3////9/////f///d/j//y7V//8u1f//d/j///9///8u1f//0Cr///9///+HB///0Cr//9Aq//+HB////3///9Aq//8u1f///3///3f4////fwAA/3////9/AAD/////gdoAAIHa/////wAA/3///4HaAAB9Jf///38AAAAA//99JQAAfSX//wAAAAD/f///fSUAAIHa////fwAA/////0CBQIHWojh2W79DgWfK9GhNwKo/xWMO1/9/fP3Lbau9P4FCgUCBQIHWojh2W79DgWfK9GhNwKo/xWMO1/9/fP3Lbau9P4FCgf9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/8//3//P/9//z//f/8//3//P/9//z//f/8//3//P/9//z//f/8/")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_6gh8v"]
+resource_name = "staff_Mesh_1_001"
+_surfaces = [{
+"aabb": AABB(-0.038, -0.0375, -0.038, 0.076, 0.075, 0.076),
+"attribute_data": PackedByteArray("AAAAAP8fAAD/PwAA/18AAP9/AAD/nwAA/78AAP/fAAD//wAAAAD/f/8f/3//P/9//1//f/9//3//n/9//7//f//f/3////9//z//v/8///9AbUDt/3//v0BtvpL/P/9/vhK+kgAA/7++EkDt/z////+//7//v/9/QO2+kv///79A7UDt/7///76SQO3/f/+/vpK+kv+//38="),
+"format": 34896613399,
+"index_count": 96,
+"index_data": PackedByteArray("CQAAAAEACQABAAoACgABAAIACgACAAsACwACAAMACwADAAwADAADAAQADAAEAA0ADQAEAAUADQAFAA4ADgAFAAYADgAGAA8ADwAGAAcADwAHABAAEAAHAAgAEAAIABEAEwASABQAFAASABUAFQASABYAFgASABcAFwASABgAGAASABkAGQASABoAGgASABsAHgAcAB0AHwAcAB4AIAAcAB8AIQAcACAAIgAcACEAIwAcACIAJAAcACMAJQAcACQA"),
+"material": SubResource("StandardMaterial3D_snq2v"),
+"name": "Material_1",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 38,
+"vertex_data": PackedByteArray("/3//////z8KB2v//gdqj5P//////f8//gdr//30lYP3/f///AABo+X0l//99JQjfAAD///9/R8J9Jf//gdrApf9//////87C/38AAF3Dz8KirwAAoq+j5F3DAAD/f8//oq8AAFxQYP3/fwAAoTxo+VxQAABcUAjfoTwAAP9/R8JcUAAAoq/Apf9/AABdw87C/3////9/////f////////4Ha//+B2v////////9///+B2v//fSX///9///8AAP//fSX//30l//8AAP///3///30l//+B2v///3//////////fwAA/3////9/AABdw///oq8AAKKv//9dwwAA/3///6KvAABcUP///38AAKE8//9cUAAAXFD//6E8AAD/f///XFAAAKKv////fwAAXcP//1t0r3N/mx1pUbhJclrD1WIEPlrF9WMC6MCYqf+EXAy5WXSwc1t0r3N/mx1pUbhJclrD1WIEPlrF9WMC6MCYqf+EXAy5WXSwc/9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/8//3//P/9//z//f/8//3//P/9//z//f/8//3//P/9//z//f/8/")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tav2w"]
+resource_name = "Material_2"
+albedo_color = Color(0.56, 0.31, 0.86, 1)
+roughness = 0.3
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_fr8nx"]
+resource_name = "staff_Mesh_2"
+_surfaces = [{
+"aabb": AABB(-0.036, -0.075, -0.0335, 0.072, 0.15, 0.067),
+"attribute_data": PackedByteArray("qioAAFTVAAAAAP9/qqr/f1VV/3////9/VVUAAAAA/3+qqgAAVVX/f1VV/38AAP//qqr/f1VV//+qqv9/////f6qq////////"),
+"format": 34896613399,
+"index_count": 24,
+"index_data": PackedByteArray("AgAAAAQAAwABAAUACgAGAAgACgAIAAwACwAHAAkACwAJAA0AEAAOAA8AEAAPABEA"),
+"material": SubResource("StandardMaterial3D_tav2w"),
+"name": "Material_2",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 18,
+"vertex_data": PackedByteArray("/3///////7//f///AAD//wAAAAD///+///8AAAAA/////wAA////vwAAAAAAAP///3//////z///f///AABHwv9///8AAM///3//////R8L//wAA///P/wAAAAAAAEfC//8AAAAAz/8AAAAA//9HwgAAAAD///////8AAP////8AAAAAAAD/////AAAAAP///3//f/8//7//f/9//z//v/9//3//P/+/tQ1SOKp/Pue1DVI4qn8+57UNUjiqfz7ntQ1SOKp/Puf/f/8//3//P/9//z//f/8/")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_21chn"]
+resource_name = "Material_0"
+albedo_color = Color(0.24999999, 0.12, 0.17, 1)
+roughness = 0.85
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_j552x"]
+resource_name = "staff_Mesh_0"
+_surfaces = [{
+"aabb": AABB(-0.016, -0.53, -0.016, 0.032, 1.06, 0.032),
+"attribute_data": PackedByteArray("AAAAAP8fAAD/PwAA/18AAP9/AAD/nwAA/78AAP/fAAD//wAAAAD/f/8f/3//P/9//1//f/9//3//n/9//7//f//f/3////9//z//v/8///9AbUDt/3//v0BtvpL/P/9/vhK+kgAA/7++EkDt/z////+//7//v/9/QO2+kv///79A7UDt/7///76SQO3/f/+/vpK+kv+//38="),
+"format": 34896613399,
+"index_count": 96,
+"index_data": PackedByteArray("CQAAAAEACQABAAoACgABAAIACgACAAsACwACAAMACwADAAwADAADAAQADAAEAA0ADQAEAAUADQAFAA4ADgAFAAYADgAGAA8ADwAGAAcADwAHABAAEAAHAAgAEAAIABEAEwASABQAFAASABUAFQASABYAFgASABcAFwASABgAGAASABkAGQASABoAGgASABsAHgAcAB0AHwAcAB4AIAAcAB8AIQAcACAAIgAcACEAIwAcACIAJAAcACMAJQAcACQA"),
+"material": SubResource("StandardMaterial3D_21chn"),
+"name": "Material_0",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 38,
+"vertex_data": PackedByteArray("/3///////7+B2v//gdrS6P//////f///gdr//30lnfb/f///AADq/30l//99JYfhAAD///9//799Jf//gdoyqP9///////+//38AAP/n/7+JyQAAicnS6P/nAAD/f///ickAAHU2nfb/fwAA/xfq/3U2AAB1Nofh/xcAAP9//791NgAAickyqP9/AAD/5/+//3////9/////f////////4Ha//+B2v////////9///+B2v//fSX///9///8AAP//fSX//30l//8AAP///3///30l//+B2v///3//////////fwAA/3////9/AAD/5///ickAAInJ////5wAA/3///4nJAAB1Nv///38AAP8X//91NgAAdTb///8XAAD/f///dTYAAInJ////fwAA/+f//9F/0X83ovB06L/Rf9PJcmj0PwrA9GN72FqA//9NbFe90X/Rf9F/0X83ovB06L/Rf9PJcmj0PwrA9GN72FqA//9NbFe90X/Rf/9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/+//3//v/9//7//f/8//3//P/9//z//f/8//3//P/9//z//f/8//3//P/9//z//f/8/")
+}]
+blend_shape_mode = 0
+
+[node name="staff" type="Node3D" unique_id=1525166774]
+
+[node name="Посох · Мира" type="Node3D" parent="." unique_id=460109751]
+metadata/extras = {
+"point_Grip.Primary": {
+"name": "Grip.Primary · Посох · Мира",
+"type": "Object"
+},
+"point_Grip.Secondary": {
+"name": "Grip.Secondary · Посох · Мира",
+"type": "Object"
+},
+"workshop_grip_control": {
+"name": "Хват посоха | G / R",
+"type": "Object"
+},
+"workshop_weapon_active": {
+"name": "Игровой посох Миры · Подгонка",
+"type": "Object"
+},
+"workshop_weapon_kind": "STAFF",
+"workshop_weapon_version": 1.0
+}
+
+[node name="Grip_Primary · Посох · Мира" type="Node3D" parent="Посох · Мира" unique_id=977550181]
+metadata/extras = {
+"workshop_weapon_anchor": true,
+"workshop_weapon_role": "Grip.Primary"
+}
+
+[node name="Grip_Secondary · Посох · Мира" type="Node3D" parent="Посох · Мира" unique_id=1864467135]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.19, 0)
+metadata/extras = {
+"workshop_weapon_anchor": true,
+"workshop_weapon_role": "Grip.Secondary"
+}
+
+[node name="Игровой посох Миры · Подгонка" type="Node3D" parent="Посох · Мира" unique_id=2130090182]
+metadata/extras = {
+"weapon_source": "Ember/scenes/props/ember_mira_trial_staff.tscn (local exported GLB)",
+"workshop_weapon_variant": true
+}
+
+[node name="MiraStaff | Ember" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка" unique_id=1298857236]
+transform = Transform3D(1, 0, 0, 0, 5.364418e-07, 0.99999994, 0, -0.99999994, 5.364418e-07, 0.06700009, -0.53000015, -0.018000126)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="Geometry" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember" unique_id=1423337221]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, -0.018, 0)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="Butt" type="MeshInstance3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/Geometry" unique_id=2144719105]
+transform = Transform3D(1, 0, 0, 0, 3.5762787e-07, -0.99999994, 0, 0.99999994, 3.5762787e-07, 0, 0, -0.21000004)
+mesh = SubResource("ArrayMesh_pn2n4")
+
+[node name="Collar" type="MeshInstance3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/Geometry" unique_id=699439055]
+transform = Transform3D(1, 0, 0, 0, 3.5762787e-07, -0.99999994, 0, 0.99999994, 3.5762787e-07, 0, 0, 0.84)
+mesh = SubResource("ArrayMesh_6gh8v")
+
+[node name="Gem" type="MeshInstance3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/Geometry" unique_id=1876244041]
+transform = Transform3D(0.7071067, -0.7071068, 5.9604645e-08, 5.9604645e-08, 0, -1, 0.7071068, 0.7071067, 5.9604645e-08, 0, 0, 0.93500006)
+mesh = SubResource("ArrayMesh_fr8nx")
+
+[node name="Shaft" type="MeshInstance3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/Geometry" unique_id=1145976936]
+transform = Transform3D(1, 0, 0, 0, 3.5762787e-07, -0.99999994, 0, 0.99999994, 3.5762787e-07, 0, 0, 0.31)
+mesh = SubResource("ArrayMesh_j552x")
+
+[node name="LeftGripFrame" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember" unique_id=264043787]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, -0.018, 0.19)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="LeftGrip" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/LeftGripFrame" unique_id=962150907]
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="Wrist2" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/LeftGripFrame/LeftGrip" unique_id=129607211]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, 0.018000001, 0)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="RightGrip" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember" unique_id=1872233819]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, -0.018, 0)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="Contact" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/RightGrip" unique_id=128106005]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.53)
+metadata/extras = {
+"weapon_original_hide": true
+}
+
+[node name="Wrist" type="Node3D" parent="Посох · Мира/Игровой посох Миры · Подгонка/MiraStaff | Ember/RightGrip" unique_id=312588422]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.067, 0.018, 0)
+metadata/extras = {
+"weapon_original_hide": true
+}

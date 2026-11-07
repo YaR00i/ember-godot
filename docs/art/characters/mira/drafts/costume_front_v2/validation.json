@@ -1,0 +1,17 @@
+{
+  "canvas": [32, 64],
+  "frames": 1,
+  "bbox_xywh": [4, 11, 23, 50],
+  "opaque_colors": 29,
+  "binary_alpha": true,
+  "shadow_pixels": 35,
+  "light_pixels": 14,
+  "author_cels_preserved": true,
+  "head_rgba_y0_26_preserved": true,
+  "effects_masked_to_clothing": true,
+  "effect_toggles_isolated": true,
+  "save_reopen_rgba_exact": true,
+  "source_sha256": "989AC510A21E4B1AAE7AC5DA5529B4240E50E066B82D31370B77625EC15FA6CB",
+  "v1_retained": true,
+  "manual_art_acceptance": "pending"
+}

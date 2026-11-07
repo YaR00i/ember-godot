@@ -4164,6 +4164,12 @@ Forward+: сравнение с CPU reference через несколько ци
 клетки, сухую/глубокую стороны и прежний width control. Два дополнительных RED→PASS
 pixel-сценария: calm sheet и shallow trailing face не белятся как новая кромка;
 advancing face остаётся пеной. Это защищает устранение двойной полосы, воспроизведённой автором.
+`tools/test_water_floor_color.gd` сравнивает два цвета в реальном
+ViewportTexture с цветом дна после преломления. Без декодирования
+`source_color` ошибка RGB около0,47, с исправлением меньше0,025.
+Автор принял вид песка и полного цикла берега по записи Landscape Compact07.11:
+набег и откат, плавный контур и цвет мокрого песка. Это визуальная приёмка,
+не общий120FPS или свой ручной проход F6.
 `test_detail_swash_geometry`
 RED coarse span11.31→PASS near1.41/far11.31, неизменные Source/collision.
 GPU test сверяет RGBA carrier: Rage/Gunclamped/Bcrest/Agrain, query(true), прежний
@@ -6496,6 +6502,26 @@ scan-aborted при автоматическом выходе. Логи врем
 
 ## Как выбрать gate
 
+Контуры плана на поверхности: `--headless --path <disposable-copy> --script
+res://tools/test_terrain_plan_surface.gd` — локальный PASS без stderr на4.7.2.
+В native редакторе копии основной карты выбрать участок/дорогу/старый берег,
+проверить контур на уступе и воде, перекрытие домом, повернутую строительную
+сетку и0.25м у курсора, перенос ручки, Undo/Redo, Save/reopen и отсутствие
+служебного material_overlay в сохранённой сцене. Автоматизированный native ввод
+угла, Undo/Redo и Save/reopen прошёл; остальные визуальные варианты остаются
+ручной приёмкой. Полный road-generation gate и FPS этим тестом не заменяются.
+Owners/ограничения — World Authoring → «Единое управление областями».
+
+Уборка/совместимость07.11: `test_authoring_lifecycle.gd` проверяет закрытие частей
+Canvas, повторное включение панели с Undo/Redo и независимое завершение shader request
+после отмены GrassPatch. `editor_test_authoring_lifecycle.gd` — opt-in plugin только
+в disposable проекте с `.cleanup-review` и `--cleanup-editor-smoke`: реальные три
+workspace, команда Surface Canvas и чистый выход на4.7.2/4.8 beta2. Общие gates:
+`run_map_startup_tests.py`, mixed `test_standalone_trigger_authoring.gd`, Forward+
+`test_compact_map_creation.gd`, `test_voxel_selection_interaction.gd`,
+`test_voxel_optics.gd`; источник/архив/engine cold-load limitation —
+[Quality](docs/directions/quality-cleanup.md). FPS и ручной DPI не принимаются этим набором.
+
 - Документация без изменения контрактов: `git diff --check`, проверка ссылок и
   `python tools/test_vox_axes.py`.
 - Resource/schema: validation, normalization, save/reopen и все consumers.
@@ -7492,6 +7518,97 @@ Main evidence: `C:/Users/novos/Documents/Codex/2026-10-27/ember-shore-mission/`.
 screen→cell picking PASS. Просмотрены boar-on-main/battle-on-main/mission-complete.
 Старый `main-bottle.log` закрывает только этапы до сдачи ракушек. Этот проход
 не доказывает полный холодный старт/экспорт/weak-PC и ручное управление.
+
+Сетка поверхности07.11: `tools/test_combat_surface_grid.gd` в native Forward+
+сравнивает видимые линии с реальным наклонным мешем, проверяет physics picking
+по обе стороны границы, обновление тайла, позднюю опору с прежним overlay,
+preview/Cancel и очистку при повторной настройке/выходе. Source и LOD сохраняются.
+`test_elemental_surface_cover` также PASS для прежних реакций и save/reopen.
+Landscape кадр: `user://combat_grid_revision/landscape_grid.png`.
+Вид сетки принят по кадру07.11; свой input и общий120FPS открыты.
+Локальный A/B — World Authoring → покрытия.
+
+Снег07.11: `tools/test_snow_cover.gd` native Forward+ проверяет один мазок земля→
+неподготовленный меш, Undo/Redo, ластик, дерево/три облика, PRE/POST_SAVE, discard
+через переоткрытие масок, отсутствие GPU mask/material в `.tscn`, native привязку
+листвы без временного белого меша, боевое пятно за клетками и слияние. PASS.
+Насыщенность15/55/100% выбирается через настоящий control; один25%мазок хранит
+соответствующие слабые маски земли/камня/дерева, проходит историю и save/reopen.
+`test_snow_compaction` также проверяет возврат прежнего диапазона других кистей.
+Настоящий NativeRock рисуется той же слабой кистью; три облика и reopen
+должны иметь native snow bindings без второго coplanar mesh. PASS.
+
+`tools/test_snow_rock_stability.gd` — native Forward+2560×1440, настоящий detailed
+`vox_painted_rock_group`,48позиций камеры на дуге≈57°. Диагностический цвет убирает
+зерно/свет из сравнения; физический ray отбирает видимые точки верхних граней.
+Старый overlay терял сплошное покрытие в66,87%из25495проб; отключение depth test
+только в диагностике дало0%. Native snow в host shader дал0,137%, gate<1%.
+Production depth test не отключён. Тест требует native binding и достаточное
+число видимых проб, а не только отсутствие ошибок. PASS; кадры —
+`user://snow_rock_check/on_*.png`. Это отдельная проверка глубины, не замена виду
+с обычным освещением, который снят в Landscape ниже.
+
+`tools/test_snow_shimmer.gd` — native Forward+2560×1440. Медленное субпиксельное
+движение камеры над редким снегом сравнивается с теми же точками голой поверхности.
+Координаты камеры приводятся из logical viewport к физическому render image.
+До фильтрации18,78%точек получили дополнительный диапазон яркости >0,12.
+Текущий неравномерный рисунок:0,098%, excess p99/max0,0513/0,1852(gate≤0,2%).
+Второй путь — настоящий MeshMossTarget на плоскости80°:0%, p99/max0,0174/0,1098.
+Проверяются также сохранение видимого
+снега вдали, контраст отдельных крупинок вблизи и зерно в двух направлениях,
+чтобы удаление/сплошное размытие снега или вытянутые полоски не дали ложный PASS.
+Near grain XY energy ratio0,50(земля)/0,92(меш), PASS. Для кадров добавить
+`-- --capture`; они попадут в `user://snow_stability/ground|mesh80/frames`.
+Landscape native показан при20/50/100% на прежних4ground/2object масках:
+`user://snow_natural/world_*.png`, `rock_*.png`, `ground_*.png`, `orbit.mp4`.
+У камня native binding, overlay=null; камера в ролике проходит дугу≈69°.
+Демонстрация масштабирует копии масок вRAM, карту не перезаписывает;
+настоящий путь кисти отдельно проверяет `test_snow_cover` выше.
+Движение листвы/полный поворот автора и художественная приёмка нового finish OPEN.
+`test_elemental_surface_cover` и `test_wall_moss` после изменения PASS.
+`test_paint_picker` проверяет слой и материал снега, его добавление в палитру и reopen.
+Текущий native `test_paint_picker` PASS33материала без временных aliases.
+Сам снег использует готовую `.res`-фактуру.
+Cold Landscape после сохранения:4ground слоя и2object слоя, три облика дерева PASS.
+Просмотрены `user://snow_revision/snow_reopened.png`, `snow_ground.png`, `snow_battle.png`.
+Объём/сминание07.11: `tools/test_snow_compaction.gd` native Forward+ проверяет
+MAX-stamp на GPU против CPU, углубление/валик по обе стороны стыка, отсутствие
+продавливания через верхнюю опору, release/байтовое восстановление, отсутствие
+remesh и правок source на шаг, реальные Skeleton3D poses на физической опоре,
+остановку/воздух, preview/Undo/Redo/сброс/сохранение/reopen пресета и validation.
+Сохранение после активных следов содержит прежние маски, без SnowRuntime/
+DrawableTexture2D/derived mesh. PASS. Это не мышь/ощущение ходьбы автора.
+
+Настоящая walk-анимация Kai в Landscape прошла склон7→0world units,196stamps;
+idle добавляет0stamps, release/return сохраняет CPU-байты и восстанавливаетGPU.
+Просмотрены `user://snow_walk/before.png`, `prints.png`, `returned.png`, кадры
+`frames/`, `walk.mp4`; снимки сняты native2560×1440. Холодное открытие читает
+пресет20см и прежние4ground/2object маски. Контакт в воздухе проверен fixture,
+ручной прыжок/шарканье и групповая игровая приёмка остаются открытыми.
+
+`tools/test_snow_compaction_stress.gd` запускается через native Forward+,
+`--resolution 2560x1440 --script res://tools/test_snow_compaction_stress.gd`.
+Он загружает настоящую Landscape, сравнивает baseline с36запрошенными полями
+в RAM (вода отсекает часть), два расстояния/FOV40и70,8потоков контактных stamps,
+память/release/return и отсутствие churn неподвижного кэша. Восемь потоков —
+нагрузка пути stamps, не восемь анимированных/физических актёров; полноценные
+party/enemy и общий зимний мир этой пробой не приняты.
+Текущий прогон:24реальных поля из36запрошенных,15GPU-полей,7,5МиБ pressureGPU/
+5,8МиБ CPU,1129stamps, churn0, корректность release/return PASS.
+Native stone/неравномерное зерно: Wide FOV40 GPU p95/p99/max8,54/9,08/9,72→
+9,62/10,30/10,51мс, wall11,16/11,49/13,16→12,23/12,74/14,71мс;
+FOV70 GPU7,68/8,22/8,81→8,12/8,64/8,93мс. Near FOV40/70 GPU p95/p99/max=
+6,84/7,44/8,16 и7,54/7,93/8,43мс.8stamps CPU p95=1,65–2,15мс.
+Полная video allocation1,59ГиБ. Бюджетная проекция64 с общим кэшем углов сохраняется,
+плотность не снижалась. В текущем прогоне подготовка24полей4,88с,
+frame p95/p99/max15,14/18,41/21,29мс. Barrier учитывает завершённую обработку
+мокрых пустых/дальних полей; предел30с. Startup Landscape39,01с после смены shader.
+При тесте был открыт HoshiCompanion: замеры не полностью изолированы.
+120FPS НЕ принят уже по baseline; performance gate открыт.
+Следующая техническая проверка — профиль первого включения близкой сетки
+(adapter max4,18мс) и восьми потоков stamps в том же stress, затем настоящий party/enemy
+маршрут с общей программой мира. Уменьшать состав/разрешение ради PASS нельзя.
+Вид нового объёма/присыпки/следов, кисть мышью и игровой ввод принимает автор.
 
 28.10 автор подтвердил прохождение всей миссии от начала до конца: функциональный
 ручной gate закрыт. Это не отдельная приёмка баланса/authoring/всех визуальных деталей.

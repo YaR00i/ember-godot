@@ -54,6 +54,7 @@ static func source_render_contract(model: Dictionary) -> String:
 	if not model.get("solidSurface",{}).is_empty():
 		var solid=load("res://scripts/ember_voxel_solid_surface.gd")
 		if solid.uses_volume(model) and solid.active(model):contract+=":"+solid.VOLUME_CONTRACT
+		if model.solidSurface.has("convex_facade"):contract+=":"+solid.FACADE_CONTRACT
 	# Single-colour authored rocks keep their existing valid derived signature.
 	# Multicolour convex parts must rebuild the corrected owner-based palette.
 	if not model.get("solidSurface",{}).is_empty() and model.get("palette",[]).size()>2:

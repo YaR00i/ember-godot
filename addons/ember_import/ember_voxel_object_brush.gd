@@ -147,7 +147,11 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			cancel_stroke() # A release outside the viewport must not leave a stuck stroke.
 		elif _dragging:
 			if hit.is_empty():
-				cancel_stroke() # Do not bridge an unpaintable gap with floating instances.
+				_stroke_missed()
+			elif not _last_point.is_finite():
+				_last_point = hit.position
+				_remaining = maxf(0.01, spacing_blocks) * _tile_size
+				_append(hit.position)
 			else:
 				var samples := PlacementMath.stroke_samples(_last_point, hit.position, spacing_blocks * _tile_size, _remaining)
 				_remaining = samples.remaining
@@ -158,6 +162,10 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 				_last_point = hit.position
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	return EditorPlugin.AFTER_GUI_INPUT_PASS
+
+
+func _stroke_missed() -> void:
+	cancel_stroke() # Do not bridge an unpaintable gap with floating instances.
 
 
 func pick(camera: Camera3D, position: Vector2) -> Dictionary:

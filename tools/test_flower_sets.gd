@@ -50,7 +50,8 @@ func run() -> void:
 	brush.controls.radius_m.value=.8;brush.controls.density_per_m2.value=14
 	for index in Cover.SETS.size():
 		brush.controls.cover.select(index);brush.select_cover(index)
-		check(brush.cover_pattern.flower_shape==index,"native set selector chooses saved shape")
+		var saved_source:Resource=load(Cover.SETS[index][1])
+		check(brush.cover_pattern==saved_source and brush.cover_pattern.flower_shape==saved_source.flower_shape,"native selector uses saved source, independent of list order")
 		# Thin stem geometry deliberately samples this opaque atlas texel.
 		var atlas:Image=brush.cover_pattern.albedo_texture.get_image()
 		if atlas.is_compressed():atlas.decompress()
