@@ -31,7 +31,7 @@ static func source_paths(model_id: String) -> Dictionary:
 	return {"source": "", "json": "", "vox": "", "owner": ""}
 
 
-static func source_signature(model_id: String) -> String:
+static func source_signature(model_id: String, source_definition: Dictionary = {}) -> String:
 	var paths := source_paths(model_id)
 	var json_path := str(paths["json"])
 	if not FileAccess.file_exists(json_path):
@@ -40,7 +40,7 @@ static func source_signature(model_id: String) -> String:
 	var vox_hash := FileAccess.get_sha256(vox_path) if not vox_path.is_empty() else "json-only"
 	var contract := BUILD_CONTRACT
 	if str(paths.get("owner", "")) == "godot":
-		contract = source_render_contract(model_of(load_json(model_id)))
+		contract = source_render_contract(model_of(source_definition if not source_definition.is_empty() else load_json(model_id)))
 	return (contract + ":" + FileAccess.get_sha256(json_path) + ":" + vox_hash).sha256_text()
 
 static func source_render_contract(model: Dictionary) -> String:
@@ -54,6 +54,7 @@ static func source_render_contract(model: Dictionary) -> String:
 	if not model.get("solidSurface",{}).is_empty():
 		var solid=load("res://scripts/ember_voxel_solid_surface.gd")
 		if solid.uses_volume(model) and solid.active(model):contract+=":"+solid.VOLUME_CONTRACT
+		if model.solidSurface.has("convex_facade"):contract+=":"+solid.FACADE_CONTRACT
 	# Single-colour authored rocks keep their existing valid derived signature.
 	# Multicolour convex parts must rebuild the corrected owner-based palette.
 	if not model.get("solidSurface",{}).is_empty() and model.get("palette",[]).size()>2:
@@ -61,12 +62,12 @@ static func source_render_contract(model: Dictionary) -> String:
 	return contract
 
 
-static func validate_packed(model_id: String, packed: PackedScene) -> Dictionary:
+static func validate_packed(model_id: String, packed: PackedScene, source_definition: Dictionary = {}, prepared_signature := "") -> Dictionary:
 	var errors: Array[String] = []
 	var checks: Array[String] = []
 	if packed == null:
 		return {"ok": false, "errors": ["PackedScene не загружен"], "checks": checks}
-	var prefab := load_json(model_id)
+	var prefab := source_definition if not source_definition.is_empty() else load_json(model_id)
 	var model := model_of(prefab)
 	if prefab.is_empty():
 		errors.append("Native voxel Resource не загружен")
@@ -85,7 +86,7 @@ static func validate_packed(model_id: String, packed: PackedScene) -> Dictionary
 		errors.append("prefab не хранит canonical world adapter 16")
 	else:
 		checks.append("%d vox/block" % expected_density)
-	var expected_signature := source_signature(model_id)
+	var expected_signature := prepared_signature if not prepared_signature.is_empty() else source_signature(model_id, source_definition)
 	if expected_signature.is_empty() or str(prop.get_meta(SOURCE_SIGNATURE_META, "")) != expected_signature:
 		errors.append("prefab собран не из текущих исходников")
 
@@ -138,18 +139,25 @@ static func ensure_dirs() -> void:
 
 
 static func _save_with_stable_uid(resource: Resource, path: String) -> Error:
+	var textures := prepare_texture_storage(resource, path)
+	if textures.error != OK: return textures.error
 	var uid := resource_uid_from_header(path)
 	if uid == ResourceUID.INVALID_ID:
 		uid = ResourceLoader.get_resource_uid(path)
 	if uid == ResourceUID.INVALID_ID:
 		uid = ResourceUID.create_id()
-	var err := ResourceSaver.save(resource, path)
+	var err := ResourceSaver.save(resource, path, ResourceSaver.FLAG_COMPRESS if path.get_extension() in ["res", "scn"] else 0)
 	if err == OK:
 		var uid_err := ResourceSaver.set_uid(path, uid)
 		if uid_err != OK:
 			push_error("ember prefab: cannot preserve uid %s (%s)" % [path, uid_err])
 			return uid_err
 	return err
+
+
+static func prepare_texture_storage(resource: Resource, path: String) -> Dictionary:
+	return preload("res://scripts/ember_shared_texture_storage.gd").prepare(resource, path,
+		preload("res://scripts/ember_tree_bark_surface.gd").STATIC_SAMPLERS)
 
 
 static func resource_uid_from_header(path: String) -> int:

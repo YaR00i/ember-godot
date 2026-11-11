@@ -2,12 +2,26 @@ extends RefCounted
 ## A published tree surface belongs to the same voxel Source. Only bounded
 ## support geometry is read at runtime; editor recipes/generators are not run.
 const Geometry=preload("res://scripts/ember_tree_surface_geometry.gd")
+const FoliageVolume = preload("res://scripts/ember_shrub_foliage_volume.gd")
+const Shrub = preload("res://scripts/ember_shrub_surface_geometry.gd")
 const Bark=preload("res://scripts/ember_tree_bark_surface.gd")
 const Species=preload("res://scripts/ember_tree_species.gd")
 const Profiles=preload("res://scripts/ember_voxel_material_profiles.gd")
 const Provider=preload("res://addons/ember_import/ember_voxel_large_tree_generator.gd")
+const Artwork = Provider.TreeArtwork
 const CONTRACT:="painted-tree-surface-v2-shared-shaders"
 const LEAF_BASE:="res://materials/ember_painted_tree_foliage.res"
+const OAK_STUDY_LEAF_ATLAS := "res://content/material_studies/trees/leaf_cluster_atlas_v9_large_separate_leaves.res"
+const LEAF_ATLASES := [
+	"",
+	"res://content/material_studies/trees/leaf_cluster_atlas_v8_separate_leaves.png",
+	OAK_STUDY_LEAF_ATLAS,
+	"res://content/material_studies/trees/leaf_cluster_atlas_v10_lobed.res",
+	Species.BIRCH_ART,
+	Species.MAPLE_ART,
+	Species.SAVANNA_PATCH_ART,
+	Species.SPRUCE_ART,
+]
 const GARDEN_LEAF_ART := "res://content/material_studies/trees/leaf_cluster_atlas_v5_two_tones.png"
 static var _meshes: Dictionary={}
 
@@ -15,6 +29,10 @@ static func render_contract(model: Dictionary) -> String:
 	# Material-only publication: old oak prefabs must refresh even though their
 	# canonical Source/geometry did not change. Other species keep their contract.
 	var data: Dictionary=model.get("treeSurface",{})
+	if data.get("settings", {}).has("foliage_volume"):
+		return CONTRACT + ":foliage-volume-v1"
+	if data.get("settings", {}).has("leafy_shrub"):
+		return CONTRACT + ":leafy-shrub-v1"
 	return CONTRACT+":oak-bark-v3-painted" if data.get("settings",{}).get("tree_type",-1)==1 else CONTRACT
 
 static func refresh_material_matches(original: Material,expected: Material,model: Dictionary,surface: int) -> bool:
@@ -49,14 +67,15 @@ static func occupancy_hash(voxels: PackedByteArray) -> String:
 	return occupied.hex_encode().sha256_text()
 
 static func revision(parameters: Dictionary,seed: int) -> String:
-	var values: Array=[seed]
-	for key in ["tree_type","generation_version","height","density","trunk_width","crown_shape","crown_spread","branch_curve","branch_thickness","branch_taper","branch_start","root_flare","main_branch_count","branch_splits","branch_levels","branch_count_variation"]:values.append(parameters.get(key))
-	return JSON.stringify(values).sha256_text()
+	return Provider.BranchLayout.revision(parameters, seed)
 
 static func publish(built: Dictionary,parameters: Dictionary,seed: int) -> void:
 	var source: EmberVoxelModelResource=built.geometry
 	var settings:=parameters.duplicate(true)
-	if settings.tree_leaf_revision!=revision(settings,seed):settings.tree_leaf_local={}
+	if settings.tree_leaf_revision!=revision(settings,seed):
+		settings.tree_leaf_local={}
+	if settings.get("tree_branch_revision", "") != revision(settings, seed):
+		settings.erase("tree_branch_edits")
 	source.tree_surface={"version":1,"structure":built.structure.duplicate(true),"settings":settings,
 		"seed":seed,"pivot":built.pivot_bias,"occupancy":occupancy_hash(source.voxels),
 		"paint_hash":source.voxels.hex_encode().sha256_text(),"paint_palette":source.palette.duplicate(),"paint_indices":source.voxels.compress(FileAccess.COMPRESSION_ZSTD)}
@@ -65,6 +84,16 @@ static func publish(built: Dictionary,parameters: Dictionary,seed: int) -> void:
 
 static func settings_errors(p: Dictionary) -> Array[String]:
 	var errors: Array[String]=[]
+	if p.has("foliage_volume"):
+		var bush := preload("res://addons/ember_import/ember_voxel_bush_generator.gd")
+		var settings: Variant = p.foliage_volume
+		if not settings is Dictionary or settings.get("generation_version") != bush.FOLIAGE_VOLUME_VERSION or not same_values(settings, bush.normalize(settings)):
+			errors.append("invalid foliage volume settings")
+	if p.has("leafy_shrub"):
+		var bush := preload("res://addons/ember_import/ember_voxel_bush_generator.gd")
+		var settings: Variant = p.leafy_shrub
+		if not settings is Dictionary or settings.get("generation_version") != bush.LEAFY_VERSION or not same_values(settings, bush.normalize(settings)):
+			errors.append("invalid leafy shrub surface settings")
 	if p.has("garden_shrub") and (p.garden_shrub != true or p.get("plant_kind") != "shrub"):
 		errors.append("invalid garden shrub foliage profile")
 	if p.has("plant_kind"):
@@ -75,7 +104,26 @@ static func settings_errors(p: Dictionary) -> Array[String]:
 	if not kind is int or kind<0 or kind>=5:return ["invalid painted tree species"]
 	if p.get("painted_tree")!=true or p.get("generation_version")!=[24,21,22,23,25][kind]:errors.append("tree surface requires matching painted species/version")
 	if p.get("density")!=16:errors.append("painted tree supports require density 16")
+	for key in Provider.LEAF_CONTROLS:
+		if not p.has(key):
+			continue
+		var bounds: Vector3i = Provider.LEAF_CONTROLS[key]
+		if not p[key] is int or p[key] < bounds.x or p[key] > bounds.y:
+			errors.append("invalid leaf control " + key)
+	if not errors.is_empty():
+		return errors
 	var normalized:=Provider.normalize(p)
+	for key in ["tree_leaf_atlas", "tree_bark_texture"]:
+		if p.has(key) and (typeof(p[key]) != typeof(normalized[key]) or p[key] != normalized[key]):
+			errors.append("invalid tree artwork selection " + key)
+	if p.has("tree_branch_edits") and p.tree_branch_edits != normalized.get("tree_branch_edits"):
+		errors.append("invalid individual branch edits")
+	if p.has("tree_branch_revision"):
+		var branch_revision: Variant = p.tree_branch_revision
+		if not branch_revision is String or (not branch_revision.is_empty() and (branch_revision.length() != 64 or not branch_revision.is_valid_hex_number())):
+			errors.append("invalid individual branch revision")
+	if p.has("oak_branch_form") and (not p.oak_branch_form is int or p.oak_branch_form != normalized.get("oak_branch_form")):
+		errors.append("invalid oak branch form")
 	for key in ["height","trunk_width","crown_shape","crown_spread","branch_curve","branch_thickness","branch_taper","branch_start","root_flare","main_branch_count","branch_splits","branch_levels","branch_count_variation"]:
 		var value: Variant=p.get(key)
 		if not value is int or value!=normalized.get(key):errors.append("invalid tree geometry control "+key)
@@ -106,6 +154,9 @@ static func validation_errors(data: Dictionary) -> Array[String]:
 	if data.get("version")!=1 or not data.get("structure") is Dictionary or not data.get("settings") is Dictionary:
 		return ["invalid tree surface version or support record"]
 	errors.append_array(Provider.structure_errors(data.structure));errors.append_array(settings_errors(data.settings))
+	var saved_parameters: Variant = data.structure.get("parameters", {})
+	if saved_parameters is Dictionary and data.settings.get("oak_branch_form", 0) != saved_parameters.get("oak_branch_form", 0):
+		errors.append("tree surface branch form differs from its structure")
 	if not data.get("pivot") is Vector2i or data.pivot!=data.structure.get("pivot_bias") or not data.get("seed") is int or int(data.get("seed",-1))<0:errors.append("invalid tree surface pivot/seed")
 	for key in ["occupancy","paint_hash"]:
 		if not data.get(key) is String or not str(data[key]).is_valid_hex_number() or str(data[key]).length()!=64:errors.append("invalid tree surface "+key)
@@ -140,49 +191,141 @@ static func active(model: Dictionary) -> bool:
 
 static func build(model: Dictionary) -> ArrayMesh:
 	var data: Dictionary=model.treeSurface;var p: Dictionary=data.settings
-	var key: int=hash([render_contract(model),data,model.get("palette"),model.get("voxels")])
+	var bark_art := bark_art_path(p)
+	var leaf_art := GARDEN_LEAF_ART if p.get("garden_shrub", false) else leaf_art_path(p)
+	var key: int=hash([render_contract(model),data,model.get("palette"),model.get("voxels"),bark_art,leaf_art])
 	if _meshes.has(key):return _meshes[key].duplicate() as ArrayMesh
 	var structure: Dictionary=data.structure
 	var layout:=Geometry.branches(structure)
 	var offset:=Vector3(data.pivot.x,0,data.pivot.y)
 	var kind:=int(p.tree_type);var density:=float(p.density)
-	var wood:=Bark.mesh(Geometry.rounded_crown_wood(layout,offset,density),structure,data.pivot)
+	if p.has("leafy_shrub"):
+		var shrub := Shrub.build(layout, offset, density, p.leafy_shrub, data.seed)
+		shrub.set_meta("tree_surface_contract", render_contract(model))
+		if _meshes.size() >= 8:
+			_meshes.clear()
+		_meshes[key] = shrub
+		return shrub.duplicate() as ArrayMesh
+	if p.has("foliage_volume"):
+		var cards := FoliageVolume.mesh(structure.groups, offset, density, p.foliage_volume, data.seed)
+		var crown := ArrayMesh.new()
+		append_surface(crown, cards.mesh, "tree_leaves", leaf_material(p, leaf_art, false))
+		crown.set_meta("tree_surface_contract", render_contract(model))
+		crown.set_meta("tree_leaf_cards", cards.cards)
+		var profile := FoliageVolume.module_profile(p.foliage_volume)
+		if profile != Vector4.ZERO:
+			crown.set_meta(FoliageVolume.MODULE_META, profile)
+			crown.set_meta(FoliageVolume.CROWN_SETTINGS_META, Vector2(p.foliage_volume.foliage_density, p.foliage_volume.leaf_size))
+		if _meshes.size() >= 8:
+			_meshes.clear()
+		_meshes[key] = crown
+		return crown.duplicate() as ArrayMesh
+	var wood_mesh: ArrayMesh
+	var forked := int(p.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM
+	if forked:
+		wood_mesh = Geometry.forked_oak_wood(layout, offset, density)
+	elif int(p.get("oak_branch_form", 0)) > 0:
+		wood_mesh = Geometry.wood_mesh(layout, offset, density, 5)
+	else:
+		wood_mesh = Geometry.rounded_crown_wood(layout, offset, density)
+	var wood := Bark.mesh(wood_mesh, structure, data.pivot)
 	var painted: bool=PackedByteArray(model.voxels).hex_encode().sha256_text()!=str(data.paint_hash) or palette_changed(VoxMesher._model_colors(model),data.paint_palette)
 	if painted:wood=painted_wood(wood,model,data)
 	var leaves:=leaf_layout(model)
 	var result:=ArrayMesh.new()
-	var bark_material:=Bark.material(structure,data.pivot,Species.BARK_ART[kind])
+	var bark_material:=Bark.material(structure,data.pivot,bark_art)
 	var reference:=Species.accepted_parameters(kind)
 	var bark_colour: Color=p.bark_color;var bark_reference: Color=reference.bark_color
 	bark_material.set_shader_parameter("painted_bark_tint",Color(bark_colour.r/maxf(bark_reference.r,0.01),bark_colour.g/maxf(bark_reference.g,0.01),bark_colour.b/maxf(bark_reference.b,0.01)))
 	bark_material.set_shader_parameter("painted_bark_source_paint",painted)
 	append_surface(result,wood,"tree_bark",bark_material)
 	if leaves.cards>0:
-		var material:=load(LEAF_BASE).duplicate() as ShaderMaterial
-		material.shader=load("res://shaders/ember_tree_leaf_cards.gdshader")
-		var leaf_art := GARDEN_LEAF_ART if p.get("garden_shrub", false) else Species.LEAF_ART[kind]
-		material.set_shader_parameter("painted_leaf_card_albedo",Bark.artwork(leaf_art,true))
-		material.set_shader_parameter("painterly_grass_low",lerpf(1.0,float(material.get_shader_parameter("painterly_grass_low")),p.tree_leaf_depth/100.0))
-		material.set_shader_parameter("painted_leaf_shadow_strength",p.tree_leaf_receive/100.0)
-		if float(p.get("tree_leaf_palette_strength",0))>0.0:
-			material.set_shader_parameter("painted_leaf_palette_strength",float(p.tree_leaf_palette_strength)/100.0)
-			material.set_shader_parameter("painted_leaf_palette_primary",p.foliage_color)
-			material.set_shader_parameter("painted_leaf_palette_secondary",p.get("tree_leaf_secondary_color",p.foliage_color.darkened(0.35)))
-		var pigment: Color=p.foliage_color.srgb_to_linear();var pigment_reference: Color=reference.foliage_color.srgb_to_linear()
-		var mean: Vector3=material.get_shader_parameter("painted_foliage_paint_reference")
-		material.set_shader_parameter("painted_foliage_paint_reference",mean/Vector3(maxf(pigment.r,0.0001)/maxf(pigment_reference.r,0.0001),maxf(pigment.g,0.0001)/maxf(pigment_reference.g,0.0001),maxf(pigment.b,0.0001)/maxf(pigment_reference.b,0.0001)))
-		append_surface(result,leaves.mesh,"tree_leaves",material)
+		var material := leaf_material(p, leaf_art, forked)
+
+		var leaf_mesh := leaves.mesh as ArrayMesh
+		if forked or int(p.get("tree_leaf_layout", 0)) > 0:
+			leaf_mesh = Geometry.compact_crown_mesh(leaves, float(p.height) / density if forked else 0.0)
+		append_surface(result,leaf_mesh,"tree_leaves",material)
 	result.set_meta("tree_surface_contract",render_contract(model))
 	result.set_meta("tree_leaf_cards",leaves.cards)
 	if _meshes.size()>=8:_meshes.clear()
 	_meshes[key]=result
 	return result.duplicate() as ArrayMesh
 
+static func apply_oak_volume_palette(parameters: Dictionary, pigment: Color) -> void:
+	parameters.foliage_color = pigment
+	parameters["tree_leaf_palette_strength"] = 80
+	parameters["tree_leaf_secondary_color"] = pigment.darkened(0.43)
+
+
+static func leaf_material(p: Dictionary, leaf_art: String, forked: bool) -> ShaderMaterial:
+	var kind := int(p.tree_type)
+	var reference := Species.accepted_parameters(kind)
+	var material:=load(LEAF_BASE).duplicate() as ShaderMaterial
+	var oak_study_light := forked or (kind == 1 and leaf_art == OAK_STUDY_LEAF_ATLAS)
+	material.shader = load("res://shaders/ember_tree_forked_leaf_cards.gdshader" if oak_study_light else "res://shaders/ember_tree_leaf_cards.gdshader")
+	var texture: Texture2D = load(leaf_art) if leaf_art.ends_with(".res") else Bark.artwork(leaf_art, true)
+	material.set_shader_parameter("painted_leaf_card_albedo", texture)
+	material.set_shader_parameter("painterly_grass_low",lerpf(1.0,float(material.get_shader_parameter("painterly_grass_low")),p.tree_leaf_depth/100.0))
+	material.set_shader_parameter("painted_leaf_shadow_strength",p.tree_leaf_receive/100.0)
+	if float(p.get("tree_leaf_palette_strength",0))>0.0:
+		material.set_shader_parameter("painted_leaf_palette_strength",float(p.tree_leaf_palette_strength)/100.0)
+		material.set_shader_parameter("painted_leaf_palette_primary",p.foliage_color)
+		material.set_shader_parameter("painted_leaf_palette_secondary",p.get("tree_leaf_secondary_color",p.foliage_color.darkened(0.35)))
+	var pigment: Color=p.foliage_color.srgb_to_linear();var pigment_reference: Color=reference.foliage_color.srgb_to_linear()
+	if oak_study_light:
+		var study := preload("res://world_look/connected_foliage.tres") as ShaderMaterial
+		material.set_shader_parameter("painted_leaf_card_plain", study.get_shader_parameter("leaf_tint"))
+		material.set_shader_parameter("painted_leaf_artwork_strength", 0.80)
+		material.set_shader_parameter("oak_leaf_shadow_tint", study.get_shader_parameter("shadow_tint"))
+		material.set_shader_parameter("oak_leaf_shadow_fill", lerpf(0.32, 0.16, p.tree_leaf_depth / 100.0))
+		material.set_shader_parameter("oak_leaf_pigment", Vector3(pigment.r, pigment.g, pigment.b)
+			/ Vector3(maxf(pigment_reference.r, 0.0001), maxf(pigment_reference.g, 0.0001), maxf(pigment_reference.b, 0.0001)))
+	material.set_shader_parameter("painted_leaf_card_cutoff", leaf_alpha_cutoff(p))
+	var mean: Vector3=material.get_shader_parameter("painted_foliage_paint_reference")
+	material.set_shader_parameter("painted_foliage_paint_reference",mean/Vector3(maxf(pigment.r,0.0001)/maxf(pigment_reference.r,0.0001),maxf(pigment.g,0.0001)/maxf(pigment_reference.g,0.0001),maxf(pigment.b,0.0001)/maxf(pigment_reference.b,0.0001)))
+	return material
+
+
+static func leaf_art_path(settings: Dictionary) -> String:
+	var selection: Variant = settings.get("tree_leaf_atlas", 0)
+	if selection is String and Artwork.custom_texture(selection, true) != null:
+		return selection
+	if selection is int and selection > 0 and selection < LEAF_ATLASES.size():
+		return LEAF_ATLASES[selection]
+	if int(settings.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM:
+		return OAK_STUDY_LEAF_ATLAS
+	return Species.LEAF_ART[int(settings.tree_type)]
+
+static func bark_art_path(settings: Dictionary) -> String:
+	var selection: Variant = settings.get("tree_bark_texture", 0)
+	if selection is String and Artwork.custom_texture(selection, false) != null:
+		return selection
+	if selection is int and selection > 0 and selection <= Species.BARK_ART.size():
+		return Species.BARK_ART[selection - 1]
+	return Species.BARK_ART[int(settings.tree_type)]
+
+
+static func leaf_alpha_cutoff(settings: Dictionary) -> float:
+	# This atlas has a soft pale fringe. The opaque leaf shapes start above it.
+	var selection: Variant = settings.get("tree_leaf_atlas", 0)
+	var atlas := int(selection) if selection is int else 0
+	if atlas == 3:
+		return 0.75
+	var oak_study := atlas == Provider.OAK_STUDY_LEAF_STYLE
+	return 0.42 if oak_study or int(settings.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM else 0.40
+
 static func leaf_layout(model: Dictionary) -> Dictionary:
 	# Same deterministic supports and thinning as the accepted smooth projection.
 	var data: Dictionary=model.treeSurface;var p: Dictionary=data.settings
 	var layout:=Geometry.branches(data.structure)
 	var options:=Species.card_options(int(p.tree_type))
+	options["placement"] = int(p.get("tree_leaf_layout", 0))
+	options["leaf_scale"] = float(p.get("tree_leaf_size", 100)) / 100.0
+	options["clumping"] = float(p.get("tree_leaf_clumping", 50)) / 100.0
+	options["tip_bias"] = float(p.get("tree_leaf_tip_bias", 50)) / 100.0
+	var edits := Provider.BranchLayout.active_branch_edits(p, int(data.seed))
+	options["branch_edits"] = edits
 	if p.get("plant_kind","")=="shrub":options["size"]*=float(p.shrub_leaf_scale)
 	if p.get("garden_shrub",false):
 		options["garden_shrub"]=true
@@ -190,7 +333,12 @@ static func leaf_layout(model: Dictionary) -> Dictionary:
 	var full:=Geometry.crown_cards(layout,data.structure,Vector3(data.pivot.x,0,data.pivot.y),float(p.density),int(data.seed),options)
 	var factors: Dictionary={}
 	for owner in p.tree_leaf_local:factors[int(owner)]=float(p.tree_leaf_local[owner])/100.0
-	return Geometry.thin_crown_cards(full,p.tree_leaf_density/100.0,factors)
+	var branch_density := {}
+	for branch: Dictionary in layout:
+		var local: Dictionary = edits.get(str(branch.get("edit_key", branch.id)), {})
+		if local.has("density"):
+			branch_density[branch.id] = float(local.density) / 100.0
+	return Geometry.thin_crown_cards(full, p.tree_leaf_density/100.0, factors, branch_density)
 
 static func painted_wood(mesh: ArrayMesh,model: Dictionary,data: Dictionary) -> ArrayMesh:
 	var arrays:=mesh.surface_get_arrays(0)

@@ -26,6 +26,11 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	# Godot 4.8 legacy main-screen docks are detached but not disposed by
+	# the adapter. The plugin still owns this automatically created wrapper.
+	if has_meta("_dock"):
+		var main_screen_dock := get_meta("_dock") as Node
+		if is_instance_valid(main_screen_dock): main_screen_dock.queue_free()
 	if is_instance_valid(_workspace):
 		_workspace.export_editor_view_data()
 		_workspace.queue_free()

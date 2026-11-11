@@ -13,17 +13,26 @@ signal new_tree_requested
 signal tree_variant_requested(model_id: String)
 signal generate_similar_requested(model_id: String)
 signal close_requested
+signal import_scene_requested
+signal update_scene_requested(model_id: String)
 signal rebuild_library_requested
+signal warehouse_import_requested(entry: Dictionary)
+signal draft_requested(anchor: Node3D)
+signal replace_draft_requested(model_id: String, anchor: Node3D)
 
+const SceneAssets = preload("res://addons/ember_import/ember_scene_asset_library.gd")
+const Warehouse = preload("res://addons/ember_import/ember_scene_asset_warehouse.gd")
 const VisualLibraryPicker = preload("res://addons/ember_import/ember_visual_library_picker.gd")
 const VoxelVisuals = preload("res://scripts/ember_voxel_visuals.gd")
 const VoxelPreviewRenderer = preload("res://addons/ember_import/ember_voxel_preview_renderer.gd")
 const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 const GenerativeObjects = preload("res://addons/ember_import/ember_voxel_tree_object_creation.gd")
+const HedgeSnap = preload("res://addons/ember_import/ember_hedge_snap.gd")
 const ModelStore = preload("res://addons/ember_import/ember_voxel_model_store.gd")
 
 var _all_entries: Array[Dictionary] = []
 var _owner_filter := "all"
+var _scene_assets_only := false
 var _anchor: WeakRef
 var _can_place := false
 var _textures: Dictionary = {}
@@ -49,6 +58,12 @@ var _refresh_pending := false
 var _filesystem: Object
 var defer_initial_refresh := false
 var _catalog_dirty := true
+var _warehouse_mode := false
+var _warehouse_toggle: OptionButton
+var _draft_button: Button
+var _replace_button: Button
+var _warehouse_bounds: Dictionary = {}
+var _warehouse_preview_started: Dictionary = {}
 
 
 func _ready() -> void:
@@ -60,6 +75,8 @@ func _ready() -> void:
 		visibility_changed.connect(_on_library_visibility_changed)
 	if Engine.is_editor_hint():
 		_filesystem = EditorInterface.get_resource_filesystem()
+		if not _filesystem.resources_reimported.is_connected(_on_scene_sources_reimported):
+			_filesystem.resources_reimported.connect(_on_scene_sources_reimported)
 		if not _filesystem.filesystem_changed.is_connected(_queue_catalog_refresh):
 			_filesystem.filesystem_changed.connect(_queue_catalog_refresh)
 	if not defer_initial_refresh:
@@ -71,7 +88,17 @@ func _exit_tree() -> void:
 		ModelStore.asset_events.assets_published.disconnect(_on_assets_published)
 	if is_instance_valid(_filesystem) and _filesystem.filesystem_changed.is_connected(_queue_catalog_refresh):
 		_filesystem.filesystem_changed.disconnect(_queue_catalog_refresh)
+	if is_instance_valid(_filesystem) and _filesystem.resources_reimported.is_connected(_on_scene_sources_reimported):
+		_filesystem.resources_reimported.disconnect(_on_scene_sources_reimported)
 	_refresh_pending = false
+
+
+func _on_scene_sources_reimported(paths: PackedStringArray) -> void:
+	for entry in SceneAssets.entries():
+		if str(SceneAssets.metadata(entry.previewPath).get("source", "")) in paths:
+			_textures.erase(entry.id)
+			if is_instance_valid(_preview_renderer): _preview_renderer.clear_cache(entry.previewPath)
+	_queue_catalog_refresh()
 
 
 func _on_assets_published(paths: PackedStringArray) -> void:
@@ -113,11 +140,48 @@ func open_for(anchor: Node3D, can_place: bool, placement_text: String) -> void:
 		_refresh_details()
 
 
+func set_scene_assets_only(value: bool) -> void:
+	if _scene_assets_only == value:
+		return
+	_scene_assets_only = value
+	if not value:
+		_warehouse_mode = false
+	if is_instance_valid(_warehouse_toggle):
+		_warehouse_toggle.visible = value
+		_warehouse_toggle.select(1 if _warehouse_mode else 0)
+		_draft_button.visible = value
+	_catalog_dirty = true
+	var title := find_child("AssetShelfTitle", true, false) as Label
+	if title != null:
+		title.text = "АССЕТЫ" if value else "ОБЪЕКТЫ"
+	for control_name in ["VoxelLibraryNewShape", "VoxelLibraryNewLargeTree", "VoxelObjectLibraryFilters"]:
+		var control := find_child(control_name, true, false) as Control
+		if control != null:
+			control.visible = not value
+	if is_instance_valid(_brush_button):
+		_brush_button.visible = not value
+	if is_instance_valid(_more_button):
+		_configure_asset_menu()
+	if is_visible_in_tree():
+		refresh()
+
+
 func refresh(preferred_id := "", cached_only := false) -> void:
 	if _picker == null or defer_initial_refresh:
 		return
 	var selected_id := preferred_id if not preferred_id.is_empty() else selected_model_id()
-	_all_entries = GenerativeObjects.grouped_entries(VoxelVisuals.entries(), recipe_directory)
+	_all_entries.clear()
+	if _warehouse_mode:
+		_all_entries = Warehouse.entries(Warehouse.root_path())
+		_catalog_dirty = false
+		_apply_filter(selected_id)
+		return
+	var entries := VoxelVisuals.entries()
+	if _scene_assets_only:
+		entries = entries.filter(func(entry: Dictionary) -> bool:
+			return "bush" in entry.get("tags", []) and HedgeSnap.recipe_profile(str(entry.id)) != Vector4.ZERO)
+	_all_entries = GenerativeObjects.grouped_entries(entries, recipe_directory)
+	_all_entries.append_array(SceneAssets.entries())
 	_catalog_dirty = cached_only
 	_preferred_variation = selected_id
 	_apply_filter(selected_id)
@@ -177,6 +241,7 @@ func _build() -> void:
 	header.add_theme_constant_override("separation", 8)
 	add_child(header)
 	var title := Label.new()
+	title.name = "AssetShelfTitle"
 	title.text = "ОБЪЕКТЫ"
 	title.modulate = Color(0.96, 0.72, 0.32)
 	title.add_theme_font_size_override("font_size", 16)
@@ -189,6 +254,28 @@ func _build() -> void:
 	_context_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_context_label.modulate = Color(0.66, 0.74, 0.84)
 	header.add_child(_context_label)
+	_warehouse_toggle = OptionButton.new()
+	_warehouse_toggle.name = "SceneAssetSource"
+	_warehouse_toggle.add_item("В проекте")
+	_warehouse_toggle.add_item("На складе")
+	_warehouse_toggle.visible = _scene_assets_only
+	_warehouse_toggle.item_selected.connect(func(index: int):
+		_warehouse_mode = index == 1
+		_status.text = ""
+		refresh()
+	)
+	header.add_child(_warehouse_toggle)
+	_draft_button = Button.new()
+	_draft_button.name = "AddSceneAssetDraft"
+	_draft_button.text = "+ Набросок"
+	_draft_button.visible = _scene_assets_only
+	_draft_button.pressed.connect(func(): draft_requested.emit(_selected_anchor()))
+	header.add_child(_draft_button)
+	var import_scene := Button.new()
+	import_scene.name = "ImportSceneAsset"
+	import_scene.text = "Импорт 3D…"
+	import_scene.pressed.connect(func(): import_scene_requested.emit())
+	header.add_child(import_scene)
 	var new_shape := Button.new()
 	new_shape.name = "VoxelLibraryNewShape"
 	new_shape.text = "+ Новая форма"
@@ -318,11 +405,20 @@ func _build() -> void:
 	_more_button = MenuButton.new()
 	_more_button.name = "VoxelObjectLibraryMore"
 	_more_button.text = "Ещё…"
-	_more_button.get_popup().add_item("Открыть Godot Resource", 0)
-	_more_button.get_popup().add_item("Создать вариант из рецепта…", 2)
-	_more_button.get_popup().add_item("Генерировать похожие · параметры…", 3)
+	_configure_asset_menu()
 	_more_button.get_popup().id_pressed.connect(_on_more_action)
 	actions.add_child(_more_button)
+	_replace_button = Button.new()
+	_replace_button.name = "ReplaceSceneAssetDraft"
+	_replace_button.text = "Заменить форму"
+	_replace_button.visible = false
+	_replace_button.pressed.connect(func():
+		var id := selected_model_id()
+		if _warehouse_mode:
+			id = _imported_warehouse_id(_picker.selected_entry())
+		replace_draft_requested.emit(id, _selected_anchor())
+	)
+	details.add_child(_replace_button)
 
 	_status = Label.new()
 	_status.name = "VoxelObjectLibraryStatus"
@@ -333,6 +429,16 @@ func _build() -> void:
 	_preview_renderer = VoxelPreviewRenderer.new() as EmberVoxelPreviewRenderer
 	_preview_renderer.preview_ready.connect(_on_preview_ready)
 	add_child(_preview_renderer)
+
+
+func _configure_asset_menu() -> void:
+	var popup := _more_button.get_popup()
+	popup.clear()
+	popup.add_item("Открыть Godot Resource", 0)
+	popup.add_item("Обновить источник", 4)
+	if not _scene_assets_only:
+		popup.add_item("Создать вариант из рецепта…", 2)
+		popup.add_item("Генерировать похожие · параметры…", 3)
 
 
 func _add_filter(parent: Node, group: ButtonGroup, value: String, title: String, active := false) -> void:
@@ -354,7 +460,7 @@ func _add_filter(parent: Node, group: ButtonGroup, value: String, title: String,
 func _apply_filter(preferred_id: String) -> void:
 	var filtered: Array[Dictionary] = []
 	for entry in _all_entries:
-		if _owner_filter == "all" or str(entry.get("owner", "")) == _owner_filter:
+		if _scene_assets_only or _owner_filter == "all" or str(entry.get("owner", "")) == _owner_filter:
 			var projected := entry.duplicate(true)
 			var model_id := str(projected.get("id", ""))
 			if _textures.has(model_id):
@@ -392,6 +498,16 @@ func selected_model_id() -> String:
 
 func _refresh_variant_details() -> void:
 	var group := _picker.selected_entry()
+	if is_instance_valid(_draft_button):
+		_draft_button.disabled = not _can_place
+	if _warehouse_mode:
+		_show_warehouse_entry(group)
+		return
+	_place_button.text = "Поставить в сцену"
+	_edit_button.visible = true
+	_more_button.visible = true
+	if is_instance_valid(_replace_button):
+		_replace_button.visible = _is_draft_selected() and SceneAssets.is_scene_id(selected_model_id())
 	var entry := group
 	var selected := selected_model_id()
 	for member in group.get("variations", []):
@@ -422,12 +538,26 @@ func _refresh_variant_details() -> void:
 	_owner_label.modulate = Color(0.50, 0.86, 0.62) if owner == "godot" else Color(0.94, 0.70, 0.38)
 	_place_button.disabled = model_id.is_empty() or not _can_place
 	if is_instance_valid(_brush_button): # Preserve old shelf instances during editor script hot-reload.
-		_brush_button.disabled = _place_button.disabled
+		_brush_button.disabled = _place_button.disabled or SceneAssets.is_scene_id(model_id)
+		var module := "bush" in tags and HedgeSnap.recipe_profile(model_id) != Vector4.ZERO
+		_brush_button.visible = module or not _scene_assets_only
+		_place_button.visible = not module
+		_brush_button.text = "Стыковать в 3D…" if module else "Расставлять кистью…"
+		_brush_button.tooltip_text = "ЛКМ ставит модуль. Наведите на конец изгороди для привязки. R поворачивает на 90°." if module else "ЛКМ ставит экземпляр, ведение ЛКМ — мазок. Esc выключает кисть."
 	_edit_button.disabled = model_id.is_empty()
 	_edit_button.text = "Редактировать шаблон"
 	_edit_button.tooltip_text = "Открыть общую native voxel-модель в Canvas. Изменения затронут все её экземпляры."
+	if SceneAssets.is_scene_id(model_id):
+		_edit_button.tooltip_text = "Открыть сцену-шаблон. Локальные материалы, вложения и трансформы хранятся здесь, отдельно от исходника."
 	var popup := _more_button.get_popup()
+	popup.set_item_disabled(popup.get_item_index(4), not SceneAssets.is_scene_id(model_id))
 	popup.set_item_disabled(popup.get_item_index(0), owner != "godot")
+	if _scene_assets_only:
+		return
+	if SceneAssets.is_scene_id(model_id):
+		popup.set_item_disabled(popup.get_item_index(2), true)
+		popup.set_item_disabled(popup.get_item_index(3), true)
+		return
 	var recipe_path := recipe_directory.path_join(model_id + ".tres")
 	popup.set_item_disabled(popup.get_item_index(2), owner != "godot" or not ResourceLoader.exists(recipe_path))
 	var recipe := GenerativeObjects.load_recipe(model_id, recipe_directory)
@@ -436,11 +566,88 @@ func _refresh_variant_details() -> void:
 	popup.set_item_disabled(popup.get_item_index(3), recipe == null or not generator.validation_errors(recipe).is_empty() or generator.creation_fields(str(recipe.generator_id)).is_empty())
 
 
+func _selected_anchor() -> Node3D:
+	return _anchor.get_ref() as Node3D if _anchor != null else null
+
+
+func _is_draft_selected() -> bool:
+	var anchor := _selected_anchor()
+	return _can_place and is_instance_valid(anchor) and anchor.has_meta(SceneAssets.DRAFT_META)
+
+
+func _imported_warehouse_id(entry: Dictionary) -> String:
+	if entry.is_empty():
+		return ""
+	var id := SceneAssets.PREFIX + str(entry.key)
+	var info := SceneAssets.metadata(SceneAssets.path_for(id))
+	var provenance: Dictionary = info.get("warehouse", {})
+	return id if provenance.get("key", "") == entry.key else ""
+
+
+func _show_warehouse_entry(entry: Dictionary) -> void:
+	var id := str(entry.get("id", ""))
+	var imported := _imported_warehouse_id(entry)
+	_preview.texture = _textures.get(id, null) as Texture2D
+	_name_label.text = str(entry.get("title", "Выберите объект"))
+	_id_label.text = str(entry.get("pack", "Склад ассетов"))
+	_id_label.tooltip_text = str(entry.get("source", Warehouse.root_path()))
+	_owner_label.text = "В проекте" if not imported.is_empty() else ("Доступен на складе" if entry.get("ready", false) else "Файл на складе недоступен")
+	_owner_label.tooltip_text = str(entry.get("credit", ""))
+	_metadata_label.text = str(entry.get("license", ""))
+	var bounds: AABB = _warehouse_bounds.get(id, AABB())
+	var anchor := _selected_anchor()
+	var has_draft := _is_draft_selected()
+	var scale := anchor.scale.abs() if has_draft else Vector3.ONE
+	if bounds.has_surface():
+		var size := bounds.size * scale
+		_metadata_label.text += " · %.2f × %.2f × %.2f м" % [size.x, size.y, size.z]
+	if has_draft:
+		var draft := SceneAssets.mesh_bounds(anchor).size * scale
+		_metadata_label.text += "\nНа карте %.2f × %.2f × %.2f м" % [draft.x, draft.y, draft.z]
+	_edit_button.visible = false
+	_more_button.visible = false
+	_brush_button.hide()
+	_place_button.show()
+	_place_button.text = "Добавить в проект" if imported.is_empty() else "Поставить в сцену"
+	_place_button.disabled = not entry.get("ready", false) if imported.is_empty() else not _can_place
+	_replace_button.visible = _is_draft_selected() and not imported.is_empty()
+	if DisplayServer.get_name() == "headless" or not entry.get("ready", false) or _warehouse_preview_started.has(id):
+		return
+	_warehouse_preview_started[id] = true
+	_load_warehouse_preview.call_deferred(entry)
+
+
+func _load_warehouse_preview(entry: Dictionary) -> void:
+	var loaded := Warehouse.load_model(Warehouse.root_path(), entry)
+	if loaded.has("error"):
+		_warehouse_preview_started.erase(entry.id)
+		show_status(str(loaded.error), true)
+		return
+	var model: Node3D = loaded.model
+	var packed := PackedScene.new()
+	_warehouse_bounds[entry.id] = SceneAssets.mesh_bounds(model)
+	for child in model.find_children("*", "", true, false):
+		child.owner = model
+	var error := packed.pack(model)
+	model.free()
+	if error == OK:
+		_preview_renderer.queue_packed_preview(str(entry.id), packed)
+	if _warehouse_mode and selected_model_id() == entry.id:
+		_show_warehouse_entry(entry)
+
+
 func _place_selected() -> void:
 	if _picker == null or _place_button.disabled:
 		return
-	var anchor := _anchor.get_ref() as Node3D if _anchor != null else null
-	place_requested.emit(selected_model_id(), anchor)
+	if _warehouse_mode:
+		var entry := _picker.selected_entry()
+		var imported := _imported_warehouse_id(entry)
+		if imported.is_empty():
+			warehouse_import_requested.emit(entry)
+		else:
+			place_requested.emit(imported, _selected_anchor())
+		return
+	place_requested.emit(selected_model_id(), _selected_anchor())
 
 
 func _edit_selected() -> void:
@@ -459,6 +666,8 @@ func _on_more_action(id: int) -> void:
 		tree_variant_requested.emit(model_id)
 	elif id == 3:
 		generate_similar_requested.emit(model_id)
+	elif id == 4:
+		update_scene_requested.emit(model_id)
 
 
 func _on_preview_ready(model_id: String, texture: Texture2D) -> void:

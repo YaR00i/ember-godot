@@ -1,0 +1,47 @@
+[gd_scene format=3 uid="uid://dhis3s1q8oh76"]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/sage_casement.tscn" id="1_q50t0"]
+
+[node name="sage_casement" type="Node3D" unique_id=291788733]
+metadata/ember_import_source = "res://prefabs/construction_parts/sage_casement.tscn"
+metadata/ember_facade_slot = "window"
+
+[node name="Source" parent="." unique_id=1379278318 instance=ExtResource("1_q50t0")]
+
+[node name="Head" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9575, 0)
+
+[node name="Side" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3375, 0.495, 0)
+
+[node name="Side2" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3375, 0.495, 0)
+
+[node name="Sill" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0375, 0)
+
+[node name="InnerHead" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.899, 0)
+
+[node name="InnerHead2" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 0)
+
+[node name="InnerSide" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.286, 0.495, 0)
+
+[node name="InnerSide2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.286, 0.495, 0)
+
+[node name="TallGlass" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.38, 0)
+
+[node name="Clerestory" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.768, 0)
+
+[node name="Mullion" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.495, 0)
+
+[node name="Transom" parent="Source" index="11"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.645, 0)
+
+[editable path="Source"]

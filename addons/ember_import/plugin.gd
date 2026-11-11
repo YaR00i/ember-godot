@@ -1,10 +1,16 @@
 @tool
 extends EditorPlugin
 
+const SavedMapPreparation = preload("res://addons/ember_import/ember_saved_map_preparation.gd")
+var _saved_map_preparation: Node
+
 const TerrainCacheExport = preload("res://addons/ember_import/ember_terrain_cache_export.gd")
 var _terrain_cache_export: EditorExportPlugin
 
 const EmberToolsDock = preload("res://addons/ember_import/ember_tools_dock.gd")
+const SceneAssets = preload("res://addons/ember_import/ember_scene_asset_library.gd")
+const Warehouse = preload("res://addons/ember_import/ember_scene_asset_warehouse.gd")
+const AssetDraftBox = preload("res://prefabs/workshop/asset_draft_box.tscn")
 const EmberVoxelObjectLibrary = preload("res://addons/ember_import/ember_voxel_object_library_panel.gd")
 const EditorPreparation = preload("res://addons/ember_import/ember_editor_preparation.gd")
 var _editor_preparation
@@ -26,6 +32,10 @@ const EmberBattlefieldActions = preload("res://addons/ember_import/ember_battlef
 const EmberBattlefieldPainter = preload("res://addons/ember_import/ember_battlefield_3d_painter.gd")
 const EmberWorldSurfaceSelectorScript = preload("res://addons/ember_import/ember_world_surface_selector.gd")
 const WorldEditor = preload("res://addons/ember_import/ember_world_editor.gd")
+const NativeConstruction = preload("res://addons/ember_import/ember_native_construction.gd")
+var _native_construction: NativeConstruction
+const QuestPointTool = preload("res://addons/ember_import/ember_quest_point_tool.gd")
+var _quest_point_tool: QuestPointTool
 const WaterPreviewDebugger = preload("res://addons/ember_import/ember_water_preview_debugger.gd")
 var _water_preview_debugger: EditorDebuggerPlugin
 var _world_editor: Node
@@ -41,18 +51,30 @@ var _mechanism_world_wires: HBoxContainer
 var _mechanism_inspector: VBoxContainer
 var _mechanism_dock: EditorDock
 var _mechanism_dock_added := false
+var _mechanism_scene_states := {}
 var _story_authoring_dialog: ConfirmationDialog
 const COMBAT_LAB_SCENE := "res://scenes/combat_lab.tscn"
 const COMBAT_ARENA_E2_SCENE := "res://scenes/combat/arenas/colored_crossing.tscn"
 const COMBAT_ARENA_E3_SCENE := "res://scenes/combat/arenas/thaw_keeper.tscn"
 const SURFACE_MAIN_SCREEN := "Surface Canvas"
 const SURFACE_WORKSPACE_NODE := "EmberSurfaceCanvasWorkspace"
-var _voxel_object_toolbar: HBoxContainer
+var _voxel_object_toolbar: HFlowContainer
+var _native_location_toolbar: HBoxContainer
+var _spatial_toolbar: HFlowContainer
+var _screen_buttons: Control
+var _chrome_update_queued := false
+var _native_toolbar_flags: Array[Dictionary] = []
 const GRAPH_LAYOUT_SECTION := "EmberGraph"
 const GRAPH_LAYOUT_WORKSPACE := "workspace_layout"
 
 var _dock: VBoxContainer
 var _object_library
+var _scene_import_dialog: EditorFileDialog
+var _scene_import_name: ConfirmationDialog
+var _scene_import_key: LineEdit
+var _scene_import_facade: OptionButton
+var _scene_import_source := ""
+var _scene_import_busy := false
 var _generation_panel
 var _generation_initialization_pending := false
 var _generation_next_recipe: Resource
@@ -87,6 +109,15 @@ var _compact_extension_dialog: ConfirmationDialog
 
 
 func _enter_tree() -> void:
+	Warehouse.configure_editor_setting()
+	_saved_map_preparation = SavedMapPreparation.new()
+	add_child(_saved_map_preparation)
+	_saved_map_preparation.status_changed.connect(func(message: String, failed: bool):
+		if is_instance_valid(_world_editor) and is_instance_valid(_world_editor.scene) and _world_editor.scene.scene_file_path == _saved_map_preparation._active and _world_editor.sessions.dirty_count(_world_editor.scene) == 0:
+			_world_editor._status(message)
+		if failed: push_warning(message)
+	)
+	scene_saved.connect(_prepare_saved_map)
 	_terrain_cache_export = TerrainCacheExport.new()
 	add_export_plugin(_terrain_cache_export)
 	if DisplayServer.get_name() != "headless":
@@ -97,13 +128,15 @@ func _enter_tree() -> void:
 	add_tool_menu_item("Ember: Новая компактная карта…", _new_compact_map)
 	add_tool_menu_item("Ember: Точная voxel-расстановка…", _place_voxel_selection)
 	name = "EmberImportPlugin"
-	_voxel_object_toolbar = HBoxContainer.new()
+	_voxel_object_toolbar = HFlowContainer.new()
 	var object_library := Button.new()
+	object_library.name = "VoxelLibrary"
 	object_library.text = "Объекты"
 	object_library.tooltip_text = "Открыть нижнюю полку voxel-объектов."
 	object_library.pressed.connect(_open_voxel_object_library)
 	_voxel_object_toolbar.add_child(object_library)
 	var create_shape := Button.new()
+	create_shape.name = "CreateVoxelShape"
 	create_shape.text = "+ Форма"
 	create_shape.tooltip_text = "Создать новую простую voxel-форму и открыть её в Canvas."
 	create_shape.pressed.connect(_new_voxel_shape)
@@ -115,11 +148,13 @@ func _enter_tree() -> void:
 	edit_object.pressed.connect(_open_selected_canvas)
 	_voxel_object_toolbar.add_child(edit_object)
 	var place_object := Button.new()
+	place_object.name = "PlaceVoxelSelection"
 	place_object.text = "Точная расстановка…"
 	place_object.tooltip_text = "Координаты и смещения в voxel, pivot, привязка и поворот выбранного объекта или сборки."
 	place_object.pressed.connect(_place_voxel_selection)
 	_voxel_object_toolbar.add_child(place_object)
 	var more := MenuButton.new()
+	more.name = "VoxelSelectionActions"
 	more.text = "Ещё…"
 	more.tooltip_text = "Преобразование простой формы и разрезание большого voxel-объекта."
 	more.get_popup().add_item("Форму в voxel…",0)
@@ -161,24 +196,60 @@ func _enter_tree() -> void:
 			_scene_assembly_command(id)
 	)
 	_voxel_object_toolbar.add_child(more)
-	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _voxel_object_toolbar)
+	_add_spatial_toolbar(_voxel_object_toolbar)
+	_native_location_toolbar = HBoxContainer.new()
+	_native_location_toolbar.name = "EmberNativeLocationToolbar"
+	_native_location_toolbar.hide()
+	var terrain_button := Button.new()
+	terrain_button.name = "SelectNativeTerrain"
+	terrain_button.text = "Земля и трава"
+	terrain_button.tooltip_text = "Выбрать Terrain3D и открыть штатные кисти."
+	terrain_button.pressed.connect(_select_native_terrain)
+	_native_location_toolbar.add_child(terrain_button)
+	var assets_button := Button.new()
+	assets_button.name = "OpenSceneAssets"
+	assets_button.text = "Ассеты"
+	assets_button.tooltip_text = "Открыть готовые сцены для расстановки на карте."
+	assets_button.pressed.connect(_open_voxel_object_library)
+	_native_location_toolbar.add_child(assets_button)
+	var construction_button := Button.new()
+	construction_button.name = "OpenNativeConstruction"
+	construction_button.text = "Застройка"
+	construction_button.toggle_mode = true
+	construction_button.tooltip_text = "Строить улицы, размечать участки и редактировать дома."
+	_native_location_toolbar.add_child(construction_button)
+	_native_construction = NativeConstruction.new()
+	_native_construction.name = "EmberNativeConstruction"
+	add_child(_native_construction)
+	construction_button.pressed.connect(func() -> void:
+		if is_instance_valid(_quest_point_tool) and _quest_point_tool.active():
+			_quest_point_tool.close()
+	)
+	_native_construction.attach(self, construction_button)
+	_add_spatial_toolbar(_native_location_toolbar)
 	_object_brush = ObjectBrush.new()
 	add_child(_object_brush)
 	_detail_brush = DetailBrush.new()
 	add_child(_detail_brush)
 	_object_brush_button = Button.new()
+	_object_brush_button.name = "VoxelObjectBrush"
 	_object_brush_button.text = "Кисть объектов…"
 	_object_brush_button.pressed.connect(_open_object_brush_settings)
 	_voxel_object_toolbar.add_child(_object_brush_button)
 	_object_brush.changed.connect(func() -> void:
+		_queue_chrome_update()
 		_object_brush_button.text = "Кисть: %s…" % _object_brush.model_id.trim_prefix("vox_").left(18) if _object_brush.active else "Кисть объектов…"
 		_object_brush_button.tooltip_text = "Активна: %s · ЛКМ/мазок · Esc выключает" % _object_brush.model_id if _object_brush.active else "Выберите объект в библиотеке → Расставлять кистью"
-		if is_instance_valid(_world_editor) and not _object_brush.active:
-			_world_editor.close_object_brush_panel()
+		if is_instance_valid(_world_editor):
+			if _object_brush.active:
+				_world_editor._sync_object_brush_controls()
+			else:
+				_world_editor.close_object_brush_panel()
 	)
 	_object_brush.stroke_committed.connect(func(count: int) -> void:
 		if is_instance_valid(_object_library):
-			_object_library.show_status("Кисть: добавлено %d · Ctrl+Z отменяет весь мазок · максимум 256 за мазок." % count)
+			var message := "Модуль поставлен · Ctrl+Z отменяет." if _object_brush.is_hedge_module() else "Кисть: добавлено %d · Ctrl+Z отменяет весь мазок." % count
+			_object_library.show_status(message)
 	)
 	_configure_fullscreen_playtest()
 	add_tool_menu_item("Ember: Open Combat Lab", _open_combat_lab)
@@ -214,6 +285,11 @@ func _enter_tree() -> void:
 		make_bottom_panel_item_visible(_dock)
 		_dock.rebuild_library_voxels()
 	)
+	_object_library.import_scene_requested.connect(_open_scene_import)
+	_object_library.update_scene_requested.connect(_update_scene_source)
+	_object_library.warehouse_import_requested.connect(_import_warehouse_asset)
+	_object_library.draft_requested.connect(_add_asset_draft)
+	_object_library.replace_draft_requested.connect(_replace_asset_draft)
 	_object_library.place_requested.connect(_create_voxel_prop)
 	_object_library.brush_requested.connect(_activate_object_brush)
 	_object_library.edit_requested.connect(_edit_voxel_library_template)
@@ -249,6 +325,13 @@ func _enter_tree() -> void:
 	_graph_workspace.quest_conversation_create_requested.connect(_create_graph_quest_conversation)
 	_graph_workspace.quest_object_placement_requested.connect(_create_graph_quest_object_placement)
 	_graph_workspace.quest_reach_zone_requested.connect(_create_graph_quest_reach_zone)
+	_graph_workspace.quest_reach_point_requested.connect(_begin_graph_quest_point)
+	_quest_point_tool = QuestPointTool.new()
+	add_child(_quest_point_tool)
+	_quest_point_tool.attach(self)
+	_quest_point_tool.placed.connect(_place_graph_quest_point)
+	_quest_point_tool.canceled.connect(_cancel_graph_quest_point)
+	main_screen_changed.connect(_quest_point_screen_changed)
 	_graph_workspace.quest_event_unbind_requested.connect(_unbind_graph_quest_event)
 	_graph_workspace.quest_event_remove_requested.connect(_remove_graph_quest_event)
 	EditorInterface.get_editor_main_screen().add_child(_graph_workspace)
@@ -293,12 +376,12 @@ func _enter_tree() -> void:
 	_battlefield_painter.configure(self, get_editor_interface(), _battlefield_paint_actions)
 	_battlefield_painter.surface_edit_requested.connect(_open_battlefield_surface)
 	_battlefield_toolbar = _battlefield_painter.build_toolbar()
-	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _battlefield_toolbar)
+	_add_spatial_toolbar(_battlefield_toolbar)
 	_world_surface_selector = EmberWorldSurfaceSelectorScript.new()
 	_world_surface_selector.configure(self, get_editor_interface())
 	_world_surface_selector.surface_edit_requested.connect(_open_world_surface)
 	_world_surface_toolbar = _world_surface_selector.build_toolbar()
-	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _world_surface_toolbar)
+	_add_spatial_toolbar(_world_surface_toolbar)
 	_world_editor = WorldEditor.new()
 	add_child(_world_editor)
 	_world_editor.configure(self,get_undo_redo())
@@ -318,7 +401,7 @@ func _enter_tree() -> void:
 	extend_compact_map.tooltip_text = "Выбрать новые участки прямо в 3D, затем настроить рельеф и воду. Щелчок — один участок, протягивание — несколько."
 	extend_compact_map.pressed.connect(_extend_compact_map)
 	_world_editor_toolbar.add_child(extend_compact_map)
-	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU,_world_editor_toolbar)
+	_add_spatial_toolbar(_world_editor_toolbar)
 	_world_editor_sidebar = _world_editor.build_sidebar()
 	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT,_world_editor_sidebar)
 	_world_editor_dock = EditorDock.new()
@@ -378,9 +461,12 @@ func _enter_tree() -> void:
 		return selected[0] if selected.size() == 1 and selected[0] is Node3D else null
 	)
 	_mechanism_world_wires.use_inspector_mode()
+	_register_mechanism_dock()
 	_mechanism_world_wires.editing_changed.connect(_set_mechanism_editing)
 	EditorInterface.get_selection().selection_changed.connect(_refresh_mechanism_selection)
-	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _mechanism_world_wires)
+	_add_spatial_toolbar(_mechanism_world_wires)
+	EditorInterface.get_base_control().get_viewport().size_changed.connect(_queue_chrome_update)
+	_queue_chrome_update()
 	_mechanism_world_wires.set_scene(EditorInterface.get_edited_scene_root())
 	print("[Ember Migration] v2.64.1 loaded: staged combat command selection")
 
@@ -411,6 +497,7 @@ func _configure_fullscreen_playtest() -> void:
 
 func _set_world_editor_dock_active(value: bool) -> void:
 	value = value or (is_instance_valid(_world_editor) and _world_editor._panel_host.any_active())
+	if is_instance_valid(_world_editor) and _world_editor._uses_compact_workspace(): value = false
 	if not is_instance_valid(_world_editor_dock) or value == _world_editor_dock_added: return
 	if value:
 		add_dock(_world_editor_dock)
@@ -425,13 +512,143 @@ func _apply_water_preview_settings(scene_path: String, node_path: NodePath, valu
 	return _world_editor.look_panel.apply_runtime_water(scene_path, node_path, values, sun_values)
 
 
+func _prepare_saved_map(path: String) -> void:
+	# Interior rooms have no terrain or foliage to prepare.
+	var root := EditorInterface.get_edited_scene_root()
+	if root != null and root.scene_file_path == path and NativeConstruction.Rooms.find_map(root) != null:
+		return
+	if is_instance_valid(_saved_map_preparation): _saved_map_preparation.request.call_deferred(path)
+
+func _add_spatial_toolbar(control: Control) -> void:
+	if not is_instance_valid(_spatial_toolbar):
+		_spatial_toolbar = HFlowContainer.new(); _spatial_toolbar.name = "EmberSpatialToolbar"
+		_spatial_toolbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _spatial_toolbar)
+		var native_row := _spatial_toolbar.get_parent() as Control
+		for container in [native_row, native_row.get_parent() as Control]:
+			if container != null:
+				_native_toolbar_flags.append({"node": weakref(container), "horizontal": container.size_flags_horizontal})
+				container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_spatial_toolbar.add_child(control)
+
+func _remove_spatial_toolbar(control: Control) -> void:
+	if is_instance_valid(_spatial_toolbar) and control.get_parent() == _spatial_toolbar:
+		_spatial_toolbar.remove_child(control)
+	else: remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, control)
+
+func _queue_chrome_update(_child: Node = null) -> void:
+	if _chrome_update_queued: return
+	_chrome_update_queued = true; _fit_editor_chrome.call_deferred()
+
+func _authored_location_terrain(root: Node) -> Node3D:
+	if root == null:
+		return null
+	var map := root as EmberMapLoader
+	if map == null:
+		map = root.find_child("Map", true, false) as EmberMapLoader
+	return map.authored_terrain3d if is_instance_valid(map) else null
+
+
+func _select_native_terrain() -> void:
+	if is_instance_valid(_quest_point_tool) and _quest_point_tool.active(): _quest_point_tool.close()
+	if is_instance_valid(_native_construction): _native_construction.close()
+	var terrain := _authored_location_terrain(EditorInterface.get_edited_scene_root())
+	if not is_instance_valid(terrain):
+		return
+	EditorInterface.set_main_screen_editor("3D")
+	var selection := EditorInterface.get_selection()
+	selection.clear()
+	selection.add_node(terrain)
+	EditorInterface.edit_node(terrain)
+
+
+func _refresh_location_toolbar(root: Node) -> void:
+	if not is_instance_valid(_native_location_toolbar) or not is_instance_valid(_world_editor):
+		return
+	var terrain := is_instance_valid(_authored_location_terrain(root))
+	var native := terrain or NativeConstruction.Rooms.find_map(root) != null
+	_native_location_toolbar.get_node("SelectNativeTerrain").visible = terrain
+	_native_location_toolbar.visible = native
+	_world_editor_toolbar.visible = not native
+	var show_voxel := false
+	var selection := EditorInterface.get_selection().get_selected_nodes()
+	if native and not selection.is_empty():
+		show_voxel = selection.all(func(node): return is_instance_valid(EmberObjectInspectorModel.voxel_owner(node)))
+	for child in _voxel_object_toolbar.get_children():
+		child.visible = not native or (show_voxel and child.name in [
+			"OpenSelectedCanvas", "PlaceVoxelSelection", "VoxelSelectionActions",
+		])
+	_voxel_object_toolbar.visible = show_voxel if native else not _world_editor.active
+	if is_instance_valid(_object_library):
+		_object_library.set_scene_assets_only(native)
+	_queue_chrome_update()
+
+
+func _fit_editor_chrome() -> void:
+	_chrome_update_queued = false
+	if not is_inside_tree() or not is_instance_valid(_voxel_object_toolbar): return
+	var compact := get_viewport().get_visible_rect().size.x < 1800
+	var natural_width := 0.0
+	for child in _voxel_object_toolbar.get_children():
+		if child is Control and child.visible: natural_width += child.get_combined_minimum_size().x + _voxel_object_toolbar.get_theme_constant("h_separation")
+	_voxel_object_toolbar.custom_minimum_size.x = minf(natural_width, 480 * EditorInterface.get_editor_scale()) if compact else natural_width
+	# Only our plugin buttons: retain their registered names for editor routing.
+	# The guarded native-container lookup is optional on other Godot versions.
+	if not is_instance_valid(_screen_buttons):
+		_screen_buttons = EditorInterface.get_base_control().find_child("EditorMainScreenButtons", true, false)
+		if is_instance_valid(_screen_buttons): _screen_buttons.child_entered_tree.connect(_queue_chrome_update)
+	if not is_instance_valid(_screen_buttons): return
+	for button in _screen_buttons.get_children():
+		if not button is Button: continue
+		var full_name := str(button.get_meta("ember_full_screen_name", button.text))
+		if full_name not in ["Ember Graph", "Анимации", "Surface Canvas"]: continue
+		if not button.has_meta("ember_full_screen_name"):
+			button.set_meta("ember_full_screen_name", full_name)
+			button.set_meta("ember_screen_tooltip", button.tooltip_text)
+			button.set_meta("ember_screen_clip", button.clip_text)
+			button.set_meta("ember_screen_overrun", button.text_overrun_behavior)
+		button.clip_text = true if compact else bool(button.get_meta("ember_screen_clip", false))
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_CHAR if compact else int(button.get_meta("ember_screen_overrun", TextServer.OVERRUN_NO_TRIMMING))
+		button.tooltip_text = full_name if compact else str(button.get_meta("ember_screen_tooltip", ""))
+
+func _restore_screen_names() -> void:
+	if not is_instance_valid(_screen_buttons): return
+	for button in _screen_buttons.get_children():
+		if not button is Button or not button.has_meta("ember_full_screen_name"): continue
+		button.text = str(button.get_meta("ember_full_screen_name"))
+		button.tooltip_text = str(button.get_meta("ember_screen_tooltip", ""))
+		button.clip_text = bool(button.get_meta("ember_screen_clip", false))
+		button.text_overrun_behavior = int(button.get_meta("ember_screen_overrun", TextServer.OVERRUN_NO_TRIMMING))
+		for key in ["ember_full_screen_name", "ember_screen_tooltip", "ember_screen_clip", "ember_screen_overrun"]: button.remove_meta(key)
+
 func _exit_tree() -> void:
+	if is_instance_valid(_quest_point_tool): _quest_point_tool.release()
+	if is_instance_valid(_native_construction): _native_construction.release()
+	_restore_screen_names()
+	for saved in _native_toolbar_flags:
+		var container = saved.node.get_ref()
+		if is_instance_valid(container): container.size_flags_horizontal = saved.horizontal
+	_native_toolbar_flags.clear()
+	if scene_saved.is_connected(_prepare_saved_map): scene_saved.disconnect(_prepare_saved_map)
+	if is_instance_valid(_saved_map_preparation):
+		remove_child(_saved_map_preparation)
+		_saved_map_preparation.free()
+	# Godot 4.8 legacy main-screen docks are detached but not disposed by
+	# the adapter. The plugin still owns this automatically created wrapper.
+	if has_meta("_dock"):
+		var main_screen_dock := get_meta("_dock") as Node
+		if is_instance_valid(main_screen_dock): main_screen_dock.queue_free()
 	_clear_mechanism_inspector()
+	if _mechanism_dock_added and is_instance_valid(_mechanism_dock): remove_dock(_mechanism_dock)
+	_mechanism_dock_added = false
+	if is_instance_valid(_mechanism_dock): _mechanism_dock.queue_free()
+	_mechanism_dock = null
 	var mechanism_selection := EditorInterface.get_selection()
 	if mechanism_selection != null and mechanism_selection.selection_changed.is_connected(_refresh_mechanism_selection):
 		mechanism_selection.selection_changed.disconnect(_refresh_mechanism_selection)
 	if is_instance_valid(_mechanism_world_wires):
-		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _mechanism_world_wires)
+		_remove_spatial_toolbar(_mechanism_world_wires)
 		_mechanism_world_wires.queue_free()
 	_mechanism_world_wires = null
 	if is_instance_valid(_story_authoring_dialog):
@@ -478,7 +695,7 @@ func _exit_tree() -> void:
 		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT,_world_editor_sidebar)
 		_world_editor_sidebar.free()
 	if is_instance_valid(_world_editor_toolbar):
-		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU,_world_editor_toolbar)
+		_remove_spatial_toolbar(_world_editor_toolbar)
 		_world_editor_toolbar.free()
 	if is_instance_valid(_editor_preparation):
 		_editor_preparation.free()
@@ -497,8 +714,11 @@ func _exit_tree() -> void:
 		remove_control_from_bottom_panel(_generation_panel)
 		_generation_panel.free()
 		_generation_panel = null
+	if is_instance_valid(_native_location_toolbar):
+		_remove_spatial_toolbar(_native_location_toolbar)
+		_native_location_toolbar.queue_free()
 	if is_instance_valid(_voxel_object_toolbar):
-		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _voxel_object_toolbar)
+		_remove_spatial_toolbar(_voxel_object_toolbar)
 		_voxel_object_toolbar.queue_free()
 	remove_tool_menu_item("Ember: Новая voxel-форма…")
 	remove_tool_menu_item("Ember: Новая компактная карта…")
@@ -546,17 +766,20 @@ func _exit_tree() -> void:
 		_battlefield_painter.shutdown()
 		_battlefield_painter = null
 	if _battlefield_toolbar:
-		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _battlefield_toolbar)
+		_remove_spatial_toolbar(_battlefield_toolbar)
 		_battlefield_toolbar.queue_free()
 		_battlefield_toolbar = null
 	if _world_surface_selector:
 		_world_surface_selector.shutdown()
 		_world_surface_selector = null
 	if _world_surface_toolbar:
-		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _world_surface_toolbar)
+		_remove_spatial_toolbar(_world_surface_toolbar)
 		_world_surface_toolbar.queue_free()
 		_world_surface_toolbar = null
 	_battlefield_paint_actions = null
+	if is_instance_valid(_spatial_toolbar):
+		remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_MENU, _spatial_toolbar)
+		_spatial_toolbar.queue_free(); _spatial_toolbar = null
 	if _graph_workspace:
 		_graph_workspace.queue_free()
 		_graph_workspace = null
@@ -747,7 +970,7 @@ func _open_voxel_assembly(group: Node3D) -> void:
 	if not session.open(group,EditorInterface.get_edited_scene_root(),get_undo_redo()):
 		push_warning(session.error)
 		return
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if workspace == null:
 		push_warning("Surface Canvas отключён.")
 		return
@@ -765,7 +988,7 @@ func _open_voxel_object(prop: EmberVoxelProp, shared: bool) -> void:
 	if not session.open(prop, get_editor_interface().get_edited_scene_root(), get_undo_redo(), shared):
 		push_warning(session.error)
 		return
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 	if workspace == null:
 		push_warning("Surface Canvas отключён. Включите его editor plugin.")
 		return
@@ -796,7 +1019,7 @@ func _open_surface_canvas(
 	surface_path: String,
 	region_blocks := Rect2i(),
 ) -> void:
-	var main_screen := EditorInterface.get_editor_main_screen()
+	var main_screen := EditorInterface.get_base_control()
 	var workspace := main_screen.find_child(
 		SURFACE_WORKSPACE_NODE, true, false
 	) as EmberVoxelSculptWorkspace
@@ -835,7 +1058,7 @@ func _rebuild_from_inspector(prop: EmberVoxelProp) -> void:
 
 
 func _voxel_refresh_guard() -> String:
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 	if workspace != null and workspace.has_unsaved_changes():
 		return "Сначала сохраните или отмените ручные изменения Canvas. Они не заменены."
 	return ""
@@ -936,11 +1159,18 @@ func _make_visible(visible: bool) -> void:
 
 
 func _forward_3d_gui_input(viewport_camera: Camera3D, event: InputEvent) -> int:
+	if is_instance_valid(_quest_point_tool) and _quest_point_tool.active():
+		return _quest_point_tool.forward_input(viewport_camera, event)
+	if is_instance_valid(_native_construction) and _native_construction._active:
+		return _native_construction.forward_input(viewport_camera, event)
 	if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
 		_stop_scene_object_brush()
 		return _mechanism_world_wires.forward_input(viewport_camera, event)
 	if is_instance_valid(_detail_brush) and _detail_brush.active:
 		return _detail_brush.forward_input(viewport_camera, event)
+	if is_instance_valid(_generation_panel) and _generation_panel.context.get("root") == EditorInterface.get_edited_scene_root():
+		if _generation_panel.forward_branch_input(viewport_camera, event):
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if is_instance_valid(_world_editor) and (_world_editor.active or _world_editor._panel_host.blocks_viewport_tools()):
 		return _world_editor.forward_input(viewport_camera,event)
 	if is_instance_valid(_walk_surface_panel):
@@ -970,6 +1200,12 @@ func _forward_3d_gui_input(viewport_camera: Camera3D, event: InputEvent) -> int:
 
 
 func _forward_3d_force_draw_over_viewport(overlay: Control) -> void:
+	if is_instance_valid(_quest_point_tool) and _quest_point_tool.active():
+		_quest_point_tool.draw(overlay)
+		return
+	if is_instance_valid(_native_construction) and _native_construction._active:
+		_native_construction.draw(overlay)
+		return
 	if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.active:
 		if not is_instance_valid(_mechanism_world_wires._camera):
 			_mechanism_world_wires._camera = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
@@ -1010,10 +1246,53 @@ func _get_plugin_name() -> String:
 	return "Ember Graph"
 
 func _get_unsaved_status(for_scene: String) -> String:
-	return _world_editor.unsaved_status(for_scene) if is_instance_valid(_world_editor) else ""
+	_cache_mechanism_forms()
+	var messages := PackedStringArray()
+	var world: String = _world_editor.unsaved_status(for_scene) if is_instance_valid(_world_editor) else ""
+	if not world.is_empty(): messages.append(world)
+	var count := 0
+	for entry in _mechanism_scene_states.values():
+		var scene: Node = entry.scene.get_ref()
+		if is_instance_valid(scene) and (for_scene.is_empty() or scene.scene_file_path == for_scene): count += entry.state.get("drafts", []).size()
+	if count > 0: messages.append("Механизмы: %d неприменённых форм.\n«Сохранить» оставит ввод в черновиках редактора.\nДля изменения сцены вернись к «Применить параметры»." % count)
+	var bounds: String = _object_inspector.bounds_unsaved_status(for_scene) if is_instance_valid(_object_inspector) else ""
+	if not bounds.is_empty(): messages.append(bounds)
+	return "\n".join(messages)
+
+func _cache_mechanism_forms() -> void:
+	for key in _mechanism_scene_states.keys():
+		if not is_instance_valid(_mechanism_scene_states[key].scene.get_ref()): _mechanism_scene_states.erase(key)
+	if not is_instance_valid(_mechanism_workspace): return
+	var scene: Node = _mechanism_workspace._scene.get_ref()
+	if is_instance_valid(scene):
+		_mechanism_scene_states[scene.get_instance_id()] = {"scene": weakref(scene), "state": _mechanism_workspace.export_form_state()}
+
+func _get_state() -> Dictionary:
+	_cache_mechanism_forms()
+	var scene := EditorInterface.get_edited_scene_root()
+	if scene == null: return {}
+	return {
+		"mechanism_forms": _mechanism_scene_states.get(scene.get_instance_id(), {}).get("state", {}).duplicate(true),
+		"standalone_bounds_forms": _object_inspector.export_bounds_forms(scene) if is_instance_valid(_object_inspector) else [],
+	}
+
+func _set_state(state: Dictionary) -> void:
+	var scene := EditorInterface.get_edited_scene_root()
+	if scene == null: return
+	var forms: Dictionary = state.get("mechanism_forms", {})
+	_mechanism_scene_states[scene.get_instance_id()] = {"scene": weakref(scene), "state": forms.duplicate(true)}
+	if is_instance_valid(_mechanism_workspace) and _mechanism_workspace._scene.get_ref() == scene:
+		_mechanism_workspace.import_form_state(forms)
+	var bounds: Variant = state.get("standalone_bounds_forms", [])
+	if is_instance_valid(_object_inspector): _object_inspector.import_bounds_forms(scene, bounds if bounds is Array else [])
 
 func _apply_changes() -> void:
-	var canvas:=EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	if is_instance_valid(_native_construction): _native_construction.flush_terrain_connections()
+	_cache_mechanism_forms()
+	if is_instance_valid(_mechanism_workspace) and not _mechanism_workspace._drafts.is_empty():
+		_mechanism_workspace._form_error("Сцена сохраняет применённое. Неприменённый ввод останется в черновиках редактора.")
+	if is_instance_valid(_world_editor): _world_editor.prepare_plan_surface_save()
+	var canvas:=EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if canvas!=null and canvas._canvas_forms!=null:canvas._forms_panel.finish_input()
 	# Godot calls this before serializing a scene. West/north preview temporarily
 	# offsets displayed groups, so restore them before scene data is packed.
@@ -1118,9 +1397,59 @@ func _create_graph_quest_conversation(anchor_path: NodePath, display_name: Strin
 	_graph_workspace.call_deferred("accept_quest_binding_save", "Создан собеседник %s · сохраните сцену Ctrl+S · Ctrl+Z отменяет" % display_name, true)
 
 
+func _begin_graph_quest_point(objective_id: String, document: Dictionary) -> void:
+	var scene := EditorInterface.get_edited_scene_root()
+	if scene == null or _interact_actions == null: return
+	var errors := preload("res://addons/ember_import/ember_quest_store.gd").validation_errors(document)
+	if not errors.is_empty():
+		_graph_workspace._status.text = errors[0]
+		return
+	for entry in EmberQuestUsageIndex.entries(document):
+		if str(entry.get("targetId", "")) == objective_id:
+			_graph_workspace._status.text = "У этой цели уже есть событие. Для места добавьте отдельную цель."
+			return
+	var terrain := _authored_location_terrain(scene)
+	if terrain == null:
+		_create_graph_quest_reach_zone(NodePath(), objective_id, document)
+		return
+	_stop_scene_object_brush()
+	if is_instance_valid(_native_construction): _native_construction.close()
+	EditorInterface.get_selection().clear()
+	EditorInterface.set_main_screen_editor("3D")
+	_quest_point_tool.open(scene, terrain, objective_id, document)
+
+
+func _quest_point_screen_changed(screen: String) -> void:
+	if screen != "3D" and is_instance_valid(_quest_point_tool) and _quest_point_tool.active():
+		_quest_point_tool.close()
+
+
+func _cancel_graph_quest_point(objective_id: String) -> void:
+	_return_to_quest_graph()
+	_graph_workspace.select_quest_tool_objective.call_deferred(objective_id)
+
+
+func _return_to_quest_graph() -> void:
+	EditorInterface.set_main_screen_editor("Ember Graph")
+
+
+func _place_graph_quest_point(scene: Node, point: Vector3, objective_id: String, document: Dictionary) -> void:
+	if scene != EditorInterface.get_edited_scene_root(): return
+	var zone := _interact_actions.create_quest_reach_zone(scene, point + Vector3.UP * 4.0, objective_id, document)
+	_return_to_quest_graph()
+	if zone == null:
+		_graph_workspace._status.text = "Место не создано. Проверьте выбранную цель."
+		return
+	EditorInterface.mark_scene_as_unsaved()
+	_graph_workspace.accept_quest_point.call_deferred(objective_id)
+
+
 func _create_graph_quest_reach_zone(anchor_path: NodePath, objective_id: String, quest_document: Dictionary) -> void:
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null or _interact_actions == null:
+		return
+	if _authored_location_terrain(root) != null:
+		_begin_graph_quest_point(objective_id, quest_document)
 		return
 	for entry in EmberQuestUsageIndex.entries(quest_document):
 		if str(entry.get("targetId", "")) == objective_id:
@@ -1218,22 +1547,33 @@ func _create_pressure_gate() -> void:
 	_mechanism_world_wires._toggle.button_pressed = true
 	_set_mechanism_editing(true)
 
+func _register_mechanism_dock() -> void:
+	# Register before native scene layout restore; replace only scene-bound controls.
+	if is_instance_valid(_mechanism_dock): return
+	_mechanism_dock = EditorDock.new(); _mechanism_dock.title = "Механизмы"
+	_mechanism_dock.default_slot = EditorDock.DOCK_SLOT_RIGHT_UL
+	_mechanism_dock.set_global(false)
+	_mechanism_dock.set_transient(true)
+	add_dock(_mechanism_dock); _mechanism_dock_added = true
+	_mechanism_dock.close()
+
 func _clear_mechanism_inspector() -> void:
 	if is_instance_valid(_mechanism_inspector): _mechanism_inspector.release_view()
-	if _mechanism_dock_added and is_instance_valid(_mechanism_dock): remove_dock(_mechanism_dock)
-	_mechanism_dock_added = false
-	if is_instance_valid(_mechanism_dock): _mechanism_dock.queue_free()
+	if is_instance_valid(_mechanism_dock): _mechanism_dock.close()
+	if is_instance_valid(_mechanism_inspector):
+		_mechanism_inspector.get_parent().remove_child(_mechanism_inspector)
+		_mechanism_inspector.queue_free()
 	if is_instance_valid(_mechanism_workspace): _mechanism_workspace.queue_free()
-	_mechanism_inspector = null; _mechanism_dock = null; _mechanism_workspace = null
+	_mechanism_inspector = null; _mechanism_workspace = null
 
 func _refresh_mechanism_selection() -> void:
-	if is_instance_valid(_mechanism_inspector) and _mechanism_dock_added:
+	if is_instance_valid(_mechanism_inspector) and is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
 		_mechanism_inspector.select_native_object()
 		_mechanism_dock.call_deferred("make_visible")
 
 func _set_mechanism_editing(enabled: bool) -> void:
 	if not enabled:
-		if _mechanism_dock_added: remove_dock(_mechanism_dock); _mechanism_dock_added = false
+		if is_instance_valid(_mechanism_dock): _mechanism_dock.close()
 		if is_instance_valid(_mechanism_workspace): _mechanism_workspace.hide()
 		return
 	var scene := EditorInterface.get_edited_scene_root() as Node3D
@@ -1241,8 +1581,8 @@ func _set_mechanism_editing(enabled: bool) -> void:
 		_mechanism_world_wires._toggle.set_pressed_no_signal(false); _mechanism_world_wires.active = false
 		return
 	if is_instance_valid(_mechanism_inspector):
-		if not _mechanism_dock_added: add_dock(_mechanism_dock); _mechanism_dock_added = true
 		_mechanism_dock.make_visible(); _refresh_mechanism_selection(); return
+	_register_mechanism_dock()
 	_mechanism_workspace = load("res://addons/ember_import/ember_mechanism_workspace.gd").new()
 	EditorInterface.get_base_control().add_child(_mechanism_workspace)
 	_mechanism_workspace.setup(scene, _interact_actions,
@@ -1259,17 +1599,16 @@ func _set_mechanism_editing(enabled: bool) -> void:
 			if kit:
 				EditorInterface.get_selection().clear()
 				EditorInterface.get_selection().add_node(kit),
-		func(): EditorInterface.save_scene()
+		func(): return EditorInterface.save_scene()
 	)
 	_mechanism_inspector = preload("res://addons/ember_import/ember_mechanism_inspector.gd").new()
-	_mechanism_dock = EditorDock.new(); _mechanism_dock.title = "Механизмы"
-	_mechanism_dock.default_slot = EditorDock.DOCK_SLOT_RIGHT_UL
 	_mechanism_dock.add_child(_mechanism_inspector)
 	_mechanism_inspector.setup(scene, _interact_actions, _mechanism_workspace, _mechanism_world_wires, func():
 		var selected := EditorInterface.get_selection().get_selected_nodes()
 		return selected[0] if selected.size() == 1 and selected[0] is Node3D else null
 	)
-	add_dock(_mechanism_dock); _mechanism_dock_added = true; _mechanism_dock.make_visible()
+	_mechanism_workspace.import_form_state(_mechanism_scene_states.get(scene.get_instance_id(), {}).get("state", {}))
+	_mechanism_dock.make_visible()
 
 
 func _open_story_authoring() -> void:
@@ -1332,6 +1671,8 @@ func _close_migration_panel() -> void:
 
 
 func _open_voxel_object_library() -> void:
+	if is_instance_valid(_quest_point_tool) and _quest_point_tool.active(): _quest_point_tool.close()
+	if is_instance_valid(_native_construction): _native_construction.close()
 	if _object_library == null:
 		return
 	var context := _voxel_object_library_context()
@@ -1365,7 +1706,7 @@ func _voxel_object_library_context() -> Dictionary:
 				if current.has_meta(preload("res://addons/ember_import/ember_voxel_generation_session.gd").PREVIEW_META):
 					transient = true
 					break
-				if current is EmberVoxelProp:
+				if current is EmberVoxelProp or current.has_meta(SceneAssets.DRAFT_META):
 					selected_3d = current as Node3D
 					break
 				current = current.get_parent()
@@ -1389,6 +1730,9 @@ func _voxel_object_library_context() -> Dictionary:
 
 
 func _open_voxel_library_resource(model_id: String) -> void:
+	if SceneAssets.is_scene_id(model_id):
+		EditorInterface.edit_resource(load(SceneAssets.path_for(model_id)))
+		return
 	var resource := EmberVoxelCatalog.native_resource(model_id)
 	if resource == null:
 		_object_library.show_status("Godot Resource для %s ещё не создан." % model_id, true)
@@ -1398,6 +1742,9 @@ func _open_voxel_library_resource(model_id: String) -> void:
 
 
 func _edit_voxel_library_template(model_id: String) -> void:
+	if SceneAssets.is_scene_id(model_id):
+		EditorInterface.open_scene_from_path(SceneAssets.path_for(model_id))
+		return
 	var resource := EmberVoxelCatalog.native_resource(model_id)
 	if resource == null:
 		_object_library.show_status("Godot Resource для %s не найден." % model_id, true)
@@ -1532,7 +1879,7 @@ func _new_voxel_tree_variant(model_id: String) -> void:
 		return
 	if not preload("res://addons/ember_import/ember_voxel_generator.gd").editing_fields(recipe).is_empty():
 		_edit_voxel_library_template(model_id)
-		var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
+		var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE, true, false) as EmberVoxelSculptWorkspace
 		if workspace != null and workspace._resource != null and workspace._resource.model_id == model_id:
 			workspace._sidebar_tabs.current_tab = 2
 		return
@@ -1587,7 +1934,7 @@ func _bind_generation_workshop() -> void:
 
 
 func _voxel_canvas_is_clean() -> bool:
-	var workspace := EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	return workspace == null or not workspace.has_unsaved_changes()
 
 func _open_selected_canvas(separating := false) -> void:
@@ -1601,7 +1948,7 @@ func _open_selected_canvas(separating := false) -> void:
 		return
 	if not _world_editor.open_object_canvas(selection[0]):return
 	if separating or selection.size()>1:
-		var workspace:=EditorInterface.get_editor_main_screen().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		var workspace:=EditorInterface.get_base_control().find_child(SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		workspace.open_scene_forms(selection,separating)
 
 
@@ -1729,7 +2076,7 @@ func _stop_scene_object_brush() -> void:
 		_object_brush.deactivate()
 
 
-func _activate_detail_brush() -> void:
+func _activate_detail_brush(kind_index := -1) -> void:
 	if not is_instance_valid(_world_editor) or not _world_editor.can_leave_panel(): return
 	var scene := EditorInterface.get_edited_scene_root() as Node3D
 	var map := scene.find_child("Map", true, false) as EmberMapLoader if scene != null else null
@@ -1740,7 +2087,10 @@ func _activate_detail_brush() -> void:
 	if is_instance_valid(_walk_surface_panel) and _walk_surface_panel.get("_brush") != null: _walk_surface_panel.get("_brush").select(0)
 	if not _world_editor._panel_host.open("details"): return
 	if _detail_brush.activate_details(scene, map, get_undo_redo()):
-		_world_editor.plugin._world_editor_dock.make_visible()
+		if kind_index >= 0:
+			_detail_brush.controls.kind.select(kind_index)
+			_detail_brush.select_kind(kind_index)
+		if _world_editor_dock_added: _world_editor_dock.make_visible()
 
 
 func _activate_object_brush(model_id: String) -> void:
@@ -1772,6 +2122,10 @@ func _activate_object_brush(model_id: String) -> void:
 	if not _object_brush.activate(root, props, packed, model_id, get_undo_redo(), tile_size):
 		_object_library.show_status("Не удалось подготовить превью объекта.", true)
 		return
+	if _object_brush.is_hedge_module() and is_instance_valid(map.authored_terrain3d):
+		var selection := EditorInterface.get_selection()
+		if map.authored_terrain3d in selection.get_selected_nodes():
+			selection.remove_node(map.authored_terrain3d)
 	if is_instance_valid(_world_editor) and _world_editor.active:
 		_world_editor.remember_object(model_id)
 	else:
@@ -1791,6 +2145,9 @@ func _open_object_brush_settings() -> void:
 
 
 func _create_voxel_prop(model_id: String, anchor: Node3D) -> void:
+	if SceneAssets.is_scene_id(model_id):
+		_place_scene_asset(model_id, anchor)
+		return
 	_stop_scene_object_brush()
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
@@ -1886,6 +2243,8 @@ func _remove_authored_voxel(parent: Node, prop: EmberVoxelProp) -> void:
 
 
 func _on_scene_changed(root: Node) -> void:
+	if is_instance_valid(_quest_point_tool): _quest_point_tool.context_changed(root)
+	if is_instance_valid(_native_construction): _native_construction.context_changed(root)
 	if not is_instance_valid(_mechanism_inspector) or _mechanism_inspector._scene != root: _clear_mechanism_inspector()
 	if is_instance_valid(_mechanism_world_wires): _mechanism_world_wires.set_scene(root)
 	if is_instance_valid(_compact_extension_dialog):
@@ -1915,9 +2274,11 @@ func _on_scene_changed(root: Node) -> void:
 		_battlefield_painter.refresh_context()
 	if _world_surface_selector:
 		_world_surface_selector.refresh_context()
+	_refresh_location_toolbar(root)
 
 
 func _refresh_voxel_gizmos() -> void:
+	_refresh_location_toolbar(EditorInterface.get_edited_scene_root())
 	if is_instance_valid(_last_selected_voxel):
 		_last_selected_voxel.update_gizmos()
 	if is_instance_valid(_last_selected_trigger):
@@ -2014,3 +2375,290 @@ func _remove_authored_duplicate(parent: Node, duplicate: EmberVoxelProp) -> void
 	if _dock:
 		_dock.show_status("Дублирование отменено.")
 		_dock.refresh()
+
+
+func _open_scene_import() -> void:
+	if _scene_import_busy: return
+	if not is_instance_valid(_scene_import_dialog):
+		_scene_import_dialog = EditorFileDialog.new()
+		_scene_import_dialog.title = "Импорт 3D в библиотеку"
+		_scene_import_dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+		_scene_import_dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+		_scene_import_dialog.filters = PackedStringArray(["*.glb ; glTF Binary", "*.blend ; Blender (внутри проекта)", "*.gltf, *.tscn ; Сцена (внутри проекта)"])
+		_scene_import_dialog.file_selected.connect(_scene_source_chosen)
+		add_child(_scene_import_dialog)
+	_scene_import_dialog.popup_centered_ratio(0.7)
+
+func _scene_source_chosen(path: String) -> void:
+	_scene_import_source = ProjectSettings.localize_path(path)
+	if not _scene_import_source.begins_with("res://") and path.get_extension().to_lower() != "glb":
+		_object_library.show_status("Внешний файл: экспортируй GLB из Blender. Для .blend/glTF с зависимостями выбери файл внутри проекта.", true)
+		return
+	if not is_instance_valid(_scene_import_name):
+		_scene_import_name = ConfirmationDialog.new()
+		_scene_import_name.title = "Имя объекта в библиотеке"
+		_scene_import_name.ok_button_text = "Добавить"
+		_scene_import_key = LineEdit.new()
+		_scene_import_key.placeholder_text = "stable_asset_id"
+		_scene_import_key.custom_minimum_size = Vector2(420, 40)
+		var fields := VBoxContainer.new()
+		fields.add_child(_scene_import_key)
+		var label := Label.new()
+		label.text = "Назначение в застройке"
+		fields.add_child(label)
+		_scene_import_facade = OptionButton.new()
+		_scene_import_facade.add_item("Обычный объект")
+		_scene_import_facade.set_item_metadata(0, "")
+		for slot: String in SceneAssets.FACADE_LABELS:
+			_scene_import_facade.add_item(SceneAssets.FACADE_LABELS[slot])
+			_scene_import_facade.set_item_metadata(_scene_import_facade.item_count - 1, slot)
+		_scene_import_facade.tooltip_text = "Окна и настенные детали появятся в «Застройка → Дом». Модель в метрах, верх +Y, лицевая сторона +Z."
+		fields.add_child(_scene_import_facade)
+		_scene_import_name.add_child(fields)
+		_scene_import_name.confirmed.connect(_import_scene_asset)
+		add_child(_scene_import_name)
+	_scene_import_key.text = path.get_file().get_basename().validate_node_name().replace(" ", "_").replace("-", "_")
+	_scene_import_facade.select(0)
+	_scene_import_name.popup_centered()
+
+func _import_scene_asset() -> void:
+	if _scene_import_busy: return
+	var key := _scene_import_key.text.strip_edges()
+	if not key.is_valid_identifier():
+		_object_library.show_status("Имя: латинские буквы, цифры и подчёркивание.", true)
+		return
+	var facade_slot := str(_scene_import_facade.get_selected_metadata())
+	var source := _scene_import_source
+	var external := ""
+	if not source.begins_with("res://"):
+		external = source
+		source = SceneAssets.imported_source_path(key)
+		if FileAccess.file_exists(SceneAssets.path_for(SceneAssets.PREFIX + key)):
+			_object_library.show_status("Имя занято. Выбери существующий объект → Ещё → Обновить источник.", true)
+			return
+		var copied := SceneAssets.copy_glb(external, source)
+		if not copied.ok:
+			_object_library.show_status(str(copied.error), true)
+			return
+	_scene_import_busy = true
+	_object_library.show_status("Штатный импорт Godot…")
+	var imported := await _reimport_scene_source(source, false)
+	if not imported:
+		_scene_import_busy = false
+		if not external.is_empty(): DirAccess.remove_absolute(ProjectSettings.globalize_path(source))
+		_object_library.show_status("Штатный импорт не завершился успешно. Проверь журнал импорта Godot; шаблон не создан.", true)
+		return
+	var result := SceneAssets.register_scene(source, key, external, SceneAssets.DIRECTORY, {}, facade_slot)
+	_scene_import_busy = false
+	if not result.ok:
+		_object_library.show_status(str(result.error), true)
+		return
+	EditorInterface.get_resource_filesystem().scan()
+	_object_library.refresh(str(result.id))
+	var status := "Добавлен «%s»." % key
+	if not facade_slot.is_empty():
+		status += " Карточка доступна в «Застройка → Дом → %s»." % ("Окна" if facade_slot == "window" else "На стену")
+	_object_library.show_status(status)
+
+func _reimport_scene_source(path: String, force := true) -> bool:
+	var filesystem := EditorInterface.get_resource_filesystem()
+	while filesystem.is_scanning() or filesystem.is_importing(): await get_tree().process_frame
+	filesystem.scan()
+	await get_tree().process_frame
+	while filesystem.is_scanning() or filesystem.is_importing(): await get_tree().process_frame
+	var deadline := Time.get_ticks_msec() + 30000
+	while filesystem.get_file_type(path).is_empty():
+		if Time.get_ticks_msec() > deadline: return false
+		await get_tree().process_frame
+	if force and path.get_extension() != "tscn": filesystem.reimport_files(PackedStringArray([path]))
+	await get_tree().process_frame
+	while filesystem.is_scanning() or filesystem.is_importing(): await get_tree().process_frame
+	if path.get_extension() == "tscn": return ResourceLoader.exists(path, "PackedScene")
+	var directory := filesystem.get_filesystem_path(path.get_base_dir())
+	if directory == null: return false
+	var index := directory.find_file_index(path.get_file())
+	return index >= 0 and directory.get_file_import_is_valid(index)
+
+func _update_scene_source(id: String) -> void:
+	if _scene_import_busy: return
+	var info := SceneAssets.metadata(SceneAssets.path_for(id))
+	if not info.has("source"): return
+	var previous := FileAccess.get_file_as_bytes(str(info.source))
+	if not str(info.get("external", "")).is_empty():
+		var copied := SceneAssets.copy_glb(str(info.external), str(info.source), true)
+		if not copied.ok:
+			_object_library.show_status(str(copied.error), true)
+			return
+	_scene_import_busy = true
+	var imported := await _reimport_scene_source(str(info.source))
+	if not imported:
+		if not str(info.get("external", "")).is_empty():
+			var restored := SceneAssets.restore_source(str(info.source), previous)
+			if restored: await _reimport_scene_source(str(info.source))
+			else: push_error("Не удалось восстановить источник: " + str(info.source))
+		_scene_import_busy = false
+		_object_library.show_status("Godot отклонил импорт. Обновление не принято; шаблон не перезаписан.", true)
+		return
+	_scene_import_busy = false
+	_object_library.refresh(id)
+	_object_library.show_status("Источник обновлён. Шаблон, размещение и локальные правки не перезаписаны. Открытую сцену проверь после штатного обновления Godot.")
+
+func _import_warehouse_asset(entry: Dictionary) -> void:
+	if _scene_import_busy or not str(entry.get("key", "")).is_valid_identifier():
+		return
+	var key := str(entry.key)
+	var target := SceneAssets.imported_source_path(key)
+	if FileAccess.file_exists(SceneAssets.path_for(SceneAssets.PREFIX + key)):
+		_object_library.show_status("Имя занято существующим шаблоном.", true)
+		return
+	_scene_import_busy = true
+	_object_library.show_status("Подготовка выбранной модели…")
+	var prepared := Warehouse.stage_glb(Warehouse.root_path(), entry)
+	if prepared.has("error"):
+		_scene_import_busy = false
+		_object_library.show_status(str(prepared.error), true)
+		return
+	var copied := SceneAssets.copy_glb(str(prepared.path), target)
+	if prepared.temporary:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(str(prepared.path)))
+	if not copied.ok:
+		_scene_import_busy = false
+		_object_library.show_status(str(copied.error), true)
+		return
+	var result := {"ok": false, "error": "Godot не завершил импорт источника."}
+	if await _reimport_scene_source(target, false):
+		result = SceneAssets.register_scene(target, key, "", SceneAssets.DIRECTORY, Warehouse.provenance(entry))
+	if not result.ok:
+		_scene_import_busy = false
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
+		EditorInterface.get_resource_filesystem().scan()
+		_object_library.show_status(str(result.error), true)
+		return
+	var filesystem := EditorInterface.get_resource_filesystem()
+	filesystem.scan()
+	# Imported textures can queue a second pass after the scene becomes valid.
+	for frame in 3:
+		await get_tree().process_frame
+	while filesystem.is_scanning() or filesystem.is_importing():
+		await get_tree().process_frame
+	_scene_import_busy = false
+	_object_library.refresh(str(entry.id))
+	_object_library.show_status("«%s» добавлен в проект. Выбери набросок, чтобы заменить его форму." % entry.title)
+
+
+func _add_asset_draft(anchor: Node3D) -> void:
+	var root := EditorInterface.get_edited_scene_root()
+	if root == null:
+		return
+	var props := root.get_node_or_null("Map/Props") as Node3D
+	if props == null:
+		return
+	var entry := root.get_node_or_null("Map/Regions/Entry") as Node3D
+	var position := props.global_position
+	if is_instance_valid(anchor):
+		position = anchor.global_position + Vector3(2.0, 0.0, 0.0)
+	elif entry != null:
+		position = entry.global_position
+	var terrain := root.get_node_or_null("Map/Terrain3D") as Terrain3D
+	if terrain != null and terrain.data != null:
+		var floor_height := terrain.data.get_surface_height(position)
+		if is_finite(floor_height):
+			position.y = floor_height
+	var draft := Node3D.new()
+	draft.name = "Набросок"
+	draft.position = props.to_local(position)
+	draft.set_meta(SceneAssets.DRAFT_META, true)
+	var visual := AssetDraftBox.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE) as Node3D
+	draft.add_child(visual)
+	var undo := get_undo_redo()
+	undo.create_action("Добавить набросок", UndoRedo.MERGE_DISABLE, root)
+	undo.add_do_method(self, "_attach_scene_asset", props, draft, root)
+	undo.add_do_property(visual, &"owner", root)
+	undo.add_do_reference(draft)
+	undo.add_undo_method(self, "_detach_scene_asset", props, draft)
+	undo.commit_action()
+
+
+func _replace_asset_draft(id: String, anchor: Node3D) -> void:
+	var root := EditorInterface.get_edited_scene_root()
+	if root == null or not is_instance_valid(anchor) or anchor.owner != root \
+			or not anchor.has_meta(SceneAssets.DRAFT_META) or not SceneAssets.is_scene_id(id):
+		return
+	var old := anchor.get_node_or_null("Visual") as Node3D
+	if old == null or old.owner != root:
+		_object_library.show_status("Нужен локальный дочерний узел Visual.", true)
+		return
+	var template := load(SceneAssets.path_for(id)) as PackedScene
+	if template == null:
+		return
+	var visual := template.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE) as Node3D
+	if visual == null:
+		return
+	var bounds := SceneAssets.mesh_bounds(visual)
+	if not bounds.has_surface():
+		visual.free()
+		_object_library.show_status("У шаблона нет меша для размещения.", true)
+		return
+	var center := bounds.get_center()
+	visual.position = -Vector3(center.x, bounds.position.y, center.z)
+	visual.name = "Visual"
+	var undo := get_undo_redo()
+	undo.create_action("Заменить форму наброска", UndoRedo.MERGE_DISABLE, root)
+	undo.add_do_method(self, "_swap_asset_draft_visual", anchor, old, visual, root)
+	undo.add_undo_method(self, "_swap_asset_draft_visual", anchor, visual, old, root)
+	undo.add_do_reference(visual)
+	undo.add_undo_reference(old)
+	undo.commit_action()
+	_object_library.show_status("Форма заменена. Положение и привязки сохранены · Ctrl+Z отменяет.")
+
+
+func _swap_asset_draft_visual(anchor: Node3D, old: Node3D, visual: Node3D, root: Node) -> void:
+	var order := old.get_index()
+	anchor.remove_child(old)
+	anchor.add_child(visual)
+	anchor.move_child(visual, order)
+	visual.owner = root
+	EditorInterface.mark_scene_as_unsaved()
+	var selection := EditorInterface.get_selection()
+	selection.clear()
+	selection.add_node(anchor)
+
+
+func _place_scene_asset(id: String, anchor: Node3D) -> void:
+	_stop_scene_object_brush()
+	var root := EditorInterface.get_edited_scene_root()
+	if root == null: return
+	var map := root.find_child("Map", true, false) as EmberMapLoader
+	var parent := map.get_node_or_null("Props") if map != null else root
+	if not parent is Node3D: return
+	var packed := load(SceneAssets.path_for(id)) as PackedScene
+	if packed == null: return
+	var instance := packed.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE) as Node3D
+	if instance == null: return
+	var position := Vector3.ZERO
+	var source := str(SceneAssets.metadata(SceneAssets.path_for(id)).get("source", ""))
+	var units := map.imported_tile_size if map != null and source.get_extension() != "tscn" else 1.0
+	instance.scale *= units
+	if is_instance_valid(anchor): position = anchor.global_position + Vector3(units, 0, 0)
+	else:
+		var start := root.find_child("player_start", true, false) as Node3D
+		if start != null: position = start.global_position
+	instance.position = (parent as Node3D).to_local(position)
+	var undo := get_undo_redo()
+	undo.create_action("Добавить 3D-объект", UndoRedo.MERGE_DISABLE, root)
+	undo.add_do_method(self, "_attach_scene_asset", parent, instance, root)
+	undo.add_do_reference(instance)
+	undo.add_undo_method(self, "_detach_scene_asset", parent, instance)
+	undo.commit_action()
+
+func _attach_scene_asset(parent: Node, instance: Node3D, root: Node) -> void:
+	parent.add_child(instance, true)
+	instance.owner = root
+	EditorInterface.mark_scene_as_unsaved()
+	EditorInterface.get_selection().clear()
+	EditorInterface.get_selection().add_node(instance)
+
+func _detach_scene_asset(parent: Node, instance: Node3D) -> void:
+	EditorInterface.get_selection().remove_node(instance)
+	if instance.get_parent() == parent: parent.remove_child(instance)
+	EditorInterface.mark_scene_as_unsaved()

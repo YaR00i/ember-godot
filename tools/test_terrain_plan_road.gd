@@ -181,6 +181,13 @@ func _check_surface_road_profile() -> void:
 		and dry_result.profile.kinds.has(StreetPlot.RoadSupport.LEDGE), "smooth road profile reaches its ledge without proposing a bridge")
 	if dry_result.has("node"):
 		dry_result.node.free()
+	var plain_ground := func(point: Vector2) -> Dictionary:
+		return {"solid":true, "position":Vector3(point.x, point.x * 0.2, point.y)}
+	var regular_street := StreetPlot.make_surface_road(region, plain_ground, 1.0, Callable(), false)
+	check(regular_street.has("node"), "street on dry Terrain3D does not need a ledge")
+	if regular_street.has("node"): regular_street.node.free()
+	check(StreetPlot.make_surface_road(region, plain_ground, 1.0).has("error"),
+		"the ledge tool still requires the selected support")
 	for mode in ["void", "water", "cut", "open"]:
 		var floor_sample := func(point: Vector2) -> Dictionary:
 			if point.x < 5.0 or (mode != "open" and point.x > 8.0):
@@ -491,6 +498,13 @@ func _run() -> void:
 	var unpaved: Resource = paved.output_plan.working_copy()
 	unpaved.regions[1].parameters.erase("surface")
 	check(compose(paved.candidate, unpaved).candidate.column_value("top_materials", index) == soil, "switch paving back to soil")
+	var stone_plan: Resource = plan.working_copy()
+	stone_plan.regions[1].parameters.surface = "stone"
+	var stone := compose(source, stone_plan)
+	if stone.candidate == null: quit(1); return
+	var stone_slot: int = stone.candidate.palette_material_ids.find("stone")
+	check(stone_slot > 0 and stone.candidate.column_value("top_materials", index) == stone_slot,
+		"stone road profile uses the stone material, including in the compact planner")
 	paved_plan.regions[1].parameters.surface = "unknown"
 	check(not paved_plan.validation_errors().is_empty(), "unknown road surface rejected")
 	var missing_soil: Resource = source.working_copy(); missing_soil.palette_surface_roles[soil] = ""; missing_soil.palette_material_ids[soil] = ""

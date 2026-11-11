@@ -131,7 +131,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 				if not _inside(p): continue
 				var n := p.x + p.y * source.width
 				if not present.is_empty() and present[n] == 0: continue
-				if _wet(n) or river_guard[n] != 0 or source.heights[n] > source.water_levels[i] + HEIGHT_LIMIT: continue
+				if _wet(n) or river_guard[n] != 0 or source.water_floor_value(n) > source.water_levels[i] + HEIGHT_LIMIT: continue
 				if _slots[i] < 0:
 					_slots[i] = queue.size()
 					queue.append(Vector4(x, z, -0.5, source.water_levels[i]))
@@ -154,7 +154,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 			if _slots[i] >= 0 or _wet(i) == dry: continue
 			if not dry and ocean[i] == 0: continue
 			if dry and river_guard[i] != 0: continue
-			if dry and source.heights[i] > item.w + HEIGHT_LIMIT: continue
+			if dry and source.water_floor_value(i) > item.w + HEIGHT_LIMIT: continue
 			_slots[i] = queue.size()
 			queue.append(Vector4(p.x, p.y, distance if dry else -distance, item.w))
 	records = queue
@@ -198,7 +198,7 @@ func _prepare_records(source: EmberTerrainPilotResource, origin: Vector2i,
 			var tile := Vector2i((p.x + origin.x) / TILE_SIZE, (p.y + origin.y) / TILE_SIZE)
 			if not dry_tiles.has(tile): dry_tiles[tile] = PackedVector4Array()
 			var cells: PackedVector4Array = dry_tiles[tile]
-			cells.append(Vector4(p.x + origin.x, p.y + origin.y, source.origin_y + source.heights[p.x + p.y * source.width], item.w))
+			cells.append(Vector4(p.x + origin.x, p.y + origin.y, source.origin_y + source.water_floor_value(p.x + p.y * source.width), item.w))
 			dry_tiles[tile] = cells
 	bounds = Rect2i(low, high - low + Vector2i.ONE)
 	_info.resize(bounds.size.x * bounds.size.y * 4)
@@ -228,7 +228,7 @@ func _prepare_records(source: EmberTerrainPilotResource, origin: Vector2i,
 		_grain_sin[index] = sin(grain_angle)
 		_grain_cos[index] = cos(grain_angle)
 		_info[slot] = item.z
-		_info[slot + 1] = source.origin_y + source.heights[p.x + p.y * source.width]
+		_info[slot + 1] = source.origin_y + source.water_floor_value(p.x + p.y * source.width)
 		_info[slot + 2] = source.origin_y + item.w
 		_info[slot + 3] = 1.0
 	_pack_static_records()
@@ -540,7 +540,7 @@ func surface_height(point: Vector2, unclamped := false) -> float:
 
 
 func _wet(index: int) -> bool:
-	return _source.water_materials[index] > 0 and _source.water_levels[index] > _source.heights[index]
+	return _source.water_materials[index] > 0 and _source.water_levels[index] > _source.water_floor_value(index)
 
 
 func _inside(p: Vector2i) -> bool:

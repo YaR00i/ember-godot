@@ -4,6 +4,7 @@ signal component_selected(circuit: Node3D, id: String)
 signal document_result(message: String)
 ## Native scene authoring view. All changes use InspectorActions and the scene history.
 const Model = preload("res://scripts/ember_mechanism_graph.gd")
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 var _scene: WeakRef
 var _circuit: WeakRef
 var _actions: RefCounted
@@ -30,6 +31,20 @@ var _signature := ""
 var _property_fields: VBoxContainer
 var _context_properties := false
 var _remove_button: Button
+# UI-only; restored through native editor state, never serialized into the scene.
+var _form_circuit: WeakRef
+var _form_id := ""
+var _form_baseline := {}
+var _drafts := {}
+var _typed_numbers := {}
+var _loading_form := false
+var _draft_hint: Label
+var _draft_picker: OptionButton
+var _discard_form: Button
+var _discard_all: Button
+var _discard_confirm: ConfirmationDialog
+var _apply_button: Button
+
 func _init() -> void:
 	visible = false
 
@@ -40,6 +55,7 @@ func setup(scene: Node3D, actions: RefCounted, current_scene: Callable = Callabl
 	_create = create
 	_save = save
 	title = "Ember · Механизмы"
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	min_size = Vector2i(980, 680)
 	_build()
 	_refresh()
@@ -49,6 +65,7 @@ func root_circuit() -> Node3D:
 	return _circuit.get_ref() as Node3D if _circuit != null else null
 func focus_component(circuit: Node3D, id: String) -> void:
 	if circuit == null: return
+	_capture_form()
 	_circuit = weakref(circuit)
 	_selected = id
 	_refresh()
@@ -63,6 +80,8 @@ func _build() -> void:
 	_picker = OptionButton.new()
 	_picker.name = "MechanismCircuit"
 	_picker.custom_minimum_size.x = 240
+	_picker.fit_to_longest_item = false; _picker.clip_text = true
+	_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_picker.item_selected.connect(func(_index):
 		_circuit = weakref(_picker.get_selected_metadata())
 		_selected = ""
@@ -74,13 +93,10 @@ func _build() -> void:
 		if _create.is_valid(): _create.call(); _refresh()
 		else: _message.text = "Создание набора доступно в редакторе Godot."
 	)
-	_button(toolbar, "Отменить", _undo.bind(false))
-	_button(toolbar, "Повторить", _undo.bind(true))
-	_button(toolbar, "Сохранить сцену", func():
-		if not _available(): _message.text = "Карта сменилась. Открой окно заново."; return
-		if _save.is_valid(): _save.call()
-		else: _message.text = "В F6 изменения временные. Для сохранения открой механизм в редакторе."
-	)
+	_button(toolbar, "Отменить правку", _undo.bind(false))
+	_button(toolbar, "Вернуть правку", _undo.bind(true))
+	var save := _button(toolbar, "Сохранить сцену", _save_scene)
+	save.tooltip_text = "Записать применённые изменения в сцену. Параметры формы сначала применяются к выбранному компоненту."
 	_message = Label.new()
 	_message.name = "MechanismMessage"
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -133,14 +149,45 @@ func _build() -> void:
 	_lift.allow_greater = true; _lift.allow_lesser = true
 	_seconds.allow_greater = true; _settle.allow_greater = true
 	_button(fields, "Добавить компонент", _add_component).name = "AddComponent"
-	_button(fields, "Применить параметры", _apply_fields)
+	var apply := _button(fields, "Применить параметры", _apply_fields)
+	_apply_button = apply
+	apply.theme_type_variation = &"WorkshopPrimaryButton"
+	apply.tooltip_text = "Применить параметры к компоненту сцены одной командой Undo. Для записи на диск — «Сохранить сцену»."
+	_draft_hint = Label.new(); _draft_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_draft_hint.name = "MechanismPendingFields"; fields.add_child(_draft_hint)
+	_draft_picker = OptionButton.new(); _draft_picker.name = "MechanismPendingComponents"
+	_draft_picker.fit_to_longest_item = false; _draft_picker.clip_text = true; fields.add_child(_draft_picker)
+	_draft_picker.item_selected.connect(func(index):
+		var draft: Dictionary = _drafts.get(_draft_picker.get_item_metadata(index), {})
+		var circuit: Node3D = draft.circuit.get_ref() if not draft.is_empty() else null
+		if is_instance_valid(circuit) and circuit.component(str(draft.id)) != null: focus_component(circuit, str(draft.id))
+	)
+	_discard_form = _button(fields, "Сбросить ввод компонента", discard_form)
+	_discard_all = _button(fields, "Сбросить весь ввод…", func(): _discard_confirm.popup_centered(Vector2i(460, 170)))
+	_discard_all.tooltip_text = "Сбросить неприменённые поля всех компонентов; сцена и Undo не меняются."
+	_discard_confirm = ConfirmationDialog.new(); _discard_confirm.title = "Сбросить ввод механизма?"
+	_discard_confirm.ok_button_text = "Сбросить ввод"
+	_discard_confirm.dialog_text = "Неприменённые параметры всех компонентов будут сброшены. Сцена и Undo не изменятся."
+	_discard_confirm.confirmed.connect(discard_all_forms); _discard_all.add_child(_discard_confirm)
+	_name.text_changed.connect(func(_text): _capture_form())
+	for key in _number_controls():
+		_number_controls()[key].value_changed.connect(_number_value_changed.bind(key))
+		_number_controls()[key].get_line_edit().text_changed.connect(_number_text_changed.bind(key))
+		_number_controls()[key].get_line_edit().focus_exited.connect(func(): _restore_number_text.call_deferred(key))
+		_number_controls()[key].get_line_edit().text_submitted.connect(func(_text): _restore_number_text.call_deferred(key))
+	for picker in [_kind, _target, _crate, _clearance]:
+		picker.item_selected.connect(func(_index): _capture_form())
+	_update_draft_hint()
 	_remove_button = _button(fields, "Удалить выбранный", func():
 		if not _selected.is_empty(): _delete_nodes([StringName(_selected)])
 	)
 func _button(parent: Node, label: String, callback: Callable) -> Button:
 	var button := Button.new(); button.text = label
+	button.clip_text = true; button.tooltip_text = label
 	button.pressed.connect(callback)
 	parent.add_child(button)
+	if parent is HBoxContainer:
+		button.custom_minimum_size.x = button.get_theme_font("font").get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, button.get_theme_font_size("font_size")).x + 24
 	return button
 func _field_picker(parent: Node, title_text: String, node_name: String) -> OptionButton:
 	var label := Label.new(); label.text = title_text; parent.add_child(label)
@@ -158,6 +205,7 @@ func _number(parent: Node, text: String, node_name: String, minimum: float, maxi
 	parent.add_child(number)
 	return number
 func _refresh() -> void:
+	_capture_form()
 	if not is_instance_valid(_picker) or not _available(): return
 	var selected := root_circuit()
 	_picker.clear()
@@ -172,6 +220,7 @@ func _refresh() -> void:
 	_circuit = weakref(_picker.get_selected_metadata()) if _picker.item_count > 0 else null
 	_render()
 func _render() -> void:
+	_capture_form()
 	for node in _graph.get_children():
 		if node is GraphNode: _graph.remove_child(node); node.queue_free()
 	_graph.clear_connections()
@@ -209,9 +258,11 @@ func _render() -> void:
 	else: _fill_bindings()
 	_signature = ""
 func _select(id: String) -> void:
+	_capture_form()
 	_selected = id
 	for row in _document.get("nodes", []):
 		if str(row.id) != id: continue
+		_loading_form = true; _typed_numbers.clear()
 		_name.text = str(row.label)
 		for i in _kind.item_count:
 			if str(_kind.get_item_metadata(i)) == str(row.kind): _kind.select(i)
@@ -223,8 +274,21 @@ func _select(id: String) -> void:
 		_hold.value = float(row.get("hold_seconds", 3.0))
 		var offset: Vector3 = row.get("offset", Vector3(0, 40, 0))
 		_lift.value = offset.y
+		for number in _number_controls().values(): number.get_line_edit().text = str(number.value)
+		_form_circuit = weakref(root_circuit()); _form_id = id
+		_form_baseline = _control_values()
+		var draft: Dictionary = _drafts.get(_form_key(), {})
+		if not draft.is_empty():
+			var merged := _form_baseline.duplicate(true)
+			for key in draft.values:
+				if key == "raw" or draft.values[key] != draft.base.get(key): merged[key] = draft.values[key]
+			_restore_controls(merged)
+		_loading_form = false
+		_capture_form(); _update_draft_hint()
 		component_selected.emit(root_circuit(), id)
 		return
+	_form_id = ""
+	_update_draft_hint()
 func _fill_bindings(row: Dictionary = {}) -> void:
 	var circuit := root_circuit()
 	var kind := str(_kind.get_selected_metadata())
@@ -277,6 +341,7 @@ func take_property_editor() -> VBoxContainer:
 
 func add_logic(kind: String, source_id: String = "", world_position: Variant = null) -> String:
 	if kind not in ["all", "any", "not", "hold", "latch"] or not _available() or root_circuit() == null: return ""
+	_capture_form(); _form_id = ""
 	for i in _kind.item_count:
 		if str(_kind.get_item_metadata(i)) == kind: _kind.select(i); break
 	_name.text = str(Model.LABELS[kind]); _fill_bindings()
@@ -329,6 +394,7 @@ func _add_component() -> void:
 		_graph.set_selected(node)
 		_graph.scroll_offset = node.position_offset * _graph.zoom - Vector2(120, 120)
 func _apply_fields() -> void:
+	if not _flush_numbers(): return
 	if _selected.is_empty(): _message.text = "Выбери карточку в схеме."; return
 	var document := _document.duplicate(true)
 	for index in document.nodes.size():
@@ -361,12 +427,14 @@ func _move_nodes() -> void:
 		if node: row["position"] = node.position_offset
 	_apply(document)
 func _apply(document: Dictionary) -> void:
+	_capture_form()
 	if not _available() or root_circuit() == null: _message.text = "Карта сменилась. Открой окно заново."; return
 	var result: Dictionary = _actions.apply_mechanism_document(root_circuit(), document)
 	if not result.ok: _message.text = str(result.error)
 	else: _render()
 	document_result.emit(str(result.error) if not result.ok else "Изменения применены")
 func _undo(redo: bool) -> void:
+	_capture_form()
 	if not _available() or root_circuit() == null: return
 	var history: Object = _actions.get("_undo_redo")
 	if history.has_method("get_history_undo_redo"): history = history.get_history_undo_redo(history.get_object_history_id(root_circuit()))
@@ -405,3 +473,140 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_undo(event.shift_pressed); get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_Y:
 			_undo(true); get_viewport().set_input_as_handled()
+
+
+func _number_controls() -> Dictionary:
+	return {"seconds": _seconds, "settle": _settle, "required_weight": _weight, "character_weight": _actor_weight, "hold_seconds": _hold, "lift": _lift}
+
+func export_form_state() -> Dictionary:
+	_capture_form()
+	var scene: Node = _scene.get_ref() if _scene != null else null
+	var entries := []
+	if not is_instance_valid(scene): return {}
+	for draft in _drafts.values():
+		var circuit: Node = draft.circuit.get_ref()
+		if not is_instance_valid(circuit) or (circuit != scene and not scene.is_ancestor_of(circuit)): continue
+		entries.append({"circuit": scene.get_path_to(circuit), "id": draft.id, "base": draft.base.duplicate(true), "values": draft.values.duplicate(true)})
+	return {"drafts": entries}
+
+func import_form_state(state: Dictionary) -> void:
+	var scene: Node = _scene.get_ref() if _scene != null else null
+	if not is_instance_valid(scene): return
+	_drafts.clear(); _form_id = ""; _form_baseline.clear(); _typed_numbers.clear()
+	var entries: Variant = state.get("drafts", [])
+	if not entries is Array: entries = []
+	for entry in entries:
+		if not entry is Dictionary or not entry.get("base") is Dictionary or not entry.get("values") is Dictionary: continue
+		var keys := ["label", "kind", "target", "crate", "clearance", "seconds", "settle", "required_weight", "character_weight", "hold_seconds", "lift", "raw"]
+		if not entry.base.has_all(keys) or not entry.values.has_all(keys) or not entry.values.raw is Dictionary: continue
+		var path := NodePath(str(entry.get("circuit", "")))
+		if path.is_empty() or path.is_absolute(): continue
+		var circuit := scene.get_node_or_null(path) as Node3D
+		if circuit == null or not circuit.has_method("component") or not circuit.has_method("snapshot"): continue
+		if circuit != scene and not scene.is_ancestor_of(circuit): continue
+		var id := str(entry.get("id", ""))
+		if id.is_empty(): continue
+		var key := "%d/%s" % [circuit.get_instance_id(), id]
+		_drafts[key] = {"circuit": weakref(circuit), "id": id, "base": entry.base.duplicate(true), "values": entry.values.duplicate(true)}
+	_select(_selected); _update_draft_hint()
+
+func _form_key() -> String:
+	var circuit: Node3D = _form_circuit.get_ref() if _form_circuit != null else null
+	return "%d/%s" % [circuit.get_instance_id(), _form_id] if is_instance_valid(circuit) and not _form_id.is_empty() else ""
+
+func _control_values() -> Dictionary:
+	var values := {"label": _name.text, "kind": str(_kind.get_selected_metadata()), "raw": {}}
+	for pair in [["target", _target], ["crate", _crate], ["clearance", _clearance]]: values[pair[0]] = str(pair[1].get_selected_metadata())
+	for key in _number_controls():
+		values[key] = _number_controls()[key].value
+		if _typed_numbers.has(key): values.raw[key] = _typed_numbers[key]
+	return values
+
+func _choose(picker: OptionButton, value: String) -> void:
+	for index in picker.item_count:
+		if str(picker.get_item_metadata(index)) == value: picker.select(index); return
+
+func _restore_controls(values: Dictionary) -> void:
+	_name.text = str(values.label); _choose(_kind, str(values.kind))
+	_fill_bindings(values)
+	for key in _number_controls(): _number_controls()[key].value = float(values[key])
+	_typed_numbers.clear()
+	for key in values.get("raw", {}):
+		_number_controls()[key].get_line_edit().text = str(values.raw[key]); _typed_numbers[key] = str(values.raw[key])
+
+func _number_text_changed(text: String, key: String) -> void:
+	if _loading_form: return
+	_typed_numbers[key] = text; _capture_form()
+
+func _number_value_changed(_value: float, key: String) -> void:
+	if _loading_form: return
+	_typed_numbers.erase(key); _capture_form()
+
+func _restore_number_text(key: String) -> void:
+	if _typed_numbers.has(key): _number_controls()[key].get_line_edit().text = str(_typed_numbers[key])
+
+func _capture_form() -> void:
+	if _loading_form or _form_baseline.is_empty() or _form_key().is_empty(): return
+	var key := _form_key()
+	var values := _control_values()
+	if values == _form_baseline: _drafts.erase(key)
+	else: _drafts[key] = {"circuit": _form_circuit, "id": _form_id, "base": _form_baseline.duplicate(true), "values": values}
+	_update_draft_hint()
+
+func _update_draft_hint() -> void:
+	if not is_instance_valid(_draft_hint): return
+	var count := _drafts.size()
+	_draft_hint.visible = count > 0
+	_draft_hint.text = "Не применено: %d. Ввод сохраняется при выборе компонента." % count
+	_draft_picker.clear(); _draft_picker.visible = count > 1
+	for key in _drafts:
+		var draft: Dictionary = _drafts[key]
+		var circuit: Node3D = draft.circuit.get_ref()
+		var valid := is_instance_valid(circuit) and circuit.component(str(draft.id)) != null
+		_draft_picker.add_item((str(circuit.name) + " · " if is_instance_valid(circuit) else "") + str(draft.values.label) + ("" if valid else " · удалён"))
+		var index := _draft_picker.item_count - 1
+		_draft_picker.set_item_metadata(index, key); _draft_picker.set_item_disabled(index, not valid)
+		if key == _form_key(): _draft_picker.select(index)
+	_discard_form.visible = _drafts.has(_form_key())
+	_discard_all.visible = count > 0
+	if is_instance_valid(_apply_button): _apply_button.disabled = _row(_selected).is_empty()
+
+func discard_form() -> void:
+	_drafts.erase(_form_key()); _form_baseline.clear(); _typed_numbers.clear()
+	_select(_selected)
+
+func discard_all_forms() -> void:
+	_drafts.clear(); _form_baseline.clear(); _typed_numbers.clear()
+	_select(_selected)
+
+func _flush_numbers() -> bool:
+	_loading_form = true
+	for key in _typed_numbers:
+		var number: SpinBox = _number_controls()[key]
+		var text := str(_typed_numbers[key]).replace(",", ".")
+		var expression := Expression.new()
+		if expression.parse(text) != OK:
+			number.get_line_edit().text = str(_typed_numbers[key])
+			_loading_form = false; _form_error("Проверь число в поле: " + str(number.get_meta("field_label").text)); return false
+		var value: Variant = expression.execute([], null, false)
+		if expression.has_execute_failed() or (not value is float and not value is int) or not is_finite(float(value)):
+			number.get_line_edit().text = str(_typed_numbers[key])
+			_loading_form = false; _form_error("Проверь число в поле: " + str(number.get_meta("field_label").text)); return false
+		number.get_line_edit().text = str(value); number.apply()
+	_typed_numbers.clear(); _loading_form = false
+	return true
+
+func _save_scene() -> bool:
+	_capture_form()
+	if not _drafts.is_empty():
+		_form_error("Сначала примени или сбрось ввод (%d)." % _drafts.size()); return false
+	if not _available() or not _save.is_valid():
+		_form_error("Сохранение доступно для текущей сцены в редакторе Godot."); return false
+	var result: Variant = _save.call()
+	if result is int and result != OK:
+		_form_error("Не удалось сохранить сцену: " + error_string(result)); return false
+	document_result.emit("Сцена сохранена"); return true
+
+func _form_error(message: String) -> void:
+	_message.text = message
+	document_result.emit(message)

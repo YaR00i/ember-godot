@@ -699,6 +699,10 @@ func refresh() -> void:
 		if key == "world_look" and is_instance_valid(_map):
 			choice.disabled = _map.compact_terrain == null or _map.compact_ground_style != 1
 			choice.tooltip_text = "Общий облик земли, камней, деревьев и травы. Требуется детальная исходная поверхность земли."
+			if _map.native_terrain!=null:
+				var bridge:Node=_map._native_terrain_bridge
+				choice.tooltip_text="Детальный Terrain3D — источник. Остальные облики вычисляются из его высот и материалов."
+				if bridge!=null and bridge.presentation!=null and bridge.presentation.busy:choice.tooltip_text=bridge.presentation.state
 		if key == "compact_ground_style" and is_instance_valid(_map):
 			var terrain := _map.compact_terrain
 			choice.disabled = _map.world_look >= 0 or terrain == null or terrain.width*terrain.depth > _map.smooth_column_limit()
@@ -738,6 +742,7 @@ func refresh() -> void:
 			picker.color = _target(key).get(_property(key))
 	var anomaly := _target("anomaly_radius") as Node
 	_anomaly_hint.text = "На этой карте нет сферы WorldAnomaly." if anomaly == null else "Снаружи — детальный мир. " + str(anomaly.preparation_state) + (". Для сферы выберите детальный облик всей локации." if _map.world_look != 0 else "")
+	if anomaly!=null and _map.native_terrain!=null:_anomaly_hint.text="Детальный Terrain3D — источник сферы. "+str(anomaly.preparation_state)+(". Для сферы выберите детальный облик всей локации." if _map.world_look!=0 else "")
 	_syncing = false
 
 

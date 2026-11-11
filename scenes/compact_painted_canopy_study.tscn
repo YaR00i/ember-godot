@@ -1,0 +1,59 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/imported/painted_round_tree_study.tscn" id="oak"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/painted_tall_tree_study.tscn" id="tall"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/painted_round_shrub_study.tscn" id="shrub"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/painted_hedge_study.tscn" id="hedge"]
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 1
+background_color = Color(0.83, 0.89, 0.87, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.78, 0.86, 0.96, 1)
+ambient_light_energy = 0.76
+reflected_light_source = 2
+tonemap_mode = 2
+
+[sub_resource type="StandardMaterial3D" id="ground_material"]
+albedo_color = Color(0.57, 0.65, 0.52, 1)
+roughness = 1.0
+
+[sub_resource type="PlaneMesh" id="ground"]
+material = SubResource("ground_material")
+size = Vector2(120, 120)
+
+[node name="PaintedCanopyStudy" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-53, -39, 0)
+light_color = Color(1, 0.95, 0.82, 1)
+light_energy = 0.99
+shadow_enabled = true
+directional_shadow_max_distance = 42.0
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+mesh = SubResource("ground")
+
+[node name="ШирокаяКрона" parent="." instance=ExtResource("oak")]
+position = Vector3(-2.6, 0, -1.2)
+
+[node name="УзкаяКрона" parent="." instance=ExtResource("tall")]
+position = Vector3(1.85, 0, -1.55)
+
+[node name="КруглыйКуст" parent="." instance=ExtResource("shrub")]
+position = Vector3(-2.15, 0, 2.95)
+
+[node name="Изгородь" parent="." instance=ExtResource("hedge")]
+position = Vector3(1.25, 0, 2.60)
+rotation_degrees = Vector3(0, 10, 0)
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(5.74, 11.05, 16.02)
+rotation_degrees = Vector3(-29.2, 20.2, 0)
+projection = 1
+current = true
+size = 8.8
+

@@ -1,0 +1,19 @@
+[gd_resource type="Environment" format=3 uid="uid://ddhtwe35j1dqf"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_day"]
+sky_top_color = Color(0.315, 0.56, 0.75, 1)
+sky_horizon_color = Color(0.87, 0.92, 0.86, 1)
+ground_bottom_color = Color(0.51, 0.56, 0.45, 1)
+ground_horizon_color = Color(0.85, 0.89, 0.79, 1)
+sun_angle_max = 9.0
+
+[sub_resource type="Sky" id="Sky_day"]
+sky_material = SubResource("SkyMaterial_day")
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_day")
+ambient_light_source = 3
+ambient_light_color = Color(0.74, 0.84, 0.92, 1)
+ambient_light_energy = 0.58
+reflected_light_source = 2

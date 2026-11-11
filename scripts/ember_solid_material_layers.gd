@@ -20,9 +20,18 @@ class PreparationJob extends RefCounted:
 	var builder: Callable
 	var stale := false # Main-thread publication guard only.
 	var us := 0
+	var near := false
+	var pulls := PackedFloat32Array()
+	var living: Dictionary = {}
+	var publish_source: WeakRef
+	var host: WeakRef
+	var resident := false
 	func run() -> void:
 		var started := Time.get_ticks_usec()
-		data = builder.call(arrays, model)
+		if near: living = Solid.prepare_living_data(model,Solid.AUTHORED_BLOCK_M,pulls)
+		# Deformed carriers get a second CPU step after main-thread upload:
+		# capture the real packed GPU channels, exactly as the original path.
+		if living.is_empty(): data = builder.call(arrays, model)
 		us = Time.get_ticks_usec() - started
 		arrays = []
 		model = {}
@@ -35,6 +44,7 @@ static func preparation_job(source: ArrayMesh, model: Dictionary) -> Preparation
 	job.arrays = source.surface_get_arrays(0).duplicate(true)
 	job.model = model
 	job.builder = _prepare_data
+	job.publish_source = weakref(source)
 	return job
 
 ## Same bounded CPU cache as the synchronous authoring path. No GPU allocation

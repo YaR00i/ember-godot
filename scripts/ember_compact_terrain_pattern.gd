@@ -22,6 +22,9 @@ const DETAIL_DENSITY_RANGE := Vector2(0.0, 2.0)
 @export_storage var detail_height := 1.0
 @export_storage var detail_width := 1.0
 @export_storage var detail_density := 1.0
+## Snow cover settings in real metres, independent of optical material relief.
+@export_storage var cover_depth_m := 0.20
+@export_storage var cover_grain_m := 0.018
 ## Optional authored height paired with the colour (e.g. paving joints).
 ## Null uses the existing height-from-paint derivation. Optical only.
 @export var depth_texture: Texture2D
@@ -92,6 +95,8 @@ func suggested_grass_light_tones() -> Dictionary:
 
 func validation_errors() -> Array[String]:
 	var errors: Array[String] = []
+	if not is_finite(cover_depth_m) or cover_depth_m < 0.01 or cover_depth_m > 0.60: errors.append("cover_depth_m outside 0.01..0.60")
+	if not is_finite(cover_grain_m) or cover_grain_m < 0.005 or cover_grain_m > 0.06: errors.append("cover_grain_m outside 0.005..0.06")
 	if flower_shape not in [0,1,2,3,4,5]: errors.append("unknown flower-cover shape")
 	for field in ["detail_height", "detail_width"]:
 		var scale: float = get(field)

@@ -14,7 +14,7 @@ static func append(source, bounds: Rect2i, field: Dictionary, triangles) -> void
 	for z in range(region.position.y,region.end.y):
 		for x in range(region.position.x,region.end.x):
 			var index: int = source.column_index(x,z)
-			if source.water_materials[index] <= 0 or source.water_levels[index] <= source.heights[index]: continue
+			if source.water_materials[index] <= 0 or source.water_levels[index] <= source.water_floor_value(index): continue
 			var local := x-region.position.x+(z-region.position.y)*region.size.x
 			seeds[local]=index; queue.append(local)
 	var cursor := 0
@@ -30,7 +30,7 @@ static func append(source, bounds: Rect2i, field: Dictionary, triangles) -> void
 			if seeds[target] >= 0: continue
 			var index: int = source.column_index(next.x,next.y)
 			# Do not fill authored dry depressions, holes or a different water body.
-			if source.heights[index] < level or source.top_materials[index] <= 0 or source.water_materials[index] > 0: continue
+			if source.water_floor_value(index) < level or source.top_materials[index] <= 0 or source.water_materials[index] > 0: continue
 			seeds[target]=seed; distances[target]=distances[local]+1; queue.append(target)
 	for z in range(bounds.position.y,bounds.end.y):
 		for x in range(bounds.position.x,bounds.end.x):

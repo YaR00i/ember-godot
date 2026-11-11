@@ -20,7 +20,8 @@ uniform float sky_reflection_strength : hint_range(0.0, 1.0) = 0.55;
 uniform float sky_reflection_roughness : hint_range(0.0, 1.0) = 0.19;
 uniform float sky_normal_strength : hint_range(0.0, 1.0) = 0.36;
 uniform sampler2D planar_reflection : repeat_disable, filter_linear;
-uniform sampler2D floor_refraction : repeat_disable, filter_linear;
+// The LDR viewport must be decoded before mixing it with linear water colour.
+uniform sampler2D floor_refraction : source_color, repeat_disable, filter_linear;
 uniform float floor_camera_available = 0.0;
 uniform float planar_reflection_mix : hint_range(0.0, 1.0) = 0.0;
 uniform float planar_reflection_distortion : hint_range(0.0, 0.02) = 0.002;
@@ -631,7 +632,7 @@ void vertex() {
 		VERTEX.y += study_reaction(water_point, 0.0).x
 			* study_wave_amplitude(max(clamp(COLOR.a, 0.0, 1.0) * 64.0 + water_level_offset_voxels, 0.0), water_point);
 		vec2 sample_point = UV.y < -0.5 && !sea_smooth_shore ? swash_cell_point : water_point * 16.0;
-		vec4 coast = coastal_info(sample_point);
+		vec4 coast = sea_smooth_shore ? coastal_smooth_info(sample_point) : coastal_info(sample_point);
 		vec4 state = coastal_state(sample_point);
 		float influence = coast.a * (1.0 - smoothstep(15.0, 24.0, abs(coast.r)))
 			* step(0.001, sea_swash_strength);
@@ -654,9 +655,10 @@ void vertex() {
 
 void fragment() {
 	vec2 coast_point = UV.y < -0.5 && !sea_smooth_shore ? swash_cell_point : water_point * 16.0;
-	vec4 coast = coastal_info(coast_point);
+	vec4 coast = sea_smooth_shore ? coastal_smooth_info(coast_point) : coastal_info(coast_point);
 	vec4 swash = coastal_state(coast_point);
 	bool smooth_coast = sea_smooth_shore && coast.a > 0.5 && UV.x >= -3.0 && UV.y < 0.5;
+	float coast_blend = coast.a * (1.0 - smoothstep(15.0, 24.0, abs(coast.r)));
 	if (smooth_coast) { swash = textureLod(sea_swash_state, (coast_point - sea_swash_origin) / sea_swash_extent, 0.0); }
 	if (UV.y < -0.5 && (coast.a < 0.5 || (!smooth_coast && swash.a <= 0.05))) { discard; }
 	if (UV.x < -3.0) {
@@ -747,11 +749,11 @@ void fragment() {
 		vec3 floor_world = (INV_VIEW_MATRIX * vec4(floor_h.xyz / max(floor_h.w, 0.00001), 1.0)).xyz;
 		float water_depth = max(water_world_position.y - floor_world.y, 0.0);
 		if (depth > 0.00001) {
-			depth_blocks = water_depth / 16.0;
+			depth_blocks = mix(depth_blocks, water_depth / 16.0, coast_blend);
 			shore_depth = water_depth;
-			// Antialias the intersection over one pixel, not the foam's whole
-			// optical width. A broad fade erased the accepted fine trail lines.
-			shore_coverage = smoothstep(0.0, max(0.02, fwidth(water_depth) * 0.7), water_depth);
+			// Feather only the contact with the rendered ground, keeping the
+			// fine foam trails above it intact as the front crosses triangles.
+			shore_coverage = smoothstep(0.0, max(0.10, fwidth(water_depth) * 1.25), water_depth);
 		}
 	}
 	float depth_mix = study_water_depth_mix(depth_blocks);
@@ -861,7 +863,7 @@ void fragment() {
 		vec3 bank_transmission = textureLod(floor_screen, SCREEN_UV, 0.0).rgb * transmission
 			+ water_color * (vec3(1.0) - transmission);
 		transmitted_color = mix(transmitted_color, bank_transmission,
-			1.0 - smoothstep(1.0, 4.0, shore_depth));
+			(1.0 - smoothstep(1.0, 4.0, shore_depth)) * coast_blend);
 	}
 	// Keep the accepted clear-water body. The reflection comes from Godot's
 	// Sky radiance and an optional mirrored scene camera, never a glint mask.

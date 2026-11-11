@@ -9,6 +9,7 @@ signal preview_ready(model_id: String, texture: Texture2D)
 signal preview_failed(model_id: String, reason: String)
 
 const PREVIEW_SIZE := Vector2i(128, 128)
+const SceneAssets = preload("res://addons/ember_import/ember_scene_asset_library.gd")
 const BACKGROUND := Color(0.075, 0.08, 0.095, 1.0)
 const MAX_LOADING_REQUESTS := 2
 const DISK_CACHE_VERSION := 1
@@ -61,6 +62,18 @@ func queue_preview(model_id: String, path := "", cached_only := false) -> void:
 	_failures.erase(cache_key)
 	_queued[cache_key] = _epoch
 	_pending.append({"id": model_id, "path": resolved_path, "cacheKey": cache_key, "fingerprint":fingerprint, "epoch": _epoch, "revision": _cache_revision(resolved_path, model_id)})
+	set_process(true)
+
+
+func queue_packed_preview(model_id: String, packed: PackedScene) -> void:
+	var key := _cache_key(model_id, "", "")
+	if _queued.has(key):
+		return
+	_queued[key] = _epoch
+	_pending.append({
+		"id": model_id, "path": "", "cacheKey": key, "fingerprint": "",
+		"epoch": _epoch, "revision": _cache_revision("", model_id), "packed": packed,
+	})
 	set_process(true)
 
 
@@ -236,6 +249,10 @@ func _process(_delta: float) -> void:
 	if not _request_is_current(_request):
 		_phase = Phase.CLEANUP
 		return
+	if _request.has("packed"):
+		var packed: PackedScene = _request.packed
+		_stage_model(packed.instantiate() as Node3D)
+		return
 	var path := str(_request.path)
 	if path.is_empty():
 		_stage_model(EmberVoxelPrefab.make_preview_instance(str(_request.id)))
@@ -283,7 +300,10 @@ func _stage_model(prop: Node3D) -> void:
 	_current.process_mode = Node.PROCESS_MODE_DISABLED
 	_stage.add_child(_current)
 	_disable_authored_lights(_current)
-	_frame_model(_current)
+	if _request.has("packed"):
+		_frame_bounds(SceneAssets.mesh_bounds(_current))
+	else:
+		_frame_model(_current)
 	_phase = Phase.DRAW
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	RenderingServer.frame_post_draw.connect(_read_preview, CONNECT_ONE_SHOT)
@@ -299,7 +319,8 @@ func _read_preview() -> void:
 		if image != null and not image.is_empty():
 			texture = ImageTexture.create_from_image(image)
 			_cache[str(request.cacheKey)] = texture
-			_store_disk_preview(str(request.id), str(request.path), image, str(request.fingerprint))
+			if not request.has("packed"):
+				_store_disk_preview(str(request.id), str(request.path), image, str(request.fingerprint))
 	if is_instance_valid(_current):
 		_current.queue_free()
 	_current = null
@@ -353,8 +374,13 @@ func _frame_model(prop: Node3D) -> void:
 		_camera.look_at(Vector3.ZERO)
 		return
 	var bounds := mesh.mesh.get_aabb()
-	var center := mesh.transform * bounds.get_center()
 	var size := bounds.size * mesh.transform.basis.get_scale().abs()
+	_frame_bounds(AABB(mesh.transform * bounds.get_center() - size * 0.5, size))
+
+
+func _frame_bounds(bounds: AABB) -> void:
+	var center := bounds.get_center()
+	var size := bounds.size
 	var horizontal := Vector2(size.x, size.z).length() * 0.72
 	_camera.size = maxf(maxf(size.y, horizontal) * 1.32, 0.5)
 	var distance := maxf(size.length() * 1.8, 2.0)

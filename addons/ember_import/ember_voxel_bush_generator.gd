@@ -6,6 +6,11 @@ const Shapes = preload("res://addons/ember_import/ember_voxel_shapes.gd")
 const Geometry = preload("res://addons/ember_import/ember_voxel_generator_geometry.gd")
 const Foliage = preload("res://addons/ember_import/ember_voxel_foliage_pattern.gd")
 
+const ShrubSurface = preload("res://scripts/ember_shrub_surface_geometry.gd")
+const LEAFY_VERSION := 8
+const FOLIAGE_VOLUME_VERSION := 9
+const FoliageVolume = preload("res://scripts/ember_shrub_foliage_volume.gd")
+
 const MIN_HEIGHT := 4
 const MAX_HEIGHT := 24
 const MIN_SPREAD := 2
@@ -102,6 +107,10 @@ static func build(
 	model_id := "generated_bush",
 ) -> Dictionary:
 	var settings := normalize(parameters)
+	if int(settings.get("generation_version", 1)) == FOLIAGE_VOLUME_VERSION:
+		return _build_foliage_volume(settings, seed, material, title, model_id)
+	if int(settings.get("generation_version", 1)) == LEAFY_VERSION:
+		return _build_leafy_shrub(settings, seed, material, title, model_id)
 	if int(settings.get("generation_version",1))==7:
 		return _build_branch_shrub(settings,seed,material,title,model_id)
 	if int(settings.get("generation_version", 1)) >= 2:
@@ -210,7 +219,7 @@ static func _normalize_object(parameters: Dictionary) -> Dictionary:
 	# Missing version still routes to the frozen compact stamp algorithm above.
 	var result := normalize({})
 	result.merge(parameters, true)
-	result.generation_version = clampi(int(result.generation_version), 2, 7)
+	result.generation_version = clampi(int(result.generation_version), 2, FOLIAGE_VOLUME_VERSION)
 	result.height = clampi(int(result.height), 8, 96)
 	result.spread_radius = clampi(int(result.spread_radius), 4, 30)
 	result.stem_count = clampi(int(result.stem_count), 3, 12)
@@ -243,7 +252,141 @@ static func _normalize_object(parameters: Dictionary) -> Dictionary:
 		result.density=16;result.bush_type=0
 	if result.generation_version!=7 or result.get("garden_shrub",false)!=true:
 		result.erase("garden_shrub")
+	if result.generation_version == LEAFY_VERSION:
+		result.height = clampi(result.height, 9, 26)
+		result.spread_radius = clampi(result.spread_radius, 8, 25)
+		result.stem_count = clampi(result.stem_count, 4, 8)
+		result.density = 16
+		result.leaf_size = clampi(int(result.get("leaf_size", 100)), ShrubSurface.MIN_LEAF_SIZE, ShrubSurface.MAX_LEAF_SIZE)
+		result.berry_clusters = clampi(int(result.get("berry_clusters", 3)), 0, ShrubSurface.MAX_BERRY_CLUSTERS)
+		result.berry_color = _opaque_color(result.get("berry_color"), Color("dc5675"))
+	if result.generation_version == FOLIAGE_VOLUME_VERSION:
+		result.foliage_shape = clampi(int(result.get("foliage_shape", 0)), 0, FoliageVolume.SHAPE_NAMES.size() - 1)
+		result.height = clampi(result.height, 10, 32)
+		result.spread_radius = clampi(result.spread_radius, 8, 25)
+		result.hedge_length = clampi(int(result.get("hedge_length", 72)), 32, 96)
+		if result.foliage_shape >= FoliageVolume.STRAIGHT:
+			result.size_variation = 0
+		result.density = 16
+		result.leaf_size = clampi(int(result.get("leaf_size", 100)), 75, 125)
 	return result
+
+
+static func leafy_fields() -> Array[Dictionary]:
+	return [
+		{"key": "height", "title": "Высота куста · vox", "min": 9, "max": 26},
+		{"key": "spread_radius", "title": "Размах куста · vox", "min": 8, "max": 25},
+		{"key": "stem_count", "title": "Побеги от земли", "min": 4, "max": 8},
+		{"key": "foliage_density", "title": "Плотность листвы · %", "min": 20, "max": 100},
+		{"key": "leaf_size", "title": "Размер листьев · %", "min": ShrubSurface.MIN_LEAF_SIZE, "max": ShrubSurface.MAX_LEAF_SIZE},
+		{"key": "foliage_color", "title": "Листва · основной тон", "type": "color"},
+		{"key": "foliage_highlight_color", "title": "Листва · верхний ярус", "type": "color"},
+		{"key": "foliage_shadow_color", "title": "Листва · нижний ярус", "type": "color"},
+		{"key": "stem_color", "title": "Стебли", "type": "color"},
+		{"key": "berry_clusters", "title": "Кисти ягод", "min": 0, "max": ShrubSurface.MAX_BERRY_CLUSTERS},
+		{"key": "berry_color", "title": "Цвет ягод", "type": "color"},
+	]
+
+
+static func foliage_volume_fields() -> Array[Dictionary]:
+	var fields: Array[Dictionary] = [
+		{"key": "foliage_shape", "title": "Форма", "options": FoliageVolume.SHAPE_NAMES, "identity": true},
+		{"key": "height", "title": "Высота · vox", "min": 10, "max": 32},
+		{"key": "spread_radius", "title": "Полуширина · vox", "min": 8, "max": 25},
+		{"key": "hedge_length", "title": "Длина секции · vox", "min": 32, "max": 96},
+		{"key": "foliage_density", "title": "Плотность листвы · %", "min": 20, "max": 100},
+		{"key": "leaf_size", "title": "Масштаб рисунка листьев · %", "min": 75, "max": 125},
+		{"key": "foliage_color", "title": "Оттенок листвы", "type": "color"},
+	]
+	return fields
+
+
+static func _build_foliage_volume(settings: Dictionary, seed: int, material: Dictionary, title: String, model_id: String) -> Dictionary:
+	var tree := preload("res://addons/ember_import/ember_voxel_large_tree_generator.gd")
+	var parameters: Dictionary = load("res://scripts/ember_tree_species.gd").accepted_parameters(1)
+	parameters.merge({"height": 64, "trunk_width": 3, "foliage_amount": 100, "foliage_volume_form": 0,
+		"cluster_flatten": 65, "bark_pattern": false, "bark_color": settings.stem_color,
+		"foliage_color": settings.foliage_color}, true)
+	load("res://scripts/ember_tree_surface.gd").apply_oak_volume_palette(parameters, settings.foliage_color)
+	parameters = tree.normalize(parameters)
+	var line := {"start": Vector3.ZERO, "finish": Vector3.UP * 1.5, "r0": 0.85, "r1": 0.7,
+		"t0": 0.0, "t1": 1.0, "branch": false, "physical": false,
+		"branch_id": 0, "parent_id": -1, "parent_t": 0.0, "order": 0}
+	var groups := FoliageVolume.groups(settings, seed)
+	var structure := {"version": 1, "parameters": parameters, "pivot_bias": Vector2i.ZERO,
+		"grid": Vector3i(16, 64, 16), "branch_seed": seed, "noise_radius": 4.0, "lines": [line], "groups": groups}
+	var built := tree.build_on_structure(parameters, structure, seed, material, title, model_id)
+	if built.has("error"):
+		return built
+	parameters["foliage_volume"] = settings.duplicate(true)
+	load("res://scripts/ember_tree_surface.gd").publish(built, parameters, seed)
+	built.erase("structure")
+	var source: EmberVoxelModelResource = built.geometry
+	source.physical = false
+	source.collision_voxels = PackedByteArray()
+	source.tags = PackedStringArray(["stamp", "generated", "bush"])
+	built["parameters"] = settings
+	return built
+
+
+static func _build_leafy_shrub(settings: Dictionary, seed: int, material: Dictionary, title: String, model_id: String) -> Dictionary:
+	var tree := preload("res://addons/ember_import/ember_voxel_large_tree_generator.gd")
+	var branch_layout := tree.BranchLayout
+	var parameters: Dictionary = load("res://scripts/ember_tree_species.gd").accepted_parameters(1)
+	parameters.merge({"height": 64, "trunk_width": 3, "foliage_amount": 100, "foliage_volume_form": 0,
+		"cluster_flatten": 65, "bark_pattern": false, "bark_color": settings.stem_color,
+		"foliage_color": settings.foliage_color}, true)
+	parameters = tree.normalize(parameters)
+
+	var random := RandomNumberGenerator.new()
+	random.seed = seed + 24611
+	var phase := random.randf() * TAU
+	var height := float(settings.height)
+	var spread := float(settings.spread_radius)
+	var count := int(settings.stem_count)
+	var branches: Array = []
+	var groups: Array = []
+	branch_layout._append(branches, -1, 0, 0, Vector3.ZERO, Vector3.UP * 1.5, Vector3.ZERO, 1.1, 0.72, 1)
+	for index in count:
+		var azimuth := phase + float(index) * TAU / float(count - 1) + random.randf_range(-0.18, 0.18)
+		var radial := Vector3(cos(azimuth), 0, sin(azimuth))
+		var center := index == count - 1
+		var reach := spread * (0.12 if center else random.randf_range(0.34, 0.55))
+		var tip := radial * reach + Vector3.UP * height * (0.88 if center else random.randf_range(0.48, 0.69))
+		var attach := 0.11 + float(index % 3) * 0.08
+		var start: Vector3 = branch_layout.sample(branches[0].path, attach)
+		branch_layout._append(branches, 0, attach, 1, start, tip, radial * -reach * 0.15, 0.44, 0.17, 2)
+
+		var canopy := tip * 0.82
+		var radius := spread * lerpf(0.25, 0.42, float(settings.foliage_density) / 100.0) * float(settings.leaf_size) / 100.0
+		groups.append({"branch_id": index + 1, "center": canopy, "radii": Vector3(radius, height * 0.22, radius),
+			"radius": radius, "top": true, "along": false})
+
+	var lines: Array = []
+	for branch: Dictionary in branches:
+		var segments: int = branch.path.size() - 1
+		for index in segments:
+			var t0 := float(index) / segments
+			var t1 := float(index + 1) / segments
+			lines.append({"start": branch.path[index], "finish": branch.path[index + 1],
+				"r0": branch_layout.radius(branch, t0), "r1": branch_layout.radius(branch, t1),
+				"t0": t0, "t1": t1, "branch": branch.id != 0, "physical": true,
+				"branch_id": branch.id, "parent_id": branch.parent, "parent_t": branch.attachment, "order": branch.order})
+	var structure := {"version": 1, "parameters": parameters, "pivot_bias": Vector2i.ZERO,
+		"grid": Vector3i(64, 64, 64), "branch_seed": seed, "noise_radius": 4.0, "lines": lines, "groups": groups}
+	var built := tree.build_on_structure(parameters, structure, seed, material, title, model_id)
+	if built.has("error"):
+		return built
+	parameters["leafy_shrub"] = settings.duplicate(true)
+	load("res://scripts/ember_tree_surface.gd").publish(built, parameters, seed)
+	# Shoots belong to the Source. The bush recipe regenerates them from its seed.
+	built.erase("structure")
+	var source: EmberVoxelModelResource = built.geometry
+	source.physical = false
+	source.collision_voxels = PackedByteArray()
+	source.tags = PackedStringArray(["stamp", "generated", "bush"])
+	built["parameters"] = settings
+	return built
 
 
 ## One opt-in shrub form. Same published branch Source and leaf-card projection

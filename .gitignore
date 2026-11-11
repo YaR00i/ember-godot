@@ -4,6 +4,12 @@ export.cfg
 export_presets.cfg
 .import/
 *.tmp
+*.log
+*.pyc
+__pycache__/
+.tmp*
+.env
+.env.*
 .DS_Store
 Thumbs.db
 
@@ -16,7 +22,7 @@ Thumbs.db
 # Hidden replacement/backup copies left beside the active voxel plugin binary.
 addons/zylann.voxel/bin/~*
 
-# Local Godot 4.7.2 binaries (~180 MB). Launch via edit.bat / run.bat.
+# Local Godot binaries. Launch via edit.bat / run.bat.
 tools/godot/*.exe
 
 # Explicit, disposable prepared terrain export bundle.
@@ -27,3 +33,8 @@ tools/godot/*.exe
 
 # Private local avatar derived from the user's Hoshi VRM, never source Git.
 /assets/local_characters/
+/content/animation_workshop/hoshi/
+/content/animation_workshop/hoshi.tres
+/content/animation_workshop/mana/
+/content/animation_workshop/mana.tres
+/docs/art/characters/mira/drafts/

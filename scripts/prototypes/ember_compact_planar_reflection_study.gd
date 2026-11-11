@@ -92,7 +92,7 @@ func _study_document(document: EmberTerrainPilotResource) -> EmberTerrainPilotRe
 
 const WATER_LAYER := 2
 const REFLECTION_PASS_LAYER := 1 << 19
-const REFRACTION_PASS_LAYER := 1 << 18
+const REFRACTION_PASS_LAYER := EmberTerrainPilotProjection.UNDERWATER_FLOOR_LAYER
 const RiverPhase = preload("res://scripts/prototypes/ember_compact_river_phase.gd")
 
 # UI metadata only. Saved values belong to this existing scene controller.
@@ -624,7 +624,7 @@ func _set_underwater_view(enabled: bool) -> void:
 		_surface_yaw = _follow.yaw
 		var deep := _find_deep_water_point()
 		var floor_index := _terrain.column_index(floori(deep.x), floori(deep.y))
-		var floor_height := float(_terrain.origin_y + _terrain.column_value("heights", floor_index))
+		var floor_height := float(_terrain.origin_y + _terrain.water_floor_value(floor_index))
 		_study_target.global_position = Vector3(deep.x,
 			minf(_water_height - 7.0, floor_height + 19.0), deep.y)
 		_follow.follow_distance = 24.0
@@ -645,14 +645,14 @@ func _find_deep_water_point() -> Vector2:
 		for x in range(32, _terrain.width - 32, 16):
 			var index := _terrain.column_index(x, z)
 			var level := _terrain.column_value("water_levels", index)
-			var depth := level - _terrain.column_value("heights", index)
+			var depth := level - _terrain.water_floor_value(index)
 			if _terrain.column_value("water_materials", index) <= 0 or depth < 16:
 				continue
 			var room := true
 			for offset in [Vector2i(-24, 0), Vector2i(24, 0),
 					Vector2i(0, -24), Vector2i(0, 24)]:
 				var neighbour := _terrain.column_index(x + offset.x, z + offset.y)
-				if _terrain.column_value("water_materials", neighbour) <= 0 or _terrain.column_value("water_levels", neighbour) != level or level - _terrain.column_value("heights", neighbour) < 14:
+				if _terrain.column_value("water_materials", neighbour) <= 0 or _terrain.column_value("water_levels", neighbour) != level or level - _terrain.water_floor_value(neighbour) < 14:
 					room = false
 					break
 			if not room:
@@ -674,7 +674,7 @@ func _update_underwater(camera_position: Vector3) -> void:
 	if x >= 0 and x < _terrain.width and z >= 0 and z < _terrain.depth:
 		var index := _terrain.column_index(x, z)
 		var surface := float(_terrain.origin_y + _terrain.column_value("water_levels", index)) + 0.02 + water_level_offset_voxels
-		var floor_height := float(_terrain.origin_y + _terrain.column_value("heights", index))
+		var floor_height := float(_terrain.origin_y + _terrain.water_floor_value(index))
 		submerged = (_terrain.column_value("water_materials", index) > 0
 			and camera_position.y < surface and camera_position.y > floor_height + 1.0)
 	_environment.fog_enabled = submerged
@@ -698,11 +698,14 @@ func _prepare_water() -> void:
 	var map := water_settings_map()
 	if map == null: return
 	var projection := map.get("_visual_surface_projection") as EmberTerrainPilotProjection
+	if projection!=null and projection.native_ground_pending and projection.height_source==null:return
 	if projection == null or projection.document == null: return
 	_material = projection.get("_water_material") as ShaderMaterial
 	_ground_material = projection.get("_ground_material") as ShaderMaterial
 	if _material == null: return
-	_terrain = _study_document(projection.document)
+	var input:EmberTerrainPilotResource=projection.height_source.water_snapshot() if projection.height_source!=null else projection.document
+	if input==null:return
+	_terrain = _study_document(input)
 	if _terrain == null: return
 	if _water_regions == null or _region_projection_id != projection.get_instance_id():
 		if _water_regions != null: _water_regions.close()

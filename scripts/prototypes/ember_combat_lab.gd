@@ -264,15 +264,29 @@ func _install_encounter_arena() -> bool:
 	arena.name = arena_name
 	# Assign before _ready, so the arena's own preview field cannot supersede
 	# the encounter's semantic cells or physical projection.
-	arena.battlefield = _authored_encounter.battlefield
+	arena.battlefield = in_place_context.get("battlefield", _authored_encounter.battlefield)
 	if not in_place_context.is_empty():
 		arena.existing_world_surface = true
+		arena.world_surface_floor = in_place_context.get("surfaceFloor", Callable())
+		arena.field_entry_impact = in_place_context.get("fieldEntryImpact")
+		if _uses_field_dock():
+			arena.field_hud_margin = _field_hud_margin()
+		arena.world_surface_paint = in_place_context.get("surfacePaint", Callable())
 		arena.transform = in_place_context.transform
 		arena.unit_visual_scenes = in_place_context.get("unitVisuals", {})
 		arena.external_actor_ids.assign(in_place_context.get("worldActorIds",[]))
 		arena.external_label_offsets = in_place_context.get("labelOffsets",{})
-		var rig := arena.get_node("CameraRig")
-		if in_place_context.get("continuousEntry",false): rig.projection_mode = 1
+		var rig := arena.get_node("CameraRig") as OrbitCamera
+		var field_view := in_place_context.get("fieldView") as Camera3D
+		if field_view != null:
+			var back := field_view.global_basis.z.normalized()
+			rig.yaw_degrees = rad_to_deg(atan2(back.x, back.z))
+			rig.pitch_degrees = rad_to_deg(asin(clampf(back.y, -1.0, 1.0)))
+			rig.projection_mode = 0 if field_view.projection == Camera3D.PROJECTION_ORTHOGONAL else 1
+			rig.camera_near = field_view.near
+			rig.camera_far = field_view.far
+		elif in_place_context.get("continuousEntry", false):
+			rig.projection_mode = 1
 		var world_scale := arena.transform.basis.get_scale().x
 		for property in ["min_distance", "max_distance", "min_orthographic_size", "max_orthographic_size", "keyboard_pan_speed"]:
 			rig.set(property, float(rig.get(property)) * world_scale)
@@ -288,7 +302,7 @@ func _install_encounter_arena() -> bool:
 
 
 func _process(_delta: float) -> void:
-	if _radial_menu != null and _radial_menu.visible:
+	if _radial_menu != null and _radial_menu.visible and not _uses_field_dock():
 		_position_radial_menu()
 
 
@@ -393,10 +407,14 @@ func _fit_hud_layout() -> void:
 	_header_title_box.custom_minimum_size.x = 180.0 if compact else 360.0
 	_mode_picker.custom_minimum_size.x = 180.0 if compact else 270.0
 	_view_picker.custom_minimum_size.x = 110.0 if compact else 150.0
-	_outcome_label.visible = not compact
+	_outcome_label.visible = not compact and not _uses_field_dock()
 	_header_panel.offset_bottom = 12.0 + maxf(72.0, _header_panel.get_combined_minimum_size().y)
 	_title_label.tooltip_text = _title_label.text
 	_subtitle_label.tooltip_text = _subtitle_label.text
+	_field_heading.tooltip_text = _field_heading.text
+	if _uses_field_dock():
+		_fit_field_dock(screen)
+		return
 	var command_width := 300.0 if compact else 434.0
 	_command_panel.offset_left = -command_width - 16.0
 	_console_panel.offset_right = 336.0 if compact else 650.0
@@ -414,7 +432,46 @@ func _fit_hud_layout() -> void:
 	_timeline_panel.offset_top = _header_panel.offset_bottom + 12.0
 	_timeline_panel.offset_bottom = minf(574.0, screen.y + _console_panel.offset_top - 14.0) if compact else maxf(574.0, _timeline_panel.offset_top + 300.0)
 	_enemy_info_panel.offset_top = _header_panel.offset_bottom + 12.0
-	_field_heading.tooltip_text = _field_heading.text
+
+
+func _uses_field_dock() -> bool:
+	return in_place_context.has("fieldView")
+
+
+func _field_dock_width() -> float:
+	return clampf(get_viewport_rect().size.x * 0.23, 248.0, 336.0)
+
+
+func _field_hud_margin() -> Vector2:
+	return Vector2(_field_dock_width() + 32.0, 100.0)
+
+
+func _fit_field_dock(screen: Vector2) -> void:
+	var top := _header_panel.offset_bottom + 12.0
+	var right_width := _field_dock_width()
+	var left_width := clampf(screen.x * 0.145, 164.0, 214.0)
+	var console_height := maxf(210.0, _console_panel.get_combined_minimum_size().y)
+	_timeline_panel.offset_top = top
+	_timeline_panel.offset_right = 16.0 + left_width
+	_timeline_panel.offset_bottom = minf(top + 445.0, screen.y - console_height - 28.0)
+	_console_panel.offset_right = 16.0 + left_width
+	_console_panel.offset_top = -18.0 - console_height
+	_command_panel.offset_left = -16.0 - right_width
+	_command_panel.offset_top = top - screen.y
+	_command_panel.offset_bottom = top + 148.0 - screen.y
+	_ability_info_panel.offset_left = screen.x - right_width - 16.0
+	_ability_info_panel.offset_right = -16.0
+	_ability_info_panel.offset_top = -186.0
+	_ability_info_panel.offset_bottom = -18.0
+	_enemy_info_panel.position = Vector2(16.0, screen.y - console_height - 18.0)
+	_enemy_info_panel.size = Vector2(left_width, console_height)
+	_footer.offset_left = 16.0 + left_width + 12.0
+	_footer.offset_right = -right_width - 28.0
+	_footer.offset_top = -36.0
+	_footer.offset_bottom = -6.0
+	_position_radial_menu()
+	if _external_3d_world != null:
+		_external_3d_world.call("set_field_hud_margin", _field_hud_margin())
 
 
 func _build_deployment_panel() -> void:
@@ -850,8 +907,9 @@ func _build_enemy_info_panel() -> void:
 func _build_radial_menu() -> void:
 	_radial_menu = Control.new()
 	_radial_menu.name = "CombatRadialMenu"
-	_radial_menu.custom_minimum_size = Vector2(360, 360)
-	_radial_menu.size = Vector2(360, 360)
+	if not _uses_field_dock():
+		_radial_menu.custom_minimum_size = Vector2(360, 360)
+		_radial_menu.size = Vector2(360, 360)
 	_radial_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_radial_menu.visible = false
 	add_child(_radial_menu)
@@ -861,6 +919,7 @@ func _build_radial_menu() -> void:
 	_radial_ring.position = Vector2(87, 87)
 	_radial_ring.size = Vector2(186, 186)
 	_radial_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radial_ring.visible = not _uses_field_dock()
 	var ring_style := StyleBoxFlat.new()
 	ring_style.bg_color = Color(0.04, 0.07, 0.12, 0.32)
 	ring_style.border_color = Color(COLOR_HERO, 0.8)
@@ -879,8 +938,9 @@ func _build_radial_menu() -> void:
 
 	_command_drawer = PanelContainer.new()
 	_command_drawer.name = "CombatCommandDrawer"
-	_command_drawer.custom_minimum_size = Vector2(330, 300)
-	_command_drawer.size = Vector2(330, 300)
+	if not _uses_field_dock():
+		_command_drawer.custom_minimum_size = Vector2(330, 300)
+		_command_drawer.size = Vector2(330, 300)
 	_command_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
 	_command_drawer.visible = false
 	_command_drawer.add_theme_stylebox_override(
@@ -913,13 +973,14 @@ func _build_radial_menu() -> void:
 	header.add_child(_command_drawer_close)
 	var scroll := ScrollContainer.new()
 	scroll.name = "CombatCommandDrawerScroll"
-	scroll.custom_minimum_size = Vector2(0, 238)
+	scroll.custom_minimum_size = Vector2(0, 130 if _uses_field_dock() else 238)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	content.add_child(scroll)
 	_command_drawer_list = VBoxContainer.new()
 	_command_drawer_list.name = "CombatCommandDrawerList"
-	_command_drawer_list.custom_minimum_size = Vector2(300, 0)
+	if not _uses_field_dock():
+		_command_drawer_list.custom_minimum_size = Vector2(300, 0)
 	_command_drawer_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_command_drawer_list.add_theme_constant_override("separation", 6)
 	scroll.add_child(_command_drawer_list)
@@ -1112,8 +1173,15 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 	)
 	if _library_test:
 		_state = EmberCombatTransition.LabSetup.apply(_state, _library_setup)
+	var actor_cells: Dictionary = in_place_context.get("fieldActorCells", {})
+	var active_field := in_place_context.get("battlefield") as EmberBattlefieldResource
 	if not in_place_context.is_empty():
-		_state = preload("res://scripts/ember_field_encounter.gd").with_initiative(_state, str(in_place_context.get("initiative", "player")))
+		if active_field != null:
+			_state["grid"] = active_field.to_grid_dictionary()
+		for id: String in actor_cells:
+			_state.units[id]["cell"] = actor_cells[id]
+		_state = preload("res://scripts/ember_field_encounter.gd").with_initiative(
+			_state, str(in_place_context.get("initiative", "player")), str(in_place_context.get("entryAttacker", "")))
 		_state = preload("res://scripts/ember_combat_world_items.gd").install(_state,in_place_context.get("worldItems",{}))
 		_state["fieldGeometry"] = in_place_context.get("fieldGeometry", {}).duplicate(true)
 		var wet_cells: Array = in_place_context.get("wetCells", [])
@@ -1122,6 +1190,8 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 			row["tags"] = ["wet"]
 			row["group"] = "field_puddle"
 			row["terrain"] = EmberBattlefieldResource.TerrainKind.WET
+		var painted_surfaces: Dictionary = in_place_context.get("paintedSurfaceCells", {})
+		preload("res://scripts/ember_field_encounter.gd").install_painted_surfaces(_state, painted_surfaces)
 		var leaves_key := EmberCombatTerrain.cell_key(in_place_context.get("dryLeavesCell", Vector2i(-1, -1)))
 		if _state.grid.cells.has(leaves_key):
 			var leaves: Dictionary = _state.grid.cells[leaves_key]
@@ -1129,6 +1199,10 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 				leaves["tags"] = ["dry_leaves"]
 		if not wet_cells.is_empty() and _authored_encounter != null and _authored_encounter.encounter_id == "tide_pressure":
 			_add_lab_effect_actions("mira", ["spark", "chill"])
+		elif "wet" in painted_surfaces.values():
+			_add_lab_effect_actions("mira", ["chill"])
+		if "burning_leaves" in painted_surfaces.values():
+			_add_lab_effect_actions("mira", ["douse"])
 	if _authored_encounter == null and _is_grid_mode():
 		_add_lab_effect_actions("mira", ["earth_raise", "earth_wall", "wind_spread"])
 	var battle_inventory := (
@@ -1139,14 +1213,14 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 	_state = Combat.with_inventory(
 		_state, battle_inventory, _combat_item_definitions(battle_inventory)
 	)
-	var deployment_field := (
-		_authored_encounter.battlefield if _authored_encounter != null else laboratory_field
-	)
+	var deployment_field := active_field
+	if deployment_field == null:
+		deployment_field = _authored_encounter.battlefield if _authored_encounter != null else laboratory_field
 	_deployment_allowed_cells.clear()
-	if deployment_field != null:
+	if deployment_field != null and actor_cells.is_empty():
 		_deployment_allowed_cells.assign(in_place_context.get("fieldPartySlots", deployment_field.party_deployment_cells))
-	var defaults := Grid.deployment_default_placement(_state, _deployment_allowed_cells)
-	var customizable := Grid.deployment_enabled(_state, _deployment_allowed_cells)
+	var defaults := Grid.deployment_default_placement(_state, _deployment_allowed_cells) if actor_cells.is_empty() else {}
+	var customizable := actor_cells.is_empty() and Grid.deployment_enabled(_state, _deployment_allowed_cells)
 	_strategy_deployment = (
 		Grid.deployment_strategy_placement(
 			_state,
@@ -1176,7 +1250,7 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 			_external_3d_world.call("request_camera_overview")
 		_external_3d_world.set(
 			"battlefield",
-			_authored_encounter.battlefield if _authored_encounter != null else laboratory_field,
+			deployment_field,
 		)
 	_selected_action = ""
 	_selected_target = ""
@@ -1548,6 +1622,8 @@ func _refresh_timeline() -> void:
 
 
 func _refresh_field() -> void:
+	if _uses_field_dock() and _state.has("grid"):
+		_field_heading.text = "ПОЛЕ · %d×%d" % [_state.grid.width, _state.grid.height]
 	var field_action := _field_preview_action()
 	var field_target := _selected_target if field_action == _selected_action else ""
 	var field_move_mode := _field_preview_move_mode()
@@ -2216,7 +2292,8 @@ func _refresh_commands() -> void:
 				),
 			]
 			if not browsed_action.is_empty()
-			else "Выберите команду. Наведение показывает дальность и допустимые цели."
+			else ("Выбери действие или клетку." if _uses_field_dock()
+				else "Выберите команду. Наведение показывает дальность и допустимые цели.")
 		)
 	else:
 		_target_hint.text = "%sЦель: %s" % [
@@ -2341,7 +2418,10 @@ func _refresh_radial_actions() -> void:
 		var button_size := Vector2(132, 64) if lift_finish_menu else Vector2(108, 50)
 		button.position = Vector2(180, 180) + Vector2.from_angle(angle) * radius - button_size * 0.5
 		button.size = button_size
-		button.text = "%s\n%s" % [str(entry.get("shortcut", "")), str(entry.get("label", ""))]
+		var shortcut := str(entry.get("shortcut", ""))
+		var label := str(entry.get("label", ""))
+		button.text = "%s  %s" % [shortcut, label] if _uses_field_dock() else "%s\n%s" % [shortcut, label]
+		button.clip_text = _uses_field_dock()
 		if lift_finish_menu:
 			button.tooltip_text = str(entry.get("help", ""))
 		if not entry_id.begins_with("__"):
@@ -2738,6 +2818,20 @@ func _focus_action_list_command(command_id: String) -> void:
 
 func _position_radial_menu() -> void:
 	if _radial_menu == null or not _radial_menu.visible or _external_3d_world == null:
+		return
+	if _uses_field_dock():
+		var width := _field_dock_width()
+		var top := _header_panel.offset_bottom + 168.0
+		_radial_menu.position = Vector2(size.x - 16.0 - width, top)
+		var index := 0
+		for child in _radial_menu.get_children():
+			if not child is Button or child == _radial_confirm:
+				continue
+			child.size = Vector2((width - 8.0) * 0.5, 36.0)
+			child.position = Vector2(float(index % 2) * (child.size.x + 8.0), floorf(index / 2.0) * 42.0)
+			index += 1
+		_command_drawer.position = _radial_menu.position
+		_command_drawer.size = Vector2(width, maxf(180.0, minf(270.0, size.y - top - 194.0)))
 		return
 	var actor_id := Combat.current_unit_id(_state)
 	var actor := Combat.unit_definition(_state, actor_id)

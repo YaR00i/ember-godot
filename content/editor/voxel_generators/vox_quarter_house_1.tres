@@ -1,0 +1,151 @@
+[gd_resource type="Resource" format=3]
+
+
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_1b22e"]
+
+
+
+[resource]
+
+script = ExtResource("1_1b22e")
+
+generator_id = "building"
+
+parameters = {
+
+"balcony_depth_m": 0.875,
+
+"balcony_width_m": 1.5,
+
+"corner_posts": true,
+
+"density": 16,
+
+"editable_finish": {
+"planter_finish": 14,
+
+"frame_finish": 14,
+
+"shutter_finish": 15,
+
+"timber_finish": 14,
+
+"timber_tint": Color(0.5019608, 0.3764706, 0.2784314, 1),
+
+"braces": true,
+
+"chimney": true,
+
+"door_color": Color(0.69, 0.59, 0.46, 1),
+
+"door_finish": 7,
+
+"frame_color": Color(0.38, 0.26, 0.19, 1),
+
+"flower_kind": 6,
+
+"flower_growth": 1,
+
+"plinth_color": Color(0.77, 0.73, 0.65, 1),
+
+"plinth_finish": 6,
+
+"roof_finish": 8,
+
+"roof_rise": 1.625,
+
+"wall_finish": 4,
+
+"wall_tint": Color(0.97, 0.92, 0.80, 1),
+
+"window_boxes": true,
+
+"window_grid": 1
+
+},
+
+"depth_m": 3.0,
+
+"entry_canopy": false,
+
+"entry_style": 0,
+
+"facade_style": 0,
+
+"fence": false,
+
+"fence_bay_m": 1.5,
+
+"fence_bay_position": 0.5,
+
+"fence_bay_side": 0,
+
+"fence_custom": false,
+
+"fence_front_m": 0.0,
+
+"fence_left_m": 0.0,
+
+"fence_rear_m": 0.0,
+
+"fence_right_m": 0.0,
+
+"fence_style": 0,
+
+"floor_height_m": 2.75,
+
+"floors": 1,
+
+&"gable_timbers": true,
+
+"gate_style": 0,
+
+&"opening_casing": false,
+
+"opposite_inset_m": 0.0,
+
+"opposite_length_m": 2.0,
+
+"opposite_roof": 1,
+
+"opposite_width_m": 1.5,
+
+"opposite_wing": false,
+
+"overhang_m": 0.25,
+
+"roof_color": Color(0.46666667, 0.32156864, 0.2784314, 1),
+
+"roof_height_m": 1.25,
+
+"roof_shape": 0,
+
+"timber_color": Color(0.29803923, 0.2509804, 0.20784314, 1),
+
+"wall_color": Color(0.8862745, 0.8235294, 0.6745098, 1),
+
+"width_m": 3.0,
+
+&"window_sill": true,
+
+"window_style": 0,
+
+"wing_inset_m": 0.0,
+
+"wing_length_m": 2.0,
+
+"wing_on_side": false,
+
+"wing_roof": 0,
+
+"wing_side": 0,
+
+"wing_width_m": 2.0
+
+}
+
+family_id = "vox_quarter_house_1"
+
+family_title = "Дом у переулка"
+

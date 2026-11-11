@@ -15,7 +15,7 @@ func _init() -> void:
 	mesh(fruit,s,"Mesh");save(fruit,"res://prefabs/items/forest_berry.scn")
 	var bush:=preload("res://scripts/ember_berry_bush.gd").new();bush.name="BerryBush";bush.kind="custom";bush.completion_flag_id="berry_bush_harvested"
 	var generator:=preload("res://addons/ember_import/ember_voxel_generator.gd")
-	var recipe: Resource=generator.creation_presets(generator.BUSH)[0].recipe
+	var recipe: Resource=generator.creation_presets(generator.BUSH, true)[0].recipe
 	recipe.seed=173;recipe.parameters.merge({"generation_version":7,"height":28,"spread_radius":18,"stem_count":5,"foliage_density":85,"foliage_color":Color("69824d"),"foliage_highlight_color":Color("819250"),"foliage_shadow_color":Color("485e35")},true)
 	recipe.family_id="vox_forest_berry_bush";recipe.family_title="Ягодный куст";recipe.variation_name="Основной"
 	var built: Dictionary=generator.build(recipe,Color.WHITE,{},"Ягодный куст","vox_forest_berry_bush")

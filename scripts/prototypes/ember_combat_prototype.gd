@@ -65,6 +65,16 @@ static func action_definition(action_id: String) -> Dictionary:
 
 
 static func command_definition(state: Dictionary, command_id: String) -> Dictionary:
+	if command_id == "freeze_surface":
+		var actor := unit_definition(state, current_unit_id(state))
+		if "chill" not in actor.get("actions", []) or not held_target_id(state, str(actor.id)).is_empty():
+			return {}
+		var action := action_definition("chill").duplicate(true)
+		action.merge({"id": command_id, "name": "Заморозить поверхность", "target": "cell",
+			"effect": command_id, "power": 0, "surfaceTag": "wet",
+			"hint": "Связанный мокрый участок покроется льдом.",
+			"requirements": "Нужна видимая мокрая клетка в пределах досягаемости."}, true)
+		return action
 	if command_id in ["ignite_leaves", "quench_leaves"]:
 		var ignite := command_id == "ignite_leaves"
 		var base_id := "kindle" if ignite else "douse"
@@ -72,13 +82,13 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		if base_id not in actor.get("actions", []) or not held_target_id(state, str(actor.id)).is_empty():
 			return {}
 		var action := action_definition(base_id).duplicate(true)
-		action.merge({"id": command_id, "name": "Поджечь листья" if ignite else "Потушить листья",
+		action.merge({"id": command_id, "name": "Поджечь листья" if ignite else "Потушить огонь",
 			"target": "cell", "effect": command_id, "power": 0,
 			"surfaceTag": "dry_leaves" if ignite else "burning_leaves",
 			"hint": "Клетка загорится. Боец на ней теряет 2 HP в конце своего хода." if ignite
 				else "Огонь погаснет, на клетке останется мокрая поверхность.",
 			"requirements": "Нужны сухие листья в пределах досягаемости." if ignite
-				else "Нужны горящие листья в пределах досягаемости."}, true)
+				else "Нужен горящий участок в пределах досягаемости."}, true)
 		return action
 	if command_id == "push_world_item":
 		return {"id": command_id, "name": "Толкнуть", "element": "physical",
@@ -201,7 +211,7 @@ static func command_ids_for_current_actor(state: Dictionary, include_items := tr
 		result.append(str(raw_id))
 	if not eligible_target_ids(state, "push_world_item").is_empty():
 		result.append("push_world_item")
-	for action_id in ["ignite_leaves", "quench_leaves"]:
+	for action_id in ["ignite_leaves", "quench_leaves", "freeze_surface"]:
 		if not eligible_target_cells(state, action_id).is_empty():
 			result.append(action_id)
 	if include_items and str(unit_definition(state, actor_id).get("team", "")) == "hero":
@@ -726,12 +736,19 @@ static func preview(
 	if power > 0 and effect_id != "lift_throw" and not world_throw and not resolved_target_id.is_empty():
 		_set_damage(result, resolved_target_id, power)
 	match effect_id:
+		"freeze_surface":
+			_change_linked_surface(state, result, target_cell, ["frozen"], ["wet"])
+			result["reaction"] = "Мокрая поверхность замерзает"
 		"ignite_leaves":
 			_set_cell_tags(state, result, target_cell, ["burning_leaves"], ["dry_leaves"])
 			result["reaction"] = "Листья загорятся"
 		"quench_leaves":
-			_set_cell_tags(state, result, target_cell, ["wet"], ["burning_leaves"])
-			result["reaction"] = "Листья погаснут"
+			if str(_grid_cell_definition(state, target_cell).get("group", "")).begins_with("painted_burning_leaves_"):
+				_change_linked_surface(state, result, target_cell, ["wet"], ["burning_leaves"])
+				result["reaction"] = "Огонь погаснет"
+			else:
+				_set_cell_tags(state, result, target_cell, ["wet"], ["burning_leaves"])
+				result["reaction"] = "Листья погаснут"
 		"item_use":
 			var item_id := item_id_from_command(action_id)
 			result["inventoryCost"] = {"itemId": item_id, "count": 1}
@@ -2047,7 +2064,9 @@ static func action_footprint(state: Dictionary, action_id: String, center: Vecto
 	var action := command_definition(state, action_id)
 	var preset := str(action.get("effect", ""))
 	var tags: Array = _grid_cell_definition(state, center).get("tags", [])
-	if (preset == "chill" and "wet" in tags) or (preset in ["kindle", "steam_breach"] and "frozen" in tags):
+	if (preset in ["chill", "freeze_surface"] and "wet" in tags) or (preset in ["kindle", "steam_breach"] and "frozen" in tags):
+		result = linked_surface_cells(state, center)
+	if preset == "quench_leaves" and str(_grid_cell_definition(state, center).get("group", "")).begins_with("painted_burning_leaves_"):
 		result = linked_surface_cells(state, center)
 	if preset in ["spark", "duo_pulse"]:
 		var target := unit_definition(state, _grid_occupant(state, center))

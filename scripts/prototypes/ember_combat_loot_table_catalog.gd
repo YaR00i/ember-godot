@@ -15,10 +15,9 @@ static func ids() -> Array[String]:
 
 static func resources() -> Array[EmberCombatLootTableResource]:
 	var result: Array[EmberCombatLootTableResource] = []
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return result
-	for filename in dir.get_files():
+	var files := ResourceLoader.list_directory(ROOT)
+	files.sort()
+	for filename in files:
 		if filename.get_extension().to_lower() != "tres":
 			continue
 		var table := ResourceLoader.load(

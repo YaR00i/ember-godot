@@ -18,6 +18,11 @@ static var comparison_enabled := false
 ## Only upward height changes lag; horizontal follow and descent stay direct.
 @export var ascent_response := 8.0
 
+var authored_camera: Camera3D
+var authored_anchor: Vector3
+var _authored_offset: Vector3
+var _authored_basis: Basis
+var _authored_yaw: float
 var target: Node3D
 var _cam: Camera3D
 var _applied_fov := -1.0
@@ -86,7 +91,25 @@ func configure_flight(values: Dictionary) -> void:
 
 
 
+func view_camera() -> Camera3D:
+	return _cam
+
+
 func _ready() -> void:
+	if is_instance_valid(authored_camera):
+		_cam = authored_camera
+		_authored_basis = _cam.global_basis
+		var back := _authored_basis.z.normalized()
+		_authored_offset = _cam.global_position - authored_anchor
+		if _cam.projection != Camera3D.PROJECTION_FRUSTUM:
+			# Preserve the authored depth and aim through the live actor.
+			var depth := maxf(back.dot(_authored_offset), _cam.near + 0.01)
+			_authored_offset = back * depth + Vector3.UP * look_height
+		_cam.global_position = target.global_position + _authored_offset
+		_authored_yaw = atan2(back.x, back.z)
+		yaw = _authored_yaw
+		_cam.make_current()
+		return
 	_cam = Camera3D.new()
 	_cam.name = "Camera3D"
 	_cam.current = true
@@ -104,9 +127,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			var limit := Vector2(deg_to_rad(flight_tuning.look_angle_deg), deg_to_rad(55.0))
 			_flight_mouse_orbit = _flight_mouse_orbit.clamp(-limit, limit)
 		return
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
 		yaw -= event.relative.x * 0.005 * mouse_sensitivity
-		if not pitch_lock:
+		if not pitch_lock and not is_instance_valid(authored_camera):
 			polar_angle = clampf(
 				polar_angle + event.relative.y * 0.005 * mouse_sensitivity,
 				polar_min,
@@ -116,6 +139,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(target) or _cam == null:
+		return
+	if is_instance_valid(authored_camera):
+		var orbit := Basis(Vector3.UP, yaw - _authored_yaw)
+		_cam.global_transform = Transform3D(orbit * _authored_basis, target.global_position + orbit * _authored_offset)
 		return
 	if _flight_lens_active and not wing_flight_view:
 		_applied_fov = -1.0

@@ -132,9 +132,9 @@ engine/import cache не включены. SHA-256 ZIP:
    read-only native inventory; её user:// JSON export и current derived cache
    manifests не являются legacy content и сохраняются.
    Explicit offline voxel importer/parity/Undo APIs остаются для сохранённых tools,
-   но не вызываются активным editor UI. EmberPack/load_map helpers ещё физически
-   существуют; их export boundary и remaining retired references сверить
-   перед city retirement. run_native_editor_tests.py: open/save/discard/Undo/Redo,
+   но не вызываются активным editor UI. EmberPack/offline voxel migration APIs сохранены; неиспользуемый MapLoader.load_map
+   с JSON builders и TileMesher удалён при уборке07.11. Export boundary и physical
+   G4/G5 остаются отдельной проверкой. run_native_editor_tests.py: open/save/discard/Undo/Redo,
    missing source rejection, selector/report/dashboard с poisoned/absent JOI PASS.
    Native scene refresh, story/voxel/PCK и disposable editor/import обоих Ember
    plugins PASS. 713 author source SHA сохранены; manual Forward+ OPEN. run_map_startup_tests.py, четыре negative controls, native transitions,

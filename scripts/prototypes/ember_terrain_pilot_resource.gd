@@ -62,6 +62,20 @@ func column_value(channel: String, index: int) -> int:
 	return Sections.read(self, channel, index)
 
 
+## Read-only water input. Native snapshots override these without quantizing
+## the detailed floor or changing the saved integer authoring schema.
+func water_floor_values() -> Variant:
+	return heights
+
+
+func water_floor_value(index: int) -> float:
+	return column_value("heights", index)
+
+
+func water_floor_present(index: int) -> bool:
+	return index >= 0 and width > 0 and has_column(index % width, index / width)
+
+
 func dense_window(bounds: Rect2i) -> EmberTerrainPilotResource:
 	return Sections.window(self, bounds) as EmberTerrainPilotResource
 

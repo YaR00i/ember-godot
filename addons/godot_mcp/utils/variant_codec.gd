@@ -6,10 +6,20 @@ class_name MCPVariantCodec
 extends RefCounted
 
 
+## Treat JSON/Python null strings from the MCP bridge as null.
+static func is_null(value: Variant) -> bool:
+	if value == null:
+		return true
+	if value is String:
+		var s: String = (value as String).to_lower()
+		return s == "null" or s == "none"
+	return false
+
+
 ## Parse a value with an optional type hint.
 ## Supports auto-detection from string formats.
 static func parse_value(value: Variant, type_hint: String = "") -> Variant:
-	if MCPCommandHelpers.is_null(value):
+	if is_null(value):
 		return null
 
 	# If a type hint is provided, try to parse according to it
@@ -516,7 +526,7 @@ static func _parse_aabb(value: Variant) -> AABB:
 
 ## Serialize a Variant to a JSON-friendly representation.
 static func serialize_value(value: Variant) -> Variant:
-	if MCPCommandHelpers.is_null(value):
+	if is_null(value):
 		return null
 
 	if value is Vector2:

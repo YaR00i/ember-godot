@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://pieces/01 Rock.tscn" id="1_w76vy"]
+
+[node name="rock" type="Node3D" unique_id=493598646]
+metadata/ember_import_source = "res://pieces/01 Rock.tscn"
+
+[node name="Source" parent="." unique_id=1711512246 instance=ExtResource("1_w76vy")]
+
+[editable path="Source"]

@@ -14,6 +14,7 @@ var _remaining := 0.0
 var _pending_wall := 0.0
 var _pending_scaled := 0.0
 var _phase := 0.0
+var diagnostic_evaluations:=0
 var _skeleton: Skeleton3D
 var _skeleton_mode := Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
 var _manual_skeleton := false
@@ -95,6 +96,7 @@ func flush(player: AnimationPlayer) -> float:
 	# Flush BEFORE switching clips, so elapsed time belongs to the old clip.
 	var elapsed := _pending_wall
 	if elapsed > 0.0:
+		diagnostic_evaluations+=1
 		var speed := player.speed_scale
 		player.speed_scale = 1.0
 		player.advance(_pending_scaled)
@@ -115,6 +117,10 @@ func flush(player: AnimationPlayer) -> float:
 	_pending_wall = 0.0
 	_pending_scaled = 0.0
 	return elapsed
+
+
+func distance_tier() -> int:
+	return _distance_tier
 
 
 func _sample_interval(camera: Camera3D, center: Vector3, radius: float,

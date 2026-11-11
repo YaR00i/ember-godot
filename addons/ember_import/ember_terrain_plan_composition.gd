@@ -134,18 +134,15 @@ func begin(source: Terrain, plan: Resource, selected_road := {}) -> bool:
 		if _sand <= 0 or _soil <= 0 or _water <= 0:
 			error = "Для водоёма нужны назначенные песок, грунт и существующий слот воды."; return false
 	candidate = source.sectioned_copy()
-	var paving := -1
+	var road_slots := {"soil": _soil}
 	for layer in _layers:
-		if layer.kind != "road":
-			continue
-		if layer.parameters.get("surface", "soil") == "paving":
-			if paving < 0:
-				paving = _road_paving_slot()
-			if paving < 0:
-				return false
-			layer.surface_slot = paving
-		else:
-			layer.surface_slot = _soil
+		if layer.kind != "road": continue
+		var material_id: String = layer.parameters.get("surface", "soil")
+		if not road_slots.has(material_id):
+			var slot := _road_surface_slot(material_id)
+			if slot < 0: return false
+			road_slots[material_id] = slot
+		layer.surface_slot = road_slots[material_id]
 	# Headers alone expand ceiling; untouched section payloads stay shared.
 	var ceiling := source.height_limit
 	for region in _layers:
@@ -211,23 +208,23 @@ func _tile_less(a: Vector2i, b: Vector2i) -> bool:
 		return sa.y < sb.y or (sa.y == sb.y and sa.x < sb.x)
 	return a.y < b.y or (a.y == b.y and a.x < b.x)
 
-func _road_paving_slot() -> int:
-	var slot := candidate.palette_material_ids.find("paving")
+func _road_surface_slot(material_id: String) -> int:
+	var slot := candidate.palette_material_ids.find(material_id)
 	if slot > 0:
 		return slot
 	if candidate.palette.size() >= 256:
-		error = "В палитре карты закончилось место для брусчатки."
+		error = "В палитре карты закончилось место для покрытия дороги."
 		return -1
-	var paving := EmberVoxelSurfaceMaterials.load_compact_terrain_variant("paving")
-	if paving == null or not paving.validation_errors().is_empty():
-		error = "Материал брусчатки недоступен."
+	var surface := EmberVoxelSurfaceMaterials.load_compact_terrain_variant(material_id)
+	if surface == null or not surface.validation_errors().is_empty():
+		error = "Материал дороги «%s» недоступен." % material_id
 		return -1
 	slot = candidate.palette.size()
 	candidate.palette_surface_roles.resize(slot)
 	candidate.palette_material_ids.resize(slot)
-	candidate.palette.append(paving.base_color)
-	candidate.palette_surface_roles.append(paving.role_id)
-	candidate.palette_material_ids.append("paving")
+	candidate.palette.append(surface.base_color)
+	candidate.palette_surface_roles.append(surface.role_id)
+	candidate.palette_material_ids.append(material_id)
 	return slot
 
 

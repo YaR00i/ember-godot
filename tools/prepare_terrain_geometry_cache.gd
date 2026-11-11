@@ -35,11 +35,14 @@ func _run() -> void:
 	var bundle_path := ""
 	var step := -1
 	var sides: Variant = null
+	var for_export := false
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--source="): source_path = argument.trim_prefix("--source=")
 		elif argument.begins_with("--cache="): destination = argument.trim_prefix("--cache=")
 		elif argument.begins_with("--water-cache="): water_destination = argument.trim_prefix("--water-cache=")
 		elif argument.begins_with("--bundle="): bundle_path = argument.trim_prefix("--bundle=")
+		elif argument == "--for-export": for_export = true
+		elif argument == "--ember-library-check=geometry-preparation": continue
 		elif argument.begins_with("--water-step="):
 			var value := argument.trim_prefix("--water-step=")
 			if not value.is_valid_int() or int(value) < 0 or int(value) > 16:
@@ -48,7 +51,10 @@ func _run() -> void:
 		elif argument in ["--volume-sides=true", "--volume-sides=false"]: sides = argument == "--volume-sides=true"
 		else:
 			printerr("Unknown argument: ", argument); quit(1); return
-	if not _allowed_cache(destination, Cache.ROOT) or not _allowed_cache(water_destination, WaterCache.ROOT):
+	if for_export:
+		destination = Bundle.ROOT.path_join("build-cache/geometry")
+		water_destination = Bundle.ROOT.path_join("build-cache/water")
+	elif not _allowed_cache(destination, Cache.ROOT) or not _allowed_cache(water_destination, WaterCache.ROOT):
 		printerr("Choose the existing user caches or isolated user://ember-tests/ directories."); quit(1); return
 	if not bundle_path.is_empty() and not _allowed_cache(bundle_path, Bundle.ROOT):
 		printerr("Bundle must use res://build/terrain-prepared or isolated user://ember-tests/."); quit(1); return
@@ -57,28 +63,38 @@ func _run() -> void:
 	var started := Time.get_ticks_msec()
 	var resource := ResourceLoader.load(source_path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	var document: Terrain
+	var native:Resource
+	var smooth := false
+	var blend := false
 	if resource is Terrain: document = resource
 	elif resource is PackedScene:
 		# Off-tree inspection only: no _ready, gameplay, terrain projection or physics.
 		var scene: Node = resource.instantiate()
 		var maps := _maps(scene)
 		if maps.size() == 1:
-			document = maps[0].compact_terrain
+			var map: EmberMapLoader = maps[0]
+			document = map.compact_terrain; native = map.native_terrain
+			smooth = map.compact_ground_style == 1
+			blend = map.compact_smooth_material_blend
 			if step < 0: step = maps[0].compact_water_mesh_step
 			if sides == null: sides = maps[0].compact_water_volume_sides
 		scene.free()
 	if document == null or not document.validation_errors().is_empty():
 		printerr("Source must contain exactly one valid compact terrain map."); quit(1); return
+	if for_export:
+		bundle_path = Bundle.geometry_map_root(source_path)
 	if step < 0: step = 0
 	if sides == null: sides = false
 	if DirAccess.make_dir_recursive_absolute(destination) != OK or DirAccess.make_dir_recursive_absolute(water_destination) != OK \
 		or not DirAccess.dir_exists_absolute(destination) or not DirAccess.dir_exists_absolute(water_destination):
 		printerr("Cannot create derived cache directories."); quit(1); return
 	print("TERRAIN_PREPARE_STARTED source=", source_path, " step=", step, " volume_sides=", sides)
+	var water_input:Terrain=await preload("res://scripts/prototypes/ember_water_terrain_snapshot.gd").load_native(document,native,self,destination)
+	if water_input==null:printerr("Cannot read saved native water floor.");quit(1);return
 	var fields := Regions.new(); fields.cache_directory = water_destination
 	# The loaded Resource is immutable in this isolated process. The existing
 	# CPU water producer supplies exactly the runtime's final swash/sheet inputs.
-	if fields._thread.start(fields._build.bind(document, {}), Thread.PRIORITY_LOW) != OK:
+	if fields._thread.start(fields._build.bind(water_input, {}), Thread.PRIORITY_LOW) != OK:
 		printerr("Cannot start water preparation."); quit(1); return
 	while fields._thread.is_alive() and Time.get_ticks_msec() - started < TIMEOUT_MS:
 		await create_timer(0.05).timeout
@@ -94,12 +110,28 @@ func _run() -> void:
 	if water_stats.is_empty() or water_stats.get("cache_failures", 1) != 0 or fall == null:
 		printerr("Water cache preparation failed: ", water_stats); quit(1); return
 	var cache := Cache.new(); cache.directory = destination
-	var policy := [step, bool(sides), true, true, true]
+	var policy := [step, bool(sides), true, true, true, 0] # Same voxel policy as the runtime consumer.
 	var keys := document.tile_keys(Cache.TILE_SIZE)
 	var stats := {"tiles": keys.size(), "geometry_hits": 0, "geometry_built": 0, "lod_hits": 0, "lod_built": 0, "lod_failures": 0, "water": water_stats}
 	var required_files := {}
+	if native!=null:
+		for key:String in water_input.prepared_inputs:required_files[key]=true
+	var memo := Cache.EditorFingerprintMemo.new()
 	for i in keys.size():
 		var tile: Vector2i = keys[i]
+		if smooth and native == null:
+			# Smooth terrain's runtime reads the same CPU surface records as
+			# authoring, then attaches water and collision for the active area.
+			var surface_key := cache.tile_key(document, tile, 0, ["editor-top-native-lod-v1", blend], PackedVector4Array(), {}, memo)
+			var surface := cache.editor_job(document, tile, blend, {}, memo)
+			surface.run(func() -> bool: return Time.get_ticks_msec() - started >= TIMEOUT_MS)
+			if surface.result.is_empty() or cache.disk.failures > 0:
+				printerr("Smooth terrain preparation failed at ", tile); quit(1); return
+			required_files[surface_key] = true
+			stats.geometry_hits += int(surface.cache_hit)
+			stats.geometry_built += int(not surface.cache_hit)
+			if (i + 1) % Cache.PREPARE_TILES == 0: await create_timer(0.001).timeout
+			continue
 		var swash: PackedVector4Array = bank.get(tile, PackedVector4Array())
 		var sheet: Dictionary = fall.tiles.get(tile, {})
 		# Runtime first draws the ordinary tile, then stages coast geometry. Bake
@@ -107,9 +139,19 @@ func _run() -> void:
 		var variants := [[PackedVector4Array(), {}]]
 		if not swash.is_empty() or not sheet.is_empty(): variants.append([swash, sheet])
 		for variant: Array in variants:
-			var key := cache.tile_key(document, tile, 1, policy, variant[0], variant[1])
+			var key := ""
+			var data:Dictionary={}
+			if native!=null:
+				var job:=cache.editor_job(water_input,tile,false,{"native_ground":true,"step":step,"sides":bool(sides),"swash":variant[0],"sheet":variant[1]})
+				job.run(func()->bool:return Time.get_ticks_msec()-started>=TIMEOUT_MS)
+				data=job.result
+				if data.is_empty():printerr("Native water preparation failed at ",tile);quit(1);return
+				key=data.cache_key
+				stats.geometry_built+=int(not job.cache_hit);stats.geometry_hits+=int(job.cache_hit)
+			else:
+				key=cache.tile_key(document, tile, 1, policy, variant[0], variant[1])
+				data=cache.read_geometry_arrays(key)
 			required_files[key] = true
-			var data := cache.read_geometry_arrays(key)
 			if data.is_empty():
 				# Same mesher on the headless dummy server: no GPU, scene, collision
 				# Nodes or new topology. At most one near tile is built at a time.
@@ -118,7 +160,7 @@ func _run() -> void:
 				var arrays := cache.write_geometry(key, generated)
 				data = {"ground_arrays": arrays.ground_arrays, "water_arrays": arrays.water_arrays}
 				stats.geometry_built += 1
-			else: stats.geometry_hits += 1
+			elif native==null: stats.geometry_hits += 1
 			var bounds := Rect2i(tile * Cache.TILE_SIZE, Vector2i(mini(Cache.TILE_SIZE, document.width - tile.x * Cache.TILE_SIZE), mini(Cache.TILE_SIZE, document.depth - tile.y * Cache.TILE_SIZE)))
 			for kind in ["ground", "water"]:
 				var arrays: Array = data[kind + "_arrays"]
@@ -148,7 +190,7 @@ func _run() -> void:
 		for key: String in water_keys: inputs["water/" + key + ".ewc"] = water_destination.path_join(key + ".ewc")
 		var bundle := Bundle.write(bundle_path, inputs, {"source": source_path,
 			"source_sha256": Cache.Storage.checksum(FileAccess.get_file_as_bytes(source_path)).hex_encode(),
-			"godot_hex": Engine.get_version_info().hex, "geometry_version": Cache.VERSION,
+			"godot_hex": Engine.get_version_info().hex, "geometry_version": Cache.VERSION, "kind": "terrain-geometry",
 			"water_version": WaterCache.VERSION, "component_version": WaterCache.COMPONENT_VERSION, "policy": policy})
 		if not bundle.error.is_empty(): printerr(bundle.error); quit(1); return
 		stats.bundle_files = bundle.files.size()

@@ -21,6 +21,7 @@ static func build(base_theme: Theme = null) -> Theme:
 	_style_button(result, "Button")
 	_style_button(result, "OptionButton")
 	_style_primary_button(result)
+	_style_disclosure_button(result)
 	_style_tool_button(result)
 	_style_segment_button(result)
 	_style_icon_button(result)
@@ -97,6 +98,17 @@ static func _style_primary_button(theme: Theme) -> void:
 	theme.set_color("font_pressed_color", type_name, Color.WHITE)
 	theme.set_color("font_disabled_color", type_name, MUTED.darkened(0.25))
 
+
+static func _style_disclosure_button(theme: Theme) -> void:
+	var type_name := &"WorkshopDisclosureButton"
+	theme.set_type_variation(type_name, &"Button")
+	for state in [&"normal", &"pressed"]:
+		theme.set_stylebox(state, type_name, _box(SURFACE, BORDER))
+	for state in [&"hover", &"hover_pressed"]:
+		theme.set_stylebox(state, type_name, _box(SURFACE_RAISED, BORDER.lightened(0.2)))
+	theme.set_color("font_pressed_color", type_name, INK)
+	theme.set_color("font_hover_pressed_color", type_name, INK)
+	theme.set_color("icon_pressed_color", type_name, MUTED)
 
 static func _style_tool_button(theme: Theme) -> void:
 	var type_name := &"WorkshopToolButton"

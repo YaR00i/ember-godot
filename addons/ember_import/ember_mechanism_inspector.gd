@@ -3,6 +3,7 @@ extends VBoxContainer
 ## Context view over the existing Workspace property editor and scene commands.
 const Model = preload("res://scripts/ember_mechanism_graph.gd")
 const Geometry = preload("res://scripts/ember_mechanism_role_geometry.gd")
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 var _scene: Node3D
 var _actions: RefCounted
 var _workspace: Window
@@ -23,6 +24,7 @@ var _focus_id := ""
 
 func setup(scene: Node3D, actions: RefCounted, workspace: Window, wires: HBoxContainer, selection: Callable) -> void:
 	_scene = scene; _actions = actions; _workspace = workspace; _wires = wires; _selection = selection
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	add_theme_constant_override("separation", 8)
 	_title = Label.new(); _title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; add_child(_title)
 	var picker: OptionButton = wires._picker
@@ -43,6 +45,8 @@ func setup(scene: Node3D, actions: RefCounted, workspace: Window, wires: HBoxCon
 		button.pressed.connect(assign_role.bind(kind)); _palette.add_child(button); _roles[kind] = button
 	_role = Label.new(); _role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; content.add_child(_role)
 	_fields = workspace.take_property_editor(); content.add_child(_fields)
+	# Keep reset reachable even when the selected component has been deleted.
+	workspace._discard_all.reparent(self)
 	var ports := CheckButton.new(); ports.name = "MechanismPorts"; ports.text = "Показать провода"; ports.button_pressed = wires._show_ports
 	ports.toggled.connect(wires.set_ports_visible); content.add_child(ports)
 	_logic_menu = MenuButton.new(); _logic_menu.text = "+ Логический блок"; content.add_child(_logic_menu)
@@ -59,11 +63,13 @@ func setup(scene: Node3D, actions: RefCounted, workspace: Window, wires: HBoxCon
 		if _available(): workspace.popup_centered_clamped(Vector2i(1100, 680), 0.9)
 	)
 	_message = Label.new(); _message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; add_child(_message)
-	var history := HBoxContainer.new(); add_child(history)
-	for entry in [["Отменить", false], ["Повторить", true]]:
+	var history := HFlowContainer.new(); add_child(history)
+	for entry in [["Отменить правку", false], ["Вернуть правку", true]]:
 		var button := Button.new(); button.text = str(entry[0]); button.pressed.connect(workspace._undo.bind(bool(entry[1]))); history.add_child(button)
 	var save := Button.new(); save.text = "Сохранить сцену"; add_child(save)
-	save.pressed.connect(func(): if _available() and workspace._save.is_valid(): workspace._save.call())
+	save.icon = theme.get_icon("Save", "EditorIcons") if theme.has_icon("Save", "EditorIcons") else null
+	save.tooltip_text = "Записать применённые изменения сцены. Поля выше сначала применяются кнопкой «Применить параметры»."
+	save.pressed.connect(workspace._save_scene)
 	workspace.component_selected.connect(_show_component)
 	workspace.document_result.connect(_set_message)
 	wires.component_chosen.connect(focus_component)

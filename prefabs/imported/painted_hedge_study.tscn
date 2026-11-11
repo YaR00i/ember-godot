@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/painted_canopy_study/painted_hedge_study_near.res" id="1_iynot"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/painted_canopy_study/painted_hedge_study_far.res" id="2_uq0w3"]
+
+[node name="painted_hedge_study" type="Node3D" unique_id=1775440558]
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="." unique_id=1445687499]
+visibility_range_end = 52.0
+mesh = ExtResource("1_iynot")
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="." unique_id=1515010607]
+visibility_range_begin = 52.0
+mesh = ExtResource("2_uq0w3")

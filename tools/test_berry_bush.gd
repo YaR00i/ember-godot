@@ -41,7 +41,7 @@ func run() -> void:
 		check(point.wood.distance_to(point.attachment)<0.3,"berry stem too long")
 		check(point.attachment.is_finite() and point.wood.is_finite(),"nonfinite support")
 	check(source.voxels==initial_voxels,"fruit placement mutated source")
-	for preset in generator.creation_presets(generator.BUSH):
+	for preset in generator.creation_presets(generator.BUSH, true):
 		var generated: Dictionary=generator.build(preset.recipe,Color.WHITE,{},"fixture shrub")
 		check(not layout.clusters(generated.geometry,7).is_empty(),"bush preset has no fruit supports")
 	var empty:=source.duplicate_model();empty.tree_surface={};empty.voxels.fill(0)

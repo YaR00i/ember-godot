@@ -479,7 +479,9 @@ func _set_finish(key: String, value: float) -> void:
 	(_finish_sliders[key] as HSlider).value = value
 	(_finish_values[key] as Label).text = "%.2f" % value if key in ["micro_size_m","pattern_size_m"] else "%d%%" % roundi(value / (0.3 if key in ["pixel_relief","micro_relief"] else 0.5 if key in ["micro_roughness","roughness_variation"] else 1.0) * 100.0)
 	_loading = initializing
-	if not initializing and key == "pattern_size_m":
+	if not initializing and key.begins_with("grass_light_"):
+		light_profile_previewed.emit(_draft, _id)
+	elif not initializing and key == "pattern_size_m":
 		if _cover_mode or _draft.role_id == "grass":
 			light_profile_previewed.emit(_draft, _id)
 		else:

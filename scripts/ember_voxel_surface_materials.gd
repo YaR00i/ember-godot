@@ -390,7 +390,7 @@ static func _depth_image_key(texture: Texture2D, pattern: TerrainPattern, bank_s
 
 ## Snapshot textures on main. The job owns only private Images and numeric
 ## recipes; returned Resource references stay with the map's publication guard.
-static func depth_preparation(roles: PackedStringArray, ids: PackedStringArray, bank_size := 1024) -> Dictionary:
+static func depth_preparation(roles: PackedStringArray, ids: PackedStringArray, bank_size := 1024, export_cache := "") -> Dictionary:
 	var job := DepthPreparationJob.new()
 	var sources: Array[Texture2D] = []
 	var queued := {}
@@ -400,12 +400,12 @@ static func depth_preparation(roles: PackedStringArray, ids: PackedStringArray, 
 		if pattern == null or pattern.depth_mm <= 0 or pattern.albedo_texture == null: continue
 		var texture := pattern.depth_texture if pattern.depth_texture != null else pattern.albedo_texture
 		var key := _depth_image_key(texture, pattern, bank_size)
-		if _bank_height_images.has(key) or queued.has(key): continue
+		if (_bank_height_images.has(key) and export_cache.is_empty()) or queued.has(key): continue
 		var image := texture.get_image()
 		if image == null: continue
 		queued[key] = true
 		sources.append(texture)
-		job.recipes.append({"key":key,"image":image.duplicate(),"size":bank_size,"explicit":pattern.depth_texture!=null,"softness":pattern.depth_softness,"sharpness":pattern.depth_sharpness,"directory":MaterialHeight.cache_directory})
+		job.recipes.append({"key":key,"image":image.duplicate(),"size":bank_size,"explicit":pattern.depth_texture!=null,"softness":pattern.depth_softness,"sharpness":pattern.depth_sharpness,"directory":MaterialHeight.cache_directory if export_cache.is_empty() else export_cache})
 	return {"job":job,"sources":sources}
 
 static func publish_depth_preparation(job: DepthPreparationJob) -> void:

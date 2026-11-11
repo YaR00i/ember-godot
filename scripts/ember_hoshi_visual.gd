@@ -16,6 +16,8 @@ const CastHandModifier = preload("res://scripts/ember_mira_cast_hand_modifier.gd
 const AnimationAction = preload("res://scripts/ember_animation_action.gd")
 const ActionModifier = preload("res://scripts/ember_animation_action_modifier.gd")
 const StaffProfile = preload("res://scripts/ember_staff_profile.gd")
+const AnimationProfile = preload("res://scripts/ember_animation_profile.gd")
+const AnimationRuntime = preload("res://scripts/ember_animation_runtime.gd")
 # ResourceLoader's cache does not keep an otherwise unreferenced PackedScene
 # alive. Instances retain its meshes, not the scene used to construct them.
 static var _avatar_scene:PackedScene
@@ -28,6 +30,9 @@ static var _resource_requests:Dictionary={}
 	set(value):
 		important_character=value
 		if loaded:_update_animation_importance()
+var _outline_passes: Dictionary[ShaderMaterial, ShaderMaterial] = {}
+var _shadow_meshes: Array[MeshInstance3D] = []
+var _render_tier := 0
 var avatar:Node3D
 var motion:AnimationPlayer
 var skeleton:Skeleton3D
@@ -190,6 +195,9 @@ var blink_targets:Array=[]
 var age:=0.0
 var loaded:=false
 var _action_layer: ActionModifier
+var animation_runtime: AnimationRuntime
+var animation_profile: Dictionary = {}
+signal animation_marker(marker:StringName,clip:StringName)
 var _staff_profile: Dictionary = {}
 var _profile_attached := false
 var _profile_action: Animation
@@ -200,6 +208,9 @@ var _profile_cancel := -1.0
 var _profile_cancel_weight := 0.0
 signal staff_profile_event(event: StringName, slot: StringName, seconds: float)
 var _animation_lod=AnimationDistanceLod.new(get_instance_id())
+
+func presentation_diagnostic_state()->Dictionary:
+	return {"pose_evaluations":_animation_lod.diagnostic_evaluations,"pose_interval_seconds":_animation_lod._interval,"bone_count":skeleton.get_bone_count() if is_instance_valid(skeleton) else null,"physics_callback_enabled":actor.is_physics_processing() and actor.can_process() if is_instance_valid(actor) else null,"actual_physics_calls":null,"important":important_character}
 var _animation_full_rate:=false
 
 ## Call ahead of a population reveal. Only completed background loads are read;
@@ -262,11 +273,19 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	if _avatar_scene==null:_avatar_scene=load(AVATAR_PATH)
 	if _motion_library==null:_motion_library=load(MOTION_PATH)
 	var avatar_scene := _avatar_scene
-	if use_mira_outfit and ResourceLoader.exists(MIRA_AVATAR_PATH):
+	animation_profile=AnimationProfile.read(trial_clips)
+	if not animation_profile.is_empty():
+		avatar_scene=load(animation_profile.scene) as PackedScene
+		if avatar_scene==null:return false
+	elif use_mira_outfit and ResourceLoader.exists(MIRA_AVATAR_PATH):
 		var mira_avatar := load(MIRA_AVATAR_PATH) as PackedScene
 		if mira_avatar != null:
 			avatar_scene = mira_avatar
 	avatar=avatar_scene.instantiate();add_child(avatar)
+	# Ember adapts the portable rig metadata to its existing visual/IK owner.
+	if not animation_profile.is_empty():
+		for pair in [["hoshi_bones","rig_roles"],["hoshi_height","character_height"],["hoshi_floor","character_floor"],["hoshi_center","character_center"]]:
+			if avatar.has_meta(pair[1]):avatar.set_meta(pair[0],avatar.get_meta(pair[1]))
 	height_m=avatar.get_meta("hoshi_height",1.48)
 	avatar.position=-avatar.get_meta("hoshi_center",Vector3.ZERO)-Vector3.UP*float(avatar.get_meta("hoshi_floor",0.0))
 	_avatar_base_y = avatar.position.y
@@ -274,7 +293,14 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	motion=avatar.get_node("Motion");skeleton=avatar.find_children("*","Skeleton3D",true,false)[0]
 	motion.remove_animation_library("")
 	var selected_library := _motion_library
-	if trial_clips != null:
+	if not animation_profile.is_empty():
+		selected_library=trial_clips.duplicate() as AnimationLibrary
+		for context in animation_profile.contexts:
+			var alias:String={"stand":"idle","walk":"walk","swim":"swim","fall":"fall"}.get(context,"")
+			var source:String=animation_profile.contexts[context]
+			if not alias.is_empty() and selected_library.has_animation(source):selected_library.add_animation(alias,selected_library.get_animation(source))
+		_walk_clip_speed=float(animation_profile.get("walk_speed_mps",1.2))
+	elif trial_clips != null:
 		selected_library = AnimationLibrary.new()
 		for name in _motion_library.get_animation_list():
 			var clip := _motion_library.get_animation(name)
@@ -353,6 +379,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 		# omitted from the packed file. Resolve explicitly in the target engine.
 		if mesh.skin!=null:mesh.skeleton=mesh.get_path_to(skeleton)
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		_shadow_meshes.append(mesh)
 		var both:=mesh.find_blend_shape_by_name("Fcl_EYE_Close")
 		for name in (["Fcl_EYE_Close"] if both>=0 else ["Fcl_EYE_Close_L","Fcl_EYE_Close_R"]):
 			var index:=mesh.find_blend_shape_by_name(name)
@@ -378,9 +405,15 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 			outline.set_shader_parameter("outline_strength",styling.get("outline_strength",0.45));outline.set_shader_parameter("outline_width",styling.get("outline_width",0.35))
 			if source_toon and original.get_meta("hoshi_toon_outline", true):
 				mat.next_pass=outline
+				_outline_passes[mat]=outline
 			mesh.set_surface_override_material(surface,mat);toon.append(mat)
 	if is_instance_valid(_back_weapon):
 		_install_workshop_hand_attachment()
+	if not animation_profile.is_empty():
+		animation_runtime=AnimationRuntime.new();animation_runtime.name="AnimationAssignments";skeleton.add_child(animation_runtime)
+		var error:=animation_runtime.configure(selected_library,avatar)
+		if not error.is_empty():push_error(error);return false
+		animation_runtime.marker_reached.connect(_animation_marker_reached)
 	if not Engine.is_editor_hint():
 		motion.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		_animation_lod.bind_skeleton(skeleton,_animation_full_rate)
@@ -390,6 +423,29 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	current_motion = _select_motion()
 	motion.play(current_motion)
 	return true
+
+func _update_render_tier(tier: int, camera: Camera3D, center: Vector3) -> void:
+	if tier > 0 and is_instance_valid(camera):
+		# A telephoto or orthographic view can make a distant model prominent.
+		var height := height_m * unit
+		var depth := 1.0
+		if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
+			depth = -(center - camera.global_position).dot(camera.global_basis.z) - height * 0.5
+		if depth > 0.0:
+			var pixels := camera.get_camera_projection().y.y * height * camera.get_viewport().get_visible_rect().size.y / (2.0 * depth)
+			if pixels > (128.0 if _render_tier == 0 else 152.0): tier = 0
+	# Presentation follows the current camera. Party and important actors stay
+	# at tier zero, and no mesh, skeleton, clip or gameplay node is replaced.
+	if tier == _render_tier: return
+	if (tier == 0) != (_render_tier == 0):
+		for material in _outline_passes:
+			material.next_pass = _outline_passes[material] if tier == 0 else null
+	if (tier == 2) != (_render_tier == 2):
+		for mesh in _shadow_meshes:
+			if is_instance_valid(mesh):
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tier == 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_render_tier = tier
+
 
 func _install_grip_ik(side: String, wrist: Node3D) -> void:
 	var bones: Dictionary = avatar.get_meta("hoshi_bones")
@@ -986,6 +1042,9 @@ func _locomotion_clip() -> String:
 	return "run"
 
 func _select_motion() -> String:
+	if not animation_profile.is_empty():
+		var context:=animation_context()
+		return animation_profile.contexts.get(context,animation_profile.contexts.get("stand","idle"))
 	if _mantle_active:
 		return MotionControls.MANTLE
 	if _swimming_pose and motion.has_animation(&"swim_stowed"):
@@ -2275,6 +2334,7 @@ func _debug_step_cross(at: Vector3, color: Color, radius: float) -> void:
 		_debug_step_line(at - offset, at + offset, color)
 
 func animation_action_context() -> StringName:
+	if animation_runtime!=null:return animation_context()
 	if _mantle_active or _cable_weight > 0.0 or (staff_action_active() and _staff_profile.is_empty()) or _swimming_pose or _falling:
 		return &""
 	if current_motion.begins_with("idle"):
@@ -2294,6 +2354,7 @@ func animation_action_occupied() -> PackedStringArray:
 	return occupied
 
 func play_animation_action(clip_name: StringName) -> String:
+	if animation_runtime!=null:return animation_runtime.play(clip_name)
 	if not loaded or not motion.has_animation(clip_name):
 		return "Клип действия не загружен."
 	if _action_layer == null:
@@ -2301,6 +2362,24 @@ func play_animation_action(clip_name: StringName) -> String:
 		_action_layer.name = "AnimationAction"
 		skeleton.add_child(_action_layer)
 	return _action_layer.request(motion.get_animation(clip_name), animation_action_context(), animation_action_occupied())
+
+func animation_context()->StringName:
+	if _mantle_active or _cable_weight>0.0:return &"unavailable"
+	if _swimming_pose:return &"swim"
+	if _falling:return &"fall"
+	return &"walk" if speed_mps>.08 else &"stand"
+
+func set_animation_stance(clip_name:StringName)->String:
+	return animation_runtime.set_stance(clip_name) if animation_runtime!=null else "Не подключена библиотека общей мастерской."
+
+func _animation_marker_reached(marker:StringName,clip_name:StringName)->void:
+	animation_marker.emit(marker,clip_name)
+	if marker!=&"impact" or animation_runtime==null:return
+	var data:=AnimationAction.settings(animation_runtime.library.get_animation(clip_name))
+	if data.get("slot","")!="cast" or not is_instance_valid(animation_runtime.item):return
+	var origin:=animation_runtime.item.global_position
+	var direction:Vector3=(spell_aim_point-origin).normalized() if spell_aim_point.is_finite() else global_basis.z.normalized()
+	spell_released.emit(origin,direction)
 
 func _process(dt:float)->void:
 	if not loaded or not is_instance_valid(actor):return
@@ -2362,6 +2441,9 @@ func _process(dt:float)->void:
 		"walk", "walk_adventure": clip_speed = _walk_clip_speed
 		"jog": clip_speed = _jog_clip_speed
 		"run": clip_speed = _run_clip_speed
+	if animation_runtime!=null:
+		clip_speed=_walk_clip_speed if animation_context()==&"walk" else 0.0
+		animation_runtime.set_context(animation_context(),animation_action_occupied())
 	motion.speed_scale = clampf(speed_mps / (clip_speed * _terrain_stride), 0.45, 1.5) if clip_speed > 0.0 else 1.0
 	if next == "land_stowed":
 		motion.speed_scale = 2.35
@@ -2378,7 +2460,9 @@ func _process(dt:float)->void:
 		var camera:=get_viewport().get_camera_3d()
 		if is_instance_valid(camera) and camera.get_world_3d()!=get_world_3d():camera=null
 		var center:=global_position+Vector3.UP*height_m*unit*0.5
-		if _animation_lod.advance(motion,dt,camera,center,height_m*unit,unit,_animation_full_rate,is_visible_in_tree())<0.0:return
+		var elapsed := _animation_lod.advance(motion,dt,camera,center,height_m*unit,unit,_animation_full_rate,is_visible_in_tree())
+		_update_render_tier(_animation_lod.distance_tier(), camera, center)
+		if elapsed < 0.0: return
 		if not _gait_leg_ik.is_empty():
 			_apply_stance_support(dt)
 			_apply_terrain_step(dt)

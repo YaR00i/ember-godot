@@ -8,10 +8,14 @@ const SETS = [
 	["Сиреневые соцветия","res://content/terrain_materials/meadow_lilac_cover.tres"],
 	["Маки","res://content/terrain_materials/meadow_poppy_cover.tres"],
 	["Васильки","res://content/terrain_materials/meadow_cornflower_cover.tres"],
-	["Пшеница","res://content/terrain_materials/meadow_wheat_cover.tres"]
+	["Пшеница","res://content/terrain_materials/meadow_wheat_cover.tres"],
+	["Розовая космея","res://content/terrain_materials/meadow_cosmos_cover.tres"],
+	["Цветы земляники","res://content/terrain_materials/meadow_strawberry_cover.tres"],
+	["Лунная звёздочка","res://content/terrain_materials/meadow_moonstar_cover.tres"]
 ]
 const SHAPE_LABELS = ["Ромашки","Лютики · чашечки","Луговые соцветия","Маки · чашечки","Васильки","Пшеница · колосья"]
 static var _meshes: Dictionary = {}
+static var _head_radii: Dictionary = {}
 
 static func validation_errors(pattern: EmberCompactTerrainPattern) -> Array[String]:
 	if pattern == null: return ["Не выбран рисунок цветущей травы."]
@@ -19,12 +23,16 @@ static func validation_errors(pattern: EmberCompactTerrainPattern) -> Array[Stri
 	if pattern.albedo_texture == null: errors.append("Выберите атлас растения.")
 	return errors
 
-static func mesh(pattern: EmberCompactTerrainPattern = null) -> ArrayMesh:
+static func mesh(pattern: EmberCompactTerrainPattern = null, growth := 0) -> ArrayMesh:
 	var shape := pattern.flower_shape if pattern != null else 0
-	if _meshes.has(shape): return _meshes[shape]
+	var key := Vector2i(shape, growth)
+	if _meshes.has(key): return _meshes[key]
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_color(Color(1,0,0,1))
+	if growth == 1 and shape != 5:
+		_cushion(surface, shape)
+		return _finish_mesh(surface, key)
 	# One reusable cluster: three rooted plants, each with its own stem, leaves and head.
 	# Placement/size/seed still belong to GrassPatch, not to a second scatter system.
 	for spec in [
@@ -61,11 +69,126 @@ static func mesh(pattern: EmberCompactTerrainPattern = null) -> ArrayMesh:
 		else:
 			var radius := float(spec[3])*(0.82 if shape==1 else 1.22 if shape==3 else 0.9 if shape==4 else 1.0)
 			_head(surface,_stem_point(root,height,bend,1),radius,Basis.from_euler(spec[4]),0.43 if shape==1 else 0.30 if shape==3 else 0.12 if shape==4 else -1.0)
+	return _finish_mesh(surface, key)
+
+
+static func _finish_mesh(surface: SurfaceTool, key: Vector2i) -> ArrayMesh:
 	# Index complete attributes, retaining the atlas seams and triangle order.
 	surface.index()
-	var result: ArrayMesh = preload("res://scripts/prototypes/ember_terrain_mesh_lod.gd").object_mesh(surface.commit()).mesh
-	_meshes[shape] = result
+	var result: ArrayMesh = _preserve_flower_lods(preload("res://scripts/prototypes/ember_terrain_mesh_lod.gd").object_mesh(surface.commit()).mesh)
+	_meshes[key] = result
 	return result
+
+
+static func _head_parts(arrays: Array) -> Dictionary:
+	# Heads occupy the right half of the atlas. Connected components keep
+	# separate florets separate even when a cluster contains many tiny heads.
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var links := {}
+	for offset in range(0, indices.size(), 3):
+		var a := indices[offset]; var b := indices[offset + 1]; var c := indices[offset + 2]
+		if minf(uv[a].x, minf(uv[b].x, uv[c].x)) < .49999: continue
+		for vertex in [a, b, c]:
+			if not links.has(vertex): links[vertex] = []
+			links[vertex].append_array([a, b, c])
+	var remaining := links.duplicate()
+	var parts: Array = []
+	while not remaining.is_empty():
+		var pending: Array = [remaining.keys()[0]]
+		var part := {}
+		while not pending.is_empty():
+			var vertex: int = pending.pop_back()
+			if not remaining.has(vertex): continue
+			remaining.erase(vertex); part[vertex] = true
+			pending.append_array(links[vertex])
+		parts.append(part)
+	return {"vertices": links, "parts": parts}
+
+
+static func _head_ring_indices(arrays: Array, parts: Array, coarse: bool) -> PackedInt32Array:
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var base: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var result := PackedInt32Array()
+	for part: Dictionary in parts:
+		var centre := -1
+		var outer := {}; var inner := {}
+		for vertex: int in part:
+			var p := (uv[vertex] - Vector2(.75, .5)) / Vector2(.25, .5)
+			if p.length_squared() < .000001: centre = vertex; continue
+			var angle := fposmod(p.angle(), TAU)
+			if angle < .0001 or angle > TAU - .0001: angle = 0.0
+			var key := roundi(angle * 10000.0)
+			if p.length() > .9: outer[key] = vertex
+			else: inner[key] = vertex
+		var angles := outer.keys(); angles.sort()
+		var compatible := centre >= 0 and angles.size() >= 6
+		for angle in angles: compatible = compatible and inner.has(angle)
+		if not compatible:
+			# Crossed wheat ears (and any future non-radial head) already use
+			# very few faces: retain their complete silhouette.
+			for offset in range(0, base.size(), 3):
+				if part.has(base[offset]) and part.has(base[offset + 1]) and part.has(base[offset + 2]):
+					result.append_array(PackedInt32Array([base[offset], base[offset + 1], base[offset + 2]]))
+			continue
+		var stride := 3 if coarse and angles.size() % 3 == 0 and angles.size() >= 9 else 2
+		var ring: Array = []
+		for i in range(0, angles.size(), stride): ring.append(angles[i])
+		for i in ring.size():
+			var a: int = ring[i]; var b: int = ring[(i + 1) % ring.size()]
+			result.append_array(PackedInt32Array([centre, inner[b], inner[a],
+				inner[a], outer[b], inner[b], inner[a], outer[a], outer[b]]))
+	return result
+
+
+static func _preserve_flower_lods(source: ArrayMesh) -> ArrayMesh:
+	# Generic mesh simplification can remove entire small heads while retaining
+	# long stems. Keep its distances/body reduction, and simplify each head's
+	# rings explicitly. Native LOD selection still belongs to Godot.
+	var native := RenderingServer.mesh_get_surface(source.get_rid(), 0)
+	var levels: Array = native.get("lods", [])
+	if levels.is_empty(): return source
+	var arrays := source.surface_get_arrays(0)
+	var heads := _head_parts(arrays)
+	var lods := {}
+	var width := 2 if (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() <= 65536 else 4
+	for level in levels.size():
+		var bytes: PackedByteArray = levels[level].index_data
+		var indices := PackedInt32Array()
+		for offset in range(0, bytes.size(), width * 3):
+			var triangle := PackedInt32Array()
+			var body := true
+			for corner in 3:
+				var vertex := bytes.decode_u16(offset + corner * width) if width == 2 else bytes.decode_u32(offset + corner * width)
+				triangle.append(vertex); body = body and not heads.vertices.has(vertex)
+			if body: indices.append_array(triangle)
+		indices.append_array(_head_ring_indices(arrays, heads.parts, level > 0))
+		lods[float(levels[level].edge_length)] = indices
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
+	return result
+
+
+static func _cushion(surface: SurfaceTool, shape: int) -> void:
+	# Foliage belongs to one continuous hedge volume, not to every flower instance.
+	var top := Vector3(0.0, 0.002, 0.0)
+	var tilt := Basis.IDENTITY
+	if shape == 2:
+		for floret in 3:
+			var offset := Vector3(cos(floret * 2.1) * 0.028, 0.003 * floret, sin(floret * 2.1) * 0.028)
+			_head(surface, top + offset, 0.042, tilt, 0.18, 6)
+	else:
+		_head(surface, top, 0.072 if shape == 1 else 0.080, tilt, 0.30 if shape in [1,3] else 0.10, 8)
+
+static func head_radius(pattern: EmberCompactTerrainPattern) -> float:
+	var shape := pattern.flower_shape
+	if not _head_radii.has(shape):
+		var radius := 0.0
+		for vertex: Vector3 in mesh(pattern, 1).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			radius = maxf(radius, vertex.length())
+		_head_radii[shape] = radius
+	return _head_radii[shape]
+
 
 static func _reed(surface:SurfaceTool,root:Vector3,height:float,bend:Vector2)->void:
 	for side in 2:
@@ -97,19 +220,19 @@ static func _stem(surface: SurfaceTool, root: Vector3, height: float, bend: Vect
 			var uv := PackedVector2Array([Vector2(0.25,0.5),Vector2(0.25,0.5),Vector2(0.25,0.5),Vector2(0.25,0.5)])
 			_quad(surface,points,uv,Vector3(a.x+b.x,0,a.y+b.y).normalized())
 
-static func _leaf(surface: SurfaceTool, origin: Vector3, angle: float, length_m: float) -> void:
+static func _leaf(surface: SurfaceTool, origin: Vector3, angle: float, length_m: float, width_ratio := 0.39) -> void:
 	var along := Vector3(cos(angle),0,sin(angle)); var across := Vector3(-along.z,0,along.x)
 	for band in 2:
 		var points := PackedVector3Array(); var uv := PackedVector2Array()
 		for p in [Vector2(-1,band/2.0),Vector2(1,band/2.0),Vector2(1,(band+1)/2.0),Vector2(-1,(band+1)/2.0)]:
-			points.append(origin+along*(p.y*length_m)+across*(p.x*length_m*0.39)+Vector3.UP*(sin(p.y*PI)*0.018+p.y*0.018))
+			points.append(origin+along*(p.y*length_m)+across*(p.x*length_m*width_ratio)+Vector3.UP*(sin(p.y*PI)*0.018+p.y*0.018))
 			uv.append(Vector2((p.x+1)*0.25,0.95-p.y*0.90))
 		_quad(surface,points,uv,(Vector3.UP-along*0.2).normalized())
 
-static func _head(surface: SurfaceTool, center: Vector3, radius: float, tilt: Basis, cup := -1.0) -> void:
+static func _head(surface: SurfaceTool, center: Vector3, radius: float, tilt: Basis, cup := -1.0, segments := 12) -> void:
 	# Curved radial surface: each painted head exists once, with a real outline in side view.
-	for segment in 12:
-		var a := Vector2.from_angle(segment*TAU/12.0); var b := Vector2.from_angle((segment+1)*TAU/12.0)
+	for segment in segments:
+		var a := Vector2.from_angle(segment*TAU/segments); var b := Vector2.from_angle((segment+1)*TAU/segments)
 		var inner_a := Vector3(a.x*radius*0.32,(0.002 if cup<0 else radius*0.05),a.y*radius*0.32)
 		var inner_b := Vector3(b.x*radius*0.32,(0.002 if cup<0 else radius*0.05),b.y*radius*0.32)
 		var outer_a := Vector3(a.x*radius,(0.010 if cup<0 else radius*cup),a.y*radius)

@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/items/workshop_lakeside_boar.tscn" id="1"]
+
+[node name="LakesideBoarZone" type="Node3D"]
+
+[node name="TrailBoar" parent="." instance=ExtResource("1")]
+respawn_slot_id = "workshop_lake_boar_trail"
+
+[node name="WestBoar" parent="." instance=ExtResource("1")]
+position = Vector3(-6, 0, 6)
+respawn_slot_id = "workshop_lake_boar_west"
+
+[node name="EastBoar" parent="." instance=ExtResource("1")]
+position = Vector3(6, 0, 5)
+respawn_slot_id = "workshop_lake_boar_east"

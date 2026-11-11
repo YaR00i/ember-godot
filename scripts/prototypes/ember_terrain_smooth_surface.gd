@@ -419,7 +419,7 @@ static func prepare_render_upload(input:Array,detail:Dictionary,cancelled:=Calla
 	return {"arrays":arrays,"detail":mapped}
 
 
-static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fastpath:=true,prepared_field: Dictionary={},capture_layout:=false,cancelled:=Callable(),far_stride:=1) -> Dictionary:
+static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fastpath:=true,prepared_field: Dictionary={},capture_layout:=false,cancelled:=Callable(),far_stride:=1,prepare_lods:=true) -> Dictionary:
 	# Explicit studies may supply an already derived field. Render, collision
 	# and returned floor data still consume this single set of heights.
 	if cancelled.is_valid() and cancelled.call():return {}
@@ -476,7 +476,7 @@ static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fa
 	arrays[Mesh.ARRAY_VERTEX]=points;arrays[Mesh.ARRAY_NORMAL]=normals;arrays[Mesh.ARRAY_COLOR]=colors
 	arrays[Mesh.ARRAY_TEX_UV]=uv;arrays[Mesh.ARRAY_TEX_UV2]=uv2
 	var result: Dictionary={"arrays":arrays,"collision_faces":points,"smooth_field":data}
-	result.render_detail=render_detail(arrays,bounds,data,cancelled,not blend_materials)
+	result.render_detail=render_detail(arrays,bounds,data,cancelled,not blend_materials) if prepare_lods else {}
 	if cancelled.is_valid() and cancelled.call():return {}
 	if capture_layout:
 		var render_points:PackedVector3Array=result.arrays[Mesh.ARRAY_VERTEX]

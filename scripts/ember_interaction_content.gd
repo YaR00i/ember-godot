@@ -89,13 +89,13 @@ static func map_ids(scene_directory := MAP_SCENE_DIRECTORY) -> Array[String]:
 		var path := scene_directory.path_join(filename)
 		# Catalog discovery reads native dependencies, not every map's meshes and
 		# terrain. Exact saved regions are read only for the selected destination.
-		if map_id not in result and _has_map_source(path, sources, []):
+		if map_id not in result and has_map_source(path, sources, []):
 			result.append(map_id)
 	result.sort()
 	return result
 
 
-static func _has_map_source(path: String, sources: Dictionary, ancestry: Array[String]) -> bool:
+static func has_map_source(path: String, sources: Dictionary, ancestry: Array[String]) -> bool:
 	if sources.has(path): return sources[path]
 	if path in ancestry: return false
 	var next := ancestry.duplicate()
@@ -111,7 +111,7 @@ static func _has_map_source(path: String, sources: Dictionary, ancestry: Array[S
 		if source.get_extension() == "gd" and _script_extends(ResourceLoader.load(source, "Script"), "res://scripts/ember_map_loader.gd"):
 			sources[path] = true
 			return true
-		if source.get_extension() in ["tscn", "scn"] and _has_map_source(source, sources, next):
+		if source.get_extension() in ["tscn", "scn"] and has_map_source(source, sources, next):
 			sources[path] = true
 			return true
 	sources[path] = false

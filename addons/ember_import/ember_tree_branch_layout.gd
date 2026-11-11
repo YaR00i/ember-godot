@@ -2,6 +2,82 @@ extends RefCounted
 ## Pure, bounded oak18 scaffold. Both voxel emission and the near-view LAB
 ## consume these same tapered supports. No renderer, Resource or UI owner.
 
+const FORKED_OAK_FORM := 5
+const MAX_ADDED_SHOOTS := 16
+const SHOOT_TRANSFORM_FIELDS := {
+	"attachment": Vector2i(10, 95),
+	"yaw": Vector2i(-180, 180),
+	"pitch": Vector2i(-45, 75),
+}
+const BRANCH_EDIT_FIELDS := {
+	"density": Vector2i(0, 100),
+	"shift": Vector2i(-50, 50),
+	"variant": Vector2i(1, 9999),
+	"shoots": Vector2i(1, 2),
+}
+
+static func revision(parameters: Dictionary, seed: int) -> String:
+	var values: Array = [seed]
+	for key in ["tree_type", "generation_version", "height", "density", "trunk_width", "crown_shape",
+			"crown_spread", "branch_curve", "branch_thickness", "branch_taper", "branch_start", "root_flare",
+			"main_branch_count", "branch_splits", "branch_levels", "branch_count_variation"]:
+		values.append(parameters.get(key))
+	var form := int(parameters.get("oak_branch_form", 0))
+	if form > 0:
+		values.append("spreading_oak" if form == 1 else form)
+	return JSON.stringify(values).sha256_text()
+
+static func normalize_branch_edits(raw: Variant) -> Dictionary:
+	var result := {}
+	if not raw is Dictionary or raw.size() > 256:
+		return result
+	for key in raw:
+		if not key is String or not raw[key] is Dictionary:
+			continue
+		var path := (key as String).split("/")
+		if path.size() > 4 or not path[0].is_valid_int() or int(path[0]) < 0 or int(path[0]) > 767:
+			continue
+		if Array(path).slice(1).any(func(slot: String) -> bool: return slot not in ["1", "2"]):
+			continue
+		var fields := {}
+		for field in BRANCH_EDIT_FIELDS:
+			var value: Variant = raw[key].get(field)
+			var range_values: Vector2i = BRANCH_EDIT_FIELDS[field]
+			if value is int and value >= range_values.x and value <= range_values.y and (field != "shift" or value != 0):
+				fields[field] = value
+		if path.size() > 1:
+			for field in SHOOT_TRANSFORM_FIELDS:
+				var value: Variant = raw[key].get(field)
+				var bounds: Vector2i = SHOOT_TRANSFORM_FIELDS[field]
+				if value is int and value >= bounds.x and value <= bounds.y:
+					fields[field] = value
+		if not fields.is_empty():
+			result[key] = fields
+	return result
+
+static func active_branch_edits(settings: Dictionary, seed: int) -> Dictionary:
+	if not settings.get("painted_tree", false) or settings.get("tree_branch_edits", {}).is_empty():
+		return {}
+	if settings.get("tree_branch_revision", "") != revision(settings, seed):
+		return {}
+	return settings.get("tree_branch_edits", {})
+
+static func topology_edits(settings: Dictionary, seed: int) -> Dictionary:
+	var topology := {}
+	var edits := active_branch_edits(settings, seed)
+	for key in edits:
+		var entry := {}
+		for field in ["shoots", "attachment", "yaw", "pitch"]:
+			if edits[key].has(field):
+				entry[field] = edits[key][field]
+		if not entry.is_empty():
+			topology[key] = entry
+	return topology
+
+static func shoot_transform_defaults(key: String) -> Dictionary:
+	var first := key.ends_with("/1")
+	return {"attachment": 63 if first else 81, "yaw": -53 if first else 53, "pitch": 27}
+
 static func sample(path: Array, t: float) -> Vector3:
 	var at := clampf(t, 0, 1) * (path.size() - 1)
 	var index := mini(floori(at), path.size() - 2)
@@ -19,12 +95,72 @@ static func _append(branches: Array, parent: int, attachment: float, order: int,
 	branches.append({"id": branches.size(), "parent": parent, "attachment": attachment,
 		"order": order, "path": path, "radius": r0, "tip_radius": r1})
 
+static func shoot_capacity(branches: Array, settings: Dictionary) -> int:
+	var line_count := 0
+	var group_count := 0
+	var forked := int(settings.get("oak_branch_form", 0)) == FORKED_OAK_FORM
+	var spruce := int(settings.generation_version) == 25
+	var umbrella := int(settings.generation_version) == 24 and int(settings.crown_shape) == 1
+	for branch: Dictionary in branches:
+		if branch.has("edit_key"):
+			continue
+		line_count += branch.path.size() - 1
+		if umbrella and branch.order in [1, 2]:
+			group_count += 1
+		elif not umbrella and not spruce and (branch.order in [2, 3] or branch.order == (1 if forked else 0)):
+			group_count += 1
+	var line_capacity := floori((768 - line_count) / 3.0)
+	return clampi(line_capacity if spruce else mini(line_capacity, 128 - group_count), 0, MAX_ADDED_SHOOTS)
+
 static func plan(settings: Dictionary, seed: int) -> Array:
+	var branches := _base_plan(settings, seed)
+	var additions := topology_edits(settings, seed)
+	if additions.is_empty():
+		return branches
+	var capacity := shoot_capacity(branches, settings)
+	var base_count := branches.size()
+	var index := 0
+	while index < branches.size() and branches.size() - base_count < capacity:
+		var parent: Dictionary = branches[index]
+		index += 1
+		if int(parent.order) < 1 or int(parent.order) >= 4:
+			continue
+		var key := str(parent.get("edit_key", parent.id))
+		var count := int(additions.get(key, {}).get("shoots", 0))
+		for slot in mini(count, capacity - (branches.size() - base_count)):
+			var shoot_key := "%s/%d" % [key, slot + 1]
+			var edit: Dictionary = additions.get(shoot_key, {})
+			var at := float(edit.get("attachment", 63 + 18 * slot)) / 100.0
+			var start := sample(parent.path, at)
+			var axis := (sample(parent.path, at + 0.12) - start).normalized()
+			var heading := Vector3(axis.x, 0, axis.z).normalized()
+			if heading.is_zero_approx():
+				heading = Vector3.RIGHT
+			var yaw := deg_to_rad(float(edit.yaw)) if edit.has("yaw") else (-0.92 if slot == 0 else 0.92)
+			var rise := tan(deg_to_rad(float(edit.pitch))) if edit.has("pitch") else 0.50
+			var direction := heading.rotated(Vector3.UP, yaw)
+			var reach := clampf((parent.path[-1] as Vector3).distance_to(parent.path[0]) * 0.45, 1.2, float(settings.height) * 0.16)
+			var base_radius := radius(parent, at) * 0.52
+			_append(branches, parent.id, at, int(parent.order) + 1, start,
+				start + (direction + Vector3.UP * rise).normalized() * reach,
+				Vector3.UP * reach * 0.10, base_radius, base_radius * 0.12, 3)
+			branches[-1]["edit_key"] = shoot_key
+	return branches
+
+static func _base_plan(settings: Dictionary, seed: int) -> Array:
 	if int(settings.generation_version) == 25: return _spruce_plan(settings, seed)
 	if int(settings.generation_version) == 24: return _savanna_plan(settings, seed)
 	if int(settings.generation_version) == 23: return _maple_plan(settings, seed)
 	if int(settings.generation_version) == 22: return _birch_plan(settings, seed)
-	if int(settings.generation_version) == 21: return _recursive_plan(settings, seed)
+	if int(settings.generation_version) == 21:
+		var form := int(settings.get("oak_branch_form", 0))
+		if form == FORKED_OAK_FORM:
+			return _forked_oak_plan(settings, seed)
+		if form >= 2:
+			return _slender_oak_plan(settings, seed, form)
+		if form == 1:
+			return _spreading_oak_plan(settings, seed)
+		return _recursive_plan(settings, seed)
 	if int(settings.generation_version) == 20: return _branchy_plan(settings, seed)
 	if int(settings.generation_version) == 19: return _crown_plan(settings, seed)
 	var rng := RandomNumberGenerator.new()
@@ -391,6 +527,227 @@ static func _recursive_plan(settings: Dictionary, seed: int) -> Array:
 			Vector3.UP*width*0.06,width*0.63,0.045,1)
 	return result
 
+
+static func _spreading_oak_plan(settings: Dictionary, seed: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = maxi(seed, 0) + 982451753
+	var branches: Array = []
+	var height := float(settings.height)
+	var heading := rng.randf() * TAU
+	var width := float(settings.trunk_width) * 0.66
+	var curve := float(settings.branch_curve) / 100.0
+	var spread := float(settings.crown_spread) / 65.0
+	var variation := float(settings.branch_count_variation) / 100.0
+	var first_fork := float(settings.branch_start) / 100.0
+	var trunk_knots: Array[Vector3] = [
+		Vector3.ZERO, Vector3(0.015, 0.16, 0.01), Vector3(-0.02, first_fork, 0.03),
+		Vector3(0.055, lerpf(first_fork, 0.69, 0.50), 0.015),
+		Vector3(0.13, 0.69, -0.08), Vector3(0.29, 0.96, -0.15)
+	]
+	for i in trunk_knots.size():
+		trunk_knots[i] = (trunk_knots[i] * Vector3(curve, 1.0, curve) * height).rotated(Vector3.UP, heading)
+	_append(branches, -1, 0.0, 0, Vector3.ZERO, trunk_knots[-1], Vector3.ZERO, width, width * 0.027, 7)
+	branches[0].path = _curved_path(trunk_knots, 7)
+	branches[0].radius_power = 1.28
+
+	var count := int(settings.main_branch_count)
+	for i in count:
+		var rank := float(i) / (count - 1)
+		var attachment := lerpf(0.41, 0.84, pow(rank, 1.15))
+		attachment += rng.randf_range(-0.018, 0.018) * variation
+		# Lower limbs open onto opposite sides; the upper fork turns into the gaps.
+		var angle := heading + i * 2.97 + floorf(i * 0.5) * 1.52
+		angle += rng.randf_range(-0.30, 0.30) * variation
+		var outward := Vector3(cos(angle), 0, sin(angle))
+		var across := outward.cross(Vector3.UP)
+		var reach := height * spread * lerpf(0.36, 0.15, rank) * rng.randf_range(0.92, 1.06)
+		var rise := height * lerpf(0.085, 0.13, rank) * rng.randf_range(0.84, 1.13)
+		var start := sample(branches[0].path, attachment)
+		var finish := start + outward * reach + Vector3.UP * rise
+		var knee := start + outward * reach * 0.60 + Vector3.UP * rise * 0.29
+		knee += across * reach * curve * rng.randf_range(-0.22, 0.22)
+		var r0 := radius(branches[0], attachment) * float(settings.branch_thickness) / 100.0 * 0.90
+		var r1 := r0 * lerpf(0.67, 0.42, float(settings.branch_taper) / 100.0)
+		var limb := branches.size()
+		_append(branches, 0, attachment, 1, start, finish, Vector3.ZERO, r0, r1, 4)
+		branches[limb].path = _curved_path([start, knee, finish], 4)
+
+		var forks := int(settings.branch_splits)
+		var side := -1.0 if i % 2 == 0 else 1.0
+		for fork in forks:
+			var at: float = [1.0, 0.88, 0.62][fork]
+			var anchor := sample(branches[limb].path, at)
+			var turn: float = [side * 0.39, -side * 0.91, side * 1.16][fork]
+			var direction := outward.rotated(Vector3.UP, turn + rng.randf_range(-0.22, 0.22) * variation)
+			var up: float = [0.62, 0.92, 0.46][fork]
+			direction = (direction + Vector3.UP * up).normalized()
+			var length := minf(reach, height * 0.29) * lerpf(0.80, 0.42, float(fork) / 2.0)
+			if direction.y > 0.0:
+				length = minf(length, (height * 0.98 - anchor.y) / direction.y)
+			var child_radius := radius(branches[limb], at) * (0.69 if fork == 0 else 0.54)
+			_grow_recursive(branches, settings, limb, at, 2, anchor, direction, length, child_radius, rng.randi())
+
+	var flare := float(settings.root_flare) / 100.0
+	for i in 4:
+		var angle := heading + i * TAU / 4.0 + rng.randf_range(-0.23, 0.23)
+		var outward := Vector3(cos(angle), 0, sin(angle))
+		var end := outward * width * lerpf(1.0, 2.1, flare) * rng.randf_range(0.82, 1.16)
+		_append(branches, 0, 0.04, -1, sample(branches[0].path, 0.04),
+			end, Vector3.ZERO, width * 0.58, width * 0.022, 1)
+	return branches
+
+
+
+static func _slender_oak_plan(settings: Dictionary, seed: int, form: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = maxi(seed, 0) + 982451779
+	var height := float(settings.height)
+	var width := float(settings.trunk_width) * 0.55
+	var bend := float(settings.branch_curve) / 100.0
+	var spread := float(settings.crown_spread) / 65.0
+	var variation := float(settings.branch_count_variation) / 100.0
+	var heading := rng.randf_range(-0.20, 0.20) + deg_to_rad(float(seed % 360))
+	var branches: Array = []
+
+	# Each form has a continuous leader. The forked form grows a second leader
+	# from the first low junction, so the trunk itself doesn't end at a seam.
+	var offsets: Array = [
+		[Vector2(0.075, 0.02), Vector2(0.06, 0.05), Vector2(-0.13, 0.025), Vector2(-0.24, -0.04), Vector2(-0.15, -0.08)],
+		[Vector2(-0.03, 0.0), Vector2(-0.02, -0.02), Vector2(0.09, -0.05), Vector2(0.20, -0.08), Vector2(0.26, -0.12)],
+		[Vector2(0.01, 0.01), Vector2(-0.015, 0.04), Vector2(-0.035, 0.04), Vector2(0.035, 0.01), Vector2(0.08, -0.06)],
+	][form - 2]
+	var trunk_knots: Array[Vector3] = [Vector3.ZERO]
+	var levels := [0.18, 0.36, 0.56, 0.76, 0.98]
+	for i in offsets.size():
+		var horizontal: Vector2 = offsets[i] * bend * 1.65
+		var point := Vector3(horizontal.x, levels[i], horizontal.y) * height
+		trunk_knots.append(point.rotated(Vector3.UP, heading))
+	_append(branches, -1, 0.0, 0, Vector3.ZERO, trunk_knots[-1], Vector3.ZERO, width, width * 0.025, 8)
+	branches[0].path = _curved_path(trunk_knots, 8)
+	branches[0].radius_power = 0.98
+
+	# Attachment along the leader, heading, horizontal reach and rise.
+	var limb_patterns: Array = [
+		[Vector4(0.32, 12, 0.34, 0.10), Vector4(0.48, 204, 0.23, 0.14), Vector4(0.56, 112, 0.23, 0.17), Vector4(0.69, 305, 0.16, 0.17), Vector4(0.81, 164, 0.15, 0.13)],
+		[Vector4(0.38, 170, 0.24, 0.46), Vector4(0.45, 28, 0.25, 0.12), Vector4(0.56, 250, 0.19, 0.13), Vector4(0.69, 6, 0.14, 0.17), Vector4(0.80, 113, 0.15, 0.12)],
+		[Vector4(0.42, 205, 0.21, 0.16), Vector4(0.52, 0, 0.23, 0.19), Vector4(0.63, 92, 0.14, 0.19), Vector4(0.71, 286, 0.16, 0.15), Vector4(0.85, 158, 0.10, 0.12)],
+	][form - 2]
+	var count := int(settings.main_branch_count)
+	var start_shift := float(settings.branch_start - 31) / 100.0
+	var taper := float(settings.branch_taper) / 100.0
+	for i in count:
+		var pattern_index := float(i) * (limb_patterns.size() - 1) / (count - 1)
+		var index := roundi(pattern_index)
+		var pattern: Vector4 = limb_patterns[index]
+		var off_pattern := pattern_index - index
+		var at := clampf(pattern.x + off_pattern * 0.13 + start_shift * (1.0 - pattern.x), 0.21, 0.91)
+		var angle := heading + deg_to_rad(pattern.y + off_pattern * 135.0)
+		angle += rng.randf_range(-0.24, 0.24) * variation
+		var outward := Vector3(cos(angle), 0, sin(angle))
+		var across := outward.cross(Vector3.UP)
+		var co_leader := form == 3 and i == 0
+		var reach := height * pattern.z * spread * (1.0 - absf(off_pattern) * 0.42)
+		var start := sample(branches[0].path, at)
+		var rise := minf(height * pattern.w, height * 0.96 - start.y)
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var side_bend := side * reach * bend
+		var shoulder := start + outward * reach * (0.16 if co_leader else 0.25) + Vector3.UP * rise * 0.28
+		var knee := start + outward * reach * 0.62 + Vector3.UP * rise * 0.64 + across * side_bend * 0.23
+		var tip := start + outward * reach + Vector3.UP * rise
+		var parent_radius := radius(branches[0], at)
+		var thickness := 0.80 if co_leader else lerpf(0.54, 0.72, float(i) / (count - 1))
+		var limb_radius := parent_radius * float(settings.branch_thickness) / 100.0 * thickness
+		var limb := branches.size()
+		_append(branches, 0, at, 1, start, tip, Vector3.ZERO, limb_radius, limb_radius * lerpf(0.20, 0.045, taper), 4)
+		branches[limb].path = _curved_path([start, shoulder, knee, tip], 4)
+		branches[limb].radius_power = 1.19
+
+		for fork in int(settings.branch_splits):
+			var progress: float = [0.53, 0.77, 0.37][fork]
+			progress += rng.randf_range(-0.065, 0.065) * variation
+			var anchor := sample(branches[limb].path, progress)
+			var turn: float = [0.87, -0.72, -1.34][fork] * side
+			var direction := outward.rotated(Vector3.UP, turn)
+			direction = (direction + Vector3.UP * (1.30 if co_leader else 0.65 + 0.18 * fork)).normalized()
+			var extent := (reach + rise * 0.31) * (0.57 - 0.10 * fork)
+			extent = minf(extent, (height * 0.99 - anchor.y) / direction.y)
+			var fork_radius := radius(branches[limb], progress) * 0.63
+			_grow_recursive(branches, settings, limb, progress, 2, anchor, direction, extent, fork_radius, rng.randi())
+
+	var flare := float(settings.root_flare) / 100.0
+	for i in 3:
+		var angle := heading + i * TAU / 3.0 + rng.randf_range(-0.18, 0.18)
+		var outward := Vector3(cos(angle), 0, sin(angle))
+		var end := outward * width * lerpf(1.05, 1.65, flare)
+		_append(branches, 0, 0.025, -1, sample(branches[0].path, 0.025),
+			end, Vector3.ZERO, width * 0.54, width * 0.045, 1)
+	return branches
+
+
+
+static func _forked_oak_plan(settings: Dictionary, seed: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = maxi(seed, 0) + 982451789
+	var branches: Array = []
+	var height := float(settings.height)
+	var width := float(settings.trunk_width) * 0.55
+	var curve := float(settings.branch_curve) / 100.0
+	var spread := float(settings.crown_spread) / 65.0
+	var taper := float(settings.branch_taper) / 100.0
+	var variation := float(settings.branch_count_variation) / 100.0
+	var heading := deg_to_rad(float(seed % 360)) + rng.randf_range(-0.14, 0.14) * variation
+	var sideways := Vector3(cos(heading), 0.0, sin(heading))
+	var across := sideways.cross(Vector3.UP)
+	var fork_height := height * (float(settings.branch_start) / 100.0 + 0.055)
+	var fork := Vector3.UP * fork_height + across * height * 0.035 * curve
+	var fork_radius := width * 0.79
+	_append(branches, -1, 0.0, 0, Vector3.ZERO, fork,
+		-sideways * height * 0.024 * curve, width, fork_radius, 4)
+
+	# Both leaders start at the trunk endpoint and carry their own side branches.
+	for i in 2:
+		var sign_side := 1.0 if i == 0 else -1.0
+		var reach := height * (0.225 if i == 0 else 0.25) * spread
+		var rise := height * (0.97 if i == 0 else 0.93) - fork_height
+		var outward := sideways * sign_side
+		var depth := height * (0.12 if i == 0 else 0.085)
+		var end := fork + outward * reach + across * sign_side * depth + Vector3.UP * rise
+		var shoulder_reach := 0.18 if i == 0 else 0.35
+		var shoulder := fork + outward * reach * shoulder_reach + Vector3.UP * rise * 0.29
+		var elbow_reach := 0.52 + curve * 0.18 if i == 0 else 0.75 + curve * 0.17
+		var elbow := fork + outward * reach * elbow_reach + Vector3.UP * rise * 0.69
+		elbow += across * sign_side * depth * curve * 0.72
+		var radius := fork_radius * (0.80 if i == 0 else 0.73)
+		_append(branches, 0, 1.0, 1, fork, end, Vector3.ZERO, radius, radius * 0.022, 5)
+		branches[-1].path = _curved_path([fork, shoulder, elbow, end], 5)
+		branches[-1].radius_power = lerpf(1.50, 1.02, taper)
+
+	var count := int(settings.main_branch_count)
+	for i in count:
+		var leader := 1 + i % 2
+		var on_side := ceili(count / 2.0) if leader == 1 else floori(count / 2.0)
+		var index := floori(i / 2.0)
+		var rank := float(index) / maxi(1, on_side - 1)
+		var at := lerpf(0.25, 0.77, rank) + rng.randf_range(-0.039, 0.039) * variation
+		var direction_sign := 1.0 if index % 2 == 0 else -1.0
+		var sweep := 1.77 if index % 3 == 1 else lerpf(1.08, 0.65, rank)
+		var yaw := direction_sign * sweep + rng.randf_range(-0.19, 0.19) * variation
+		var outward := sideways if leader == 1 else -sideways
+		var direction := (outward.rotated(Vector3.UP, yaw) + Vector3.UP * lerpf(0.25, 0.61, rank)).normalized()
+		var length := height * spread * lerpf(0.26, 0.145, rank) * rng.randf_range(0.89, 1.07)
+		var start := sample(branches[leader].path, at)
+		var limb_radius := radius(branches[leader], at) * float(settings.branch_thickness) / 100.0 * 0.80
+		_grow_recursive(branches, settings, leader, at, 2, start, direction, length, limb_radius, rng.randi())
+
+	var flare := float(settings.root_flare) / 100.0
+	for i in 3:
+		var root_direction := sideways.rotated(Vector3.UP, i * TAU / 3.0 + rng.randf_range(-0.18, 0.18))
+		var root_tip := root_direction * width * lerpf(1.05, 1.65, flare)
+		_append(branches, 0, 0.05, -1, sample(branches[0].path, 0.05),
+			root_tip, Vector3.ZERO, width * 0.54, width * 0.045, 1)
+	return branches
+
+
 ## Birch keeps a narrow continuous leader and ascending main limbs whose fine
 ## outer shoots hang. Only opt-in22 reaches this plan; oak21 is unchanged.
 static func _birch_plan(settings: Dictionary,seed: int) -> Array:
@@ -606,7 +963,7 @@ static func _grow_recursive(result: Array,settings: Dictionary,parent: int,attac
 		var child_radius := radius(result[id],at)*(0.56 if children==3 else 0.66)*(1.0+rng.randf_range(-0.06,0.06)*variation)
 		_grow_recursive(result,settings,id,at,order+1,anchor,child_direction,child_length,child_radius,seed*31+i+1)
 
-static func structure_errors(lines: Array, max_order := 3) -> Array[String]:
+static func structure_errors(lines: Array, max_order := 3, forked_oak := false) -> Array[String]:
 	var paths: Array = []
 	for line: Dictionary in lines:
 		if not line.get("branch_id") is int or not line.get("parent_id") is int or not line.get("order") is int or not line.get("parent_t") is float:
@@ -616,11 +973,21 @@ static func structure_errors(lines: Array, max_order := 3) -> Array[String]:
 		if id == paths.size():
 			if line.parent_id >= id or line.parent_id < -1 or not is_finite(line.parent_t) or line.parent_t < 0 or line.parent_t > 1 or line.order < -1 or line.order > max_order or line.t0 != 0.0:
 				return ["Некорректная связь ветвей нового каркаса."]
+			var edit_key: Variant = line.get("edit_key", "")
+			if line.has("edit_key"):
+				if not edit_key is String or line.parent_id < 1 or line.order < 2:
+					return ["Некорректный номер добавленного побега."]
+				var parent: Dictionary = paths[line.parent_id]
+				var parent_key := str(parent.edit_key) if not parent.edit_key.is_empty() else str(line.parent_id)
+				if edit_key != parent_key + "/1" and edit_key != parent_key + "/2":
+					return ["Добавленный побег не принадлежит выбранной ветви."]
 			paths.append({"parent": line.parent_id, "attachment": line.parent_t, "order": line.order,
-				"path": [line.start], "radii": [line.r0], "last_t": 0.0, "last_r": line.r0})
+				"path": [line.start], "radii": [line.r0], "last_t": 0.0, "last_r": line.r0, "edit_key": edit_key})
 		if id != paths.size() - 1:
 			return ["Нарушен порядок ветвей нового каркаса."]
 		var branch: Dictionary = paths[id]
+		if line.get("edit_key", "") != branch.edit_key:
+			return ["У сегментов побега разные номера."]
 		if branch.path[-1].distance_to(line.start) > 0.002 or absf(branch.last_t - line.t0) > 0.0001 or absf(branch.last_r - line.r0) > 0.0001 or line.r1 > line.r0 or line.parent_id != branch.parent or line.parent_t != branch.attachment or line.order != branch.order:
 			return ["В новом каркасе есть разрыв или обратное утолщение."]
 		branch.path.append(line.finish); branch.radii.append(line.r1)
@@ -638,4 +1005,13 @@ static func structure_errors(lines: Array, max_order := 3) -> Array[String]:
 			var parent_radius := lerpf(parent.radii[segment], parent.radii[segment + 1], at - segment)
 			if branch.radii[0] >= parent_radius:
 				return ["Ответвление толще родительской ветви."]
+	if forked_oak:
+		var leaders := paths.filter(func(branch: Dictionary) -> bool: return branch.order == 1)
+		if paths.size() < 3 or leaders.size() != 2 or paths[1].order != 1 or paths[2].order != 1:
+			return ["У дуба с развилкой должны быть две вершины."]
+		if paths[1].attachment != 1.0 or paths[2].attachment != 1.0:
+			return ["Обе вершины дуба должны начинаться на конце ствола."]
+		for leader in [1, 2]:
+			if not paths.any(func(branch: Dictionary) -> bool: return branch.parent == leader):
+				return ["У каждой вершины дуба должны быть собственные ветви."]
 	return []

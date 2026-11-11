@@ -109,14 +109,19 @@ Godot-плагин **Ember Migration Tools** объединяет основны
 
 ## Быстрый запуск
 
-Целевая версия — **Godot 4.7.2 Forward+**. Проверенный Windows-бинарник находится
-в `tools/godot/`.
+Рабочая версия — **Godot 4.8 beta 2 Forward+**. Для Windows положите
+`Godot_v4.8-beta2_win64.exe` в `tools/godot/` или импортируйте
+`project.godot` через менеджер проектов Godot. После клонирования один раз
+откройте редактор и дождитесь импорта ресурсов.
 
-- `edit.bat` — открыть проект в редакторе Godot;
-- `run.bat` — запустить основную сцену;
-- `scenes/fan_town.tscn` — текущая основная запускаемая сцена;
-- `scenes/agent_sandbox.tscn` — механический sandbox исследования;
+- `edit.bat` — открыть проект в редакторе Godot.
+- `run.bat` — запустить карьер `scenes/ember_workshop_quarry.tscn`.
+- `scenes/ember_workshop_quarry_construction.tscn` — строительная копия карьера с каналом, мостами и кольцевой улицей.
+- `scenes/ember_workshop_lake.tscn` — озеро с заданием у указателя.
 - `scenes/combat_lab.tscn` — боевая лаборатория и тестовые арены.
+
+На чистой копии Мира использует базовое игровое отображение. Локальная модель
+и редакторские исходники анимаций подхватываются из локальных ресурсов.
 
 Основное управление исследованием:
 
@@ -150,7 +155,7 @@ runtime и новые Resources от него не зависят.
 Узкие Godot-тесты запускаются без открытия editor:
 
 ```powershell
-tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path . --script res://tools/test_combat_grid.gd
+tools\godot\Godot_v4.8-beta2_win64_console.exe --headless --path . --script res://tools/test_combat_grid.gd
 ```
 
 Пакетная проверка базовых контрактов:

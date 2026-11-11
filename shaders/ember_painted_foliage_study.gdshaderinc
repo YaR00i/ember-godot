@@ -11,6 +11,9 @@ uniform float painted_leaf_card_cutoff = 0.40;
 uniform vec3 painted_leaf_card_plain : source_color = vec3(0.40,0.55,0.30);
 // Colour detail only: alpha/silhouette and all shadow geometry stay authored.
 uniform float painted_leaf_artwork_strength : hint_range(0.0,1.0) = 1.0;
+#ifdef EMBER_OAK_V9_LIGHT
+uniform vec3 oak_leaf_pigment = vec3(1.0);
+#endif
 // Optional two-colour paint ramp. Zero retains the accepted artwork/tint exactly.
 uniform float painted_leaf_palette_strength : hint_range(0.0,1.0) = 0.0;
 uniform vec3 painted_leaf_palette_primary : source_color = vec3(0.65,0.55,0.35);
@@ -29,7 +32,11 @@ vec3 ember_foliage_linear_paint(vec3 pigment) {
 
 #ifdef EMBER_OBJECT_LEAF_CARDS_STUDY
 vec3 ember_leaf_card_colour(vec3 artwork,vec3 pigment) {
+#ifdef EMBER_OAK_V9_LIGHT
+	vec3 paint = pigment * oak_leaf_pigment;
+#else
 	vec3 paint=ember_foliage_linear_paint(pigment)/max(painted_foliage_paint_reference,vec3(0.00001));
+#endif
 	vec3 base=painted_leaf_card_coloured ? mix(painted_leaf_card_plain,artwork,painted_leaf_artwork_strength) : painted_leaf_card_plain;
 	vec3 colour=clamp(base*paint,vec3(0.0),vec3(1.0));
 	if (painted_leaf_palette_strength>0.0) {

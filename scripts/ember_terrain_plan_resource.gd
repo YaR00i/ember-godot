@@ -98,7 +98,52 @@ func validation_errors(extent := Vector2i.ZERO) -> Array[String]:
 	if schema_version == 1 and not patches.is_empty(): errors.append("Локальные слои требуют план версии 2.")
 	if regions.size() > MAX_REGIONS: errors.append("Слишком много областей в плане.")
 	var ids := {}
+	var joined_ends := {}
+	var paired_branches := {}
 	for region in regions:
+		if region.has("closed_loop") and (region.get("kind") != "road" or region.closed_loop != true
+				or region.has("corner_radii_m") or region.has("road_join") or region.has("support_placement_id")):
+			errors.append("Некорректный профиль кольцевой улицы.")
+		if region.has("wall_join"):
+			var wall: Variant = region.wall_join
+			if (region.get("kind") != "road" or not wall is Dictionary or not wall.get("host") is String
+					or wall.host.is_empty() or wall.get("side") not in [-1,1,-1.0,1.0]
+					or region.has("road_join") or region.has("road_end_join")):
+				errors.append("Некорректная привязка улицы к подпорной стене.")
+		if region.has("bank_guide"):
+			var bank: Variant = region.bank_guide
+			if region.get("kind") != "road" or not bank is Dictionary \
+					or Influence.path_error(bank.get("points_m"), extent) != "" \
+					or not (bank.get("gap_m") is float or bank.get("gap_m") is int) \
+					or not (float(bank.gap_m) >= Influence.MIN_BANK_GAP and float(bank.gap_m) <= Influence.MAX_BANK_GAP) \
+					or not bank.get("corner_radii_m") is PackedFloat32Array \
+					or not Influence.road_corner_error({"points_m": bank.points_m, "corner_radii_m": bank.corner_radii_m,
+						"parameters": {"width_m": 1.0}}).is_empty():
+				errors.append("Некорректная направляющая береговых улиц.")
+		if region.has("road_end_join"):
+			var end_join: Variant = region.road_end_join
+			if region.get("kind") != "road" or region.has("road_join") or region.has("support_placement_id") \
+					or not end_join is Dictionary or not end_join.get("host") is String or not end_join.get("end") is int or end_join.end not in [0, 1]:
+				errors.append("Некорректный стык конца улицы.")
+			elif not ids.has(end_join.host):
+				errors.append("Сначала укажите исходную улицу выше её продолжения.")
+			else:
+				var host: Dictionary = regions[index_of(end_join.host)]
+				var key := [end_join.host, end_join.end]
+				if host.get("kind") != "road" or host.has("support_placement_id") or host.get("closed_loop", false) \
+						or (region.get("enabled", true) and (not host.get("enabled", true) or joined_ends.has(key))) \
+						or (end_join.end == 0 and (host.has("road_join") or host.has("road_end_join"))):
+					errors.append("Для продолжения нужен свободный конец включённой улицы.")
+				elif Influence.path_error(host.get("points_m")).is_empty() and Influence.path_error(region.get("points_m"), extent, region.get("closed_loop", false) == true).is_empty():
+					if not region.points_m[0].is_equal_approx(host.points_m[0 if end_join.end == 0 else -1]):
+						errors.append("Продолжение должно начинаться в точке стыка.")
+				if region.get("enabled", true): joined_ends[key] = true
+		if region.has("corner_radii_m"):
+			if region.get("kind") != "road" or not region.get("parameters") is Dictionary or not region.parameters.has("width_m"):
+				errors.append("Радиусы углов относятся к дороге с указанной шириной.")
+			else:
+				var corner_error := Influence.road_corner_error(region)
+				if not corner_error.is_empty(): errors.append(corner_error)
 		if region.has("road_join"):
 			var join: Variant = region.road_join
 			if region.get("kind") != "road" or region.has("support_placement_id") or not join is Dictionary or not join.get("host") is String or not (join.get("fraction") is float or join.get("fraction") is int) or not (float(join.fraction) > 0.0 and float(join.fraction) < 1.0):
@@ -109,6 +154,21 @@ func validation_errors(extent := Vector2i.ZERO) -> Array[String]:
 				var host: Dictionary = regions[index_of(join.host)]
 				if host.get("kind") != "road" or host.has("support_placement_id") or host.has("road_join") or (region.get("enabled", true) and not host.get("enabled", true)):
 					errors.append("Ответвлению нужна включённая главная дорога. Сначала отключите или удалите ответвление.")
+				if join.has("opposite"):
+					if not join.opposite is String or not ids.has(join.opposite):
+						errors.append("Для перекрёстка нужна существующая встречная ветка.")
+					else:
+						var branch: Dictionary = regions[index_of(join.opposite)]
+						var source: Variant = branch.get("road_join", {})
+						var points: Variant = region.get("points_m")
+						var source_points: Variant = branch.get("points_m")
+						if not source is Dictionary or source.get("host") != join.host or source.has("opposite") \
+								or source.get("fraction") != join.fraction or not points is PackedVector2Array \
+								or not source_points is PackedVector2Array or points.is_empty() or source_points.is_empty() \
+								or not points[0].is_equal_approx(source_points[0]) \
+								or (region.get("enabled", true) and (not branch.get("enabled", true) or paired_branches.has(join.opposite))):
+							errors.append("Ветки перекрёстка должны делить одну точку на главной улице.")
+						if region.get("enabled", true): paired_branches[join.opposite] = true
 		if region.has("bridge_over_gap") and (not region.has("support_placement_id") or not region.bridge_over_gap is bool):
 			errors.append("Мост через разрыв требует дороги с выбранной опорой.")
 		if region.has("bridge_rise_m"):
@@ -182,7 +242,10 @@ func validation_errors(extent := Vector2i.ZERO) -> Array[String]:
 				error = Influence.mountain_bounds_error(bounds,region.parameters)
 				if not error.is_empty(): errors.append(error)
 			if kind in ["river","road","coast"]:
-				error = Influence.path_error(region.get("points_m"),extent)
+				var loop: bool = kind == "road" and region.get("closed_loop", false) == true
+				error = Influence.path_error(region.get("points_m"), extent, loop)
+				if loop and error.is_empty() and Influence.parameter_error(region.parameters, kind).is_empty():
+					error = Influence.road_ring_error(region, extent)
 				if not error.is_empty(): errors.append(error)
 				elif bounds is Rect2i:
 					for point in region.points_m:

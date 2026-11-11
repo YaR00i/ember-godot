@@ -1,0 +1,159 @@
+[gd_resource type="Resource" format=3]
+
+
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_ooarl"]
+
+
+
+[resource]
+
+script = ExtResource("1_ooarl")
+
+generator_id = "building"
+
+parameters = {
+
+"balcony_depth_m": 0.875,
+
+"balcony_width_m": 1.5,
+
+"corner_posts": true,
+
+"density": 16,
+
+"editable_finish": {
+"planter_finish": 14,
+
+"frame_finish": 14,
+
+"shutter_finish": 15,
+
+"timber_finish": 14,
+
+"timber_tint": Color(0.5019608, 0.3764706, 0.2784314, 1),
+
+"braces": true,
+
+"door_color": Color(0.76, 0.62, 0.50, 1),
+
+"door_finish": 7,
+
+"door_top": 1,
+
+"frame_color": Color(0.47, 0.33, 0.25, 1),
+
+"flower_kind": 8,
+
+"flower_growth": 1,
+
+"plinth_color": Color(0.78, 0.73, 0.67, 1),
+
+"plinth_finish": 2,
+
+"roof_finish": 8,
+
+"roof_rise": 1.75,
+
+"roof_tint": Color(0.80, 0.73, 0.71, 1),
+
+"wall_finish": 3,
+
+"wall_tint": Color(0.75, 0.68, 0.57, 1),
+
+"upper_window_grid": 3,
+
+"upper_window_width": 1.125,
+
+"window_boxes": true,
+
+"window_grid": 1,
+
+"window_top": 1
+
+},
+
+"depth_m": 3.0,
+
+"entry_canopy": false,
+
+"entry_style": 0,
+
+"facade_style": 0,
+
+"fence": false,
+
+"fence_bay_m": 1.5,
+
+"fence_bay_position": 0.5,
+
+"fence_bay_side": 0,
+
+"fence_custom": false,
+
+"fence_front_m": 0.0,
+
+"fence_left_m": 0.0,
+
+"fence_rear_m": 0.0,
+
+"fence_right_m": 0.0,
+
+"fence_style": 0,
+
+"floor_height_m": 2.75,
+
+"floors": 2,
+
+"gable_timbers": true,
+
+"gate_style": 0,
+
+&"opening_casing": false,
+
+"opposite_inset_m": 0.0,
+
+"opposite_length_m": 2.0,
+
+"opposite_roof": 1,
+
+"opposite_width_m": 1.5,
+
+"opposite_wing": false,
+
+"overhang_m": 0.375,
+
+"roof_color": Color(0.46666667, 0.32156864, 0.2784314, 1),
+
+"roof_height_m": 1.25,
+
+"roof_shape": 0,
+
+"timber_color": Color(0.29803923, 0.2509804, 0.20784314, 1),
+
+"wall_color": Color(0.62352943, 0.7254902, 0.6392157, 1),
+
+"width_m": 3.25,
+
+&"window_sill": false,
+
+"window_style": 0,
+
+"wing_inset_m": 0.0,
+
+"wing_length_m": 2.0,
+
+"wing_on_side": false,
+
+"wing_roof": 0,
+
+"wing_side": 0,
+
+"wing_width_m": 2.0
+
+}
+
+family_id = "vox_quarter_house_3"
+
+family_title = "Дом у сквера"
+

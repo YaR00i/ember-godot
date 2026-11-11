@@ -25,6 +25,7 @@ const PerfMonitor = preload("res://addons/ember_import/ember_voxel_editor_perf_m
 const EditTrace = preload("res://addons/ember_import/ember_voxel_editor_edit_trace.gd")
 const CanvasForms=preload("res://addons/ember_import/ember_voxel_canvas_forms.gd")
 const VolumeSmooth=preload("res://addons/ember_import/ember_voxel_volume_smooth.gd")
+const TreeBranchField = preload("res://addons/ember_import/ember_tree_branch_field.gd")
 
 class VolumePreviewJob extends RefCounted:
 	var task_id:=-1
@@ -1922,6 +1923,7 @@ func _build() -> void:
 	_generator_panel.name = "Генератор"
 	_sidebar_tabs.add_child(_generator_panel)
 	_generator_panel.preview_changed.connect(_show_generator_preview)
+	_generator_panel.tree_branch_selected.connect(_highlight_generator_branch)
 	_generator_panel.assets_changed.connect(_on_generator_assets_changed)
 	_sidebar_tabs.set_tab_hidden(_generator_panel.get_index(), true)
 	_sidebar_tabs.tab_changed.connect(func(_index: int):
@@ -3487,7 +3489,13 @@ func _on_viewport_input(event: InputEvent) -> void:
 		accept_event()
 		return
 	if _generator_active():
-		# Camera remains live, but recipe preview is never a sculpt target.
+		# The preview handles branch selection and building handles before sculpting.
+		if is_instance_valid(_generator_preview) and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var pixel: Vector2 = event.position * Vector2(_viewport.size) / _viewport_container.size.max(Vector2.ONE)
+			var mesh := _generator_preview.get_node_or_null("Mesh") as MeshInstance3D
+			if _generator_panel.pick_tree_branch(_camera, pixel, mesh):
+				accept_event()
+				return
 		if _resource!=null:
 			var frame:=Transform3D(Basis.IDENTITY,Vector3(_resource.size_blocks.x*.5,0,_resource.size_blocks.z*.5))
 			_generator_panel.forward_building_input(_camera,event,frame)
@@ -6725,6 +6733,21 @@ func _show_generator_preview(packed: PackedScene, source: EmberVoxelModelResourc
 	_generator_preview.position -= _generator_panel.building_source_offset()
 	_viewport.add_child(_generator_preview)
 	prop.free()
+	_highlight_generator_branch(_generator_panel.selected_tree_branch())
+
+
+func _highlight_generator_branch(key: String) -> void:
+	if not is_instance_valid(_generator_preview) or _generator_panel.creation == null:
+		return
+	var mesh := _generator_preview.get_node_or_null("Mesh")
+	if mesh == null:
+		return
+	var previous := mesh.get_node_or_null("SelectedTreeBranch")
+	if previous != null:
+		previous.free()
+	var marker := TreeBranchField.highlight(_generator_panel.creation.source, key)
+	if marker != null:
+		mesh.add_child(marker)
 
 
 func _set_status(message: String, error := false, color := Color(0.66, 0.74, 0.84)) -> void:

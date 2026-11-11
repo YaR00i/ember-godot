@@ -12,6 +12,18 @@ const MAX_STORAGE_CELLS := 4_194_304
 const MAX_OCCUPIED_VOXELS := 360_000
 const LATEST_VERSIONS := [14, 17, 13, 12, 15]
 const BranchLayout = preload("res://addons/ember_import/ember_tree_branch_layout.gd")
+const TreeArtwork = preload("res://scripts/ember_tree_artwork.gd")
+const FORKED_OAK_FORM := BranchLayout.FORKED_OAK_FORM
+# Stable recipe values. Ranges are (minimum, maximum, default).
+const OAK_STUDY_LEAF_STYLE := 2
+const LEAF_ATLAS_MAX := 7
+const BARK_TEXTURE_MAX := 5
+const LEAF_CONTROLS := {
+	"tree_leaf_layout": Vector3i(0, 3, 0),
+	"tree_leaf_size": Vector3i(40, 180, 100),
+	"tree_leaf_clumping": Vector3i(0, 100, 50),
+	"tree_leaf_tip_bias": Vector3i(0, 100, 50),
+}
 const TreeVariation = preload("res://addons/ember_import/ember_voxel_tree_variation.gd")
 const BarkPattern = preload("res://addons/ember_import/ember_voxel_bark_pattern.gd")
 const FoliagePattern = preload("res://addons/ember_import/ember_voxel_foliage_pattern.gd")
@@ -137,6 +149,8 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 		"foliage_color": Color(foliage if foliage is Color else fallback.foliage_color, 1.0),
 	}
 	result.merge(BarkPattern.normalized(parameters))
+	if version == 21:
+		result["oak_branch_form"] = clampi(int(parameters.get("oak_branch_form", 0)), 0, FORKED_OAK_FORM)
 	if version in [21,22,23,24,25]:
 		var tier_limit:=12 if version==25 and int(result.crown_shape)==1 else 10
 		result["main_branch_count"] = clampi(int(parameters.get("main_branch_count",4+roundi(float(result.branchiness)*0.05))),3,tier_limit)
@@ -145,6 +159,11 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 		result["branch_count_variation"] = clampi(int(parameters.get("branch_count_variation",40)),0,100)
 	if bool(parameters.get("painted_tree",false)) and version in [21,22,23,24,25]:
 		result["painted_tree"]=true
+		result["tree_leaf_atlas"] = TreeArtwork.normalize_selection(parameters.get("tree_leaf_atlas", 0), LEAF_ATLAS_MAX, true)
+		result["tree_bark_texture"] = TreeArtwork.normalize_selection(parameters.get("tree_bark_texture", 0), BARK_TEXTURE_MAX, false)
+		for key in LEAF_CONTROLS:
+			var range_values: Vector3i = LEAF_CONTROLS[key]
+			result[key] = clampi(int(parameters.get(key, range_values.z)), range_values.x, range_values.y)
 		var secondary: Variant=parameters.get("tree_leaf_secondary_color",result.foliage_color.darkened(0.35))
 		if not secondary is Color or not Vector4(secondary.r,secondary.g,secondary.b,secondary.a).is_finite():secondary=result.foliage_color.darkened(0.35)
 		result["tree_leaf_secondary_color"]=Color(clampf(secondary.r,0.0,1.0),clampf(secondary.g,0.0,1.0),clampf(secondary.b,0.0,1.0),1.0)
@@ -154,6 +173,8 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 		result["tree_rim_enabled"]=bool(parameters.get("tree_rim_enabled",true))
 		result["tree_leaf_local"]=parameters.get("tree_leaf_local",{}).duplicate(true) if parameters.get("tree_leaf_local",{}) is Dictionary else {}
 		result["tree_leaf_revision"]=str(parameters.get("tree_leaf_revision",""))
+		result["tree_branch_edits"] = BranchLayout.normalize_branch_edits(parameters.get("tree_branch_edits", {}))
+		result["tree_branch_revision"] = str(parameters.get("tree_branch_revision", ""))
 	return result
 
 
@@ -435,13 +456,17 @@ static func _build_oak_branching(settings: Dictionary, seed: int, material: Dict
 				BranchLayout.radius(branch, t0), BranchLayout.radius(branch, t1), true, branch.order > 0, t0, t1)
 			lines[-1].merge({"branch_id": branch.id, "parent_id": branch.parent,
 				"parent_t": branch.attachment, "order": branch.order})
+			if branch.has("edit_key"):
+				lines[-1]["edit_key"] = branch.edit_key
 		if int(settings.generation_version)==25:
 			for support: Dictionary in branch.get("crown_supports",[]):
 				_record_crown_volume(groups,support.center,support.radii)
 				groups[-1]["branch_id"]=branch.id
 			continue
 		var umbrella: bool=settings.generation_version==24 and int(settings.crown_shape)==1
-		if (branch.order >= 2 or branch.order == 0 or (umbrella and branch.order==1)) and (settings.generation_version not in [21,22,23,24,25] or branch.order <= 3):
+		var forked := int(settings.get("oak_branch_form", 0)) == FORKED_OAK_FORM
+		var leader_support: bool = branch.order == (1 if forked else 0)
+		if (branch.order >= 2 or leader_support or (umbrella and branch.order==1)) and (settings.generation_version not in [21,22,23,24,25] or branch.order <= 3):
 			if umbrella and branch.order not in [1,2]:continue
 			var leaf_radius := float(settings.height) * 0.072 * float(settings.cluster_size) / 130.0
 			var center: Vector3 = BranchLayout.sample(path, 0.90)
@@ -1525,7 +1550,9 @@ static func structure_errors(structure: Dictionary) -> Array[String]:
 	if generation in [21,22,23,24,25] and (not structure.get("branch_seed") is int or structure.branch_seed<0):
 		return ["У ветвистого каркаса нет корректного seed."]
 	if generation in [18, 19, 20, 21, 22, 23, 24, 25]:
-		return BranchLayout.structure_errors(structure.lines, 4 if generation in [20,21,22,23,24,25] else 3)
+		var max_order := 4 if generation in [20,21,22,23,24,25] else 3
+		var forked := generation == 21 and int(structure.parameters.get("oak_branch_form", 0)) == FORKED_OAK_FORM
+		return BranchLayout.structure_errors(structure.lines, max_order, forked)
 	return []
 
 
@@ -1537,6 +1564,12 @@ static func build_on_structure(parameters: Dictionary, structure: Dictionary, se
 		if int(settings.generation_version)!=int(base.generation_version) or int(settings.tree_type)!=int(base.tree_type):
 			return {"error":"Настройки ветвления не соответствуют сохранённой породе и версии каркаса."}
 		var changed := seed!=int(structure.branch_seed)
+		changed = changed or BranchLayout.topology_edits(settings, seed) != BranchLayout.topology_edits(base, int(structure.branch_seed))
+		if int(base.generation_version) == 21:
+			changed = changed or settings.oak_branch_form != base.oak_branch_form
+			if settings.oak_branch_form > 0:
+				for key in ["branch_start", "branch_taper", "root_flare"]:
+					changed = changed or settings[key] != base[key]
 		if int(base.generation_version) in [23,24,25]:changed=changed or settings.crown_shape!=base.crown_shape
 		for key in ["main_branch_count","branch_splits","branch_levels","branch_count_variation",
 			"branch_curve","branch_thickness","height","trunk_width","crown_spread"] + (["branch_start","root_flare"] if int(base.generation_version) in [22,23,24,25] else []):

@@ -5,6 +5,8 @@ const PartyFollowers := preload("res://scripts/ember_party_followers.gd")
 const WorldItem := preload("res://scripts/ember_world_item_3d.gd")
 
 @export var map_id := EmberMapTransition.DEFAULT_MAP_ID
+@export var starting_controlled_hero := ""
+@export var authored_follow_camera: Camera3D
 @export var player_debug_damage := 0.0
 @export var recovery_floor_y := -256.0
 
@@ -40,6 +42,8 @@ func _ready() -> void:
 	_add_inventory_ui()
 	_add_quest_journal_ui()
 	_add_pause_ui()
+	if progress and not starting_controlled_hero.is_empty():
+		progress.set_exploration_leader(starting_controlled_hero)
 	_spawn_player(ts)
 	if map_id == "coastal_house_interior" and "--mira-motion-trial" in OS.get_cmdline_user_args():
 		_install_mira_trial_visual()
@@ -128,6 +132,7 @@ func _spawn_player(ts: float) -> void:
 	player.progress_state = progress
 	player.debug_damage_amount = maxf(0.0, player_debug_damage)
 	player.respawn_requested.connect(_respawn_player)
+	var spawn_lift := Vector3.UP * 6.0 * ts / 16.0
 	var target_region := EmberMapTransition.consume_spawn_region(map_id)
 	var saved_spawn: Variant = (
 		progress.consume_saved_spawn(map_id, ts)
@@ -135,7 +140,7 @@ func _spawn_player(ts: float) -> void:
 		else null
 	)
 	if not target_region.is_empty():
-		player.position = _map.region_world(target_region) + Vector3(0.0, 6.0, 0.0)
+		player.position = _map.region_world(target_region) + spawn_lift
 		_arrival_guard_region = target_region
 	elif saved_spawn is Vector3:
 		player.position = saved_spawn
@@ -144,7 +149,7 @@ func _spawn_player(ts: float) -> void:
 			EmberMapTransition.guard_arrival(occupied)
 			_arrival_guard_region = occupied
 	else:
-		player.position = _map.spawn_world() + Vector3(0.0, 6.0, 0.0)
+		player.position = _map.spawn_world() + spawn_lift
 	player.position = _map.safe_spawn_world(player.position)
 	add_child(player)
 	_player = player
@@ -161,8 +166,12 @@ func _spawn_player(ts: float) -> void:
 	cam.look_height = _map.camera_look_height
 	cam.cam_near = _map.camera_near
 	cam.cam_far = _map.play_camera_far()
+	cam.authored_camera = authored_follow_camera
+	if is_instance_valid(authored_follow_camera):
+		cam.authored_anchor = _map.spawn_world() + spawn_lift
 	add_child(cam)
 	player.camera_rig = cam
+	_map.bind_authored_terrain_actor(player, cam.view_camera())
 
 
 func _respawn_player() -> void:
@@ -174,7 +183,7 @@ func _respawn_player() -> void:
 		_inventory_ui.close()
 	if is_instance_valid(_quest_journal_ui):
 		_quest_journal_ui.close()
-	_player.global_position = _map.spawn_world() + Vector3(0.0, 6.0, 0.0)
+	_player.global_position = _map.spawn_world() + Vector3.UP * 6.0 * _map.imported_tile_size / 16.0
 	_player.velocity = Vector3.ZERO
 	var occupied := _map.occupying_region_id(_player.global_position, ["trigger", "teleport"])
 	if not occupied.is_empty():
@@ -194,7 +203,7 @@ func _recover_fallen_character(body: CharacterBody3D) -> void:
 	if body.has_meta("ember_carried_item"):
 		var held: WeakRef = body.get_meta("ember_carried_item")
 		if is_instance_valid(held.get_ref()): held.get_ref().recover_from_void()
-	body.global_position = _map.spawn_world() + Vector3(0, 6, 0)
+	body.global_position = _map.spawn_world() + Vector3.UP * 6.0 * _map.imported_tile_size / 16.0
 	body.velocity = Vector3.ZERO
 	if body == _player:
 		_player._cancel_step()

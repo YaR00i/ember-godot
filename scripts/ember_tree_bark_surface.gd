@@ -8,6 +8,12 @@ const CALM_ART="res://content/material_studies/trees/painterly_bark_v3_calm.png"
 const FOLIAGE_ART="res://content/material_studies/trees/painterly_foliage_v1.png"
 const LEAF_CARD_ART="res://content/material_studies/trees/leaf_card_sprig_v1.png"
 static var _art_textures: Dictionary={}
+## These are artwork, never the live-editable profile/support lookup textures.
+const STATIC_SAMPLERS := {
+	"res://shaders/ember_tree_bark.gdshader": ["painted_bark_albedo"],
+	"res://shaders/ember_tree_foliage.gdshader": ["painted_foliage_albedo"],
+	"res://shaders/ember_tree_leaf_cards.gdshader": ["painted_foliage_albedo", "painted_leaf_card_albedo"],
+}
 
 static func artwork(path: String, alpha_edges:=false) -> ImageTexture:
 	var key:=path+"|alpha_edges" if alpha_edges else path
@@ -99,7 +105,8 @@ static func leaf_cards_material(reference: ArrayMesh, light_profile: Resource, c
 static func material(structure: Dictionary, pivot: Vector2i, art_path: String=ART) -> ShaderMaterial:
 	var result:=(load("res://materials/ember_voxel_toon.tres") as ShaderMaterial).duplicate() as ShaderMaterial
 	result.shader=load("res://shaders/ember_tree_bark.gdshader")
-	result.set_shader_parameter("painted_bark_albedo",artwork(art_path))
+	var texture: Texture2D = load(art_path) if art_path.ends_with(".res") else artwork(art_path)
+	result.set_shader_parameter("painted_bark_albedo",texture)
 	var frames: Array=Bark.support_frames(structure.lines).frames
 	var table:=Image.create(4,frames.size(),false,Image.FORMAT_RGBAF)
 	var offset:=Vector3(pivot.x,0,pivot.y)

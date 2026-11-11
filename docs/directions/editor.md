@@ -6,6 +6,37 @@
 
 ## Текущая точка
 
+UI/UX08.11: Серёжа выбрал A — Графит Ember. Первый срез анимаций реализован:
+guard неприменённых полей/failed Save, scoped-тема и compact tabs; данные/Undo/save
+проверены в копии. Полный охват и ручная приёмка мыши/клавиш/закрытия OPEN.
+Канонический следующий шаг —
+[UI Rework](../EMBER_EDITOR_UI_REWORK_PLAN.md#актуальный-план-uiux--8-ноября-2026):
+панель мира также реализована: compact host, Кисть/План, folds, errors;
+targeted UI/panel-host и native history/save/reopen/discard PASS в копии.
+История/данные также реализованы: A03/context chrome, A-theme, compact combat/loot;
+context/lifecycle/dependency tests и native draft/save/history/reopen/discard PASS.
+A07 также реализован для профилей: selected Resource/clip, chooser, guard,
+личная копия/Save; targeted tests/native/A-B PASS. Ручная проба открыта;
+Inspector/механизмы также оформлены: scoped A, узкая сводка, перенос3D-toolbar;
+mechanism tests/native layout PASS. Сервис также оформлен A; layout/diagnostics tests,
+native filter/JSON/close PASS. Popup first-layout исправлен; scan236записей теперь в фоне≈32с:
+progress/Stop, previous report, private Resource, freshness/Node exit технически PASS.
+CLI sync прежний; large headless async cleanup OPEN. A09/механизм: workspace хранит
+ввод каждого компонента, собственные Save требуют Apply/сброс. Native scene Save
+сохраняет UI-черновики через `_get_state/_set_state` в editor metadata; вкладки,
+перезапуск, close Save/Cancel/reopen технически PASS. Runtime/Undo прежние.
+Unknown dock при reopen исправлен: стабильный transient dock, отдельный lifecycle
+формы. Native mode/selection/tab release/close Save/reopen×3 PASS без ERROR, exit0.
+Общий exit/manual keyboard gate OPEN.
+Самостоятельная зона: размер по трём осям в узкой форме A, явный Apply и сброс;
+raw ввод до Enter/invalid/focus проверены, native Undo/Redo/save/reopen PASS.
+Черновики размера у прежнего InspectorPlugin переживают selection/refresh,
+вкладки, native Save/close/restart. Raw/две зоны/rebase/failed Apply/reset и
+совместная metadata с механизмами PASS; ручная приёмка остаётся OPEN.
+Далее остальные вложенные формы и общий ручной маршрут. 1280×750/100% помещается; при125% ещё обрезается.
+Общая перестройка не завершена;
+этот UI-срез не принимает и не заменяет текущую работу мира ниже.
+
 Строительный участок: «План областей → + Область → Строительный участок».
 Готовые дома и ограда с проходом сохраняются в Map/Props независимо от границы.
 Три этажа по 3 м, перекрытия по двум углам и стыки прямых и диагональных стен.

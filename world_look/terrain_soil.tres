@@ -1,0 +1,11 @@
+[gd_resource type="Terrain3DTextureAsset" format=3]
+
+[ext_resource type="Texture2D" path="res://ember_assets/soil-albedo-height.png" id="albedo"]
+[ext_resource type="Texture2D" path="res://world_look/neutral_ground_normal.res" id="normal"]
+
+[resource]
+name = "Ember soil"
+id = 3
+albedo_texture = ExtResource("albedo")
+normal_texture = ExtResource("normal")
+uv_scale = 0.6666667

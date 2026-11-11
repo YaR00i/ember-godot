@@ -66,7 +66,7 @@ func check_inset(wall: Node3D, part: String) -> void:
 	var plaster := wall.get_node("Wall/PlasterLeft") as MeshInstance3D
 	var frame_depth := frame.get_aabb().size.z
 	var fill_depth := (fill.mesh as BoxMesh).size.z
-	check(is_zero_approx(fill.position.z) and fill_depth < frame_depth and frame_depth < (plaster.mesh as BoxMesh).size.z,
+	check(is_zero_approx(fill.position.z) and fill_depth < frame_depth and is_equal_approx(frame_depth, (plaster.mesh as BoxMesh).size.z),
 		part + " is recessed inside the frame and the wall")
 	check(is_equal_approx(fill.position.y - (fill.mesh as BoxMesh).size.y * 0.5,
 		bottom.position.y + (bottom.mesh as BoxMesh).size.y * 0.5), part + " meets the lower frame")
@@ -404,6 +404,77 @@ func check_pilasters(map: EmberMapLoader, plot_id: String) -> void:
 		check(axis == [13.25, 20.25, 29.25], "three aligned pilasters on the floor")
 
 
+func check_editable_house_geometry() -> void:
+	var foundation := {"width_m":3.25,"depth_m":3.0}
+	var mild := func(p: Vector2) -> Vector3: return Vector3(p.x*16.0,12.0+(p.y+1.5),p.y*16.0)
+	check(is_equal_approx(Plot.house_ground_y(foundation,Transform2D.IDENTITY,mild,12.9,16.0),13.0),
+		"foundation chooses the nearest plane supporting its entire perimeter")
+	check(not is_finite(Plot.house_ground_y(foundation,Transform2D.IDENTITY,
+		func(p: Vector2) -> Vector3: return Vector3(p.x*16.0,p.y*4.0,p.y*16.0),0.0,16.0)),
+		"foundation rejects a site beyond the shared wall support tolerance")
+	check(not is_finite(Plot.house_ground_y(foundation,Transform2D.IDENTITY,
+		func(_p: Vector2) -> Vector3: return Vector3.INF,0.0,16.0)),"foundation rejects missing or wet support")
+	var layout_owner := preload("res://addons/ember_import/ember_building_layout.gd")
+	var recipe_owner := preload("res://addons/ember_import/ember_voxel_building_generator.gd")
+	var tile := 16.0
+	var frame := Transform2D(PI / 3.0, Vector2(12.0, 6.0))
+	var surface := func(point: Vector2) -> Vector3: return Vector3(point.x, 0.0, point.y) * tile
+	for width in [3.0, 5.5, 3.25]:
+		var floors := 1 if width == 3.0 else 2
+		var settings := recipe_owner.normalize({"width_m": width, "depth_m": 3.0, "floors": floors, "corner_posts": width != 3.25})
+		var finish_id := 3 if width == 5.5 else 0
+		settings.wall_finish = finish_id
+		var layout := layout_owner.defaults(floors, width)
+		var pieces := Plot.make_editable_house(settings, layout, frame, surface, 0.0, tile)
+		var doors := 0
+		var windows := 0
+		var slabs := 0
+		var posts := 0
+		var bands := 0
+		var roofs := 0
+		for piece in pieces:
+			var level := int(piece.get_meta(Plot.LEVEL_META, -1))
+			var level_y := (Plot.HOUSE_PLINTH_HEIGHT + level * Plot.WALL_HEIGHT_M) * tile
+			check(level >= 0 and level < floors, "generated piece belongs to a supported level")
+			if piece.has_node("Roof"):
+				roofs += 1
+				var cap := Plot.editable_house_envelope(settings).end.y * tile
+				check(level == floors - 1 and is_equal_approx(piece.position.y + settings.roof_height_m * tile, cap),
+					"the preview height includes the stone base, every storey and the roof")
+				var gable := piece.get_node("Roof/GableFront") as MeshInstance3D
+				check(Plot.wall_finish_id(gable.get_active_material(0)) == finish_id, "gable uses the house wall finish")
+			else:
+				var expected_y := level_y + (Plot.WALL_HEIGHT_M * tile if piece.has_node("Cornice/Band") else 0.0)
+				check(is_equal_approx(piece.position.y, expected_y), "generated piece follows the shared construction datum")
+			if piece.has_node("Slab"):
+				slabs += 1
+				check(piece.has_node("Slab/FloorShape") and piece.has_meta(Plot.HOUSE_PLINTH_META) == (level == 0),
+					"foundation and upper deck use the editable slab with collision")
+			if piece.has_node("Column"):
+				posts += 1
+				check(piece.has_node("Column/CornerReturn") and Plot.finish_parts(piece).size() == 2,
+					"thin corner trim can be selected and finished on either face")
+			if piece.has_node("Cornice/Band"):
+				bands += 1
+				check(Plot.piece_finish(piece, tile).trim_width == Plot.STOREY_BAND_WIDTH,
+					"storey band exposes an editable width")
+			if piece.has_node("Wall"):
+				check(Plot.piece_finish(piece, tile).finish == finish_id, "assembled walls use the shared material palette")
+			match Plot.placed_opening_kind(piece):
+				Plot.WALL_DOOR:
+					doors += 1
+					check(level == 0, "only the ground floor receives an entrance")
+				Plot.WALL_WINDOW:
+					windows += 1
+			piece.free()
+		check(doors == 1 and windows == layout.windows.size() and roofs == 1 and slabs == floors
+			and bands == 4 * (floors - 1)
+			and posts == (4 * floors if settings.corner_posts else 0), "generated house assembles every required part")
+		var wet_surface := func(_point: Vector2) -> Vector3: return Vector3.INF
+		check(Plot.make_editable_house(settings, layout, frame, wet_surface, 0.0, tile).is_empty(),
+			"invalid ground rejects the whole generated house")
+
+
 func check_roof_geometry() -> void:
 	for form in Plot.ROOF_FINISHES.size():
 		var roof := Plot.make_roof(Vector2(4, 6), form, 1.75, Plot.ROOF_COLOR, 16.0)
@@ -424,6 +495,34 @@ func check_roof_geometry() -> void:
 			check(is_equal_approx(roof_mesh.get_aabb().position.z / 16.0, -Plot.ROOF_OVERHANG)
 				and Plot.ROOF_OVERHANG > 0.39 and Plot.ROOF_EAVE > 0.125, "front eave clears the cornice")
 		roof.free()
+	var size := Vector2(5.5, 3.0)
+	var gable := {"wall": Color.BEIGE, "timber": Color.SADDLE_BROWN, "trim": true, "dormer": 2}
+	var roof := Plot.make_roof(size, Plot.BuildingLayout.ROOF_GABLE, 1.875, Plot.ROOF_COLOR, 16.0, {}, gable)
+	var body := roof.get_node("Roof")
+	var slopes := (body.get_node("SlopesShape") as CollisionShape3D).shape as ConcavePolygonShape3D
+	var dormer := body.get_node("Dormer") as Node3D
+	var opening := dormer.position - Vector3(dormer.basis.z.x, 0.0, dormer.basis.z.z) * 3.0
+	var solid := opening + Vector3(0, 0, 18)
+	for ray in [opening, solid]:
+		var hit := false
+		var faces := slopes.get_faces()
+		for index in range(0, faces.size(), 3):
+			if Geometry3D.ray_intersects_triangle(ray + Vector3.UP * 80.0, Vector3.DOWN,
+					faces[index], faces[index + 1], faces[index + 2]) != null:
+				hit = true
+				break
+		check(hit == (ray == solid), "dormer opening cuts collision only under its own footprint")
+	var scene := Node3D.new()
+	scene.name = "RoofFixture"
+	Plot.attach(scene, scene, roof)
+	var packed := PackedScene.new()
+	check(packed.pack(scene) == OK, "construction roof can be packed with nested geometry")
+	var reopened := packed.instantiate()
+	check(reopened.has_node("PlotRoof/Roof/Dormer/WindowPane")
+		and reopened.has_node("PlotRoof/Roof/Dormer/DormerRoof/SlopesShape"),
+		"dormer window and nested roof collider survive packing")
+	reopened.free()
+	scene.free()
 
 
 func check_roofs(map: EmberMapLoader, plot_id: String, shape: int, height: float, color: Color) -> void:
@@ -529,6 +628,7 @@ func _run() -> void:
 	if OS.get_environment("EMBER_PLOT_EVIDENCE").is_empty() or not ProjectSettings.globalize_path("res://").contains("ember-entry-"):
 		return
 	check_roof_geometry()
+	check_editable_house_geometry()
 	check_double_door_profiles()
 	await frames(30)
 	var importer := get_parent().get_node_or_null("EmberImportPlugin")
@@ -1344,7 +1444,6 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	var old_triangles := old_mesh.get_faces().size() / 3
 	var hedge_triangles := 0
 	var baseline_instances := 0
-	var cutout_sample: MeshInstance3D
 	for member: Node3D in Plot.snapshot(fresh):
 		var point := Vector2(member.position.x, member.position.z) / fresh.imported_tile_size
 		if member.get_meta(Plot.META, "") != mansion_id:
@@ -1358,56 +1457,22 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 		var hedge := member.get_node_or_null("Edge/HedgeShape") as CollisionShape3D
 		if hedge != null:
 			var crown := member.get_node_or_null("Edge/HedgeCrown") as MeshInstance3D
-			var interior := member.get_node_or_null("Edge/HedgeInterior") as MeshInstance3D
-			var wood := member.get_node_or_null("Edge/HedgeBranches") as MeshInstance3D
-			var sprigs := member.get_node_or_null("Edge/HedgeSprigs") as MeshInstance3D
-			check(crown != null and interior != null and wood != null and sprigs != null and point.y == 64, "crown and interior, sparse branches and edge leaves reopen")
-			if crown != null and interior != null and wood != null and sprigs != null:
-				var box := crown.get_aabb()
-				var size := (hedge.shape as BoxShape3D).size / fresh.imported_tile_size
+			check(crown != null and point.y == 64, "saved hedge opens at the authored location")
+			if crown != null:
+				var tile := fresh.imported_tile_size
+				var box := crown.transform * crown.get_aabb()
+				var size := (hedge.shape as BoxShape3D).size / tile
 				var height := 1.5 if point.x == 6 else 1.75
 				var mat := crown.material_override as ShaderMaterial
-				var autumn := point.x == 27.5
-				var leaf_patch := Plot.HEDGE_AUTUMN_PATCH_M * 1.30 if autumn else Plot.HEDGE_LEAF_PATCH_M
-				var atlas := mat.get_shader_parameter("leaf_atlas") as Texture2D
-				var arrays := (crown.mesh as ArrayMesh).surface_get_arrays(0)
-				var cap_point: Vector3 = arrays[Mesh.ARRAY_VERTEX][-1]
-				var cap_uv: Vector2 = arrays[Mesh.ARRAY_TEX_UV][-1]
-				var ground_y := -Plot.HEDGE_GROUND_OVERLAP_M * fresh.imported_tile_size
-				check(is_equal_approx(box.position.y, ground_y) and absf(box.end.y / fresh.imported_tile_size - height) < 0.05
-					and is_equal_approx(size.y, height * 0.9), "hedge reaches the ground and keeps its chosen height")
-				check(is_equal_approx(box.size.x / fresh.imported_tile_size, size.x)
-					and atlas != null and atlas.resource_path == (Plot.HEDGE_AUTUMN_LEAVES if autumn else Plot.HEDGE_LEAVES)
-					and bool(mat.get_shader_parameter("autumn")) == autumn
-					and is_equal_approx(float(mat.get_shader_parameter("leaf_patch_m")), leaf_patch)
-					and cap_uv.is_equal_approx(Vector2(cap_point.x, cap_point.z) / fresh.imported_tile_size),
-					"each hedge keeps its chosen leaf scale and seasonal atlas")
-				check((sprigs.material_override as StandardMaterial3D).albedo_texture == atlas, "edge leaves use the chosen seasonal atlas")
-				if autumn:
-					var dry_leaves := interior.material_override as ShaderMaterial
-					check(dry_leaves != null and bool(dry_leaves.get_shader_parameter("understory"))
-						and dry_leaves.get_shader_parameter("leaf_atlas") == atlas, "autumn core uses dry leaves from the same atlas")
-					var leaf_bed := dry_leaves.get_shader_parameter("understory_paint") as Texture2D
-					check(leaf_bed != null and leaf_bed.resource_path == Plot.HEDGE_INNER_LEAVES,
-						"painted inner foliage survives save and reopen")
-					check(wood.get_aabb().end.y / fresh.imported_tile_size > height * 0.75,
-						"autumn branches reach into the upper crown")
-				else:
-					check(interior.material_override is StandardMaterial3D and wood.get_aabb().end.y / fresh.imported_tile_size < height * 0.55,
-						"green hedge keeps its own core and shorter branches")
-				if point.x == 27.5:
-					cutout_sample = crown
-				var inner_box := interior.transform * interior.get_aabb()
-				var near_gap := (inner_box.position.z - box.position.z) / fresh.imported_tile_size
-				var far_gap := (box.end.z - inner_box.end.z) / fresh.imported_tile_size
-				var end_gap := (inner_box.position.x - box.position.x) / fresh.imported_tile_size
-				check(box.grow(0.001).encloses(inner_box) and is_equal_approx(near_gap, 0.035) and is_equal_approx(far_gap, 0.035)
-					and is_equal_approx(end_gap, 0.09), "dense interior almost reaches the outer leaves")
-				check(is_equal_approx(inner_box.position.y, ground_y), "the inner crown reaches the same ground height")
-				check(not mesh_has_cap_at(crown, ground_y) and not mesh_has_cap_at(interior, ground_y),
-					"neither hedge shell has a hidden bottom cap")
-				hedge_triangles += (crown.mesh.get_faces().size() + interior.mesh.get_faces().size()
-					+ wood.mesh.get_faces().size() + sprigs.mesh.get_faces().size()) / 3
+				var atlas := mat.get_shader_parameter("painted_leaf_card_albedo") as Texture2D
+				var pigment := Plot.HedgeVolume.OAK_AUTUMN if point.x == 27.5 else Plot.HedgeVolume.OAK_GREEN
+				check(is_equal_approx(box.position.y / tile, -Plot.HEDGE_GROUND_OVERLAP_M)
+					and is_equal_approx(box.end.y / tile, height) and is_equal_approx(size.y, height * 0.9)
+					and is_equal_approx(box.size.x / tile, size.x), "new foliage keeps the footprint and collider")
+				check(atlas != null and atlas.resource_path == Plot.TreeSurface.OAK_STUDY_LEAF_ATLAS
+					and (mat.get_shader_parameter("painted_leaf_palette_primary") as Color).is_equal_approx(pigment),
+					"both seasons use the oak atlas with their own palette")
+				hedge_triangles += crown.mesh.get_faces().size() / 3
 				baseline_instances += ceili(size.x / 0.95)
 			hedges += 1
 		if point.y < gazebo_start.y or point.x < 20.0 or point.x > 25.0:
@@ -1426,9 +1491,9 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	for point: Vector2 in column_points:
 		check(point in reopened_columns, "saved column remains on the selected grid node")
 	check(apples.size() == 3 and hedges == 2, "reopen all orchard trees and hedge runs")
-	check(hedge_triangles < old_triangles * baseline_instances, "shell hedge geometry is cheaper than repeating the former mesh")
+	check(hedge_triangles < old_triangles * baseline_instances, "foliage card geometry is smaller than repeating the former mesh")
 	print("GARDEN_FOLIAGE ", JSON.stringify({"old_triangles": old_triangles * baseline_instances,
-		"shell_branches_and_sprigs_triangles": hedge_triangles, "old_instances": baseline_instances}))
+		"oak_leaf_card_triangles": hedge_triangles, "old_instances": baseline_instances}))
 	var crenels := 0
 	var walk_span := false
 	for member: Node3D in Plot.snapshot(fresh):
@@ -1448,7 +1513,6 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	await check_chamfered_structures(fresh)
 	await check_castle_walk(fresh, walk_key)
 	await check_docked_towers(fresh, dock_keys)
-	await check_hedge_cutout(cutout_sample, fresh.imported_tile_size)
 	await dress_palace_preview(fresh, mansion_id)
 	var shots := [
 			[mansion_id, Vector3(930, 520, -25), Vector3(352, 105, 510), "mira-palace-court.png"],
@@ -2263,63 +2327,6 @@ func check_saved_finish(piece: Node3D, tile: float, group := Plot.FINISH_SURFACE
 		check(material != null and material.albedo_color.is_equal_approx(tint)
 			and (texture == null if is_door else texture != null and texture.resource_path == Plot.STONE_TEXTURE),
 			"the finish covers each surface in the chosen group")
-
-
-func mesh_has_cap_at(part: MeshInstance3D, height: float) -> bool:
-	var faces := part.mesh.get_faces()
-	for first in range(0, faces.size(), 3):
-		if is_equal_approx((part.transform * faces[first]).y, height) \
-				and is_equal_approx((part.transform * faces[first + 1]).y, height) \
-				and is_equal_approx((part.transform * faces[first + 2]).y, height):
-			return true
-	return false
-
-
-func check_hedge_cutout(crown: MeshInstance3D, tile: float) -> void:
-	if crown == null:
-		check(false, "find the saved hedge cutout sample")
-		return
-	var material := crown.material_override as ShaderMaterial
-	var atlas := material.get_shader_parameter("leaf_atlas") as Texture2D
-	check(atlas != null and atlas.resource_path == Plot.HEDGE_AUTUMN_LEAVES, "the autumn leaf atlas survives save and reopen")
-	var interior := crown.get_parent().get_node_or_null("HedgeInterior") as MeshInstance3D
-	if interior == null:
-		check(false, "find the inner crown for the render comparison")
-		return
-	var box := BoxMesh.new()
-	box.size = Vector3(2.5, 0.9, 0.025) * tile
-	var paint := StandardMaterial3D.new()
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.albedo_color = Color.MAGENTA
-	var marker := MeshInstance3D.new()
-	marker.mesh = box
-	marker.material_override = paint
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	crown.add_child(marker)
-	marker.position = Vector3(crown.get_aabb().get_center().x / tile, 1.0, 0.38) * tile
-	var center := crown.to_global(Vector3(marker.position.x, marker.position.y, 0))
-	_camera.look_at_from_position(center - crown.global_basis.z.normalized() * (tile * 3.5), center)
-	var visible_marker_pixels: Array[int] = []
-	for mode in 3:
-		crown.material_override = StandardMaterial3D.new() if mode == 0 else material
-		interior.visible = mode == 2
-		await frames(4)
-		await RenderingServer.frame_post_draw
-		var image := _camera.get_viewport().get_texture().get_image()
-		var middle := image.get_size() / 2
-		var count := 0
-		for y in range(middle.y - 60, middle.y + 60, 2):
-			for x in range(middle.x - 100, middle.x + 100, 2):
-				var pixel := image.get_pixel(x, y)
-				if pixel.r > 0.70 and pixel.b > 0.70 and pixel.g < 0.25:
-					count += 1
-		visible_marker_pixels.append(count)
-	marker.free()
-	check(visible_marker_pixels[0] == 0 and visible_marker_pixels[1] > 40,
-		"opaque foliage hides an interior marker and cutouts reveal it")
-	check(visible_marker_pixels[2] < visible_marker_pixels[1] * 0.5, "inner crown closes most see-through gaps in the middle")
-	print("GARDEN_HEDGE_GAPS ", JSON.stringify({"opaque": visible_marker_pixels[0],
-		"cutout": visible_marker_pixels[1], "with_inner_crown": visible_marker_pixels[2]}))
 
 
 func click_small_facade(world: Node, map: EmberMapLoader, x: float) -> void:

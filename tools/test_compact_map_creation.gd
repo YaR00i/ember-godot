@@ -106,7 +106,9 @@ func _run() -> void:
 			break
 	assert(has_soil_side)
 	var ground_material := ground_mesh.surface_get_material(0) as ShaderMaterial
-	assert(ground_material.shader.resource_path == "res://shaders/ember_compact_terrain_textured.gdshader")
+	var uniform_names := PackedStringArray()
+	for uniform in ground_material.shader.get_shader_uniform_list(): uniform_names.append(str(uniform.name))
+	assert(uniform_names.has("pattern_atlas") and uniform_names.has("role_lookup"))
 	assert((ground_material.get_shader_parameter("pattern_atlas") as Texture2D).get_size() == Vector2(16, 4096))
 	var role_lookup := ground_material.get_shader_parameter("role_lookup") as ImageTexture
 	assert(int(round(role_lookup.get_image().get_pixel(2, 0).r * 255.0)) == 1)
@@ -154,21 +156,26 @@ func _run() -> void:
 	editor._category_changed(1)
 	assert(editor.terrain_edit_scale.visible and editor.brush_shape.visible and is_equal_approx(editor.radius.min_value,0.5))
 	assert(not editor.terrain_height_step.visible)
+	assert(editor.paint_picker.visible and not editor.surface_role_choice.visible)
+	editor.paint_palette_toggle.set_pressed_no_signal(true)
+	editor._tool_changed()
 	assert(editor.surface_role_choice.visible and editor.palette.get_item_text(1).contains("Трава"))
 	assert(editor.material_pattern_button.visible and not editor.material_pattern_button.disabled)
-	assert(editor.surface_role_choice.tooltip_text.contains("Смысл материала"))
-	var grass_pattern := Materials.load_compact_terrain_pattern("grass") as Pattern
+	assert(editor.surface_role_choice.tooltip_text.contains("всем участкам"))
+	var grass_id: String = editor.entry.resource.material_id_for_palette(2)
+	var grass_pattern := Materials.load_compact_terrain_variant(grass_id) as Pattern
 	var pattern_tile_count := projection.built_tile_count()
-	editor._on_material_pattern_saved(grass_pattern, "grass")
+	editor._on_material_pattern_saved(grass_pattern, grass_id)
 	var live_atlas := ground_material.get_shader_parameter("pattern_atlas") as Texture2D
 	# Atlas alpha stores relief height, whereas exported artwork is opaque.
 	assert(live_atlas != null and live_atlas.get_image().get_pixel(0, 2 * 16).to_html(false) == grass_pattern.to_image().get_pixel(0, 0).to_html(false))
 	assert(projection.built_tile_count() == pattern_tile_count and projection.pending_tile_count() == 0)
 	editor.palette.select(1)
 	editor._refresh_palette_swatch()
+	var copied_material: String = editor.entry.resource.material_id_for_palette(int(editor.palette.get_selected_metadata()))
 	editor._add_compact_material_slot()
 	assert(editor.entry.resource.palette.size() == 7)
-	assert(editor.entry.resource.material_id_for_palette(6) == "grass")
+	assert(editor.entry.resource.material_id_for_palette(6) == copied_material)
 	editor_history.undo()
 	assert(editor.entry.resource.palette.size() == 6)
 	editor_history.redo()
@@ -179,7 +186,7 @@ func _run() -> void:
 	assert(editor.set_compact_surface_material(6, "grass", "grass_autumn"))
 	assert(editor.entry.resource.material_id_for_palette(6) == "grass_autumn")
 	editor_history.undo()
-	assert(editor.entry.resource.material_id_for_palette(6) == "grass")
+	assert(editor.entry.resource.material_id_for_palette(6) == copied_material)
 	editor_history.redo()
 	assert(editor.entry.resource.material_id_for_palette(6) == "grass_autumn")
 	assert(projection.open_document(editor.entry.resource))
@@ -283,6 +290,7 @@ func _run() -> void:
 	var saved := ResourceLoader.load(creation.terrain_path(), "", ResourceLoader.CACHE_MODE_IGNORE) as TerrainResource
 	assert(saved.column_value("heights", index) > original)
 	sessions.discard(scene)
+	sessions.release()
 	undo.clear_history()
 	undo.free()
 	scene.queue_free()

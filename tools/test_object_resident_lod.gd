@@ -37,6 +37,14 @@ func run()->void:
 	check(carrier.get_faces()==source.get_faces(),"LOD0 preserves full geometry")
 	prop.set_world_look(0)
 	check(visual.mesh==carrier,"detailed-look refresh retains camera-selected LOD")
+	var consumer:=Node.new();root.add_child(consumer)
+	prop.hold_detail_source(consumer)
+	prop._distance_managed=true;prop._distance_resident=true
+	map._request_object_lod(prop)
+	check(visual.mesh==source and shape.shape==physical,"active derived consumer holds source against queued render LOD")
+	prop.hold_detail_source(null);map._request_object_lod(prop)
+	check(visual.mesh==carrier,"released derived consumer returns control to ordinary render LOD")
+	consumer.free()
 	prop.restore_object_detail(0)
 	check(visual.mesh==source and prop._distance_mesh==null and shape.shape==physical,"leaving streaming restores editable source")
 	prop._distance_managed=true;prop._distance_resident=true

@@ -3,7 +3,7 @@ extends SceneTree
 const TerrainResource = preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
 const Brush = preload("res://addons/ember_import/ember_compact_terrain_brush.gd")
 const MeshBuilder = preload("res://scripts/prototypes/ember_terrain_pilot_mesh.gd")
-const SCENE := "res://scenes/large_landscape_test.tscn"
+const Creation = preload("res://addons/ember_import/ember_compact_map_creation.gd")
 const DRAFT := "user://large_landscape_test_draft.res"
 
 
@@ -12,13 +12,21 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	var packed := ResourceLoader.load(SCENE, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	# Generate the stated 96x96 workload; the old author map had grown to 120x96.
+	var creation := Creation.new()
+	var directory := "user://ember-tests/large-terrain-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	creation.scene_directory = directory.path_join("scenes")
+	creation.terrain_directory = directory.path_join("terrain")
+	assert(creation.prepare_sections("large_fixture", 4, 4, 8), creation.error)
+	var path := creation.commit()
+	assert(not path.is_empty(), creation.error)
+	var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 	assert(packed != null)
 	var authored := packed.instantiate()
 	var saved_map := authored.get_node("Map") as EmberMapLoader
 	assert(saved_map != null and saved_map.authored_size_blocks == Vector2i(96, 96))
 	assert(saved_map.visual_surface == null and saved_map.compact_terrain != null)
-	var source: TerrainResource = saved_map.compact_terrain
+	var source: TerrainResource = saved_map.compact_terrain.dense_window(Rect2i(0, 0, 1536, 1536))
 	assert(source.width == 1536 and source.depth == 1536 and source.validation_errors().is_empty())
 	authored.free()
 	var map := EmberMapLoader.new()
@@ -72,4 +80,6 @@ func _run() -> void:
 	map.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(DRAFT))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(creation.scene_path()))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(creation.terrain_path()))
 	quit()

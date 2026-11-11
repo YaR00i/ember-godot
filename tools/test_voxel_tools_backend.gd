@@ -3,7 +3,7 @@ extends SceneTree
 ## dynamic so removing addons/zylann.voxel restores the stock fallback.
 
 const Model = preload("res://addons/ember_import/ember_voxel_sculpt_model.gd")
-const NativePreview = preload("res://addons/ember_import/ember_voxel_tools_preview.gd")
+const NativePreview = preload("res://scripts/ember_voxel_native_mesher.gd")
 
 
 func _init() -> void:

@@ -7,6 +7,11 @@ const Session = preload("res://addons/ember_import/ember_voxel_generation_sessio
 const Presets = preload("res://addons/ember_import/ember_voxel_generator_presets.gd")
 const VectorField = preload("res://addons/ember_import/ember_voxel_vector_field.gd")
 const TreePartField=preload("res://addons/ember_import/ember_tree_part_density_field.gd")
+const TreeBranchField=preload("res://addons/ember_import/ember_tree_branch_field.gd")
+const ArtworkShelf = preload("res://addons/ember_import/ember_tree_artwork_shelf.gd")
+const RecipeTabs = preload("res://addons/ember_import/ember_tree_recipe_tabs.gd")
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+enum Mode {CREATE, VARIANTS, EDIT}
 const PROVIDERS := [Generator.LARGE_TREE, Generator.ROCK, Generator.BUSH, Generator.BUILDING, Generator.CLIFF]
 var _provider: OptionButton
 var _creation_fields: VBoxContainer
@@ -25,6 +30,8 @@ var history := UndoRedo.new()
 var controls := {}
 var context := {}
 var _preview_root: Node3D
+var _branch_click_held := false
+var _modes: TabContainer
 var _title: LineEdit
 var _seed: SpinBox
 var _count: SpinBox
@@ -64,30 +71,52 @@ const HISTORY_PAGE_SIZE := 40
 
 func _ready() -> void:
 	name = "EmberGenerationWorkspace"
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
+	add_theme_constant_override("separation", 8)
 	custom_minimum_size.x = 280
 	var head := HBoxContainer.new()
 	add_child(head)
 	var label := Label.new()
-	label.text = "Мастерская генерации · Объекты"
+	label.text = "Генератор объектов"
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(label)
-	_button(head, "Открыть вкладку 3D", func(): studio_requested.emit())
-	var close_button := _button(head, "Закрыть набор", request_close)
+	_cancel = _button(head, "Остановить", cancel)
+	_cancel.tooltip_text = "Остановка между полностью собранными вариантами"
+	_cancel.disabled = true
+	_cancel.hide()
+	_button(head, "3D", func(): studio_requested.emit()).tooltip_text = "Вернуться к предпросмотру в 3D"
+	var close_button := _button(head, "Закрыть", request_close)
 	close_button.tooltip_text = "Несохранённые варианты будут удалены после подтверждения; объекты в библиотеке останутся."
-	var body := HBoxContainer.new()
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(body)
+	_modes = TabContainer.new()
+	_modes.name = "GenerationModes"
+	_modes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_modes.use_hidden_tabs_for_min_size = false
+	_modes.get_tab_bar().theme_type_variation = &"WorkshopTabBar"
+	add_child(_modes)
+	var create_page := VBoxContainer.new()
+	_add_mode(create_page, "Создать", "Add")
+	var create_commands := HFlowContainer.new()
+	create_page.add_child(create_commands)
+	_generate = _button(create_commands, "Собрать в 3D", generate)
+	_generate.theme_type_variation = &"WorkshopPrimaryButton"
+	_seed = _number(create_commands, "Seed", 0, 2147483647, 1)
+	_seed.value_changed.connect(func(value: float):
+		if _syncing or recipe.seed == int(value): return
+		var next := recipe.duplicate(true)
+		next.seed = int(value)
+		_change_recipe(next)
+	)
+	_count = _number(create_commands, "Варианты", 1, 4, 4)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(340, 260)
+	scroll.custom_minimum_size.y = 210
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(scroll)
+	create_page.add_child(scroll)
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_fields)
-	var batch_label := Label.new()
-	batch_label.text = "СОЗДАНИЕ · НАСТРОЙКИ НОВОЙ ПАРТИИ"
-	_fields.add_child(batch_label)
+	var batch_options := HFlowContainer.new()
+	_fields.add_child(batch_options)
 	_provider = OptionButton.new()
 	_provider.name = "GenerationObjectType"
 	_provider.add_item("Деревья")
@@ -96,16 +125,17 @@ func _ready() -> void:
 	_provider.add_item("Здания")
 	_provider.add_item("Уступы")
 	_provider.item_selected.connect(_select_provider)
-	_fields.add_child(_provider)
+	batch_options.add_child(_provider)
 	_preset = OptionButton.new()
 	_preset.item_selected.connect(_use_preset)
-	_fields.add_child(_preset)
+	_preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	batch_options.add_child(_preset)
 	_preset_name = LineEdit.new()
 	_preset_name.placeholder_text = "Имя нового пресета"
 	_preset_name.max_length = 80
 	var preset_toggle := CheckButton.new()
 	preset_toggle.text = "Сохранить свой пресет…"
-	_fields.add_child(preset_toggle)
+	batch_options.add_child(preset_toggle)
 	var preset_save := VBoxContainer.new()
 	_fields.add_child(preset_save)
 	preset_save.add_child(_preset_name)
@@ -132,31 +162,16 @@ func _ready() -> void:
 	for field in Generator.creation_fields(recipe.generator_id,recipe):
 		if field.get("advanced", false): _make_field(_advanced, field)
 	_fields_provider = recipe.generator_id
-	_seed = _number(_fields, "Начальный seed", 0, 2147483647, 1)
-	_seed.value_changed.connect(func(value: float):
-		if _syncing or recipe.seed == int(value): return
-		var next := recipe.duplicate(true)
-		next.seed = int(value)
-		_change_recipe(next)
-	)
-	_count = _number(_fields, "Вариантов за проход", 1, 4, 4)
 	var buttons := HBoxContainer.new()
 	_fields.add_child(buttons)
 	_button(buttons, "↶ Настройки", undo_local)
 	_button(buttons, "↷", redo_local)
 	var actions := VBoxContainer.new()
-	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(actions)
-	var command_row := HBoxContainer.new()
-	actions.add_child(command_row)
-	_generate = _button(command_row, "Сгенерировать варианты в 3D", generate)
-	_cancel = _button(command_row, "Остановить", cancel)
-	_cancel.tooltip_text = "Остановка между полностью собранными вариантами"
-	_cancel.disabled = true
-	var views := HBoxContainer.new()
+	_add_mode(actions, "Варианты", "ItemList")
+	var views := HFlowContainer.new()
 	actions.add_child(views)
-	_button(views, "Последняя партия в 3D", _show_last_batch)
-	_button(views, "Показать сравнение · F", _select_all_previews)
+	_button(views, "Последняя партия", _show_last_batch).tooltip_text = "Показать последнюю партию в 3D"
+	_button(views, "Сравнить в 3D", _select_all_previews).tooltip_text = "Выбрать модели для сравнения. F в 3D центрирует вид."
 	_history_label = Label.new()
 	actions.add_child(_history_label)
 	_history_filter = OptionButton.new()
@@ -165,10 +180,10 @@ func _ready() -> void:
 		_history_page = 0
 		_rebuild_candidates()
 	)
-	actions.add_child(_history_filter)
+	views.add_child(_history_filter)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	actions.add_child(_status)
+	_status.add_theme_color_override("font_color", WorkshopTheme.MUTED)
 	var candidate_scroll := ScrollContainer.new()
 	candidate_scroll.custom_minimum_size.y = 150
 	candidate_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -177,31 +192,35 @@ func _ready() -> void:
 	_candidates = VBoxContainer.new()
 	_candidates.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	candidate_scroll.add_child(_candidates)
-	_save = _button(actions, "Сохранить выбранные в Объекты", save_chosen)
-	_save.disabled = true
 	var pages := HBoxContainer.new()
 	actions.add_child(pages)
-	_button(pages, "←", func(): _history_page = maxi(0, _history_page - 1); _rebuild_candidates())
+	_save = _button(pages, "Сохранить выбранные в Объекты", save_chosen)
+	_save.theme_type_variation = &"WorkshopPrimaryButton"
+	_save.disabled = true
 	_page_label = Label.new()
 	_page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	pages.add_child(_page_label)
+	_button(pages, "←", func(): _history_page = maxi(0, _history_page - 1); _rebuild_candidates())
 	_button(pages, "→", func(): _history_page += 1; _rebuild_candidates())
+	var edit_page := VBoxContainer.new()
+	_add_mode(edit_page, "Правка", "Edit")
+	var edit_commands := HFlowContainer.new()
+	edit_page.add_child(edit_commands)
+	_candidate_title = Label.new()
+	edit_commands.add_child(_candidate_title)
+	_apply = _button(edit_commands, "Применить", apply_candidate)
+	_apply.theme_type_variation = &"WorkshopPrimaryButton"
+	_discard = _button(edit_commands, "Сбросить правки", discard_candidate)
+	_button(edit_commands, "Только выбранное", _show_solo)
 	var edit_scroll := ScrollContainer.new()
-	edit_scroll.custom_minimum_size = Vector2(310, 260)
+	edit_scroll.custom_minimum_size.y = 210
 	edit_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	edit_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(edit_scroll)
+	edit_page.add_child(edit_scroll)
 	var edit_box := VBoxContainer.new()
 	edit_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	edit_scroll.add_child(edit_box)
-	_candidate_title = Label.new()
-	_candidate_title.text = "НАСТРОЙКА · ВЫБЕРИТЕ ВАРИАНТ"
-	edit_box.add_child(_candidate_title)
-	var edit_commands := HBoxContainer.new()
-	edit_box.add_child(edit_commands)
-	_apply = _button(edit_commands, "Применить", apply_candidate)
-	_discard = _button(edit_commands, "Сбросить правки", discard_candidate)
-	_button(edit_box, "Показать только выбранное", _show_solo)
 	_candidate_fields = VBoxContainer.new()
 	edit_box.add_child(_candidate_fields)
 	for descriptor in Generator.editing_fields(recipe):
@@ -214,12 +233,21 @@ func _ready() -> void:
 	_button(edit_history, "↷", redo_local)
 	_button(edit_box, "Настройки объекта → новая партия", _candidate_to_batch)
 	_button(edit_box, "Пересобрать из настроек партии", regenerate_candidate)
+	add_child(_status)
 	_sync_candidate_controls()
 	_sync_controls()
 	_reload_presets()
 	set_process(true)
 	if Engine.is_editor_hint():
 		EditorInterface.get_selection().selection_changed.connect(_native_selection_changed)
+
+
+func _add_mode(page: Control, caption: String, icon: String) -> void:
+	_modes.add_child(page)
+	var index := _modes.get_tab_idx_from_control(page)
+	_modes.set_tab_title(index, caption)
+	if has_theme_icon(icon, "EditorIcons"):
+		_modes.set_tab_icon(index, get_theme_icon(icon, "EditorIcons"))
 
 
 func _button(parent: Node, text: String, action: Callable) -> Button:
@@ -247,6 +275,9 @@ func _number(parent: Node, title: String, low: float, high: float, value: float)
 
 func _make_field(parent: Node, field: Dictionary, candidate_field := false) -> void:
 	var key := str(field.key)
+	var active_recipe: Resource = candidate_recipe if candidate_field and candidate_recipe != null else recipe
+	if bool(active_recipe.parameters.get("painted_tree", false)) and not field.get("identity", false) and parent in [_creation_fields, _candidate_fields]:
+		parent = RecipeTabs.field_parent(parent as VBoxContainer, field)
 	var cluster_wrapper: VBoxContainer
 	if key.begins_with("crystal_"):
 		cluster_wrapper = VBoxContainer.new()
@@ -265,6 +296,20 @@ func _make_field(parent: Node, field: Dictionary, candidate_field := false) -> v
 		var part:=TreePartField.new();parent.add_child(part)
 		part.value_changed.connect(func(value: Dictionary,revision: String):_tree_parts_changed(value,revision,candidate_field))
 		control=part
+	elif str(field.get("type","")) == "tree_branch_edits":
+		var branch := TreeBranchField.new()
+		parent.add_child(branch)
+		branch.edits_changed.connect(func(edits: Dictionary, revision: String):
+			_tree_parts_changed(edits, revision, candidate_field, true))
+		if candidate_field:
+			branch.branch_selected.connect(_highlight_tree_branch)
+		control = branch
+	elif str(field.get("type", "")) == "tree_artwork":
+		var shelf := ArtworkShelf.new()
+		shelf.leaves = key == "tree_leaf_atlas"
+		ArtworkShelf.add_to_tabs(parent, shelf, shelf.leaves)
+		shelf.artwork_selected.connect(func(value: Variant): _field_changed(key, value, candidate_field))
+		control = shelf
 	elif field.has("options"):
 		var option := OptionButton.new()
 		for title in field.options: option.add_item(title)
@@ -307,11 +352,13 @@ func _field_changed(key: String, value: Variant, candidate_field: bool) -> void:
 	if candidate_field: _change_candidate_parameter(key, value)
 	else: _change_parameter(key, value)
 
-func _tree_parts_changed(value: Dictionary,revision: String,candidate_field: bool) -> void:
+func _tree_parts_changed(value: Dictionary,revision: String,candidate_field: bool, exact_branch := false) -> void:
 	if _syncing:return
 	var before: Resource=candidate_recipe if candidate_field else recipe
 	if before==null:return
-	var next:=before.duplicate(true);next.parameters.tree_leaf_local=value;next.parameters.tree_leaf_revision=revision
+	var next := before.duplicate(true)
+	next.parameters["tree_branch_edits" if exact_branch else "tree_leaf_local"] = value
+	next.parameters["tree_branch_revision" if exact_branch else "tree_leaf_revision"] = revision
 	if not candidate_field:_change_recipe(next);return
 	var candidate:=session.find_candidate(active_id)
 	if candidate.is_empty() or candidate.saved or _busy():return
@@ -323,7 +370,8 @@ func _change_parameter(key: String, value: Variant) -> void:
 	if _syncing: return
 	# Explicit type choice uses today's profile; opening saved recipes does not.
 	var upgrade_bush: bool = recipe.generator_id == Generator.BUSH and key == "bush_type" and int(recipe.parameters.get("generation_version", 1)) != (5 if int(value) == 0 else 6)
-	if recipe.parameters.get(key) == value and not upgrade_bush and not (recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(recipe.parameters, key, value)) and not (key == "rock_type" and int(recipe.parameters.generation_version) != 2) and not (key == "tree_type" and int(recipe.parameters.generation_version) != int([24,21,22,23,25][int(value)])) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(recipe.parameters, int(value))): return
+	var before: Variant = recipe.parameters.get(key)
+	if typeof(before) == typeof(value) and before == value and not upgrade_bush and not (recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(recipe.parameters, key, value)) and not (key == "rock_type" and int(recipe.parameters.generation_version) != 2) and not (key == "tree_type" and int(recipe.parameters.generation_version) != int([24,21,22,23,25][int(value)])) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(recipe.parameters, int(value))): return
 	var next := recipe.duplicate(true)
 	next.parameters[key] = value
 	if next.generator_id == Generator.ROCK and key == "mineral_pattern" and int(value) == 2: next.parameters.mineral_vein_style = 1
@@ -399,6 +447,7 @@ func _sync_controls() -> void:
 		var value: Variant = recipe.parameters.get(field.key)
 		control.set_block_signals(true)
 		if control is TreePartField:control.configure(recipe.parameters,recipe.seed)
+		elif control is ArtworkShelf: control.configure(recipe.parameters)
 		elif control is VectorField:
 			if recipe.generator_id == Generator.ROCK:
 				control.set_axis_maximum(Generator.Rock.dimension_limits(recipe.parameters))
@@ -420,8 +469,8 @@ func _sync_controls() -> void:
 		control.set_block_signals(false)
 		if field.has("since_version"):
 			control.get_parent().visible = int(recipe.parameters.get("generation_version", 1)) >= int(field.since_version)
-		if recipe.generator_id == Generator.BUSH and field.key == "height":
-			control.get_parent().get_child(0).text = "Высота листвы · vox" if int(recipe.parameters.generation_version) >= 5 else "Высота · vox"
+		if recipe.generator_id == Generator.BUSH and field.key == "height" and int(recipe.parameters.generation_version) in [5, 6, 7]:
+			control.get_parent().get_child(0).text = "Высота листвы · vox"
 		if field.key == "leaf_density": control.get_parent().visible = int(recipe.parameters.generation_version) == 1
 		if field.key == "structure_diversity": control.get_parent().visible = recipe.generator_id == Generator.BUSH or Generator.LargeTreeProvider.TreeVariation.supported(recipe.parameters)
 		if field.key == "foliage_amount": control.get_parent().visible = int(recipe.parameters.generation_version) >= 2
@@ -488,7 +537,8 @@ func open_for(next_context: Dictionary, base_recipe: Resource = null) -> void:
 	_title.text = str(base_recipe.family_title) if base_recipe != null and not str(base_recipe.family_title).is_empty() else _provider_title(recipe.generator_id)
 	_sync_controls()
 	_reload_presets()
-	_status.text = "Мастерская 3D: номера над объектами совпадают со списком. Настройки партии — слева, выбранного объекта — справа."
+	_modes.current_tab = Mode.CREATE
+	_status.text = "Выбери параметры и собери варианты в 3D."
 
 
 func _reload_presets() -> void:
@@ -657,6 +707,8 @@ func _build_next() -> void:
 		"Собрано" if session.running else "Готово", session.requested - session._remaining, session.requested, session.preview_ids.size()]
 	_generate.disabled = session.running
 	_cancel.disabled = not session.running
+	if not session.running and not candidate.is_empty() and _modes.current_tab == Mode.CREATE:
+		_modes.current_tab = Mode.VARIANTS
 
 
 func _rebuild_candidates() -> void:
@@ -684,7 +736,7 @@ func _rebuild_candidates() -> void:
 		filtered.append(candidate)
 	var page_count := maxi(1, ceili(filtered.size() / float(HISTORY_PAGE_SIZE)))
 	_history_page = clampi(_history_page, 0, page_count - 1)
-	_history_label.text = "История: %d вариантов · %d партий · в 3D: %d. ✓ Лучший — для сохранения." % [session.candidates.size(), session.batch_number, session.preview_ids.size()]
+	_history_label.text = "Вариантов: %d   ·   В 3D: %d   ·   Отмечено к сохранению: %d" % [session.candidates.size(), session.preview_ids.size(), chosen]
 	_page_label.text = "Страница %d/%d · найдено %d" % [_history_page + 1, page_count, filtered.size()]
 	for candidate in filtered.slice(_history_page * HISTORY_PAGE_SIZE, (_history_page + 1) * HISTORY_PAGE_SIZE):
 		var row := HBoxContainer.new()
@@ -715,6 +767,7 @@ func _rebuild_candidates() -> void:
 	_save.disabled = chosen == 0 or _busy() or suspended
 	_generate.disabled = _busy() or suspended
 	_cancel.disabled = not _busy() or suspended
+	_cancel.visible = not _cancel.disabled
 	_sync_candidate_controls()
 	_refresh_visibility()
 
@@ -779,6 +832,7 @@ func _select_preview(candidate: Dictionary) -> void:
 	if id != active_id or candidate_recipe == null:
 		active_id = id
 		candidate_recipe = candidate.creation.recipe.duplicate(true)
+	_modes.current_tab = Mode.EDIT
 	_sync_candidate_controls()
 	_refresh_visibility()
 	_rebuild_candidates()
@@ -787,7 +841,7 @@ func _select_preview(candidate: Dictionary) -> void:
 	EditorInterface.get_selection().clear()
 	EditorInterface.get_selection().add_node(candidate.node)
 	_selecting_preview = false
-	_status.text = "Выбран объект № %d. Справа — только его параметры. F в 3D — центрировать, колесо — масштаб." % candidate.number
+	_status.text = "Объект № %d. F в 3D центрирует вид." % candidate.number
 
 
 func _select_all_previews() -> void:
@@ -902,7 +956,7 @@ func _sync_candidate_controls() -> void:
 	var candidate := session.find_candidate(active_id)
 	var editable: bool = not candidate.is_empty() and not candidate.saved and not bool(candidate.get("publication_locked", false)) and not suspended and not _busy()
 	editable = editable and candidate_recipe != null and not Generator.editing_fields(candidate_recipe).is_empty()
-	_candidate_title.text = "НАСТРОЙКА · ВЫБЕРИТЕ ВАРИАНТ" if candidate.is_empty() else "НАСТРОЙКА · ОБЪЕКТ № %d%s" % [candidate.number, " · сохранено" if candidate.saved else ""]
+	_candidate_title.text = "Выбери объект во вкладке «Варианты»" if candidate.is_empty() else "Объект № %d%s" % [candidate.number, " · сохранён" if candidate.saved else ""]
 	if not candidate.is_empty() and not candidate.saved and bool(candidate.get("publication_locked", false)):
 		_candidate_title.text = "ОБЪЕКТ № %d · СОХРАНЕНИЕ ОТМЕНЕНО" % candidate.number
 	_candidate_fields.visible = editable
@@ -911,7 +965,8 @@ func _sync_candidate_controls() -> void:
 		if candidate_recipe == null: continue
 		control.set_block_signals(true)
 		var value: Variant = candidate_recipe.parameters.get(key)
-		if control is TreePartField:control.configure(candidate_recipe.parameters,candidate_recipe.seed)
+		if control is TreePartField or control is TreeBranchField:control.configure(candidate_recipe.parameters,candidate_recipe.seed)
+		elif control is ArtworkShelf: control.configure(candidate_recipe.parameters)
 		elif control is VectorField: control.set_vector_value(value)
 		elif control is SpinBox: control.value = value
 		elif control is ColorPickerButton: control.color = value
@@ -929,12 +984,64 @@ func _sync_candidate_controls() -> void:
 		control.set_block_signals(false)
 	_apply.disabled = not editable or not _draft_dirty()
 	_discard.disabled = not _draft_dirty() or suspended
+	var branch: Control = candidate_controls.get("tree_branch_edits")
+	_highlight_tree_branch(branch.selected_key() if editable and branch is TreeBranchField else "")
+
+
+func _highlight_tree_branch(key: String) -> void:
+	for candidate: Dictionary in session.preview_candidates():
+		if not is_instance_valid(candidate.node):
+			continue
+		var mesh := (candidate.node as Node3D).get_node_or_null("Mesh")
+		if mesh == null:
+			continue
+		var previous := mesh.get_node_or_null("SelectedTreeBranch")
+		if previous != null:
+			previous.free()
+		if candidate.creation.source.model_id == active_id:
+			var source: EmberVoxelModelResource = candidate.creation.source
+			if candidate_recipe == null or source.tree_surface.is_empty():
+				continue
+			var layout = Generator.LargeTreeProvider.BranchLayout
+			if layout.revision(source.tree_surface.settings, source.tree_surface.seed) != layout.revision(candidate_recipe.parameters, candidate_recipe.seed):
+				continue
+			var marker := TreeBranchField.highlight(source, key)
+			if marker != null:
+				mesh.add_child(marker)
+
+
+func forward_branch_input(camera: Camera3D, event: InputEvent) -> bool:
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if not event.pressed:
+		var consumed := _branch_click_held
+		_branch_click_held = false
+		return consumed
+	_branch_click_held = false
+	if suspended or _busy() or not is_visible_in_tree() or event.alt_pressed or event.shift_pressed or event.is_command_or_control_pressed():
+		return false
+	var field: Control = candidate_controls.get("tree_branch_edits")
+	var candidate := session.find_candidate(active_id)
+	if not field is TreeBranchField or candidate.is_empty() or not is_instance_valid(candidate.node) or not _candidate_fields.is_visible_in_tree():
+		return false
+	var source: EmberVoxelModelResource = candidate.creation.source
+	if source.tree_surface.is_empty():
+		return false
+	var layout = Generator.LargeTreeProvider.BranchLayout
+	if layout.revision(source.tree_surface.settings, source.tree_surface.seed) != layout.revision(candidate_recipe.parameters, candidate_recipe.seed):
+		return false
+	var mesh := candidate.node.get_node_or_null("Mesh") as MeshInstance3D
+	_branch_click_held = field.select_from_view(camera, event.position, mesh, source)
+	if _branch_click_held:
+		RecipeTabs.show_branch(_candidate_fields)
+	return _branch_click_held
 
 
 func _change_candidate_parameter(key: String, value: Variant) -> void:
 	var candidate := session.find_candidate(active_id)
 	if candidate.is_empty() or candidate.saved or bool(candidate.get("publication_locked", false)) or suspended or _busy() or candidate_recipe == null: return
-	if candidate_recipe.parameters.get(key) == value and not (candidate_recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(candidate_recipe.parameters, key, value)) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(candidate_recipe.parameters, int(value))): return
+	var before: Variant = candidate_recipe.parameters.get(key)
+	if typeof(before) == typeof(value) and before == value and not (candidate_recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(candidate_recipe.parameters, key, value)) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(candidate_recipe.parameters, int(value))): return
 	var next := candidate_recipe.duplicate(true)
 	next.parameters[key] = value
 	if next.generator_id == Generator.ROCK and key == "mineral_pattern" and int(value) == 2: next.parameters.mineral_vein_style = 1
@@ -1035,6 +1142,7 @@ func _replace_candidate(candidate: Dictionary, prepared: RefCounted) -> void:
 func _candidate_to_batch() -> void:
 	if candidate_recipe == null or not _draft_resolved(): return
 	_change_recipe(Session.preset_recipe(candidate_recipe))
+	_modes.current_tab = Mode.CREATE
 	_status.text = "Параметры выбранного объекта перенесены в новую партию. Теперь их можно сохранить как пресет."
 
 

@@ -31,6 +31,8 @@ static func accepted_parameters(kind: int) -> Dictionary:
 		3:p=maple_parameters();p.crown_shape=1
 		_:p=spruce_parameters();p.merge({"crown_shape":1,"main_branch_count":12,"branch_splits":3,"branch_levels":3,"branch_start":24},true)
 	p["painted_tree"]=true;p["tree_leaf_density"]=45 if kind==1 else 60
+	if kind == 1:
+		p["tree_leaf_atlas"] = Provider.OAK_STUDY_LEAF_STYLE
 	p["tree_leaf_depth"]=100;p["tree_leaf_receive"]=40;p["tree_rim_enabled"]=true
 	p["tree_wood_rim"]=45;p["tree_leaf_rim"]=18;p["tree_leaf_local"]={};p["tree_leaf_revision"]=""
 	return Provider.normalize(p)

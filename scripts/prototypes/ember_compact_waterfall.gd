@@ -48,15 +48,15 @@ static func scan_groups(source: EmberTerrainPilotResource, offset := Vector2i.ZE
 			for x in range(start.x, mini(start.x + 16, source.width)):
 				var index := source.column_index(x, z)
 				var top := source.water_levels[index]
-				if source.water_materials[index] == 0 or top <= source.heights[index]: continue
+				if source.water_materials[index] == 0 or top <= source.water_floor_value(index): continue
 				for direction: Vector2i in directions:
 					if flow.dot(Vector2(direction)) < 0.2: continue
 					var neighbour := Vector2i(x, z) + direction + offset
 					var target := world if world != null else source
 					if not target.has_column(neighbour.x, neighbour.y): continue
 					var ni := target.column_index(neighbour.x, neighbour.y)
-					var bottom := target.column_value("water_levels", ni)
-					if target.column_value("water_materials", ni) == 0 or bottom <= target.column_value("heights", ni) or top - bottom < 4: continue
+					var bottom: int = target.column_value("water_levels", ni)
+					if target.column_value("water_materials", ni) == 0 or bottom <= target.water_floor_value(ni) or top - bottom < 4: continue
 					var line := (x + offset.x + maxi(direction.x, 0)) if direction.x != 0 else (z + offset.y + maxi(direction.y, 0))
 					var key := Vector4i(directions.find(direction), line, top, bottom)
 					if not groups.has(key): groups[key] = []
@@ -100,7 +100,7 @@ func _build_impact(source: EmberTerrainPilotResource) -> void:
 	for z in range(start.y, finish.y):
 		for x in range(start.x, finish.x):
 			var i := source.column_index(x, z)
-			if source.column_value("water_materials", i) == 0 or source.column_value("water_levels", i) != info.lower_level or source.column_value("water_levels", i) <= source.column_value("heights", i): continue
+			if source.column_value("water_materials", i) == 0 or source.column_value("water_levels", i) != info.lower_level or source.column_value("water_levels", i) <= source.water_floor_value(i): continue
 			var p := (x - start.x) + (z - start.y) * bounds.size.x
 			var delta := Vector2(x + 0.5, z + 0.5) - impact
 			_pixels.append(p)

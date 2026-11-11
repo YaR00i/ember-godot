@@ -17,8 +17,11 @@ class OverviewJob extends RefCounted:
 	var _source:TerrainResource
 	var _bounds:Rect2i
 	var _heights:Dictionary={}
-	func _init(source:TerrainResource,bounds:Rect2i)->void:
-		_source=source;_bounds=bounds
+	var _water_source: TerrainResource
+	var _water_offset := Vector2i.ZERO
+	var _smooth_water: bool
+	func _init(source:TerrainResource,bounds:Rect2i,smooth_water:=true)->void:
+		_source=source;_bounds=bounds;_smooth_water=smooth_water
 	func height(p:Vector2i)->float:
 		if _heights.has(p):return _heights[p]
 		var value:=0.0
@@ -28,7 +31,71 @@ class OverviewJob extends RefCounted:
 				value+=_source.column_value("heights",_source.column_index(x,z))
 		value=value*0.25+_source.origin_y;_heights[p]=value
 		return value
+	func _prepare_water_source() -> void:
+		if not _source.is_sectioned():
+			if _source.water_materials.count(0) != _source.water_materials.size(): _water_source = _source
+			return
+		var bounds := _bounds.grow(SmoothSurface.HALO * 2).intersection(Rect2i(0,0,_source.width,_source.depth))
+		var first := bounds.position / TerrainResource.Sections.CELLS
+		var last := (bounds.end - Vector2i.ONE) / TerrainResource.Sections.CELLS
+		for z in range(first.y,last.y+1):
+			for x in range(first.x,last.x+1):
+				var section: TerrainResource = _source.sections.get(Vector2i(x,z))
+				if section != null and section.water_materials.count(0) != section.water_materials.size():
+					_water_offset = bounds.position
+					_water_source = _source.dense_window(bounds)
+					return
+
+	func _append_water(block: Rect2i, ground: Array, water: Triangles) -> void:
+		if _water_source == null: return
+		var local := Rect2i(block.position-_water_offset,block.size)
+		var region := local.grow(SmoothSurface.HALO if _smooth_water else 0).intersection(Rect2i(0,0,_water_source.width,_water_source.depth))
+		var seed := -1
+		var all_same := true
+		for z in range(region.position.y,region.end.y):
+			for x in range(region.position.x,region.end.x):
+				var index := x + z * _water_source.width
+				var material := int(_water_source.water_materials[index])
+				var level := _water_source.water_levels[index]
+				if material == 0 or level <= _water_source.heights[index]:
+					all_same = false
+					continue
+				if seed < 0: seed = index
+				elif material != _water_source.water_materials[seed] or level != _water_source.water_levels[seed]:
+					all_same = false
+		if seed < 0: return
+		if all_same:
+			var level := float(_water_source.origin_y+_water_source.water_levels[seed])
+			var colour := _water_source.palette[_water_source.water_materials[seed]]
+			if _smooth_water:
+				SmoothWater._emit([ground[0],ground[1],ground[2]],level,colour,water)
+				SmoothWater._emit([ground[1],ground[3],ground[2]],level,colour,water)
+			else:
+				water.quad(Vector3(block.position.x,level,block.position.y),Vector3(block.position.x,level,block.end.y),
+					Vector3(block.end.x,level,block.end.y),Vector3(block.end.x,level,block.position.y),colour,Vector3.UP,
+					Vector2(level-_water_source.origin_y-_water_source.heights[seed],0))
+			return
+		# Only the waterline needs the source contour. Use the same clipping
+		# and height offset as the detailed mesh at the handoff.
+		var first := water.vertices.size()
+		if _smooth_water:
+			SmoothWater.append(_water_source,local,SmoothSurface.field(_water_source,local),water)
+		else:
+			EmberTerrainPilotMesh._build_water_rectangles(_water_source,water,local.position.x,local.position.y,local.end.x,local.end.y,0)
+		var offset := Vector3(_water_offset.x,0,_water_offset.y)
+		if offset!=Vector3.ZERO:
+			for index in range(first,water.vertices.size()):water.vertices[index]+=offset
+
+	func _flat_support() -> bool:
+		var source: TerrainResource = _source
+		if source.is_sectioned():
+			source = source.sections.get(_bounds.position / TerrainResource.Sections.CELLS)
+		if source == null or source.heights.is_empty(): return false
+		var first := source.heights[0]
+		return first > 0 and source.heights.count(first) == source.heights.size()
+
 	func run(cancelled:Callable)->void:
+		_prepare_water_source()
 		var points:=PackedVector3Array();var normals:=PackedVector3Array();var colors:=PackedColorArray()
 		var uv:=PackedVector2Array();var uv2:=PackedVector2Array();var patches:Dictionary={}
 		var water:=Triangles.new();var water_patches:Dictionary={}
@@ -49,11 +116,7 @@ class OverviewJob extends RefCounted:
 						var index:=_source.column_index(x,z)
 						if _source.column_value("heights",index)>0:
 							for tri in [[0,1,2],[1,3,2]]:SmoothSurface._emit_blended([ps[tri[0]],ps[tri[1]],ps[tri[2]]],[ns[tri[0]],ns[tri[1]],ns[tri[2]]],[masks[tri[0]],masks[tri[1]],masks[tri[2]]],1,points,normals,colors,uv,uv2)
-						var level:=_source.column_value("water_levels",index)
-						if level>_source.column_value("heights",index):
-							var y:=float(_source.origin_y+level)
-							var slot:=_source.column_value("water_materials",index)
-							water.quad(Vector3(x,y,z),Vector3(x,y,end_z),Vector3(end_x,y,end_z),Vector3(end_x,y,z),_source.palette[slot],Vector3.UP,Vector2(level-_source.column_value("heights",index),0))
+						if _water_source != null:_append_water(Rect2i(x,z,end_x-x,end_z-z),ps,water)
 				patches[key]=Vector2i(first,points.size()-first);water_patches[key]=Vector2i(water_first,water.vertices.size()-water_first)
 		var arrays:Array=[];arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX]=points;arrays[Mesh.ARRAY_NORMAL]=normals;arrays[Mesh.ARRAY_COLOR]=colors;arrays[Mesh.ARRAY_TEX_UV]=uv;arrays[Mesh.ARRAY_TEX_UV2]=uv2
@@ -62,8 +125,9 @@ class OverviewJob extends RefCounted:
 		for z in grid_size.y:
 			for x in grid_size.x:grid.append(height((_bounds.position+Vector2i(x,z)*16).min(_bounds.end)))
 		result={"arrays":arrays,"patches":patches,"water_arrays":water.arrays(),"water_patches":water_patches,"grid":grid,"grid_size":grid_size,"bounds":_bounds}
+		result["flat_support"]=_flat_support()
 		result["index_upload"]=EmberTerrainPilotMesh.prepare_overview_indices(arrays,patches)
-		_source=null;_heights.clear()
+		_source=null;_water_source=null;_heights.clear()
 
 static func prepare_overview_indices(arrays:Array,patches:Dictionary)->Dictionary:
 	# Immutable CPU payload; only the render-only overview consumes these indices.
@@ -621,13 +685,13 @@ static func _build_water_rectangles(source: TerrainResource, triangles: Triangle
 			var index := x + z * source.width
 			var level := source.water_levels[index]
 			var material := source.water_materials[index]
-			if level <= source.heights[index] or material <= 0:
+			if level <= source.water_floor_value(index) or material <= 0:
 				continue
-			var depth_band := clampi(level - source.heights[index], 1, 4)
+			var depth_band := clampi(int(level - source.water_floor_value(index)), 1, 4)
 			var right := x + 1
 			while right < end_x:
 				var next := right + z * source.width
-				if used[local + right - x] != 0 or source.water_levels[next] != level or source.water_materials[next] != material or level <= source.heights[next] or clampi(level - source.heights[next], 1, 4) != depth_band:
+				if used[local + right - x] != 0 or source.water_levels[next] != level or source.water_materials[next] != material or level <= source.water_floor_value(next) or clampi(int(level - source.water_floor_value(next)), 1, 4) != depth_band:
 					break
 				right += 1
 			var back := z + 1
@@ -637,7 +701,7 @@ static func _build_water_rectangles(source: TerrainResource, triangles: Triangle
 				var matches := true
 				for test_x in range(x, right):
 					var next := row + test_x
-					if used[used_row + test_x - min_x] != 0 or source.water_levels[next] != level or source.water_materials[next] != material or level <= source.heights[next] or clampi(level - source.heights[next], 1, 4) != depth_band:
+					if used[used_row + test_x - min_x] != 0 or source.water_levels[next] != level or source.water_materials[next] != material or level <= source.water_floor_value(next) or clampi(int(level - source.water_floor_value(next)), 1, 4) != depth_band:
 						matches = false
 						break
 				if not matches:
@@ -689,8 +753,8 @@ static func _water_corner_depth(source: TerrainResource, x: int, z: int, level: 
 	for cell_z in range(maxi(z - 1, 0), mini(z, source.depth - 1) + 1):
 		for cell_x in range(maxi(x - 1, 0), mini(x, source.width - 1) + 1):
 			var index := cell_x + cell_z * source.width
-			if source.water_levels[index] == level and source.water_materials[index] > 0 and level > source.heights[index]:
-				total += float(level - source.heights[index])
+			if source.water_levels[index] == level and source.water_materials[index] > 0 and level > source.water_floor_value(index):
+				total += float(level - source.water_floor_value(index))
 				count += 1
 	var depth := clampf(total / float(maxi(count, 1)) / 64.0, 0.0, 1.0)
 	if cache != null: cache[key] = depth
@@ -704,7 +768,7 @@ static func _build_water_walls(source: TerrainResource, triangles: Triangles,
 			var index := x + z * source.width
 			var level := source.water_levels[index]
 			var material := source.water_materials[index]
-			if material <= 0 or level <= source.heights[index]:
+			if material <= 0 or level <= source.water_floor_value(index):
 				continue
 			var top := float(source.origin_y + level) + 0.02
 			for side in 4:
@@ -720,11 +784,11 @@ static func _build_water_walls(source: TerrainResource, triangles: Triangles,
 				var nz := z - 1 if side == 2 else z + 1 if side == 3 else z
 				var inside := nx >= 0 and nx < source.width and nz >= 0 and nz < source.depth
 				var neighbour := nx + nz * source.width if inside else -1
-				var neighbour_level := source.water_levels[neighbour] if inside and source.water_materials[neighbour] > 0 and source.water_levels[neighbour] > source.heights[neighbour] else 0
+				var neighbour_level := source.water_levels[neighbour] if inside and source.water_materials[neighbour] > 0 and source.water_levels[neighbour] > source.water_floor_value(neighbour) else 0
 				if neighbour_level >= level:
 					continue
-				var neighbour_ground := source.heights[neighbour] if inside else 0
-				var bottom_level := maxi(source.heights[index],
+				var neighbour_ground:float = source.water_floor_value(neighbour) if inside else 0
+				var bottom_level := maxf(source.water_floor_value(index),
 					maxi(neighbour_ground, neighbour_level))
 				if bottom_level >= level:
 					continue
@@ -997,6 +1061,37 @@ static func prepare_heightmap_collision(smooth:Dictionary,bounds:Rect2i)->Dictio
 		var first:int=(bounds.position.y+z-field.start.y)*field.size.x+bounds.position.x-field.start.x
 		heights.append_array((field.heights as PackedFloat32Array).slice(first,first+width))
 	return {"width":width,"depth":depth,"heights":heights,"position":Vector3(bounds.position.x+bounds.size.x*0.5,0,bounds.position.y+bounds.size.y*0.5)}
+
+static func native_water_input(source:TerrainResource,tile:Vector2i)->Dictionary:
+	var begin:=Vector2i(maxi(0,tile.x*64-SmoothSurface.HALO),maxi(0,tile.y*64-SmoothSurface.HALO))
+	var end:=Vector2i(mini(source.width,tile.x*64+64+SmoothSurface.HALO),mini(source.depth,tile.y*64+64+SmoothSurface.HALO))
+	# Resource.duplicate omits transient float channels. Use the snapshot's
+	# bounded window contract rather than the legacy section optimization.
+	var input:Dictionary={"source":source.dense_window(Rect2i(begin,end-begin)),"start":begin,"bounds":Rect2i(tile*64-begin,Vector2i(mini(64,source.width-tile.x*64),mini(64,source.depth-tile.y*64)))}
+	var field:Dictionary=source.corner_field(Rect2i(input.start,Vector2i(input.source.width+1,input.source.depth+1)))
+	field.start-=input.start
+	input.field=field
+	return input
+
+static func prepare_native_water(input:Dictionary,options:Dictionary)->Array:
+	var start:Vector2i=input.start
+	var swash:=PackedVector4Array()
+	for cell:Vector4 in options.get("swash",PackedVector4Array()):swash.append(Vector4(cell.x-start.x,cell.y-start.y,cell.z,cell.w))
+	var sheet:Dictionary=options.get("sheet",{}).duplicate(true)
+	if not sheet.is_empty():
+		sheet.vertices=Transform3D(Basis.IDENTITY,-Vector3(start.x,0,start.y))*(sheet.vertices as PackedVector3Array)
+		if sheet.has("spill"):sheet.spill.center-=Vector2(start)
+	var bounds:Rect2i=input.bounds
+	var water:=Triangles.new()
+	_append_tile_water(input.source,bounds.position.x,bounds.position.y,bounds.end.x,bounds.end.y,int(options.get("step",0)),bool(options.get("sides",false)),swash,sheet,true,{"smooth_field":input.field},water)
+	var arrays:=water.arrays()
+	if not arrays.is_empty():
+		arrays[Mesh.ARRAY_VERTEX]=Transform3D(Basis.IDENTITY,Vector3(start.x,0,start.y))*(arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+		var uv:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+		for i in uv.size():
+			if uv[i].y<0:uv[i]+=Vector2(start.x,-start.y)
+		arrays[Mesh.ARRAY_TEX_UV]=uv
+	return arrays
 
 static func prepare_editor_tile(input:Dictionary,smooth:Dictionary,options:Dictionary,sectioned:bool,cancelled:=Callable())->Dictionary:
 	# Same water calculation as build_tile, with CPU arrays only. The caller owns

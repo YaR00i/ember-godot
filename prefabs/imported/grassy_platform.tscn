@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://pieces/03 Grassy Platform.tscn" id="1_dnrpk"]
+
+[node name="grassy_platform" type="Node3D" unique_id=2039255822]
+metadata/ember_import_source = "res://pieces/03 Grassy Platform.tscn"
+
+[node name="Source" parent="." unique_id=776637863 instance=ExtResource("1_dnrpk")]
+
+[editable path="Source"]

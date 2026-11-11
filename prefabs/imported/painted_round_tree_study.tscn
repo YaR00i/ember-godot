@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/painted_canopy_study/painted_round_tree_study_near.res" id="1_2j1sp"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/painted_canopy_study/painted_round_tree_study_far.res" id="2_4nx7u"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_cblst"]
+radius = 0.19
+height = 1.95
+
+[node name="painted_round_tree_study" type="StaticBody3D" unique_id=150559409]
+collision_mask = 0
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="." unique_id=1615297671]
+visibility_range_end = 52.0
+mesh = ExtResource("1_2j1sp")
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="." unique_id=58557792]
+visibility_range_begin = 52.0
+mesh = ExtResource("2_4nx7u")
+
+[node name="TrunkCollision" type="CollisionShape3D" parent="." unique_id=265768765]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.975, 0)
+shape = SubResource("CapsuleShape3D_cblst")

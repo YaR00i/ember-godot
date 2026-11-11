@@ -4,10 +4,43 @@ extends RefCounted
 ## through DerivedDataCache; no authored Resource or alternative payload format.
 const Storage = preload("res://scripts/prototypes/ember_derived_data_cache.gd")
 const ROOT := "res://build/terrain-prepared"
+const MAPS_ROOT := ROOT + "/maps"
 const VERSION := 1
 const MAX_MANIFEST_BYTES := 16 * 1024 * 1024
 const MAX_FILES := 65536
 const MAX_TOTAL_BYTES := 768 * 1024 * 1024
+
+static func map_root(source: String) -> String:
+	return MAPS_ROOT.path_join(source.simplify_path().sha256_text())
+
+static func geometry_map_root(source: String) -> String:
+	return ROOT.path_join("geometry-maps").path_join(source.simplify_path().sha256_text())
+
+
+static func map_details_directory(node: Node) -> String:
+	# Select only this saved scene's derivative. Individual records still validate
+	# their full content key/checksum; an older manifest can never match an edit.
+	var current := node
+	var selected := ""
+	# A saved composition can instance a map scene with an additional transform.
+	# Its outer bundle describes that frame; the content key still rejects stale data.
+	while is_instance_valid(current):
+		var candidates:Array[Node]=[current]
+		if current.owner!=null:candidates.push_front(current.owner)
+		for candidate in candidates:
+			var source:=candidate.scene_file_path
+			if source.is_empty():continue
+			# Development bundles must exist on disk. An export may include JSON
+			# metadata through a broad filter while its records live in ember-prepared.
+			var directory:=ProjectSettings.globalize_path(map_root(source))
+			if not directory.is_absolute_path() or directory.begins_with("res://"):continue
+			var file:=FileAccess.open(directory.path_join("manifest.json"),FileAccess.READ)
+			if file==null or file.get_length()>MAX_MANIFEST_BYTES:continue
+			var manifest:Variant=JSON.parse_string(file.get_as_text())
+			if manifest is Dictionary and manifest.get("version")==VERSION and manifest.get("source")==source and manifest.get("kind") in ["painted-grass","painted-details"]:
+				selected=directory.path_join("details")
+		current=current.get_parent()
+	return selected
 
 static func _valid_name(name: String) -> bool:
 	var pieces := name.split("/")
@@ -61,7 +94,7 @@ static func inspect(root_path: String) -> Dictionary:
 	var manifest: Variant = JSON.parse_string(file.get_as_text()); file.close()
 	if not manifest is Dictionary or manifest.get("version") != VERSION or not manifest.get("files") is Array:
 		return {"error": "Unsupported prepared manifest."}
-	var empty_grass:bool=manifest.get("kind")=="painted-grass" and manifest.get("patches") is Dictionary and manifest.patches.is_empty()
+	var empty_grass:bool=manifest.get("kind") in ["painted-grass", "painted-details"] and manifest.get("patches") is Dictionary and manifest.patches.is_empty()
 	if (manifest.files.is_empty() and not empty_grass) or manifest.files.size() > MAX_FILES: return {"error": "Invalid prepared file count."}
 	var files := []
 	var seen := {}

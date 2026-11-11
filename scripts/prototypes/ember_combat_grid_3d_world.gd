@@ -15,6 +15,8 @@ const TileLibrary := preload("res://scripts/prototypes/ember_battlefield_tile_li
 const SurfaceProjection := preload("res://scripts/ember_voxel_surface_projection.gd")
 const WaterContact := preload("res://scripts/ember_water_contact_3d.gd")
 const ArcMotion := preload("res://scripts/ember_arc_motion.gd")
+const CrystalGrowth := preload("res://scripts/ember_crystal_growth.gd")
+const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
 
 const ITEM_NEUTRAL := TileLibrary.ITEM_NEUTRAL
 const ITEM_WET := TileLibrary.ITEM_WET
@@ -42,6 +44,11 @@ const THROW_DURATION := 0.38
 var _state: Dictionary = {}
 ## Presentation only: the existing world's physics remains the sole floor.
 var existing_world_surface := false
+var world_surface_floor: Callable
+var field_entry_impact: Variant
+var field_hud_margin := Vector2.ZERO
+var world_surface_paint: Callable
+var _surface_preview_changes: Dictionary = {}
 var unit_visual_scenes: Dictionary = {}
 var external_actor_ids: Array[String] = []
 var external_label_offsets: Dictionary = {}
@@ -215,10 +222,25 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 	_target_cell = cell
 	_secondary_cell = secondary
 	for child in _overlay_root.get_children():
-		if child.name in ["WorldSurfaceStates", "WorldCellEdges"]:
+		if child.name in ["WorldSurfaceStates", "WorldSurfacePreview", "WorldCellEdges"]:
 			continue
 		(child as Node3D).visible = false
 	_add_overlays()
+	var surface_changes: Dictionary = _preview.get("cellChanges", {})
+	if existing_world_surface and surface_changes != _surface_preview_changes:
+		var refresh_fire := _quench_preview(_surface_preview_changes) or _quench_preview(surface_changes)
+		_surface_preview_changes = surface_changes.duplicate(true)
+		var prior := _overlay_root.get_node_or_null("WorldSurfacePreview")
+		if prior != null:
+			_overlay_root.remove_child(prior)
+			prior.queue_free()
+		if refresh_fire:
+			var committed := _overlay_root.get_node_or_null("WorldSurfaceStates")
+			if committed != null:
+				_overlay_root.remove_child(committed)
+				committed.queue_free()
+			_add_world_surface_states()
+		_add_world_surface_states(true)
 
 
 func screen_position_for_cell(cell: Vector2i) -> Vector2:
@@ -424,7 +446,13 @@ func _rebuild_projection() -> void:
 	var generation := _animation_generation
 	_grid_map.clear()
 	_clear_children(_dynamic_root)
-	_clear_children(_overlay_root)
+	var retained_grid: Node = null
+	if existing_world_surface and field_id == _projection_field_id:
+		var surface_grid := _overlay_root.get_node_or_null("WorldCellEdges")
+		if surface_grid != null and surface_grid.has_terrain3d:
+			retained_grid = surface_grid
+	_clear_children(_overlay_root, retained_grid)
+	_surface_preview_changes.clear()
 	_overlay_cells.clear()
 	_clear_children(_pair_context_root)
 	_unit_roots.clear()
@@ -446,7 +474,11 @@ func _rebuild_projection() -> void:
 		_grid_map.collision_mask = 0
 		_visual_surface_projection.visible = false
 		_add_world_surface_states()
-		_add_world_cell_edges()
+		_surface_preview_changes = (_preview.get("cellChanges", {}) as Dictionary).duplicate(true)
+		if not _surface_preview_changes.is_empty():
+			_add_world_surface_states(true)
+		if retained_grid == null:
+			_add_world_cell_edges()
 	_add_focus()
 	_add_units(previous_positions if can_animate else {})
 	if Engine.is_editor_hint():
@@ -460,74 +492,203 @@ func _rebuild_projection() -> void:
 	_projection_field_id = field_id
 	var animations := _queued_action_animations.duplicate(true)
 	_queued_action_animations.clear()
+	if existing_world_surface:
+		for packet in animations:
+			_show_quench_steam(packet.before, packet.resolved)
 	if can_animate and not animations.is_empty():
 		_play_action_animations.call_deferred(animations, generation)
 	elif can_animate:
 		_animate_changed_units(generation)
 
 
-func _add_world_surface_states() -> void:
+func _show_quench_steam(before: Dictionary, resolved: Dictionary) -> void:
+	var cells := {}
+	for patch: Dictionary in (resolved.get("cellChanges", {}) as Dictionary).values():
+		if patch.has("cell") and "wet" in patch.get("tags", []) and "burning_leaves" in Grid.cell_definition(before, patch.cell).get("tags", []):
+			cells[patch.cell] = true
+	if cells.is_empty(): return
+	var steam := Node3D.new()
+	steam.name = "QuenchSteam"
+	add_child(steam, true)
+
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/ember_quench_cloud.gdshader")
+	material.set_shader_parameter("cloud_frames", preload("res://content/combat/effects/quench_cloud_frames.res"))
+	material.render_priority = 1
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	quad.material = material
+	var motion := steam.create_tween().set_parallel(true)
+	const DURATION := 1.55
+	for clump in _quench_cloud_clumps(cells):
+		var bounds := Rect2i(clump[0], Vector2i.ONE)
+		var floor_height := 0.0
+		for cell: Vector2i in clump:
+			bounds = bounds.merge(Rect2i(cell, Vector2i.ONE))
+			floor_height += _world_position(cell).y
+		var half_span := Vector2(bounds.size - Vector2i.ONE) * CELL_SIZE * 0.5
+		var center := _world_position(bounds.position) + Vector3(half_span.x, 0.0, half_span.y)
+		center.y = floor_height / float(clump.size())
+		var cloud := MeshInstance3D.new()
+		cloud.mesh = quad
+		cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cloud.position = center + Vector3.UP * CELL_SIZE * 0.22
+		cloud.scale = Vector3(bounds.size.x, 1.0, bounds.size.y) * CELL_SIZE
+		# The camera-facing shader expands outside the mesh's original flat bounds.
+		cloud.custom_aabb = AABB(Vector3(-1.5, -4.0, -1.5), Vector3(3.0, 8.0, 3.0))
+		steam.add_child(cloud)
+		var drift := Vector3(0.22, 0.47, -0.11) * CELL_SIZE
+		motion.tween_property(cloud, "position", cloud.position + drift, DURATION)
+		motion.tween_method(func(phase: float) -> void: cloud.set_instance_shader_parameter("phase", phase), 0.0, 1.0, DURATION)
+	motion.chain().tween_callback(steam.queue_free)
+
+
+static func _quench_cloud_clumps(cells: Dictionary) -> Array[Array]:
+	# Adjacent cells share a cloud. Long or bent patches use overlapping clumps
+	# so a single stretched sprite doesn't cover the empty parts of their bounds.
+	const CELLS_PER_CLUMP := 3
+	var pending := cells.duplicate()
+	var starts := cells.keys()
+	starts.sort()
+	var clumps: Array[Array] = []
+	for start: Vector2i in starts:
+		if not pending.erase(start): continue
+		var clump: Array[Vector2i] = [start]
+		var index := 0
+		while index < clump.size() and clump.size() < CELLS_PER_CLUMP:
+			var cell := clump[index]
+			for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var neighbor := cell + offset
+				if pending.erase(neighbor):
+					clump.append(neighbor)
+					if clump.size() == CELLS_PER_CLUMP: break
+			index += 1
+		clumps.append(clump)
+	return clumps
+
+
+func _quench_preview(changes: Dictionary) -> bool:
+	for patch: Dictionary in changes.values():
+		if patch.has("cell") and "wet" in patch.get("tags", []) and "burning_leaves" in Grid.cell_definition(_state, patch.cell).get("tags", []):
+			return true
+	return false
+
+
+func _add_world_surface_states(preview_only := false) -> void:
+	const Cover := preload("res://scripts/ember_surface_cover.gd")
 	var patches := ImmediateMesh.new()
-	for tag in ["wet", "frozen", "burning_leaves"]:
-		var centers: Array[Vector3] = []
+	var growth: ArrayMesh
+	var kinds := {"wet": Cover.WET, "frozen": Cover.ICE, "burning_leaves": Cover.FIRE}
+	kinds.merge(Cover.VISUAL_COVERS)
+	for tag: String in kinds:
+		var visual_cover := Cover.VISUAL_COVERS.has(tag)
+		if preview_only and visual_cover: continue
+		var cells := {}
 		for y in int(_state.grid.height):
 			for x in int(_state.grid.width):
 				var cell := Vector2i(x, y)
-				var definition := Grid.cell_definition(_state, cell)
-				if definition.get("blocked", false) or tag not in definition.get("tags", []):
+				var actual := Grid.cell_definition(_state, cell)
+				var definition := _projected_cell_definition(cell) if preview_only else actual
+				if preview_only and tag in actual.get("tags", []): continue
+				var has_cover: bool = definition.get("visualCover", "") == tag if visual_cover else tag in definition.get("tags", [])
+				if definition.get("blocked", false) or not has_cover: continue
+				if not preview_only and tag == "burning_leaves" and "burning_leaves" not in _projected_cell_definition(cell).get("tags", []):
 					continue
-				if tag == "wet" and definition.get("group", "") == "field_puddle":
-					continue
-				centers.append(_world_position(cell, 0.045))
-		if centers.is_empty():
-			continue
-		var color: Color = {
-			"wet": Color(0.18, 0.55, 0.72, 0.66),
-			"frozen": Color(0.65, 0.88, 0.97),
-			"burning_leaves": Color(1.0, 0.25, 0.06, 0.82),
-		}[tag]
-		patches.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _material(color, tag != "wet"))
-		var r := CELL_SIZE * 0.47
-		var corners := [
-			Vector3(-r, 0, -r), Vector3(r, 0, -r), Vector3(r, 0, r), Vector3(-r, 0, r),
-		]
-		for center in centers:
-			for index in [0, 1, 2, 0, 2, 3]:
-				patches.surface_set_normal(Vector3.UP)
-				patches.surface_add_vertex(center + corners[index])
-			if tag == "burning_leaves":
-				for axis in [Vector3.RIGHT, Vector3.FORWARD]:
-					var base := center + Vector3.UP * CELL_SIZE * 0.11
-					var side: Vector3 = axis * CELL_SIZE * 0.26
-					var tip := center + Vector3.UP * CELL_SIZE * 0.65
-					for vertex in [base - side, tip, base + side, base + side, tip, base - side]:
-						patches.surface_add_vertex(vertex)
-		patches.surface_end()
-	if patches.get_surface_count() == 0:
-		return
+				var group := str(definition.get("group", ""))
+				if tag == "wet" and (group == "field_puddle" or group.begins_with("painted_wet_")): continue
+				if tag == "frozen" and group.begins_with("painted_frozen_") and world_surface_paint.is_valid(): continue
+				cells[cell] = Cover.FIRE if group.begins_with("painted_burning_leaves_") else group.begins_with("painted_wet_")
+		if cells.is_empty(): continue
+		var protrusions := _add_elemental_surface(patches, cells, kinds[tag], preview_only)
+		if protrusions != null: growth = protrusions
+	if patches.get_surface_count() == 0: return
 	var overlay := MeshInstance3D.new()
-	overlay.name = "WorldSurfaceStates"
+	overlay.name = "WorldSurfacePreview" if preview_only else "WorldSurfaceStates"
 	overlay.mesh = patches
 	overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_overlay_root.add_child(overlay)
+	if growth != null:
+		var crystals := MeshInstance3D.new()
+		crystals.name = "CrystalGrowth"
+		crystals.mesh = growth
+		crystals.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		overlay.add_child(crystals)
+
+
+func _add_elemental_surface(mesh: ImmediateMesh, cells: Dictionary, kind: int, preview_only: bool) -> ArrayMesh:
+	const Cover := preload("res://scripts/ember_surface_cover.gd")
+	var first: Vector2i = cells.keys()[0]
+	var bounds := Rect2i(first, Vector2i.ONE)
+	for cell: Vector2i in cells:
+		bounds = bounds.merge(Rect2i(cell, Vector2i.ONE))
+	var visual_cover := Cover.is_visual(kind)
+	var border := 1.02 if kind == Cover.FIRE or visual_cover or Cover.FIRE in cells.values() else 0.92
+	var area := Rect2(Vector2(bounds.position) - Vector2.ONE * border, Vector2(bounds.size) + Vector2.ONE * (2.0 * border - 1.0))
+	var anchor := _world_position(Vector2i.ZERO)
+	var texture := Cover.battle_texture(cells, area, global_transform, anchor, CELL_SIZE, world_surface_paint, kind)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/ember_battle_surface_cover.gdshader")
+	if kind == Cover.SNOW: material.shader=Cover.snow_shader()
+	material.set_shader_parameter("coverage_map", texture)
+	material.set_shader_parameter("frozen", kind == Cover.ICE)
+	material.set_shader_parameter("preview", preview_only)
+	material.set_shader_parameter("fire", kind == Cover.FIRE)
+	material.set_shader_parameter("crystal", kind == Cover.CRYSTAL)
+	material.set_shader_parameter("smolder", Cover.is_smolder(kind))
+	material.set_shader_parameter("pattern_unit", CELL_SIZE * global_basis.x.length())
+	material.set_shader_parameter("snow", kind == Cover.SNOW)
+	if kind == Cover.SNOW:
+		Cover.bind_snow(material, CELL_SIZE * global_basis.x.length())
+		material.set_shader_parameter("snow_patch_extent", area.size * CELL_SIZE * global_basis.x.length())
+	if Cover.is_smolder(kind): Cover.bind_smolder(material, kind)
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
+	var steps := Vector2i((area.size * 5.0).ceil())
+	var points := PackedVector3Array()
+	var lift := 0.055 / global_basis.y.length() if visual_cover else 0.045
+	for y in steps.y + 1:
+		for x in steps.x + 1:
+			var grid_point := area.position + Vector2(x, y) / Vector2(steps) * area.size
+			var nearest := Vector2i(grid_point.round()).clamp(Vector2i.ZERO, Vector2i(_state.grid.width - 1, _state.grid.height - 1))
+			var point := anchor + Vector3(grid_point.x, 0.0, grid_point.y) * CELL_SIZE
+			point.y = _world_position(nearest, lift).y
+			if world_surface_floor.is_valid():
+				var sample: Dictionary = world_surface_floor.call(to_global(point))
+				if sample.get("solid", false):
+					point.y = to_local(sample.position).y + lift
+			points.append(point)
+	for y in steps.y:
+		for x in steps.x:
+			for corner: Vector2i in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.ZERO, Vector2i.ONE, Vector2i.DOWN]:
+				var index := Vector2i(x, y) + corner
+				mesh.surface_set_normal(Vector3.UP)
+				mesh.surface_set_uv(Vector2(index) / Vector2(steps))
+				mesh.surface_add_vertex(points[index.x + index.y * (steps.x + 1)])
+	mesh.surface_end()
+	if kind == Cover.CRYSTAL:
+		var footprint := Rect2(Vector2(anchor.x, anchor.z) + area.position * CELL_SIZE, area.size * CELL_SIZE)
+		return CrystalGrowth.project(global_transform, footprint, footprint, texture, world_surface_floor, CELL_SIZE, 96)
+	return null
 
 
 func _add_world_cell_edges() -> void:
-	var lines := ImmediateMesh.new()
-	lines.surface_begin(Mesh.PRIMITIVE_LINES, _material(Color(0.85, 0.94, 1.0, 0.6), false, true))
-	for y in int(_state.grid.height):
-		for x in int(_state.grid.width):
-			var center := _world_position(Vector2i(x,y), 0.075)
-			var r := CELL_SIZE * 0.48
-			var corners := [Vector3(-r,0,-r),Vector3(r,0,-r),Vector3(r,0,r),Vector3(-r,0,r)]
-			for i in 4:
-				lines.surface_add_vertex(center + corners[i])
-				lines.surface_add_vertex(center + corners[(i+1)%4])
-	lines.surface_end()
-	var mesh := MeshInstance3D.new()
-	mesh.name = "WorldCellEdges"
-	mesh.mesh = lines
-	_overlay_root.add_child(mesh)
+	if not world_surface_floor.is_valid(): return
+	var overlay := SurfaceGrid.new()
+	overlay.name = "WorldCellEdges"
+	overlay.surface_root = world_surface_floor.get_object() as Node3D
+	overlay.arena_transform = global_transform
+	var center := _world_position(Vector2i.ZERO)
+	overlay.grid_origin = Vector2(center.x, center.z) - Vector2.ONE * CELL_SIZE * 0.5
+	overlay.grid_size = Vector2(_state.grid.width, _state.grid.height) * CELL_SIZE
+	overlay.cell_size = CELL_SIZE
+	overlay.entry_impact = field_entry_impact
+	_overlay_root.add_child(overlay)
+
+
+func play_field_entry_wave() -> void:
+	var overlay := _overlay_root.get_node_or_null("WorldCellEdges")
+	if overlay != null:
+		overlay.play_entry_wave()
+	field_entry_impact = null
 
 
 func _visual_surface_identity() -> String:
@@ -1186,13 +1347,21 @@ func _add_deployment_marker(cell: Vector2i, text: String, color: Color) -> void:
 
 
 func _add_overlays() -> void:
+	var surface_grid := _overlay_root.get_node_or_null("WorldCellEdges")
+	if surface_grid != null: surface_grid.begin_cells()
 	if _deployment_active:
+		if surface_grid != null: surface_grid.commit_cells()
 		return
 	var active_id := Combat.current_unit_id(_state)
 	var active := Combat.unit_definition(_state, active_id)
 	var reachable: Array = _preview.get("movementCells", [])
 	if not _preview.has("movementCells"):
 		reachable = Grid.reachable_cells(_state, active_id)
+	var show_walkable: bool = (
+		surface_grid != null and surface_grid.has_terrain3d and active.get("team") == "hero"
+		and Combat.outcome(_state) == "active"
+	)
+	var walkable_color := Color(0.16, 0.86, 0.94, 0.42)
 	var valid_targets := _valid_targets_from_staged_state()
 	var valid_target_cells := _valid_target_cells_from_staged_state()
 	var approach_destination: Vector2i = _preview.get(
@@ -1228,7 +1397,7 @@ func _add_overlays() -> void:
 			elif cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
 				color = Color(1.0, 0.78, 0.25, 0.56)
 			elif (_move_mode or not _selected_action.is_empty()) and cell in reachable and not Grid.is_focus_cell(_state, cell):
-				color = Color(0.35, 0.95, 0.57, 0.36)
+				color = walkable_color if show_walkable else Color(0.35, 0.95, 0.57, 0.36)
 			elif cell in secondary_cells:
 				color = (
 					Color(1.0, 0.72, 0.20, 0.70)
@@ -1256,10 +1425,17 @@ func _add_overlays() -> void:
 			var occupant := _display_occupant(cell)
 			if not occupant.is_empty() and occupant in valid_targets:
 				color = Color(1.0, 0.80, 0.36, 0.38) if cell not in approach_path and cell != approach_destination else color
-			if color.a > 0.0:
+			var shows_surface := false
+			if existing_world_surface and _is_changed_cell(cell):
+				var projected_tags: Array = _projected_cell_definition(cell).get("tags", [])
+				shows_surface = "frozen" in projected_tags or "wet" in projected_tags or "burning_leaves" in projected_tags
+			if show_walkable and color.a <= 0.0 and cell != active.get("cell") and cell in reachable:
+				color = walkable_color
+			if color.a > 0.0 and not shows_surface:
 				_add_overlay(cell, color)
 	if approach_destination != Combat.INVALID_CELL and Grid.is_inside(_state, approach_destination):
 		_add_approach_stop_marker(approach_destination, approach_fallback)
+	if surface_grid != null: surface_grid.commit_cells()
 
 
 func _refresh_pair_context() -> void:
@@ -1401,6 +1577,11 @@ func _pair_selection_state() -> Dictionary:
 
 
 func _add_overlay(cell: Vector2i, color: Color) -> void:
+	if existing_world_surface:
+		var surface_grid := _overlay_root.get_node_or_null("WorldCellEdges")
+		if surface_grid != null:
+			surface_grid.set_cell(cell, color)
+			return
 	var instance := _overlay_cells.get(cell) as MeshInstance3D
 	if not is_instance_valid(instance):
 		instance = MeshInstance3D.new()
@@ -1506,10 +1687,11 @@ func _map_cell(cell: Vector2i) -> Vector3i:
 
 func _world_position(cell: Vector2i, y_offset: float = 0.0) -> Vector3:
 	if _grid_map != null:
-		var floors: Dictionary = _state.get("fieldGeometry", {}).get("offsets", {})
+		var geometry: Dictionary = _state.get("fieldGeometry", {})
+		var floors: Dictionary = geometry.get("offsets", {})
 		if existing_world_surface and floors.has(cell):
 			var base := _grid_map.map_to_local(Vector3i(cell.x, 0, cell.y))
-			return base + Vector3.UP * (float(floors[cell]) * CELL_SIZE / 16.0 + y_offset)
+			return base + Vector3.UP * (float(floors[cell]) * CELL_SIZE / float(geometry.get("cellSize", 16.0)) + y_offset)
 		return _grid_map.map_to_local(_map_cell(cell)) + Vector3.UP * y_offset
 	return Vector3(
 		float(cell.x) * CELL_SIZE,
@@ -1627,12 +1809,43 @@ func _display_occupant(cell: Vector2i) -> String:
 	return actual
 
 
-func _clear_children(root: Node) -> void:
+func _clear_children(root: Node, preserved: Node = null) -> void:
 	if root == null:
 		return
 	for child in root.get_children():
+		if child == preserved:
+			continue
 		root.remove_child(child)
 		child.queue_free()
+
+
+func set_field_hud_margin(margin: Vector2) -> void:
+	if field_hud_margin == margin:
+		return
+	field_hud_margin = margin
+	_camera_overview_requested = true
+	if not _state.is_empty():
+		_update_camera_context()
+
+
+func _fit_field_hud_view(rig: OrbitCamera, center: Vector3, field_size: Vector2i) -> Vector2:
+	var viewport := get_viewport().get_visible_rect().size
+	var aspect := viewport.x / maxf(1.0, viewport.y)
+	var safe := (Vector2.ONE - 2.0 * field_hud_margin / viewport.max(Vector2.ONE)).max(Vector2(0.25, 0.42))
+	var tan_half_fov := tan(deg_to_rad(rig.fov) * 0.5)
+	var camera := rig.get_node("CombatCamera3D") as Camera3D
+	var inverse_basis := camera.global_basis.orthonormalized().inverse()
+	var half := Vector2(field_size) * (CELL_SIZE * 0.5)
+	var local_center := to_local(center)
+	var fit := Vector2.ZERO
+	for x: float in [-half.x, half.x]:
+		for z: float in [-half.y, half.y]:
+			var edge := to_global(local_center + Vector3(x, 0, z))
+			var view := inverse_basis * (edge - center)
+			var half_height := maxf(absf(view.y) / safe.y, absf(view.x) / (safe.x * aspect))
+			fit.x = maxf(fit.x, 2.0 * half_height)
+			fit.y = maxf(fit.y, half_height / tan_half_fov + view.z)
+	return fit * 1.07
 
 
 func _update_camera_context() -> void:
@@ -1658,6 +1871,12 @@ func _update_camera_context() -> void:
 				float(field_size.x) * CELL_SIZE, float(field_size.y) * CELL_SIZE
 			).length() + CELL_SIZE * 4.0
 			safe_distance *= world_scale
+			if field_hud_margin != Vector2.ZERO and camera_rig is OrbitCamera:
+				var fit := _fit_field_hud_view(camera_rig, center, field_size)
+				fit_size = maxf(fit_size, fit.x)
+				safe_distance = maxf(safe_distance, fit.y)
+				camera_rig.max_orthographic_size = maxf(camera_rig.max_orthographic_size, fit_size)
+				camera_rig.max_distance = maxf(camera_rig.max_distance, safe_distance)
 			camera_rig.call("set_home_view", center, fit_size, safe_distance)
 		elif camera_rig.has_method("restore_authored_home"):
 			camera_rig.call("restore_authored_home")
@@ -1675,7 +1894,7 @@ func _update_camera_context() -> void:
 	)
 	_last_active_id = active_id
 	_last_active_focus_cell = active_focus_cell
-	if active_changed or focus_cell_changed:
+	if field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
 		_focus_active_unit(true)
 
 

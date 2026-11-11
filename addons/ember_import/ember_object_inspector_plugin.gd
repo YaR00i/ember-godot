@@ -1,7 +1,7 @@
 @tool
 class_name EmberObjectInspectorPlugin
 extends EditorInspectorPlugin
-## Routes supported Ember nodes into one read-only native Inspector block.
+## Native Ember projection and UI drafts; scene mutations stay in Inspector actions.
 
 const InspectorPanel = preload("res://addons/ember_import/ember_object_inspector_panel.gd")
 
@@ -20,6 +20,9 @@ var _dialogue_save_callback: Callable
 var _shop_save_callback: Callable
 var _item_save_callback: Callable
 var _quest_save_callback: Callable
+# UI-only drafts outlive individual native Inspector panels.
+var _bounds_drafts := {}
+var _bounds_panels := {}
 
 
 func configure(
@@ -156,7 +159,84 @@ func build_panel(object: Object) -> EmberObjectInspectorPanel:
 		panel.item_save_requested.connect(_on_item_save_requested)
 	if _quest_save_callback.is_valid():
 		panel.quest_save_requested.connect(_on_quest_save_requested)
+	_bind_bounds_form(panel)
 	return panel
+
+
+func _prune_bounds_forms() -> void:
+	for key in _bounds_drafts.keys():
+		var entry: Dictionary = _bounds_drafts[key]
+		var zone: Node = entry.zone.get_ref()
+		var scene: Node = entry.scene.get_ref()
+		if not is_instance_valid(zone) or not is_instance_valid(scene) or not scene.is_ancestor_of(zone): _bounds_drafts.erase(key)
+	for key in _bounds_panels.keys():
+		if _bounds_panels[key].get_ref() == null: _bounds_panels.erase(key)
+
+
+func _bind_bounds_form(panel: EmberObjectInspectorPanel) -> void:
+	_prune_bounds_forms()
+	var zone: EmberInteract = panel._standalone
+	if not is_instance_valid(zone): return
+	_bounds_panels[zone.get_instance_id()] = weakref(panel)
+	panel.bounds_form_changed.connect(_on_bounds_form_changed.bind(weakref(panel)))
+	var entry: Dictionary = _bounds_drafts.get(zone.get_instance_id(), {})
+	if not entry.is_empty(): panel.restore_bounds_form(entry.state)
+
+
+func _on_bounds_form_changed(zone: EmberInteract, state: Dictionary, view: WeakRef) -> void:
+	if not is_instance_valid(zone): return
+	var current: WeakRef = _bounds_panels.get(zone.get_instance_id())
+	if current == null or current.get_ref() != view.get_ref(): return
+	var key := zone.get_instance_id()
+	if state.is_empty(): _bounds_drafts.erase(key); return
+	var scene: Node = zone.owner
+	while is_instance_valid(scene) and scene.owner != null: scene = scene.owner
+	if not is_instance_valid(scene) or not scene.is_ancestor_of(zone): return
+	_bounds_drafts[key] = {"zone": weakref(zone), "scene": weakref(scene), "state": state.duplicate(true)}
+
+
+func export_bounds_forms(scene: Node) -> Array:
+	_prune_bounds_forms()
+	var entries := []
+	for entry in _bounds_drafts.values():
+		if entry.scene.get_ref() != scene: continue
+		var zone: Node = entry.zone.get_ref()
+		entries.append({"zone": scene.get_path_to(zone), "state": entry.state.duplicate(true)})
+	return entries
+
+
+func import_bounds_forms(scene: Node, entries: Array) -> void:
+	_prune_bounds_forms()
+	for key in _bounds_drafts.keys():
+		if _bounds_drafts[key].scene.get_ref() == scene: _bounds_drafts.erase(key)
+	for entry in entries:
+		if not entry is Dictionary or not entry.get("state") is Dictionary: continue
+		var state: Dictionary = entry.state
+		if not state.get("base") is Vector3 or not state.get("values") is Vector3 or not state.get("raw") is Dictionary: continue
+		if not state.base.is_finite() or not state.values.is_finite(): continue
+		var path := NodePath(str(entry.get("zone", "")))
+		if path.is_empty() or path.is_absolute(): continue
+		var zone := scene.get_node_or_null(path) as EmberInteract
+		if zone == null or not scene.is_ancestor_of(zone) or EmberObjectInspectorModel.voxel_owner(zone) != null: continue
+		if EmberSceneAuthoring.standalone_box_size(zone) == Vector3.ZERO: continue
+		var raw := {}
+		for axis in ["x", "y", "z"]:
+			if state.raw.has(axis) and state.raw[axis] is String: raw[axis] = state.raw[axis]
+		_bounds_drafts[zone.get_instance_id()] = {"zone": weakref(zone), "scene": weakref(scene), "state": {"base": state.base, "values": state.values, "raw": raw}}
+	for key in _bounds_panels:
+		var panel: EmberObjectInspectorPanel = _bounds_panels[key].get_ref()
+		if panel == null or not is_instance_valid(panel._standalone) or not scene.is_ancestor_of(panel._standalone): continue
+		if _bounds_drafts.has(key): panel.restore_bounds_form(_bounds_drafts[key].state)
+		elif is_instance_valid(panel._bounds_form): panel._reset_standalone_bounds(panel._bounds_form)
+
+
+func bounds_unsaved_status(for_scene: String) -> String:
+	_prune_bounds_forms()
+	var count := 0
+	for entry in _bounds_drafts.values():
+		var scene: Node = entry.scene.get_ref()
+		if for_scene.is_empty() or scene.scene_file_path == for_scene: count += 1
+	return "Размер зон: неприменённых форм — %d.\n«Сохранить» оставит ввод черновиком редактора.\nИзменение сцены — кнопкой «Применить размер»." % count if count > 0 else ""
 
 
 func _on_rebuild_requested(prop: EmberVoxelProp) -> void:

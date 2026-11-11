@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://world_look/grass_mesh.gdshader" id="1"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/grass_tint = Color(0.455, 0.59, 0.32, 1)
+shader_parameter/tuft_width = 1.0

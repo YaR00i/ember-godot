@@ -9,10 +9,16 @@ static func creation_fields(generator_id: String,recipe: Resource=null) -> Array
 	if generator_id==LARGE_TREE and recipe!=null and bool(recipe.parameters.get("painted_tree",false)):
 		var result: Array[Dictionary]=[{"key":"tree_type","title":"Порода дерева","options":["Саванна","Дуб","Берёза","Клён","Ель"],"identity":true}]
 		for descriptor: Dictionary in editing_fields(recipe):
+			if descriptor.get("type") == "tree_branch_edits":
+				continue
 			var field:=descriptor.duplicate(true);field["title"]=field.label;field["section"]=field.get("group","Форма")
 			result.append(field)
 		return result
 	if generator_id == BUSH:
+		if recipe != null and int(recipe.parameters.get("generation_version", 1)) == BushProvider.FOLIAGE_VOLUME_VERSION:
+			return BushProvider.foliage_volume_fields()
+		if recipe != null and int(recipe.parameters.get("generation_version", 1)) == BushProvider.LEAFY_VERSION:
+			return BushProvider.leafy_fields()
 		return [
 			{"key": "bush_type", "title": "Форма куста", "options": ["Округлый пышный", "Низкий раскидистый", "Высокий ветвистый"], "identity": true},
 			{"key": "height", "title": "Высота · vox", "min": 8, "max": 96},
@@ -89,6 +95,11 @@ static func creation_fields(generator_id: String,recipe: Resource=null) -> Array
 
 
 static func creation_description(recipe: Resource) -> String:
+	if recipe.generator_id == BUSH and int(recipe.parameters.get("generation_version", 1)) == BushProvider.LEAFY_VERSION:
+		return "Куст с широкой листвой"
+	if recipe.generator_id == BUSH and int(recipe.parameters.get("generation_version", 1)) == BushProvider.FOLIAGE_VOLUME_VERSION:
+		var shapes := BushProvider.FoliageVolume.SHAPE_NAMES
+		return shapes[clampi(int(recipe.parameters.get("foliage_shape", 0)), 0, shapes.size() - 1)]
 	for field in creation_fields(recipe.generator_id):
 		if not bool(field.get("identity", false)) or not field.has("options"): continue
 		var value: int = int(recipe.parameters.get(field.key, 0))
@@ -135,6 +146,28 @@ static func creation_presets(generator_id: String, legacy := false) -> Array[Dic
 			result.append({"name":recipe.resource_name,"recipe":recipe})
 		return result
 	if generator_id == BUSH:
+		if not legacy:
+			var shrub := default_recipe(BUSH)
+			shrub.resource_name = "Кусты · Ягодный с широкой листвой"
+			shrub.seed = 173
+			shrub.parameters.merge({"generation_version": BushProvider.LEAFY_VERSION, "height": 16,
+				"spread_radius": 20, "stem_count": 6, "foliage_density": 90, "foliage_color": Color("688844"),
+				"foliage_highlight_color": Color("81a455"), "foliage_shadow_color": Color("507640"),
+				"stem_color": Color("576136"), "berry_clusters": 3, "berry_color": Color("e65c81"),
+				"size_variation": 10}, true)
+			shrub.parameters = normalized_parameters(BUSH, shrub.parameters)
+			result.append({"name": shrub.resource_name, "recipe": shrub})
+			for shape in BushProvider.FoliageVolume.SHAPE_NAMES.size():
+				var volume := default_recipe(BUSH)
+				volume.resource_name = "Кусты · " + str(BushProvider.FoliageVolume.SHAPE_NAMES[shape]) + " · дубовая листва"
+				volume.seed = 173
+				var module := shape >= BushProvider.FoliageVolume.STRAIGHT
+				var span: int = BushProvider.FoliageVolume.MODULE_SPAN if module else 76
+				volume.parameters.merge({"generation_version": BushProvider.FOLIAGE_VOLUME_VERSION,
+					"foliage_shape": shape, "height": 19, "spread_radius": 14 if shape else 21, "hedge_length": span,
+					"foliage_density": 94, "leaf_size": 100, "foliage_color": BushProvider.FoliageVolume.OAK_GREEN, "size_variation": 8}, true)
+				volume.parameters = normalized_parameters(BUSH, volume.parameters)
+				result.append({"name": volume.resource_name, "recipe": volume})
 		for item in [
 			{"name": "Кусты · Облака листвы · пробный", "type": 0, "height": 24, "radius": 20, "flatten": 15},
 			{"name": "Кусты · Низкий раскидистый", "type": 1, "height": 16, "radius": 23, "flatten": 45},
@@ -343,12 +376,12 @@ static func editing_fields(recipe: Resource) -> Array:
 		return fields
 	if validation_errors(recipe).is_empty() and recipe.generator_id == BUSH and int(recipe.parameters.get("generation_version", 1)) >= 2:
 		var fields: Array = []
-		for descriptor in creation_fields(BUSH):
+		for descriptor in creation_fields(BUSH, recipe):
 			if int(descriptor.get("since_version", 2)) > int(recipe.parameters.generation_version): continue
 			var field := descriptor.duplicate(true)
 			if field.key == "stem_count" and int(recipe.parameters.generation_version) < 5: field["min"] = 3
 			field["label"] = field.title
-			if field.key == "height" and int(recipe.parameters.generation_version) >= 5: field["label"] = "Высота листвы · vox"
+			if field.key == "height" and int(recipe.parameters.generation_version) in [5, 6, 7]: field["label"] = "Высота листвы · vox"
 			field["group"] = "Куст"
 			fields.append(field)
 		return fields
@@ -376,6 +409,12 @@ static func editing_fields(recipe: Resource) -> Array:
 		{"key": "foliage_color", "label": "Цвет листвы", "group": "Цвета", "type": "color"},
 		{"key": "bark_color", "label": "Цвет коры", "group": "Цвета", "type": "color"},
 	]
+	if int(recipe.parameters.generation_version) == 21:
+		fields.append({"key": "oak_branch_form", "label": "Ветвление дуба", "group": "Каркас",
+			"options": ["Классическое", "Раскидистое", "Изогнутый ствол", "Две вершины", "Прямой ствол", "Две вершины (прежняя проба)"],
+			"values": [0, 1, 2, LargeTreeProvider.FORKED_OAK_FORM, 4, 3]})
+		fields.append({"key": "branch_curve", "label": "Изгиб ствола и ветвей · %", "group": "Каркас", "min": 0, "max": 100})
+		fields.append({"key": "branch_start", "label": "Начало ветвей · % высоты", "group": "Каркас", "min": 20, "max": 55})
 	if int(recipe.parameters.generation_version) in [21,22,23,24,25]:
 		if int(recipe.parameters.generation_version)==25:
 			fields.append({"key":"crown_shape","label":"Построение ели","group":"Каркас","options":["Первая проба","Разветвлённые лапы"],"values":[0,1]})
@@ -394,20 +433,36 @@ static func editing_fields(recipe: Resource) -> Array:
 				if field.key=="branch_count_variation":field.label="Неравномерность ярусов · %"
 			fields.append(field)
 	if bool(recipe.parameters.get("painted_tree",false)):
-		fields=fields.filter(func(field: Dictionary):return field.key not in ["foliage_volume_form","foliage_amount","foliage_detail","cluster_size","cluster_flatten","canopy_cohesion","foliage_color"])
+		fields=fields.filter(func(field: Dictionary):return field.key not in ["foliage_volume_form","foliage_amount","foliage_detail","cluster_size","cluster_flatten","canopy_cohesion","foliage_color","bark_color"])
 		for descriptor in [{"key":"height","label":"Высота · vox","group":"Каркас","min":32,"max":128},{"key":"trunk_width","label":"Толщина ствола · vox","group":"Каркас","min":3,"max":24},{"key":"crown_spread","label":"Ширина кроны · %","group":"Каркас","min":25,"max":85},{"key":"branch_start","label":"Начало ветвей · % высоты","group":"Каркас","min":20,"max":80}]:
 			if not fields.any(func(field):return field.key==descriptor.key):fields.append(descriptor)
 		fields.append_array([
+			{"key": "tree_leaf_layout", "label": "Размещение", "group": "Листва",
+				"options": ["По породе", "Вдоль ветвей", "Перекрёстные карточки", "С перекрытием"]},
+		])
+		for field in [
+			{"key": "tree_leaf_size", "label": "Размер листьев · %"},
+			{"key": "tree_leaf_clumping", "label": "Кучность вдоль ветви · %"},
+			{"key": "tree_leaf_tip_bias", "label": "Сдвиг от основания к концу · %"},
+		]:
+			var range_values: Vector3i = LargeTreeProvider.LEAF_CONTROLS[field.key]
+			field.merge({"group": "Листва", "min": range_values.x, "max": range_values.y})
+			fields.append(field)
+		fields.append_array([
+			{"key":"tree_leaf_density","label":"Плотность листвы · %","group":"Листва","min":0,"max":100},
+			{"key":"tree_leaf_local","label":"Плотность группы ветвей","group":"Листва","type":"tree_parts"},
+			{"key":"bark_color","label":"Цвет коры","group":"Кора","type":"color"},
 			{"key":"foliage_color","label":"Листва · основной цвет","group":"Цвет листвы","type":"color"},
 			{"key":"tree_leaf_secondary_color","label":"Листва · дополнительный цвет","group":"Цвет листвы","type":"color"},
 			{"key":"tree_leaf_palette_strength","label":"Переход двух цветов · % (0 — прежняя окраска)","group":"Цвет листвы","min":0,"max":100},
-			{"key":"tree_leaf_density","label":"Количество листвы · %","group":"Листва и свет","min":0,"max":100},
-			{"key":"tree_leaf_local","label":"Листва в выбранной части","group":"Листва и свет","type":"tree_parts"},
 			{"key":"tree_leaf_depth","label":"Глубина тёмных участков · %","group":"Листва и свет","min":0,"max":100},
 			{"key":"tree_leaf_receive","label":"Приём теней · %","group":"Листва и свет","min":0,"max":100},
 			{"key":"tree_rim_enabled","label":"Световая кромка","group":"Листва и свет","type":"bool"},
 			{"key":"tree_wood_rim","label":"Кромка коры · %","group":"Листва и свет","min":0,"max":100},
 			{"key":"tree_leaf_rim","label":"Кромка листвы · %","group":"Листва и свет","min":0,"max":100}])
+		fields.append({"key": "tree_branch_edits", "label": "Ветвь и её побеги", "group": "Отдельная ветвь", "type": "tree_branch_edits"})
+		fields.push_front({"key": "tree_bark_texture", "label": "Рисунок коры", "group": "Текстуры дерева", "type": "tree_artwork"})
+		fields.push_front({"key": "tree_leaf_atlas", "label": "Рисунок листьев", "group": "Текстуры дерева", "type": "tree_artwork"})
 		return fields
 	if int(recipe.parameters.get("tree_type", 0)) > 0 or int(recipe.parameters.get("generation_version", 1)) in [9, 14]:
 		fields.insert(3, {"key": "foliage_along", "label": "Листва вдоль ветвей · %", "group": "Листва", "min": 0, "max": 100})

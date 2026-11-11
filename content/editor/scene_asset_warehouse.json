@@ -1,0 +1,22 @@
+[
+  {
+    "key": "polyfork_wooden_bridge",
+    "title": "Деревянный мост",
+    "pack": "Polyfork · Medieval Village",
+    "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wooden-bridge-9d2308.glb",
+    "license": "CC BY 4.0",
+    "source": "https://polyfork.dev/asset/wooden-bridge-9d2308",
+    "credit": "wooden-bridge-9d2308 by Polyfork (https://polyfork.dev/asset/wooden-bridge-9d2308), CC BY 4.0"
+  },
+  {
+    "key": "kaykit_dungeon_stairs",
+    "title": "Каменная лестница",
+    "pack": "KayKit · Dungeon Free 1.1",
+    "file": "Окружение-и-предметы/KayKit/Dungeon-Pack-Free-1.1/dungeon-free-1.1.zip",
+    "member": "KayKit_Dungeon_Pack_1.1_FREE/Assets/gltf/stairs.gltf",
+    "license": "CC0",
+    "source": "https://kaylousberg.itch.io/kaykit-dungeon-pack",
+    "credit": "KayKit Dungeon Pack Free 1.1 by Kay Lousberg, CC0"
+  }
+]
+

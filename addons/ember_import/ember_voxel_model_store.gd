@@ -32,6 +32,8 @@ static func install_derived_prefab(packed: PackedScene, path: String, signature:
 	var result := detached.pack(node)
 	node.free()
 	if result == OK:
+		result = EmberVoxelPrefab.prepare_texture_storage(detached, path).error
+	if result == OK:
 		result = ResourceSaver.save(detached, temporary)
 	var uid := EmberVoxelPrefab.resource_uid_from_header(path)
 	if uid == ResourceUID.INVALID_ID:
@@ -183,6 +185,8 @@ static func _install_editor_asset(
 			node.set_meta(EmberVoxelPrefab.SOURCE_SIGNATURE_META, signature)
 			result = packed.pack(node)
 			node.free()
+		if result == OK:
+			result = EmberVoxelPrefab.prepare_texture_storage(packed, prefab_path).error
 		if result == OK:
 			result = ResourceSaver.save(packed, serialized[1])
 		if result == OK:

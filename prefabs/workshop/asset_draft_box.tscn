@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_scene_asset_draft_box.gd" id="draft"]
+
+[sub_resource type="StandardMaterial3D" id="material"]
+albedo_color = Color(0.25, 0.39, 0.51, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="mesh"]
+resource_local_to_scene = true
+material = SubResource("material")
+size = Vector3(1, 1, 1)
+
+[sub_resource type="BoxShape3D" id="shape"]
+resource_local_to_scene = true
+size = Vector3(1, 1, 1)
+
+[node name="Visual" type="StaticBody3D"]
+collision_mask = 0
+script = ExtResource("draft")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.5, 0)
+mesh = SubResource("mesh")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.5, 0)
+shape = SubResource("shape")
+

@@ -20,6 +20,10 @@ func _run() -> void:
 	dashboard.set_report(report)
 	var list := dashboard.find_child("MigrationEntryList", true, false) as ItemList
 	var errors: Array[String] = []
+	dashboard.size = Vector2(1120, 680)
+	for frame in 4: await process_frame
+	if dashboard.size.y > 680:
+		errors.append("first-layout wrapping expanded diagnostics beyond its requested popup height")
 	if list == null or list.item_count != report.totals.total: errors.append("native dashboard omitted rows")
 	dashboard.set_filter("voxel", "all", Fixture.ID)
 	if list.item_count != 1 or dashboard.visible_entries()[0].id != Fixture.ID: errors.append("native search lost stable ID")

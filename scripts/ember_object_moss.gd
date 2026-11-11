@@ -9,6 +9,7 @@ const GROUND_KIND := 5
 const PRESET_PATH := "res://content/terrain_materials/moss.tres"
 const PAINTED_GROUP := &"ember_moss_covered_props"
 const Detail := preload("res://scripts/ember_detail_scatter.gd")
+const SurfaceCover := preload("res://scripts/ember_surface_cover.gd")
 const GROUND_TEXTURE_SIZE := 64
 const GROUND_APRON := 4
 const GROUND_HALO := 2
@@ -17,7 +18,7 @@ static var _tuft_material: StandardMaterial3D
 
 
 static func dab(mask: PackedByteArray, bounds: AABB, frame: Transform3D, point: Vector3,
-		normal: Vector3, radius: float, strength: float, erase: bool) -> PackedByteArray:
+		normal: Vector3, radius: float, strength: float, erase: bool, max_depth := INF) -> PackedByteArray:
 	if not bounds.has_volume() or radius <= 0.0 or strength <= 0.0 or (mask.is_empty() and erase):
 		return mask
 	var result := mask.duplicate()
@@ -29,7 +30,7 @@ static func dab(mask: PackedByteArray, bounds: AABB, frame: Transform3D, point: 
 	if minf(scale.x, minf(scale.y, scale.z)) <= 0.00001:
 		return mask
 	var center := frame.affine_inverse() * point
-	var thickness := maxf((cell * scale).length() * 0.9, radius * 0.30)
+	var thickness := minf(max_depth, maxf((cell * scale).length() * 0.9, radius * 0.30))
 	var local_radius := Vector3.ONE * Vector2(radius, thickness).length() / scale
 	var first := Vector3i(((center - local_radius - bounds.position) / cell).floor()).max(Vector3i.ZERO)
 	var last := Vector3i(((center + local_radius - bounds.position) / cell).ceil()).min(Vector3i.ONE * (SIZE - 1))
@@ -61,7 +62,8 @@ static func saved_detail() -> Vector3:
 	return Vector3(preset.detail_height, preset.detail_width, preset.detail_density)
 
 
-static func ground_texture(cells: Dictionary, halo := {}) -> ImageTexture:
+static func ground_texture(cells: Dictionary, halo := {}, kind := GROUND_KIND, address := Vector2i.ZERO) -> ImageTexture:
+	var elemental := SurfaceCover.is_elemental(kind)
 	var image := preset.albedo_texture.get_image() if preset.albedo_texture != null else preset.to_image()
 	if image == null or image.is_empty(): return null
 	if image.is_compressed() and image.decompress() != OK: return null
@@ -69,6 +71,9 @@ static func ground_texture(cells: Dictionary, halo := {}) -> ImageTexture:
 	image.resize(GROUND_TEXTURE_SIZE, GROUND_TEXTURE_SIZE, Image.INTERPOLATE_BILINEAR)
 	var size := GROUND_TEXTURE_SIZE + 2 * GROUND_APRON
 	var result := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var noise := FastNoiseLite.new() if elemental else null
+	if noise != null:
+		noise.frequency = 0.16
 	var mask := cells.duplicate()
 	mask.merge(halo)
 	var samples := PackedVector3Array()
@@ -86,7 +91,10 @@ static func ground_texture(cells: Dictionary, halo := {}) -> ImageTexture:
 			var top := lerpf(mask.get(cell, 0.0), mask.get(cell + Vector2i.RIGHT, 0.0), samples[x].y)
 			var bottom := lerpf(mask.get(cell + Vector2i.DOWN, 0.0), mask.get(cell + Vector2i.ONE, 0.0), samples[x].y)
 			var opacity := lerpf(top, bottom, samples[y].y) / 200.0
-			var color := image.get_pixel(posmod(x - GROUND_APRON, GROUND_TEXTURE_SIZE), posmod(y - GROUND_APRON, GROUND_TEXTURE_SIZE))
+			var pixel := address * GROUND_TEXTURE_SIZE + Vector2i(x - GROUND_APRON, y - GROUND_APRON)
+			var color := SurfaceCover.finish(Vector2(pixel), opacity, kind, noise) if elemental else image.get_pixel(posmod(pixel.x, GROUND_TEXTURE_SIZE), posmod(pixel.y, GROUND_TEXTURE_SIZE))
+			if elemental:
+				opacity = color.a
 			# Overlapping decals compose alpha multiplicatively. The two
 			# ownership weights add to one (four at the intersection).
 			# Even saturated paint must have a transparent outer texel, so

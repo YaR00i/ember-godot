@@ -12,6 +12,8 @@ static func branches(structure: Dictionary) -> Array:
 		if id == result.size():
 			result.append({"id": id, "parent": line.parent_id, "attachment": line.parent_t,
 				"order": line.order, "path": [line.start], "radii": [float(line.r0)]})
+			if line.has("edit_key"):
+				result[id]["edit_key"] = line.edit_key
 		result[id].path.append(line.finish)
 		result[id].radii.append(float(line.r1))
 	return result
@@ -57,6 +59,27 @@ static func wood_mesh(layout: Array, offset: Vector3, density: float, sectors:=1
 				rings[-1][(j + 1) % sectors], rings[-1][j]]:
 				st.set_normal(vertex.n); st.set_color(Color("916044")); st.add_vertex(vertex.p)
 	return st.commit()
+
+
+static func forked_oak_wood(layout: Array, offset: Vector3, density: float) -> ArrayMesh:
+	# Draw one continuous tube from the roots through the fork. The stored
+	# hierarchy still has two independent leaders for branches and foliage.
+	var trunk: Dictionary = layout[0].duplicate(true)
+	var leader: Dictionary = layout[1]
+	trunk.path.append_array(leader.path.slice(1))
+	trunk.radii[-1] = lerpf(trunk.radii[-1], leader.radii[0], 0.5)
+	trunk.radii.append_array(leader.radii.slice(1))
+	var drawable: Array = [trunk]
+	drawable.append_array(layout.slice(2))
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for order_group in 3:
+		var branches := drawable.filter(func(branch: Dictionary) -> bool:
+			return clampi(int(branch.order) - 1, 0, 2) == order_group)
+		if not branches.is_empty():
+			tool.append_from(wood_mesh(branches, offset, density, 5 - order_group), 0, Transform3D.IDENTITY)
+	return tool.commit()
+
 
 static func cards_mesh(layout: Array, offset: Vector3, density: float, seed: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new(); rng.seed = seed + 73014
@@ -124,6 +147,7 @@ static func crown_guides(layout: Array, structure: Dictionary, offset: Vector3, 
 	for group: Dictionary in structure.groups:
 		var id := int(group.get("branch_id", 0))
 		if id == 0: continue
+		if layout[id].has("edit_key"): continue
 		while layout[id].order > 1: id = int(layout[id].parent)
 		var center: Vector3 = (group.center + offset) / density
 		var extent: Vector3 = group.radii / density
@@ -137,6 +161,9 @@ static func crown_guides(layout: Array, structure: Dictionary, offset: Vector3, 
 
 static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, density: float, seed: int, options: Dictionary = {}) -> Dictionary:
 	var guides := crown_guides(layout, structure, offset, density)
+	var oak_form := int(structure.parameters.get("oak_branch_form", 0))
+	var forked := oak_form == Provider.FORKED_OAK_FORM
+	var oak_leader := bool(options.get("branch_growth", false)) and oak_form in [2, 4]
 	var canopy_low:=Vector3.ONE*INF;var canopy_high:=Vector3.ONE*-INF
 	if bool(options.get("branch_growth",false)):
 		for guide: Dictionary in guides.values():
@@ -150,20 +177,52 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 	var macro_normals := PackedFloat32Array(); var roots: Array = []
 	var us: Array[float] = [0.0,0.5,1.0]
 	var vs: Array[float] = [0.0,0.5,0.94,1.0]
-	var envelope_cards: bool=bool(options.get("canopy_envelope",false)) and int(structure.parameters.generation_version)==24 and int(structure.parameters.crown_shape)==1
-	var needle_sprays: bool=bool(options.get("needle_sprays",false)) and int(structure.parameters.generation_version)==25
+	var placement := int(options.get("placement", 0))
+	var custom := placement > 0
+	var clumping := float(options.get("clumping", 0.5))
+	var tip_bias := float(options.get("tip_bias", 0.5))
+	var moved_sites := not is_equal_approx(clumping, 0.5) or not is_equal_approx(tip_bias, 0.5)
+	var leaf_scale := float(options.get("leaf_scale", 1.0))
+	var branch_edits: Dictionary = options.get("branch_edits", {})
+	var envelope_cards: bool=not custom and not moved_sites and bool(options.get("canopy_envelope",false)) and int(structure.parameters.generation_version)==24 and int(structure.parameters.crown_shape)==1
+	var needle_sprays: bool=not custom and bool(options.get("needle_sprays",false)) and int(structure.parameters.generation_version)==25
 	var needle_boughs: bool=needle_sprays and bool(options.get("needle_boughs",false)) and int(structure.parameters.crown_shape)==1
 	var supports: Dictionary={}
+	var envelope := structure
 	if envelope_cards:
-		for group: Dictionary in structure.groups:supports[int(group.branch_id)]=group
-	for branch: Dictionary in layout:
+		envelope = {"groups": []}
+		for group: Dictionary in structure.groups:
+			if not layout[int(group.branch_id)].has("edit_key"):
+				supports[int(group.branch_id)] = group
+				envelope.groups.append(group)
+	# Process the leader last so its new cards do not change the seeded side foliage.
+	var card_branches := layout.slice(1) + [layout[0]] if oak_leader else layout
+	for branch: Dictionary in card_branches:
 		if branch.order < 0: continue
 		var growth_cards := bool(options.get("branch_growth",false))
 		var terminal := int(structure.parameters.get("branch_levels",4))
-		if growth_cards and not needle_sprays and (branch.order < (1 if envelope_cards else maxi(2,terminal-1)) or branch.order==0):continue
+		var leader_tip := oak_leader and int(branch.order) == 0
+		var local: Dictionary = branch_edits.get(str(branch.get("edit_key", branch.id)), {})
+		var omitted: bool = (custom and branch.order == 0 and int(structure.parameters.generation_version) != 25) or (
+			not custom and growth_cards and not needle_sprays and
+			(branch.order < (1 if envelope_cards or forked else maxi(2, terminal - 1)) or branch.order == 0))
+		var added := branch.has("edit_key")
+		var use_envelope := envelope_cards and not added
+		var branch_index := str(branch.edit_key).hash() if added else int(branch.id)
+		var local_variant := int(local.get("variant", 0))
+		var local_shift := float(local.get("shift", 0)) / 100.0
+		var leaf_edit: bool = local.get("density", 0) > 0 or local_variant > 0 or not is_zero_approx(local_shift)
+		if omitted and not leader_tip and not added and not leaf_edit:
+			continue
 		var owner := int(branch.id)
 		while layout[owner].order > 1: owner = int(layout[owner].parent)
-		var guide: Dictionary = guides[owner]
+		if custom and not leader_tip and not guides.has(owner):
+			continue
+		var guide: Dictionary = guides.get(owner, {})
+		if leader_tip and guide.is_empty():
+			guide = {"center": (point_at(branch, 1.0) + offset) / density, "radii": Vector3.ONE * 0.4}
+		if (custom or added or not local.is_empty()) and (guide.is_empty() or not (guide.center as Vector3).is_finite()):
+			guide = {"center": (point_at(branch, 0.76) + offset) / density, "radii": Vector3.ONE * 0.4}
 		if needle_sprays and branch.order==0:guide={"center":canopy_center,"radii":canopy_radii}
 		var sites: Array = [0.24,0.43,0.62,0.81,1.0] if branch.order == 3 else ([0.20,0.40,0.60,0.80,1.0] if branch.order == 2 else ([0.94,0.97,1.0] if branch.order==0 else [0.38,0.52,0.66,0.80,0.94]))
 		var count := 5 if branch.order == 3 else (12 if branch.order==0 else (8 if branch.order==1 else 4))
@@ -172,7 +231,7 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 			count = 2 if branch.order==terminal else 3
 			if int(structure.parameters.generation_version) in [22,23,24]:
 				sites=[0.32,0.66,1.0];count=2
-			if envelope_cards:
+			if use_envelope:
 				sites=[0.94,1.0] if branch.order==1 else [0.32,0.66,1.0];count=6
 			if needle_sprays:
 				sites=[0.28,0.36,0.44,0.52,0.60,0.68,0.76,0.84,0.91,0.97,1.0] if branch.order==0 else ([0.15,0.32,0.49,0.66,0.82,1.0] if branch.order==1 else ([0.28,0.54,0.78,1.0] if branch.order==2 else [0.45,0.74,1.0]))
@@ -183,19 +242,55 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 			elif needle_boughs:
 				# Close the upper leader gaps without enlarging the needle texture.
 				sites=[0.28,0.36,0.44,0.52,0.60,0.68,0.76,0.82,0.87,0.91,0.94,0.97,1.0]
+		if forked:
+			if branch.order == 1:
+				sites = [0.52, 0.66, 0.81, 0.94]
+				count = 3
+			elif branch.order == 2:
+				sites = [0.41, 0.65, 0.87, 0.97]
+				count = 3
+			else:
+				sites = [0.52, 0.85]
+				count = 2
 		if options.get("garden_shrub", false):
 			sites = [0.50, 0.93]
 			count = 1
-		for t: float in sites:
+		if custom:
+			sites = [0.65, 0.83, 0.98] if branch.order == 0 else ([0.64, 0.84, 0.97] if branch.order == 1 else [0.48, 0.78, 0.96])
+			if branch.order >= 3:
+				sites = [0.56, 0.86] if branch.order == 3 else [0.82]
+			count = 1 if placement == 1 else (3 if placement == 3 and branch.order <= 2 else 2)
+		if leader_tip:
+			# Keep a pair of small tufts on the actual end of the leader.
+			sites = [0.96, 1.0]
+			count = 2
+		var isolated := added or (omitted and not leader_tip)
+		var previous_state := rng.state
+		if isolated:
+			rng.seed = hash([seed, str(branch.get("edit_key", branch.id))])
+		var local_rng: RandomNumberGenerator
+		if local_variant > 0:
+			local_rng = RandomNumberGenerator.new()
+			local_rng.seed = hash([seed, str(branch.get("edit_key", branch.id)), local_variant])
+		for source_t: float in sites:
+			var t := _edited_leaf_site(source_t, sites, clumping, tip_bias) if moved_sites and not leader_tip else source_t
+			var original_t := t
+			if local_rng != null:
+				t += local_rng.randf_range(-0.07, 0.07)
+			if local_variant > 0 or not is_zero_approx(local_shift):
+				t = clampf(t + local_shift, 0.04, 1.0)
 			var attachment := (point_at(branch, t) + offset) / density
-			var terminal_puff: bool = envelope_cards and branch.order==terminal and is_equal_approx(t,1.0)
+			var growth_t := original_t if use_envelope else t
+			var envelope_shift := attachment - (point_at(branch, original_t) + offset) / density if use_envelope else Vector3.ZERO
+			var upper_oak := forked and attachment.y > canopy_center.y + canopy_radii.y * 0.10
+			var terminal_puff: bool = use_envelope and branch.order==terminal and is_equal_approx(original_t,1.0)
 			for i in count:
 				var tip_cover: bool = terminal_puff and i>=3
 				var anchor:=attachment
 				var phi := rng.randf() * TAU
 				var elevation := rng.randf_range(-0.85,0.95)
 				var random_dir := Vector3(cos(phi) * sqrt(1.0-elevation*elevation),elevation,sin(phi) * sqrt(1.0-elevation*elevation))
-				if envelope_cards:
+				if use_envelope:
 					var support_id:=int(branch.id)
 					while layout[support_id].order>2:support_id=int(layout[support_id].parent)
 					if i%2==0:support_id=owner
@@ -204,8 +299,23 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 				var target: Vector3 = guide.center + random_dir * guide.radii * 0.70
 				var forward := (target-anchor).normalized()
 				if growth_cards:
-					var growth := (point_at(branch,minf(t+0.08,1.0))-point_at(branch,maxf(t-0.08,0.0))).normalized()
-					forward=(growth*0.60+random_dir*0.75+Vector3.UP*0.16).normalized()
+					var growth := (point_at(branch,minf(growth_t+0.08,1.0))-point_at(branch,maxf(growth_t-0.08,0.0))).normalized()
+					if forked:
+						var horizontal := Vector3(growth.x, 0.0, growth.z).normalized()
+						if horizontal.length_squared() < 0.01:
+							horizontal = Vector3.RIGHT
+						var yaw := (float(i) - float(count - 1) * 0.5) * 0.68 + rng.randf_range(-0.22, 0.22)
+						var pitch := clampf(growth.y * 0.62, -0.38, 0.52) + elevation * 0.24
+						forward = (horizontal.rotated(Vector3.UP, yaw) + Vector3.UP * pitch).normalized()
+						if upper_oak and count == 3 and i == 2:
+							# The outer cards follow the shoot. The inner card bridges
+							# toward the same leader, leaving the fork's central gap.
+							var inward: Vector3 = guide.center - attachment
+							inward.y = 0.0
+							if inward.length_squared() > 0.04:
+								forward = (inward.normalized() + Vector3.UP * 0.15).normalized()
+					else:
+						forward=(growth*0.60+random_dir*0.75+Vector3.UP*0.16).normalized()
 				if growth_cards and int(structure.parameters.generation_version)==24:
 					forward.y*=0.25;forward=forward.normalized()
 				if needle_sprays:
@@ -215,13 +325,43 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 					else:
 						var radial:=Vector3(cos(float(i)*TAU/count+t*17.0),0,sin(float(i)*TAU/count+t*17.0))
 						forward=(Vector3.UP+radial*0.35).normalized() if t>=0.97 or i>=4 else (radial-Vector3.UP*0.65).normalized()
+				if custom:
+					var growth := (point_at(branch, t + 0.08) - point_at(branch, t - 0.08)).normalized()
+					var heading := Vector3(growth.x, 0.0, growth.z).normalized()
+					if heading.length_squared() < 0.01:
+						heading = Vector3.RIGHT
+					var sign_side := 1.0 if (branch_index + roundi(source_t * 100.0)) % 2 == 0 else -1.0
+					var yaw := sign_side * 0.22 if placement == 1 else 0.0
+					if placement == 3:
+						yaw = sign_side * (-0.68 if i == 1 else 0.38)
+						if i == 2:
+							var inward: Vector3 = guide.center - attachment
+							inward.y = 0.0
+							if inward.length_squared() > 0.04:
+								heading = inward.normalized()
+							yaw = sign_side * 0.18
+					forward = (heading.rotated(Vector3.UP, yaw) + Vector3.UP * clampf(growth.y * 0.53, -0.48, 0.52)).normalized()
+				if leader_tip:
+					var growth := (point_at(branch, 1.0) - point_at(branch, 0.90)).normalized()
+					var heading := Vector3(growth.x, 0.0, growth.z).normalized()
+					if heading.length_squared() < 0.01:
+						heading = Vector3.RIGHT
+					var turn := (float(i) + (0.55 if source_t < 1.0 else 0.0)) * PI
+					forward = (heading.rotated(Vector3.UP, turn) + Vector3.UP * 0.25).normalized()
 				if forward.length_squared() < 0.1: forward = Vector3.UP
 				var across := forward.cross(Vector3.UP).normalized()
 				if across.length_squared() < 0.1: across = Vector3.RIGHT
 				var roll:=rng.randf()*TAU
+				if forked:
+					roll = sin(roll) * 0.85
 				if growth_cards and int(structure.parameters.generation_version)==24:roll=sin(roll)*0.42
-				if envelope_cards:roll=sin(roll)*0.85
+				if use_envelope:roll=sin(roll)*0.85
 				if needle_sprays:roll=float(i-4)*PI*0.5 if branch.order==0 and i>=4 else (0.0 if branch.order==0 else (float(i)-float(count-1)*0.5)*0.52)
+				if custom:
+					roll = sin(roll) * 0.49 if placement != 2 else (-0.38 + i * PI * 0.5)
+				if leader_tip:
+					roll = -0.66 if i == 0 else 0.42
+				var roll_edit := local_rng.randf_range(-0.28, 0.28) if local_rng != null else 0.0
 				if tip_cover:
 					# Three small fans follow the final shoot segment. The remaining
 					# cards still fill its crown support, rather than a hollow shell.
@@ -242,22 +382,40 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 						# sprays finish it without extending a second branch-length.
 						width=rng.randf_range(0.94,1.06)*float(options.get("size",0.86))*clampf(span*(0.30 if branch.order==1 else 0.90),0.07,0.78)
 						if is_equal_approx(t,1.0):width*=0.30
+				if forked:
+					var span: float = (branch.path[-1] as Vector3).distance_to(branch.path[0]) / density
+					width *= clampf(0.77 + span * 0.32, 0.80, 1.44)
+					if upper_oak:
+						width *= 1.22
+					if branch.order == 1 and t > 0.9:
+						width *= 0.78
+				if custom and not forked:
+					var span: float = (branch.path[-1] as Vector3).distance_to(branch.path[0]) / density
+					width *= clampf(0.79 + span * 0.25, 0.82, 1.29)
 				if tip_cover:width*=0.65
+				if leader_tip:width*=0.82
+				width *= leaf_scale
 				var height := width * rng.randf_range(0.90,1.10)
 				if needle_sprays and branch.order>0 and t>=0.78:height*=0.60
 				if tip_cover:
 					anchor=(point_at(branch,0.60+float(i-3)*0.20)+offset)/density-forward*height*0.45
 				var tile := rng.randi_range(0,3)
+				if local_rng != null:
+					tile = local_rng.randi_range(0, 3)
 				var base := vertices.size()
 				var role: Vector4 = Profiles.PROFILES.foliage
 				var root_warp := sin(PI*0.94) * width * 0.16
-				if envelope_cards and not tip_cover:
+				if use_envelope and not tip_cover:
 					# Keep the complete patch at its original size; reject a card
 					# outside the accepted support envelope instead of stretching it.
 					var inside:=true
 					for probe in [anchor,anchor+forward*height*0.94-side*width*0.5,anchor+forward*height*0.94+side*width*0.5]:
-						if not crown_envelope_contains(probe,structure,offset,density,0.20):inside=false;break
+						if not crown_envelope_contains(probe,envelope,offset,density,0.20):inside=false;break
 					if not inside:continue
+				if local_rng != null:
+					normal = normal.rotated(forward, roll_edit)
+					side = forward.cross(normal).normalized()
+				anchor += envelope_shift
 				for v: float in vs:
 					for u: float in us:
 						# A gently curved card occupies depth; stem UV has a real
@@ -267,7 +425,10 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 						var macro: Vector3 = ((point-guide.center)/(guide.radii*guide.radii) + Vector3.UP*0.12).normalized()
 						if growth_cards:
 							var whole:=((point-canopy_center)/(canopy_radii*canopy_radii)+Vector3.UP*0.06).normalized()
-							macro=(macro*0.45+whole*0.55).normalized()
+							if forked:
+								macro = (macro * 0.65 + whole * 0.15 + Vector3.UP * 0.22).normalized()
+							else:
+								macro=(macro*0.45+whole*0.55).normalized()
 						if macro.length_squared()<0.1: macro=Vector3.UP
 						vertices.append(point); normals.append(normal); colours.append(Color("4f8f50"))
 						uvs.append((Vector2(tile%2,tile/2)+Vector2(u,v).clamp(Vector2.ONE*0.002,Vector2.ONE*0.998))*0.5)
@@ -278,14 +439,24 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 						var at := base+row*3+col
 						indices.append_array(PackedInt32Array([at,at+3,at+1,at+1,at+3,at+4]))
 				roots.append({"branch":branch.id,"t":t,"point":anchor,"vertex":base+7,"tile":tile})
+				if added:
+					roots[-1]["branch_key"] = branch.edit_key
+				if isolated and (added or omitted):
+					roots[-1]["branch_only"] = true
+				if moved_sites or local_variant > 0 or not is_zero_approx(local_shift):
+					roots[-1]["site_t"] = source_t
 				# Derived support description shared by alternative looks; no new RNG or
 				# change to the accepted card buffers. Thinning retains this whole record.
 				roots[-1]["patch"]={"anchor":anchor,"forward":forward,"side":side,"normal":normal,"width":width,"height":height,"tile":tile,"owner":owner}
-				if envelope_cards:roots[-1]["attachment"]=attachment
-				if terminal_puff:roots[-1]["tip_priority"]=true
+				if use_envelope:roots[-1]["attachment"]=attachment
+				var priority_height := ((point_at(branch, original_t) + offset) / density).y
+				if terminal_puff or (forked and (priority_height > canopy_center.y + canopy_radii.y * 0.10 or (branch.order == 1 and original_t > 0.9))):
+					roots[-1]["tip_priority"] = true
 				if tip_cover:roots[-1]["tip_cover"]=true
-				if needle_sprays and is_equal_approx(t,1.0):roots[-1]["tip_priority"]=true
-				if needle_boughs and branch.order in [1,2] and t==sites[0]:roots[-1]["tip_priority"]=true
+				if needle_sprays and is_equal_approx(original_t,1.0):roots[-1]["tip_priority"]=true
+				if needle_boughs and branch.order in [1,2] and original_t==sites[0]:roots[-1]["tip_priority"]=true
+		if isolated:
+			rng.state = previous_state
 	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices; arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colours; arrays[Mesh.ARRAY_TEX_UV] = uvs; arrays[Mesh.ARRAY_INDEX] = indices
@@ -294,6 +465,18 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},
 		(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	return {"mesh":mesh,"roots":roots,"cards":roots.size(),"triangles":indices.size()/3,"groups":guides.size(),"guides":guides}
+
+static func _edited_leaf_site(t: float, sites: Array, clumping: float, tip_bias: float) -> float:
+	var low := float(sites[0])
+	var high := float(sites[-1])
+	var center := (low + high) * 0.5
+	var half_span := (high - low) * 0.5
+	if half_span > 0.001:
+		var spread := lerpf(1.34, 1.0, clumping * 2.0) if clumping <= 0.5 else lerpf(1.0, 0.39, clumping * 2.0 - 1.0)
+		spread = minf(spread, minf(center, 1.0 - center) / half_span)
+		t = center + (t - center) * spread
+	var shift := (tip_bias - 0.5) * 0.83
+	return lerpf(t, 0.0 if shift < 0.0 else 1.0, absf(shift))
 
 static func crown_envelope_contains(point: Vector3,structure: Dictionary,offset: Vector3,density: float,margin:=0.0) -> bool:
 	for group: Dictionary in structure.groups:
@@ -321,11 +504,12 @@ static func crown_puff_count(cards: Dictionary) -> int:
 	return sites.size()
 
 static func _crown_site_key(root: Dictionary) -> String:
-	return "%d:%d"%[root.branch,roundi(float(root.t)*10000.0)]
+	return "%s:%d"%[root.get("branch_key", root.branch),roundi(float(root.get("site_t", root.t))*10000.0)]
 
 static func _crown_site_rank(root: Dictionary) -> int:
 	# Stable integer ranking independent of the generator's random stream.
-	var rank: int=(int(root.branch)*73856093)^(roundi(float(root.t)*10000.0)*19349663)^73019
+	var branch_index := str(root.branch_key).hash() if root.has("branch_key") else int(root.branch)
+	var rank: int=(branch_index*73856093)^(roundi(float(root.get("site_t", root.t))*10000.0)*19349663)^73019
 	rank &= 0x7fffffff
 	rank=((rank^(rank>>16))*73244475)&0x7fffffff
 	rank=((rank^(rank>>16))*73244475)&0x7fffffff
@@ -348,27 +532,44 @@ static func crown_leaf_groups(full: Dictionary) -> Dictionary:
 			result[owner].high=(result[owner].high as Vector3).max(source[Mesh.ARRAY_VERTEX][start+i])
 	return result
 
-static func thin_crown_cards(full: Dictionary,coverage: float,local_coverage: Dictionary={}) -> Dictionary:
+static func thin_crown_cards(full: Dictionary,coverage: float,local_coverage: Dictionary={},branch_density: Dictionary={}) -> Dictionary:
 	# Drop whole shoot-attached puffs, not arbitrary individual planes. Rank each
 	# puff once within its major crown group: lower density is a nested subset.
 	coverage=clampf(coverage,0.0,1.0)
-	if coverage==1.0 and local_coverage.values().all(func(value):return float(value)>=1.0):return full
+	if branch_density.is_empty() and coverage==1.0 and local_coverage.values().all(func(value):return float(value)>=1.0):return full
+	if full.cards == 0:return full
 	var source: Array=full.mesh.surface_get_arrays(0)
-	var groups: Dictionary={};var sites: Dictionary={}
+	var groups: Dictionary={};var sites: Dictionary={};var individual := {}
+	var owners := {}
 	for root: Dictionary in full.roots:
 		var key:=_crown_site_key(root)
 		if sites.has(key):continue
 		sites[key]=true
 		var vertex: int=int(root.vertex)-7
 		var owner: int=int(source[Mesh.ARRAY_CUSTOM1][vertex*4+3])
-		if not groups.has(owner):groups[owner]=[]
-		groups[owner].append({"key":key,"rank":_crown_site_rank(root)})
+		var density_owner := -int(root.branch) - 1 if root.get("branch_only", false) else owner
+		if not groups.has(density_owner):groups[density_owner]=[]
+		owners[density_owner] = owner
+		var site := {"key": key, "rank": _crown_site_rank(root)}
+		groups[density_owner].append(site)
+		if branch_density.has(root.branch):
+			if not individual.has(root.branch):individual[root.branch]=[]
+			individual[root.branch].append(site)
 	var selected: Dictionary={}
 	for owner: int in groups:
 		var group: Array=groups[owner]
 		group.sort_custom(func(a: Dictionary,b: Dictionary):return a.rank<b.rank if a.rank!=b.rank else a.key<b.key)
-		var local_factor:=clampf(float(local_coverage.get(owner,1.0)),0.0,1.0)
+		var local_factor:=clampf(float(local_coverage.get(owners[owner],1.0)),0.0,1.0)
 		for i in roundi(group.size()*coverage*local_factor):selected[group[i].key]=true
+	for branch_id in individual:
+		var group: Array = individual[branch_id]
+		group.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.rank < b.rank if a.rank != b.rank else a.key < b.key)
+		var count := roundi(group.size() * float(branch_density[branch_id]))
+		for i in group.size():
+			if i < count:
+				selected[group[i].key] = true
+			else:
+				selected.erase(group[i].key)
 	var arrays: Array=[];arrays.resize(Mesh.ARRAY_MAX)
 	var channels: Array[int]=[Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV,Mesh.ARRAY_CUSTOM0,Mesh.ARRAY_CUSTOM1]
 	for channel in channels:arrays[channel]=source[channel].slice(0,0)
@@ -390,6 +591,35 @@ static func thin_crown_cards(full: Dictionary,coverage: float,local_coverage: Di
 	var result:=full.duplicate();result.mesh=mesh;result.roots=roots
 	result.cards=roots.size();result.triangles=indices.size()/3;result.puffs=selected.size()
 	return result
+
+
+static func compact_crown_mesh(full: Dictionary, tree_height: float) -> ArrayMesh:
+	# Sample three rows of the standard card. The full layout is used for
+	# density controls and attachment editing, while rendering needs four faces.
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tool.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
+	tool.set_custom_format(1, SurfaceTool.CUSTOM_RGBA_FLOAT)
+	var arrays: Array = full.mesh.surface_get_arrays(0)
+	for root: Dictionary in full.roots:
+		var base := int(root.vertex) - 7
+		for i in [0, 3, 2, 2, 3, 5, 3, 9, 5, 5, 9, 11]:
+			var at := base + int(i)
+			tool.set_normal(arrays[Mesh.ARRAY_NORMAL][at])
+			tool.set_uv(arrays[Mesh.ARRAY_TEX_UV][at])
+			var point: Vector3 = arrays[Mesh.ARRAY_VERTEX][at]
+			var colour: Color = arrays[Mesh.ARRAY_COLOR][at]
+			if tree_height > 0.0:
+				var shade := lerpf(0.70, 1.0, clampf(point.y / tree_height * 2.0 - 1.0, 0.0, 1.0))
+				colour = Color(shade, shade, shade).srgb_to_linear()
+			tool.set_color(colour)
+			for channel in 2:
+				var packed: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0 + channel]
+				var k := at * 4
+				tool.set_custom(channel, Color(packed[k], packed[k + 1], packed[k + 2], packed[k + 3]))
+			tool.add_vertex(point)
+	return tool.commit()
+
 
 static func rounded_crown_wood(layout: Array, offset: Vector3, density: float) -> ArrayMesh:
 	# The existing union owns large forks; continuous tubes keep fine shoots.

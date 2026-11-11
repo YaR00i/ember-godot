@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/stylized_berry_bush/source.res" id="detail"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/stylized_berry_bush/lod.res" id="far"]
+[ext_resource type="Material" path="res://world_look/foliage_study.tres" id="foliage"]
+
+[node name="StylizedBerryBush" type="Node3D"]
+metadata/ember_import_source = "res://content/mesh_models/stylized_berry_bush/source.glb"
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="."]
+mesh = ExtResource("detail")
+material_override = ExtResource("foliage")
+visibility_range_end = 52.0
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="."]
+mesh = ExtResource("far")
+material_override = ExtResource("foliage")
+visibility_range_begin = 52.0

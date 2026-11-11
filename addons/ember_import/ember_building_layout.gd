@@ -11,6 +11,7 @@ const BALCONY_DECK_M := 0.125
 const BALCONY_DOOR_M := 1.75
 const BALCONY_PARTS := 5
 const PART_LIMIT := 32
+const MIN_OPENING_SEPARATION_M := 1.05
 const ROOF_GABLE := 0
 const ROOF_HIP := 1
 const ROOF_FLAT := 2
@@ -214,16 +215,20 @@ static func outline(p:Dictionary)->PackedVector2Array:
 		if not is_zero_approx(before.cross(after)):
 			result.append(unique[index])
 	return result
-static func defaults(floors:int)->Dictionary:
+static func defaults(floors:int, width_m := 4.5, previous_blocks := false)->Dictionary:
 	var windows:Array=[]
+	var narrow := width_m < 3.75 if previous_blocks else width_m * 0.27 < MIN_OPENING_SEPARATION_M
 	for level in floors:
+		var front := [0.23, 0.77]
+		if narrow:
+			front = [0.15, 0.85] if previous_blocks else [0.71 if level == 0 else 0.5]
 		for side in [0,1,3]:
-			for t in ([0.23,0.77] if side==0 else [0.5]):
+			for t in (front if side==0 else [0.5]):
 				windows.append({"side":side,"t":t,"level":level})
-	return {"version":1,"windows":windows,"door":{"side":0,"t":0.5}}
+	return {"version":1,"windows":windows,"door":{"side":0,"t":0.29 if narrow and not previous_blocks else 0.5}}
 
-static func data(value:Dictionary,floors:int)->Dictionary:
-	return defaults(floors) if value.is_empty() else value.duplicate(true)
+static func data(value:Dictionary,floors:int,width_m := 4.5)->Dictionary:
+	return defaults(floors,width_m) if value.is_empty() else value.duplicate(true)
 
 
 static func fence_plan(p: Dictionary, door: Dictionary) -> Dictionary:
@@ -324,7 +329,9 @@ static func errors(value:Dictionary,parameters:Dictionary)->Array[String]:
 			length_m = float(parameters.depth_m)
 		for other in openings.slice(index+1):
 			if other is Dictionary and other.get("side")==opening.side and other.get("level",0)==level and (other.get("t") is float or other.get("t") is int):
-				if absf(t-float(other.t))*length_m<1.05:out.append("Окно и соседний проём расположены слишком близко.")
+				var separation := absf(t - float(other.t)) * length_m
+				if separation < MIN_OPENING_SEPARATION_M and not is_equal_approx(separation, MIN_OPENING_SEPARATION_M):
+					out.append("Окно и соседний проём расположены слишком близко.")
 	var parts=10+int(parameters.floors)+value.windows.size()*2+(6 if parameters.get("fence",false) else 0)+(5 if has_wing(parameters) else 0)
 	if parameters.get("fence", false) and parameters.get("fence_custom", false):
 		var yard := fence_plan(parameters, value.door)

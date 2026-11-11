@@ -16,6 +16,7 @@ func recipe_for(main: int,splits: int,levels: int,variation:=0) -> Resource:
 	recipe.parameters=Provider.normalize(p);return recipe
 func run() -> void:
 	check(Provider.LATEST_VERSIONS[1]==17 and Provider.normalize({"generation_version":22,"tree_type":1}).generation_version==17,"opt-in21 retains presets")
+	check_forked_oak()
 	var counts: Array=[]
 	for input in [[3,1,2],[6,2,3],[10,3,4]]:
 		var recipe:=recipe_for(input[0],input[1],input[2])
@@ -86,3 +87,29 @@ func run() -> void:
 	panel.free()
 	print("TREE_PARAMETRIC_TEST ","PASS" if errors.is_empty() else errors," counts=",counts)
 	quit(0 if errors.is_empty() else 1)
+
+
+func check_forked_oak() -> void:
+	var recipe := recipe_for(6, 2, 3)
+	recipe.parameters.oak_branch_form = 3
+	var frozen := Generator.freeze_structure(recipe)
+	if frozen.has("error"):
+		check(false, str(frozen.error))
+		return
+	recipe = frozen.recipe
+	recipe.parameters.oak_branch_form = Provider.FORKED_OAK_FORM
+	var built := Generator.build(recipe, Color.WHITE, {}, "Forked oak", "forked_oak")
+	if built.has("error"):
+		check(false, str(built.error))
+		return
+	check(Provider.structure_errors(built.structure).is_empty(), "forked oak rebuilds a valid saved hierarchy")
+	var lines: Array = built.structure.lines
+	var leaders := lines.filter(func(line: Dictionary) -> bool: return line.order == 1 and line.t0 == 0.0)
+	check(leaders.size() == 2 and leaders.all(func(line: Dictionary) -> bool:
+		return line.parent_id == 0 and line.parent_t == 1.0), "two independent leaders start on the same trunk endpoint")
+	for id in [1, 2]:
+		var laterals := lines.filter(func(line: Dictionary) -> bool: return line.parent_id == id and line.t0 == 0.0)
+		check(laterals.size() == 3, "each leader carries three branches")
+	var old_as_fork: Dictionary = recipe.structure.duplicate(true)
+	old_as_fork.parameters.oak_branch_form = Provider.FORKED_OAK_FORM
+	check(not Provider.structure_errors(old_as_fork).is_empty(), "ordinary branches cannot be loaded as a two-leader fork")

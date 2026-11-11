@@ -4,7 +4,8 @@ extends RefCounted
 const META := &"_ember_construction_plot"
 const LEVEL_META := &"_ember_construction_level"
 const OPENING_META := &"_ember_opening"
-const GAP_M := preload("res://scripts/prototypes/ember_terrain_plan_math.gd").STREET_GATE_WIDTH_M
+const TerrainMath = preload("res://scripts/prototypes/ember_terrain_plan_math.gd")
+const GAP_M := TerrainMath.STREET_GATE_WIDTH_M
 const STREET_FRONT_META := &"_ember_plot_street_front"
 const SURFACE_ROAD_META := &"_ember_surface_road"
 enum RoadSupport { GROUND, LEDGE, VOID, WATER }
@@ -23,8 +24,24 @@ const WALL_DOOR := 2
 const WALL_PASSAGE := 3
 const WALL_HEIGHT_M := 3.0
 const WALL_DEPTH_M := 0.375
+const WALL_GROUND_TOLERANCE_M := 0.125
 const ARC_WALK_WIDTH_M := 3.0
 const FLOOR_TOP_M := 0.125
+const HOUSE_PLINTH_HEIGHT := 0.25
+const HOUSE_PLINTH_MARGIN := WALL_DEPTH_M * 0.5 + 0.0625
+const HOUSE_PLINTH_META := &"_ember_house_plinth"
+const TRIM_WIDTH_META := &"_ember_trim_width"
+const CORNER_TRIM_WIDTH := 0.16
+const STOREY_BAND_WIDTH := 0.16
+const GABLE_TRIM_WIDTH := 0.16
+const FACADE_TRIM_OUTSET := WALL_DEPTH_M * 0.5 + 0.03125
+const GABLE_SLAB_THICKNESS := 0.125
+const CHIMNEY_ABOVE_RIDGE := 0.64
+const GrassPatch := preload("res://scripts/ember_grass_patch.gd")
+const Flowers := preload("res://scripts/ember_flowered_grass.gd")
+const HedgeVolume := preload("res://scripts/ember_shrub_foliage_volume.gd")
+const SurfaceMaterials := preload("res://scripts/ember_voxel_surface_materials.gd")
+static var _planter_soil_material: ShaderMaterial
 const CRENEL_WIDTH_M := 0.45
 const CRENEL_BASE_M := 0.6
 const GUARD_HEIGHT_M := 1.05
@@ -35,10 +52,21 @@ const WALL_DEPTH_META := &"_ember_wall_depth_m"
 const DOCKED_WALK_META := &"_ember_docked_walk"
 const TOWER_PORT_LABELS := ["Запад (−X)", "Юг (+Z)", "Восток (+X)", "Север (−Z)"]
 const ARC_ENDS_META := &"_ember_plot_arc_ends"
-const WALL_FINISHES := ["Штукатурка", "Фактурный камень", "Каменная кладка"]
 const FINISH_SURFACE := 0
 const FINISH_FRAME := 1
 const FINISH_DOOR := 2
+const FINISH_SHUTTERS := 3
+const FINISH_PLANTER := 4
+const INITIAL_FINISH_META := &"_ember_initial_finish"
+const GRAIN_META := &"_ember_building_grain"
+const SHUTTER_CLEARANCE := 0.025
+const SHUTTER_CENTER_GAP := 0.015625
+const CASING_HALF_DEPTH := 0.07
+const CASING_INSET := 0.015625
+const SurfaceProfiles := preload("res://scripts/ember_voxel_material_profiles.gd")
+const GLASS_TINT := Color("adc5cb")
+const GLASS_OPACITY := 0.55
+static var _window_glass_wash: GradientTexture2D
 const FOUNTAIN_GARDEN := 0
 const FOUNTAIN_COURT := 1
 const FOUNTAIN_RADII := [1.125, 2.0]
@@ -46,6 +74,39 @@ const FOUNTAIN_WATER := preload("res://materials/ember_compact_sky_reflection_st
 const PILASTER_HALF_WIDTH := 0.375
 const STONE_TEXTURE := "res://content/terrain_materials/textures/rock-painted-calm-v2-runtime.png"
 const MASONRY_TEXTURE := "res://content/terrain_materials/textures/material_depth_study/stone_color.png"
+const BOARD_TEXTURE := "res://content/building_materials/boards.svg"
+const RoofCovering := preload("res://scripts/ember_roof_covering.gd")
+# Keep existing indices for placement tools and saved material lookups.
+const WALL_FINISHES := [
+	{"title": "Штукатурка", "texture": "", "repeat_m": 1.0},
+	{"title": "Фактурный камень", "texture": STONE_TEXTURE, "repeat_m": 2.4},
+	{"title": "Каменная кладка", "texture": MASONRY_TEXTURE, "repeat_m": 1.8},
+	{"title": "Деревянные доски", "texture": BOARD_TEXTURE, "repeat_m": 1.0, "wall_only": true},
+	{"title": "Известковая штукатурка", "texture": "res://content/building_materials/lime_plaster.svg",
+		"repeat_m": 1.8, "wall_only": true},
+	{"title": "Красный кирпич", "texture": "res://content/building_materials/red_brick.svg",
+		"repeat_m": 0.6, "wall_only": true},
+	{"title": "Тёсаный светлый камень", "texture": "res://content/building_materials/light_ashlar.svg",
+		"repeat_m": 1.25, "wall_only": true},
+	{"title": "Вертикальные доски", "texture": "res://content/building_materials/door_boards.svg",
+		"repeat_m": 1.0, "opening_only": true},
+	{"title": "Плоская черепица", "texture": "res://content/building_materials/roof_flat_tiles.svg",
+		"repeat_m": 1.15, "roof_only": true, "roof_edge": "flat"},
+	{"title": "Округлая черепица", "texture": "res://content/building_materials/roof_round_tiles.svg",
+		"repeat_m": 1.05, "roof_only": true, "roof_edge": "round"},
+	{"title": "Тонкая штукатурка", "texture": "res://content/building_materials/fine_plaster.svg",
+		"repeat_m": 1.5, "wall_only": true},
+	{"title": "Ровная известняковая кладка", "texture": "res://content/building_materials/dressed_limestone.svg",
+		"repeat_m": 1.2},
+	{"title": "Обработанное дерево", "texture": "res://content/building_materials/finished_wood.svg",
+		"repeat_m": 0.75, "grain": true},
+	{"title": "Ровная фигурная черепица", "texture": "res://content/building_materials/tail_tiles.svg",
+		"repeat_m": 1.0, "roof_only": true, "roof_edge": "tail"},
+	{"title": "Рисованный брус", "texture": "res://content/building_materials/cartoon_timber.svg",
+		"repeat_m": 0.9, "grain": true},
+	{"title": "Окрашенные доски", "texture": "res://content/building_materials/painted_boards.svg",
+		"repeat_m": 0.9, "grain": true, "boards": 6, "opening_only": true},
+]
 const LEVEL_COUNT := 3
 const TOP_ARCH := 1
 const TOP_TRIANGLE := 2
@@ -64,13 +125,8 @@ const EDGE_HEDGE := 3
 const HEDGE_HEIGHT_M := 1.5
 const HEDGE_MIN_HEIGHT_M := 0.75
 const HEDGE_MAX_HEIGHT_M := 2.75
-const HEDGE_LEAVES := "res://content/material_studies/trees/leaf_cluster_atlas_v8_separate_leaves.png"
-const HEDGE_INNER_LEAVES := "res://content/material_studies/trees/painterly_foliage_v1.png"
-const HEDGE_LEAF_PATCH_M := 0.72
-const HEDGE_AUTUMN_PATCH_M := 0.26
 const HEDGE_MIN_LEAF_SCALE := 0.6
 const HEDGE_MAX_LEAF_SCALE := 1.6
-const HEDGE_AUTUMN_LEAVES := "res://content/material_studies/foliage/autumn_leaf_atlas_v2.res"
 const HEDGE_GROUND_OVERLAP_M := 0.015
 const EDGE_MIN_DEPTH := 0.75
 const EDGE_MAX_DEPTH := 3.5
@@ -103,6 +159,271 @@ static func house_choices() -> Array[Dictionary]:
 			result.append({"id": record.id, "name": record.nameRu})
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.name.naturalnocasecmp_to(b.name) < 0)
 	return result
+
+
+static func editable_house_envelope(settings: Dictionary) -> AABB:
+	var margin := maxf(HOUSE_PLINTH_MARGIN, settings.overhang_m)
+	var half := Vector2(settings.width_m, settings.depth_m) * 0.5 + Vector2.ONE * margin
+	var rise := float(settings.roof_height_m)
+	var cap := rise
+	var style: Dictionary = settings.get("editable_finish", {})
+	if settings.roof_shape == BuildingLayout.ROOF_GABLE:
+		if style.get("chimney", false):
+			cap += CHIMNEY_ABOVE_RIDGE
+		if style.get("dormer", 0) != 0 and rise >= 1.0:
+			cap = maxf(cap, lerpf(rise, ROOF_EAVE, 0.67) + maxf(0.84, (rise - ROOF_EAVE) * 0.43 + 0.12) + 0.23)
+	var height := HOUSE_PLINTH_HEIGHT + WALL_HEIGHT_M * int(settings.floors) + cap
+	var finish_id := clampi(int(style.get("roof_finish",0)),0,WALL_FINISHES.size()-1)
+	var kind: String = WALL_FINISHES[finish_id].get("roof_edge","")
+	if not kind.is_empty() and settings.roof_shape not in [BuildingLayout.ROOF_FLAT,BuildingLayout.ROOF_PARAPET]:
+		var outline := RoofCovering.contour(kind)
+		var tip := 0.0
+		for point in outline: tip = maxf(tip,point.y-outline[0].y)
+		var cycle: float = WALL_FINISHES[finish_id].repeat_m
+		var tile_height := cycle*6.4/256.0*1.4 if style.get("roof_solid_tiles", false) else 0.005
+		var run := Vector2(settings.width_m,settings.depth_m)*0.5+Vector2.ONE*float(settings.overhang_m)
+		var slope_rise := rise-ROOF_EAVE
+		if settings.roof_shape==BuildingLayout.ROOF_HIP: run=Vector2.ONE*minf(run.x,run.y)
+		elif settings.roof_shape==ROOF_MANSARD:
+			run*=0.34; slope_rise*=0.74
+		var lengths := Vector2(Vector2(run.x,slope_rise).length(),Vector2(run.y,slope_rise).length())
+		var courses := Vector2(maxf(1,roundf(lengths.x/(cycle*0.25))),maxf(1,roundf(lengths.y/(cycle*0.25))))
+		var extension := lengths/courses*(tip/64.0)
+		var extra := (run*extension+Vector2.ONE*slope_rise*tile_height)/lengths
+		if settings.roof_shape!=BuildingLayout.ROOF_GABLE:
+			var hips := RoofCovering.cap_outset(Vector3(slope_rise,run.x,0).normalized(),Vector3(0,run.y,slope_rise).normalized())
+			extra.x=maxf(extra.x,hips.x); extra.y=maxf(extra.y,hips.y)
+		half.x=maxf(half.x,float(settings.width_m)*0.5+float(settings.overhang_m)+extra.x)
+		if settings.roof_shape!=BuildingLayout.ROOF_GABLE:
+			half.y=maxf(half.y,float(settings.depth_m)*0.5+float(settings.overhang_m)+extra.y)
+		height=maxf(height,HOUSE_PLINTH_HEIGHT+WALL_HEIGHT_M*int(settings.floors)+rise+RoofCovering.RIDGE_RISE_M-RoofCovering.RIDGE_DROP_M)
+	return AABB(Vector3(-half.x, 0.0, -half.y), Vector3(half.x * 2.0, height, half.y * 2.0))
+
+
+static func house_ground_y(settings: Dictionary, frame: Transform2D, surface: Callable, center_y: float, tile: float) -> float:
+	# The existing wall support tolerance must hold around the whole foundation.
+	# Choose the closest feasible plane; do not flatten terrain or accept a steep site.
+	var half := Vector2(settings.width_m, settings.depth_m) * 0.5
+	var corners := [-half, Vector2(half.x,-half.y), half, Vector2(-half.x,half.y)]
+	if not is_finite(center_y): return NAN
+	var low := center_y
+	var high := center_y
+	for edge in 4:
+		var a: Vector2 = corners[edge]
+		var b: Vector2 = corners[(edge+1)%4]
+		var steps := maxi(1, ceili(a.distance_to(b) * 4.0))
+		for step in steps + 1:
+			var point: Vector3 = surface.call(frame * a.lerp(b,float(step)/steps))
+			if not point.is_finite(): return NAN
+			low = minf(low,point.y)
+			high = maxf(high,point.y)
+	var tolerance := tile * WALL_GROUND_TOLERANCE_M
+	if high - low > tolerance * 2.0 + 0.0001: return NAN
+	return clampf(center_y,high-tolerance,low+tolerance)
+
+
+static func make_editable_house(settings: Dictionary, layout: Dictionary, frame: Transform2D,
+		surface: Callable, ground_y: float, tile: float, foundation_depth := 0.125) -> Array[Node3D]:
+	var pieces: Array[Node3D] = []
+	ground_y = house_ground_y(settings,frame,surface,ground_y,tile)
+	if not is_finite(ground_y): return pieces
+	var style: Dictionary = settings.get("editable_finish", {})
+	var floors := int(settings.floors)
+	var size := Vector2(settings.width_m, settings.depth_m)
+	var footprint := Rect2(-size * 0.5, size)
+	var floor_y := ground_y + HOUSE_PLINTH_HEIGHT * tile
+	var raised_ground := func(point: Vector2) -> Vector3: return surface.call(point) + Vector3.UP * HOUSE_PLINTH_HEIGHT * tile
+	var origin: Vector3 = surface.call(frame * footprint.position)
+	var angle := -frame.get_rotation()
+	var corners: Array[Vector2] = [footprint.position, Vector2(footprint.end.x, footprint.position.y),
+		footprint.end, Vector2(footprint.position.x, footprint.end.y)]
+	for level in floors:
+		var level_y := floor_y + level * WALL_HEIGHT_M * tile
+		var openings: Array = layout.windows.filter(func(opening: Dictionary) -> bool: return int(opening.level) == level)
+		if level == 0:
+			openings.append(layout.door)
+		var walls := make_editable_house_walls(settings, openings, frame, raised_ground, level_y, tile, level == 0)
+		if walls.is_empty():
+			for piece in pieces:
+				piece.free()
+			return []
+		var slab_origin := Vector3(origin.x, level_y, origin.z)
+		var slab: Node3D
+		if level == 0:
+			slab = make_rectangular_slab(slab_origin, size, tile, -HOUSE_PLINTH_HEIGHT - foundation_depth, 0.0,
+				Color("727570"), HOUSE_PLINTH_MARGIN)
+			slab.set_meta(HOUSE_PLINTH_META, true)
+			if style.has("plinth_finish"):
+				set_initial_finish(slab, wall_finish(style.get("plinth_color", Color.WHITE), style.plinth_finish, tile))
+		else:
+			slab = make_rectangular_slab(slab_origin, size, tile)
+		slab.rotation.y = angle
+		walls.append(slab)
+		if settings.corner_posts:
+			for index in corners.size():
+				var post := make_column(surface.call(frame * corners[index]), level_y, tile, settings.timber_color, CORNER_TRIM_WIDTH)
+				post.rotation.y = angle - index * PI * 0.5
+				if style.has("timber_finish"):
+					set_initial_finish(post, wall_finish(style.get("timber_tint", settings.timber_color), style.timber_finish, tile))
+				walls.append(post)
+		if level + 1 < floors:
+			for index in corners.size():
+				var from := corners[(index + 1) % corners.size()]
+				var to := corners[index]
+				var margin := WALL_DEPTH_M * 0.5 + (0.035 if index % 2 == 0 else -0.0125)
+				var extension := from.direction_to(to) * margin
+				var start := frame.basis_xform(from - extension - footprint.position) * tile
+				var end := frame.basis_xform(to + extension - footprint.position) * tile
+				var a := origin + Vector3(start.x, 0.0, start.y)
+				var b := origin + Vector3(end.x, 0.0, end.y)
+				var band := make_cornice(a, b, level_y + WALL_HEIGHT_M * tile, tile, STOREY_BAND_WIDTH, settings.timber_color)
+				if style.has("timber_finish"):
+					set_initial_finish(band, wall_finish(style.get("timber_tint", settings.timber_color), style.timber_finish, tile))
+				walls.append(band)
+		for piece in walls:
+			piece.set_meta(LEVEL_META, level)
+		pieces.append_array(walls)
+	var gable := {"wall": settings.wall_color, "finish": settings.get("wall_finish", 0),
+		"timber": settings.timber_color, "trim": settings.gable_timbers,
+		"thickness": 0.25, "trim_width": GABLE_TRIM_WIDTH}
+	for key in ["chimney", "dormer", "braces", "glass_tint", "glass_opacity", "glass_roughness", "glass_optics"]:
+		if style.has(key):
+			gable[key] = style[key]
+	var roof := make_roof(size, settings.roof_shape, settings.roof_height_m, settings.roof_color, tile, {}, gable, settings.overhang_m, bool(style.get("roof_solid_tiles", false)))
+	if roof == null:
+		for piece in pieces:
+			piece.free()
+		return []
+	roof.position = Vector3(origin.x, floor_y + floors * WALL_HEIGHT_M * tile, origin.z)
+	roof.rotation.y = angle
+	roof.set_meta(LEVEL_META, floors - 1)
+	if style.has("roof_finish"):
+		set_initial_finish(roof, wall_finish(style.get("roof_tint", Color.WHITE), style.roof_finish, tile))
+	if style.has("timber_finish"):
+		set_initial_finish(roof, wall_finish(style.get("timber_tint", settings.timber_color), style.timber_finish, tile), FINISH_FRAME)
+	pieces.append(roof)
+	return pieces
+
+
+static func make_editable_house_walls(settings: Dictionary, plan_openings: Array, frame: Transform2D,
+		surface: Callable, floor_y: float, tile: float, ground_floor: bool) -> Array[Node3D]:
+	var walls: Array[Node3D] = []
+	var style: Dictionary = settings.get("editable_finish", {})
+	for side in BuildingLayout.wall_ids(settings):
+		var edge := BuildingLayout.edge(side, settings)
+		var a: Vector2 = edge.a
+		var b: Vector2 = edge.b
+		var along := a.direction_to(b)
+		if Vector2(-along.y, along.x).dot(Vector2(edge.normal.x, edge.normal.z)) < 0.0:
+			a = edge.b
+			b = edge.a
+			along = -along
+		var span := a.distance_to(b)
+		var openings: Array[Dictionary] = []
+		for opening_index in plan_openings.size():
+			var opening: Dictionary = plan_openings[opening_index]
+			if opening.side != side:
+				continue
+			var door := ground_floor and opening_index == plan_openings.size() - 1
+			var center := snappedf((BuildingLayout.point(opening, settings.width_m, settings.depth_m, settings) - a).dot(along), 0.125)
+			var width := 1.0 if door else 0.75
+			if not door and not ground_floor:
+				width = clampf(style.get("upper_window_width", width), 0.75, 1.5)
+			openings.append({"at": center, "kind": WALL_DOOR if door else WALL_WINDOW, "width": width})
+		openings.sort_custom(func(left: Dictionary, right: Dictionary) -> bool: return left.at < right.at)
+		var remaining := 0.0
+		for opening in openings:
+			remaining += opening.width + 0.5
+		if remaining > span and not ground_floor:
+			remaining = 0.0
+			for opening in openings:
+				opening.width = maxf(0.75, span / openings.size() - 0.5)
+				remaining += opening.width + 0.5
+		var clearance := 0.0
+		for opening in openings:
+			var half := float(opening.width) * 0.5 + 0.25
+			remaining -= 2.0 * half
+			var last := span - remaining - half
+			if clearance + half > last:
+				for piece in walls:
+					piece.free()
+				return []
+			opening.at = clampf(opening.at, clearance + half, last)
+			clearance = opening.at + half
+		var start := 0.0
+		for index in maxi(1, openings.size()):
+			var end := span
+			var kind := WALL_SOLID
+			var options := {}
+			if not openings.is_empty():
+				var opening := openings[index]
+				kind = opening.kind
+				if index + 1 < openings.size():
+					var next := openings[index + 1]
+					end = (opening.at + next.at) * 0.5 + (opening.width - next.width) * 0.25
+				options = opening_defaults(kind)
+				options.center = opening.at - start
+				options.width = opening.width
+				options.height = 2.0 if kind == WALL_DOOR else 1.0
+				if kind == WALL_WINDOW:
+					options.bottom = 1.25
+				options.top_shape = int((settings.entry_style if kind == WALL_DOOR else settings.window_style) == 2)
+				options.top_shape = clampi(style.get("door_top" if kind == WALL_DOOR else "window_top", options.top_shape), 0, TOP_TRIANGLE)
+				options.sill = kind == WALL_WINDOW and settings.window_sill
+				options.casing = settings.opening_casing
+				if kind == WALL_WINDOW:
+					options.grid = clampi(style.get("window_grid" if ground_floor else "upper_window_grid",
+						style.get("window_grid", 0)), 0, 4)
+					options.flower_box = bool(style.get("window_boxes", false)) and side == 0
+					options.flower_kind = clampi(style.get("flower_kind", 0), 0, Flowers.SETS.size() - 1)
+					options.flower_growth = clampi(style.get("flower_growth", 1), 0, 1)
+					var shutter_mode := clampi(style.get("window_shutters", 0), 0, 2)
+					options.shutter_gap = style.get("shutter_gap", SHUTTER_CLEARANCE)
+					var proposed := options.merged({"shutters": shutter_mode}, true)
+					if shutter_mode != 1 or opening_position_fits(proposed, end - start):
+						options.shutters = shutter_mode
+					for field in ["glass_tint", "glass_opacity", "glass_roughness", "glass_optics"]:
+						if style.has(field): options[field] = style[field]
+			var wall := make_wall(frame * (a + along * start), frame * (a + along * end),
+				kind, surface, tile, floor_y, ground_floor, walls, options, settings.wall_color, settings.get("wall_finish", 0))
+			if wall == null:
+				for piece in walls:
+					piece.free()
+				return []
+			if kind != WALL_SOLID and (style.has("frame_color") or style.has("frame_finish")):
+				set_initial_finish(wall, wall_finish(style.get("frame_color", Color.WHITE), style.get("frame_finish", 0), tile), FINISH_FRAME)
+			if kind == WALL_WINDOW and (style.has("shutter_color") or style.has("shutter_finish")):
+				set_initial_finish(wall, wall_finish(style.get("shutter_color", Color.WHITE), style.get("shutter_finish", 0), tile), FINISH_SHUTTERS)
+			if kind == WALL_WINDOW and style.has("planter_finish"):
+				set_initial_finish(wall, wall_finish(style.get("planter_color", Color("70503d")), style.planter_finish, tile), FINISH_PLANTER)
+			if kind == WALL_DOOR and style.has("door_finish"):
+				set_initial_finish(wall, wall_finish(style.get("door_color", Color.WHITE), style.door_finish, tile), FINISH_DOOR)
+			walls.append(wall)
+			start = end
+	return walls
+
+
+static func house_envelope(packed: PackedScene) -> AABB:
+	var instance := packed.instantiate()
+	var mesh := instance.get_node_or_null("Mesh") as MeshInstance3D
+	var envelope := AABB()
+	if mesh != null and mesh.mesh != null and instance is EmberVoxelProp:
+		var scale := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE / instance.block_world_size), Vector3.ZERO)
+		envelope = scale * mesh.transform * mesh.get_aabb()
+	instance.free()
+	return envelope
+
+
+static func house_placement(envelope: AABB, region: Dictionary, point: Vector2, turn: float) -> Dictionary:
+	var frame := TerrainMath.plot_frame(region)
+	var local := frame.affine_inverse() * point
+	var rect := Rect2(Vector2(envelope.position.x, envelope.position.z), Vector2(envelope.size.x, envelope.size.z))
+	var corners := TerrainMath.rectangle_points(rect, Transform2D(turn, local))
+	var bounds := TerrainMath.plot_rect(region).grow(0.001)
+	var fits := envelope.has_volume()
+	for corner in corners:
+		fits = fits and bounds.has_point(corner)
+	return {"corners": frame * corners, "fits": fits, "yaw": -frame.get_rotation() - turn}
 
 
 static func fence_points(a: Vector2, b: Vector2) -> PackedVector2Array:
@@ -232,14 +553,18 @@ static func make_street_front(layout: Dictionary, surface: Callable, tile: float
 	return fence
 
 
-static func make_surface_road(region: Dictionary, sample: Callable, tile: float, place := Callable()) -> Dictionary:
-	var curve := preload("res://scripts/prototypes/ember_terrain_plan_math.gd").path_curve(region.points_m)
+static func make_surface_road(region: Dictionary, sample: Callable, tile: float, place := Callable(),
+		require_ledge := true, max_length := 32.0, start_profile := {}) -> Dictionary:
+	var math := preload("res://scripts/prototypes/ember_terrain_plan_math.gd")
+	var curve := math.road_curve(region)
 	var length := curve.get_baked_length()
-	if length < 1.0 or length > 32.0:
-		return {"error": "Первый маршрут по уступу должен быть длиной от 1 до 32 м."}
-	var columns := maxi(2, ceili(float(region.parameters.width_m) / 0.25))
-	var rows := ceili(length / 0.125)
-	var half_width := float(region.parameters.width_m) * 0.5
+	if length < 1.0 or length > max_length:
+		return {"error": "Длина дороги должна быть от 1 до %d м." % int(max_length)}
+	var columns := maxi(2, ceili(maxf(float(region.parameters.width_m), start_profile.get("width", 0.0)) / 0.25))
+	var frames: Array[Transform2D] = []
+	if (region.has("corner_radii_m") or region.get("closed_loop", false)) and not region.get("bridge_over_gap", false):
+		frames = math.road_frames(region, curve)
+	var rows := frames.size() - 1 if not frames.is_empty() else ceili(length / 0.125)
 	var vertices := PackedVector3Array()
 	var heights := PackedFloat32Array()
 	var water := PackedFloat32Array()
@@ -248,13 +573,18 @@ static func make_surface_road(region: Dictionary, sample: Callable, tile: float,
 	var steps := PackedInt32Array()
 	var on_ledge := false
 	var stride := columns + 1
+	var walked := 0.0
+	var previous := curve.get_point_position(0)
 	for row in range(rows + 1):
 		var station := length * float(row) / rows
-		var frame := _bridge_path_frame(curve, station)
+		var frame := frames[row] if not frames.is_empty() else _bridge_path_frame(curve, station)
+		walked += previous.distance_to(frame.origin)
+		previous = frame.origin
+		var section := math.road_pavement_frame(region, frame, start_profile, walked)
 		var full_width := true
 		var cut_edge := false
 		for col in range(columns + 1):
-			var hit: Dictionary = sample.call(frame.origin - frame.x * lerpf(-half_width, half_width, float(col) / columns))
+			var hit: Dictionary = sample.call(section.origin - section.x * lerpf(-1.0, 1.0, float(col) / columns))
 			var dry: bool = hit.get("solid", false) and not hit.get("submerged", false)
 			var point: Vector3 = hit.position if dry else Vector3.INF
 			water.append(hit.get("road_water_y", -INF))
@@ -293,7 +623,7 @@ static func make_surface_road(region: Dictionary, sample: Callable, tile: float,
 		error = "Под всей шириной дороги нужна сухая опора. Проверьте отмеченные участки."
 	elif not steps.is_empty():
 		error = "На пути ступень. Сгладьте въезд или измените линию."
-	elif not on_ledge:
+	elif require_ledge and not on_ledge:
 		error = "Линия должна выходить на выбранный уступ."
 	if not error.is_empty():
 		result.error = error
@@ -984,23 +1314,45 @@ static func opening_defaults(kind: int) -> Dictionary:
 
 
 static func minimum_wall_length(kind: int, options: Dictionary) -> float:
-	return 1.0 if kind == WALL_SOLID else maxf(2.5, float(options.get("width", 0.0)) + 0.5)
+	return 1.0 if kind == WALL_SOLID else maxf(2.5, opening_horizontal_margin(options) * 2.0)
+
+
+static func opening_horizontal_margin(options: Dictionary) -> float:
+	var width := float(options.get("width", 0.0))
+	var margin := width * 0.5 + 0.25
+	if int(options.get("shutters", 0)) == 1:
+		margin = maxf(margin, width + (OPENING_BORDER if options.get("casing", false) else 0.0) - SHUTTER_CENTER_GAP + 0.005)
+	return margin
 
 
 static func opening_fits(options: Dictionary) -> bool:
+	var clearance: Variant = options.get("shutter_gap", SHUTTER_CLEARANCE)
+	if (not clearance is int and not clearance is float) or not is_finite(float(clearance)) or float(clearance) < 0.015 or float(clearance) > 0.25: return false
+	for field in ["glass_opacity", "glass_roughness"]:
+		var value: Variant = options.get(field, 0.5)
+		if (not value is int and not value is float) or not is_finite(float(value)) or float(value) < 0 or float(value) > 1: return false
+	var tint: Variant = options.get("glass_tint", GLASS_TINT)
+	if not tint is Color or not Vector3(tint.r, tint.g, tint.b).is_finite(): return false
+	if not options.get("glass_optics", false) is bool: return false
 	return options.is_empty() or (float(options.height) + float(options.bottom) <= WALL_HEIGHT_M - 0.125
 		and (not options.get("double_leaf", false) or float(options.width) >= DOUBLE_DOOR_MIN_WIDTH))
 
 
 static func opening_position_fits(options: Dictionary, span: float) -> bool:
-	var half := float(options.width) * 0.5 + 0.25
-	return float(options.center) >= half and float(options.center) <= span - half
+	var half := opening_horizontal_margin(options)
+	return float(options.center) >= half - 0.0001 and float(options.center) <= span - half + 0.0001
 
 
 static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, tile_size: float, floor_y: float, on_ground: bool,
-		neighbors: Array[Node3D], options: Dictionary = {}, wall_color := Color("e1c9a2"), finish_id := 0, depth := WALL_DEPTH_M) -> Node3D:
+		neighbors: Array[Node3D], options: Dictionary = {}, wall_color := Color("e1c9a2"), finish_id := 0,
+		depth := WALL_DEPTH_M, window_insert: Node3D = null) -> Node3D:
 	var length := a.distance_to(b)
-	if length < minimum_wall_length(opening, options) or length > MAX_FENCE_M or not opening_fits(options) or opening not in [WALL_SOLID, WALL_WINDOW, WALL_DOOR, WALL_PASSAGE]:
+	var minimum := minimum_wall_length(opening, options)
+	if opening != WALL_SOLID and options.has("center"):
+		if not opening_position_fits(options, length):
+			return null
+		minimum = float(options.width) + 0.5
+	if length + 0.0001 < minimum or length > MAX_FENCE_M or not opening_fits(options) or opening not in [WALL_SOLID, WALL_WINDOW, WALL_DOOR, WALL_PASSAGE]:
 		return null
 	var start: Vector3 = surface.call(a)
 	var finish: Vector3 = surface.call(b)
@@ -1017,7 +1369,7 @@ static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, t
 		maximum_y = maxf(maximum_y, ground.y)
 	if not is_finite(floor_y):
 		floor_y = minimum_y
-	if on_ground and maxf(absf(minimum_y - floor_y), absf(maximum_y - floor_y)) > tile_size * 0.125:
+	if on_ground and maxf(absf(minimum_y - floor_y), absf(maximum_y - floor_y)) > tile_size * WALL_GROUND_TOLERANCE_M:
 		return null
 	var delta := finish - start
 	var wall := Node3D.new()
@@ -1050,15 +1402,27 @@ static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, t
 	add_wall_box(body, "Lintel", Vector3(left, top, -thickness), Vector3(right, WALL_HEIGHT_M, thickness), plaster, tile_size)
 	if is_window:
 		add_wall_box(body, "WallBelowSill", Vector3(left, 0, -thickness), Vector3(right, bottom, thickness), plaster, tile_size)
+		if window_insert != null:
+			body.add_child(window_insert)
+			var pane := BoxShape3D.new()
+			pane.size = Vector3(right - left, top - bottom, 0.05) * tile_size
+			var barrier := CollisionShape3D.new()
+			barrier.name = "WindowInsertShape"
+			barrier.shape = pane
+			barrier.position = Vector3(center, (top + bottom) * 0.5, 0) * tile_size
+			body.add_child(barrier)
+			wall.set_meta(OPENING_META, options.merged({"kind": WALL_WINDOW}))
+			return wall
 
 	var trim := wall_material(Color("a48e72"))
 	var border := OPENING_BORDER
-	var frame_depth := maxf(0.125, thickness - 0.0625)
+	# The wooden lining reaches both wall faces; the pane stays recessed inside it.
+	var frame_depth := thickness
 	var top_shape := int(options.get("top_shape", 0))
 	var frame_end := top - border
 	var inner_cap := PackedVector2Array()
 	var outer_cap := PackedVector2Array()
-	var infill := wall_material(Color("72989c") if is_window else Color("654737"))
+	var infill := window_glass(options, tile_size) if is_window else wall_material(Color("654737"))
 	if top_shape == TOP_ARCH or top_shape == TOP_TRIANGLE:
 		var rise := minf(half_width, float(dimensions.height) * 0.45)
 		frame_end = top - rise
@@ -1082,25 +1446,179 @@ static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, t
 		var grid := int(options.get("grid", 0))
 		if grid > 0:
 			add_opening_grid(body, Rect2(left + border, bottom + border, right - left - 2.0 * border, frame_end - bottom - border),
-				inner_cap, 2 if grid == 1 else 4, trim, tile_size)
-	if is_window and options.get("sill", false):
-		add_wall_box(body, "OuterSill", Vector3(left - 0.125, bottom - 0.125, thickness - 0.03125),
-			Vector3(right + 0.125, bottom, thickness + 0.25), trim, tile_size)
+				inner_cap, [2, 2, 4, 3, 4][clampi(grid, 0, 4)], trim, tile_size, 3 if grid >= 3 else 2)
+	var flower_box := is_window and bool(options.get("flower_box", false))
+	if is_window and (options.get("sill", false) or flower_box):
+		if flower_box:
+			add_window_flower_box(body, center, bottom, thickness, right - left, tile_size,
+				clampi(options.get("flower_kind", 0), 0, Flowers.SETS.size() - 1),
+				clampi(options.get("flower_growth", 1), 0, 1))
+		else:
+			add_wall_box(body, "OuterSill", Vector3(left - 0.125, bottom - 0.125, thickness - 0.03125),
+				Vector3(right + 0.125, bottom, thickness + 0.25), trim, tile_size)
 		var planter := Marker3D.new()
 		planter.name = "WindowBoxAnchor"
 		planter.position = Vector3(center, bottom, thickness + 0.125) * tile_size
 		body.add_child(planter)
 	if is_window and int(options.get("shutters", 0)) > 0:
 		add_shutters(body, Rect2(left, bottom, right - left, top - bottom), outer_cap,
-			thickness, int(options.shutters) == 1, tile_size)
+			thickness, int(options.shutters) == 1, tile_size, options.get("casing", false), options.get("shutter_gap", SHUTTER_CLEARANCE))
 	if opening == WALL_DOOR and not double_door:
 		add_door_handle(body, left + border + 0.11, minf(frame_end - 0.14, top * 0.45), tile_size)
 	if options.get("casing", false):
 		var rect := Rect2(left, bottom, right - left, top - bottom)
-		add_opening_casing(body, rect, outer_cap, top_shape, thickness, is_window and not options.get("sill", false), tile_size)
+		add_opening_casing(body, rect, outer_cap, top_shape, thickness,
+			is_window and (flower_box or not options.get("sill", false)), tile_size)
+	for part: MeshInstance3D in body.find_children("*", "MeshInstance3D", false, false):
+		var title := str(part.name)
+		if part.has_meta(GRAIN_META): continue
+		if title.begins_with("Frame") or title.begins_with("Casing") or title.begins_with("Grid") or title == "OuterSill":
+			var upright := title.ends_with("Left") or title.ends_with("Right") or title.contains("Upright")
+			part.set_meta(GRAIN_META, {"axis": Vector3.UP if upright else Vector3.RIGHT})
+	if is_window:
+		for title in ["WindowPane", "CrownPane"]:
+			var pane := body.get_node_or_null(NodePath(title)) as MeshInstance3D
+			if pane != null: apply_glass_uv(pane, Rect2(left, bottom, right - left, top - bottom), tile_size, options)
+		if flower_box: set_initial_finish(wall, wall_finish(Color("70503d"), 14, tile_size), FINISH_PLANTER)
+		if int(options.get("shutters", 0)) > 0:
+			set_initial_finish(wall, wall_finish(Color("456458"), 15, tile_size), FINISH_SHUTTERS)
+	set_initial_finish(wall, wall_finish(trim.albedo_color, 14, tile_size), FINISH_FRAME)
 	if not options.is_empty():
 		wall.set_meta(OPENING_META, options.merged({"kind": opening}))
 	return wall
+
+
+## Thin architectural glazing uses Godot's alpha/IBL path. The shared semantic
+## glass profile supplies roughness/F0; screen refraction remains with object optics.
+static func window_glass(options: Dictionary = {}, tile := 16.0) -> Material:
+	if options.get("glass_optics", false):
+		var profile: Dictionary = SurfaceProfiles.FINISH_PROFILES.crystal_rough
+		var data := {"object_surface": {"version": SurfaceProfiles.VERSION, "default": "glass", "optics": {
+			"enabled": true, "finish": "crystal_rough", "thickness_m": 0.05,
+			"body_opacity": options.get("glass_opacity", profile.body_opacity),
+			"surface_roughness": options.get("glass_roughness", profile.surface_roughness)}}}
+		var optical := preload("res://scripts/ember_voxel_prefab.gd").refractive_material(data)
+		optical.set_shader_parameter("optics_thickness_m", 0.05 * tile)
+		# Optical vertices use metres, with a node scale back to the map grid.
+		# The common shader's normal basis includes inverse model scale.
+		optical.set_shader_parameter("optics_surface_detail", SurfaceProfiles.optics_parameters(data).surface_detail * tile)
+		optical.set_meta("optics_unit_scale", tile)
+		return optical
+	var material := StandardMaterial3D.new()
+	var role: Vector4 = SurfaceProfiles.PROFILES.glass
+	var tint: Color = options.get("glass_tint", GLASS_TINT)
+	material.albedo_color = Color(tint, float(options.get("glass_opacity", GLASS_OPACITY)))
+	material.roughness = float(options.get("glass_roughness", role.y))
+	material.metallic_specular = role.z / 0.08
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.disable_receive_shadows = true
+	if _window_glass_wash == null:
+		_window_glass_wash = GradientTexture2D.new()
+		_window_glass_wash.width = 128; _window_glass_wash.height = 128
+		_window_glass_wash.fill_from = Vector2.ZERO; _window_glass_wash.fill_to = Vector2.ONE
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0, 0.30, 0.35, 0.40, 0.67, 0.70, 0.74, 1])
+		var blue := Color(0.54, 0.76, 0.92, 0.84)
+		gradient.colors = PackedColorArray([blue, blue, Color(0.95, 0.98, 1, 1), blue, blue, Color(0.86, 0.94, 1, 0.96), blue, blue])
+		_window_glass_wash.gradient = gradient
+	material.albedo_texture = _window_glass_wash
+	return material
+
+
+## Both the lower pane and shaped crown sample one continuous sheet.
+static func apply_glass_uv(part: MeshInstance3D, opening: Rect2, tile: float, options: Dictionary = {}) -> void:
+	var arrays := part.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var tex := PackedVector2Array()
+	var unit := tile if options.get("glass_optics", false) else 1.0
+	for i in vertices.size():
+		var physical := vertices[i] * part.scale
+		var p := physical + part.position
+		tex.append(Vector2((p.x / tile - opening.position.x) / opening.size.x,
+			(opening.end.y - p.y / tile) / opening.size.y))
+		vertices[i] = physical / unit
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	part.scale = Vector3.ONE * unit
+	arrays[Mesh.ARRAY_TEX_UV] = tex
+	var flags := 0
+	if options.get("glass_optics", false):
+		var colors := PackedColorArray(); colors.resize(vertices.size())
+		colors.fill(Color(options.get("glass_tint", GLASS_TINT), 1.0))
+		arrays[Mesh.ARRAY_COLOR] = colors
+		var custom := PackedFloat32Array()
+		var role: Vector4 = SurfaceProfiles.PROFILES.glass
+		for i in vertices.size(): custom.append_array(PackedFloat32Array([role.x, role.y, role.z, role.w]))
+		arrays[Mesh.ARRAY_CUSTOM0] = custom
+		flags = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	else:
+		arrays[Mesh.ARRAY_COLOR] = null; arrays[Mesh.ARRAY_CUSTOM0] = null
+	var mapped := ArrayMesh.new()
+	mapped.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	mapped.surface_set_material(0, part.mesh.surface_get_material(0))
+	part.mesh = mapped
+
+
+static func add_window_flower_box(body: Node3D, center: float, bottom: float, face: float, width: float,
+		tile: float, kind := 0, growth := 1) -> void:
+	var flower_box := Node3D.new()
+	flower_box.name = "WindowFlowerBox"
+	flower_box.position = Vector3(center - width * 0.5 - 0.045, bottom - 0.25, face + 0.0125) * tile
+	body.add_child(flower_box)
+	var length := width + 0.09
+	var depth := 0.34
+	var border := 0.045
+	var wood := wall_material(Color("70503d"))
+	add_wall_box(flower_box, "Bottom", Vector3.ZERO, Vector3(length, border, depth), wood, tile, false)
+	for index in 2:
+		var z := 0.0 if index == 0 else depth - border
+		add_wall_box(flower_box, "LongSide%d" % index, Vector3(0.0, border, z),
+			Vector3(length, 0.20, z + border), wood, tile, false)
+	for index in 2:
+		var x := 0.0 if index == 0 else length - border
+		add_wall_box(flower_box, "End%d" % index, Vector3(x, border, border),
+			Vector3(x + border, 0.20, depth - border), wood, tile, false)
+	var soil := add_wall_box(flower_box, "Soil", Vector3(border, border, border),
+		Vector3(length - border, 0.17, depth - border), wall_material(Color.WHITE), tile, false)
+	if _planter_soil_material == null:
+		_planter_soil_material = SurfaceMaterials.compact_terrain_material()
+		SurfaceMaterials.set_compact_terrain_roles(_planter_soil_material,
+			PackedStringArray(["soil"]), PackedStringArray(["soil_grain"]))
+		_planter_soil_material.set_shader_parameter("smooth_surface_enabled", true)
+		_planter_soil_material.set_shader_parameter("ember_texture_world_unit", tile)
+	var arrays := soil.mesh.surface_get_arrays(0)
+	var count: int = arrays[Mesh.ARRAY_VERTEX].size()
+	var colors := PackedColorArray()
+	colors.resize(count)
+	colors.fill(Color(1.0, 0.0, 0.0, 0.0))
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var uv := PackedVector2Array()
+	uv.resize(count)
+	uv.fill(Vector2.ZERO)
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, _planter_soil_material)
+	soil.mesh = mesh
+	var plants := GrassPatch.new()
+	plants.name = "Plants"
+	plants.position = Vector3(border, 0.17, border) * tile
+	plants.detail_kind = 3
+	plants.flower_growth = growth
+	plants.planting_mound_height = minf(0.14, (depth - border * 2.0) * 0.60)
+	plants.painted_only = true
+	plants.cover_pattern = load(Flowers.SETS[kind][1])
+	plants.planting_bounds = Rect2(Vector2.ZERO, Vector2(length - border * 2.0, depth - border * 2.0))
+	plants.tuft_size = 0.80 if growth == 1 else 0.78
+	plants.detail_jitter = 0.55
+	plants.detail_variation = 0.35 if growth == 1 else 0.14
+	plants.scatter_seed = 19 + kind * 13
+	var cells := {}
+	for z in ceili(plants.planting_bounds.size.y / GrassPatch.Detail.CELL_M):
+		for x in ceili(plants.planting_bounds.size.x / GrassPatch.Detail.CELL_M):
+			cells[Vector2i(x, z)] = 200.0 if growth == 1 else 90.0
+	plants.density_cells = cells
+	flower_box.add_child(plants)
 
 
 static func wall_arc(start: Vector2, through: Vector2, end: Vector2, width := WALL_DEPTH_M) -> Dictionary:
@@ -1221,11 +1739,13 @@ static func shorten_solid_wall(wall: Node3D, at_start: bool, cut: float, tile_si
 	var body := replacement.get_node("Wall")
 	var visual := body.get_node("Plaster") as MeshInstance3D
 	var collision := body.get_node("PlasterShape") as CollisionShape3D
-	var mesh := visual.mesh.duplicate() as BoxMesh
+	var mesh := BoxMesh.new()
+	mesh.size = visual.mesh.get_aabb().size
+	mesh.material = visual.mesh.surface_get_material(0)
 	var shape := collision.shape.duplicate() as BoxShape3D
 	var endpoint := Vector3.ZERO if at_start else Vector3.RIGHT * wall_end(wall)
 	for child in body.get_children():
-		# The first vertex of a corner wedge is the original junction.
+		# The first vertex of the corner filler is the original junction.
 		if child is MeshInstance3D and str(child.name).begins_with("Corner"):
 			if (child.mesh.get_faces()[0] - endpoint).length() < tile_size * 0.0001:
 				child.free()
@@ -1235,6 +1755,8 @@ static func shorten_solid_wall(wall: Node3D, at_start: bool, cut: float, tile_si
 	mesh.size.x -= cut
 	shape.size = mesh.size
 	visual.mesh = mesh
+	if WALL_FINISHES[wall_finish_id(visual.get_active_material(0))].get("grain", false):
+		apply_grain_uv(visual)
 	collision.shape = shape
 	visual.position.x += cut * (0.5 if at_start else -0.5)
 	collision.position = visual.position
@@ -1387,7 +1909,7 @@ static func add_arc_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector
 
 
 static func placed_opening_kind(wall: Node3D) -> int:
-	if wall.has_node("Wall/WindowPane"):
+	if wall.has_node("Wall/WindowPane") or wall.has_node("Wall/FacadeWindow"):
 		return WALL_WINDOW
 	if wall.has_node("Wall/DoorPanel") or wall.has_node("Wall/DoorLeafLeft"):
 		return WALL_DOOR
@@ -1398,10 +1920,11 @@ static func placed_opening_options(wall: Node3D, tile_size: float) -> Dictionary
 	var kind := placed_opening_kind(wall)
 	if kind == WALL_SOLID:
 		return {}
-	var left := wall.get_node("Wall/FrameLeft") as MeshInstance3D
-	var right := wall.get_node("Wall/FrameRight") as MeshInstance3D
 	var options := opening_defaults(kind).merged(wall.get_meta(OPENING_META, {}), true)
 	options.kind = kind
+	if wall.has_node("Wall/FacadeWindow"): return options
+	var left := wall.get_node("Wall/FrameLeft") as MeshInstance3D
+	var right := wall.get_node("Wall/FrameRight") as MeshInstance3D
 	options.center = (left.position.x + right.position.x) / (2.0 * tile_size)
 	return options
 
@@ -1409,15 +1932,32 @@ static func placed_opening_options(wall: Node3D, tile_size: float) -> Dictionary
 static func window_wall_finish(wall: Node3D) -> Dictionary:
 	var side := wall.get_node("Wall/PlasterLeft") as MeshInstance3D
 	var material := side.get_active_material(0) as StandardMaterial3D
-	var texture := material.albedo_texture.resource_path if material.albedo_texture != null else ""
-	return {"color": material.albedo_color, "finish": ["", STONE_TEXTURE, MASONRY_TEXTURE].find(texture)}
+	return {"color": material.albedo_color, "finish": wall_finish_id(material)}
 
 
 static func finish_parts(piece: Node3D, group := FINISH_SURFACE) -> Array[MeshInstance3D]:
 	var parts: Array[MeshInstance3D] = []
+	if group == FINISH_PLANTER:
+		var planter := piece.get_node_or_null("Wall/WindowFlowerBox")
+		if planter != null:
+			for child in planter.get_children():
+				if child is MeshInstance3D and child.name != "Soil": parts.append(child)
+		return parts
 	var wall := piece.get_node_or_null("Wall")
 	var roof := piece.get_node_or_null("Roof")
+	if roof != null and group == FINISH_FRAME:
+		for part: MeshInstance3D in roof.find_children("*", "MeshInstance3D", true, false):
+			var title := str(part.name)
+			if title == "Eaves" or title.ends_with("Timber") or title.ends_with("Tie") or title.begins_with("GableBrace"):
+				parts.append(part)
+			elif part.get_parent().name == "Dormer" and (title.begins_with("Frame") or title.begins_with("Grid")):
+				parts.append(part)
+			elif title.begins_with("Bay"):
+				var opening := title.trim_prefix("Bay")
+				if opening.begins_with("Frame") or opening.begins_with("Casing") or opening.begins_with("Grid") or opening in ["CrownFrame", "OuterSill"]:
+					parts.append(part)
 	if group != FINISH_SURFACE:
+		if roof != null and group == FINISH_FRAME: return parts
 		var body := wall if wall != null else roof
 		if body == null:
 			return parts
@@ -1432,9 +1972,11 @@ static func finish_parts(piece: Node3D, group := FINISH_SURFACE) -> Array[MeshIn
 				continue
 			title = title.trim_prefix(prefix)
 			if group == FINISH_FRAME and (title.begins_with("Frame") or title.begins_with("Casing")
-					or title.begins_with("Grid") or title == "CrownFrame"):
+					or title.begins_with("Grid") or title == "CrownFrame" or title == "OuterSill"):
 				parts.append(part)
 			elif group == FINISH_DOOR and title in ["DoorPanel", "CrownPane", "DoorLeafLeft", "DoorLeafRight"]:
+				parts.append(part)
+			elif group == FINISH_SHUTTERS and title.begins_with("Shutter"):
 				parts.append(part)
 		return parts
 	if wall != null:
@@ -1454,20 +1996,38 @@ static func finish_parts(piece: Node3D, group := FINISH_SURFACE) -> Array[MeshIn
 		for part in roof.get_children():
 			if part is MeshInstance3D and str(part.name).ends_with("Slopes"):
 				parts.append(part)
+		var dormer_tiles := roof.get_node_or_null("Dormer/DormerRoof/Slopes") as MeshInstance3D
+		if dormer_tiles != null:
+			parts.append(dormer_tiles)
 		if not parts.is_empty():
 			return parts
 	for path in ["Railing/StoneBorder", "Railing/Crenellations", "Railing/Railings", "Roof/Deck",
-			"Entry/Landing", "Entry/Step1", "Entry/Step2", "Slab/Floor", "Basin/Bowl", "Basin/Spout"]:
+			"Entry/Landing", "Entry/Step1", "Entry/Step2", "Slab/Floor", "Column/Shaft",
+			"Column/ShaftBase", "Column/ShaftCapital", "Column/CornerReturn", "Cornice/Band", "Basin/Bowl", "Basin/Spout"]:
 		var part := piece.get_node_or_null(path) as MeshInstance3D
 		if part != null:
 			parts.append(part)
 	return parts
 
 
+static func finish_pick_parts(piece: Node3D, group := FINISH_SURFACE) -> Array[MeshInstance3D]:
+	var parts := finish_parts(piece, group)
+	if group == FINISH_SURFACE and piece.has_node("Roof"):
+		for part in parts.duplicate():
+			for suffix in ["Covering","Tiles"]:
+				var covering := part.get_parent().get_node_or_null(str(part.name)+suffix) as MeshInstance3D
+				if covering != null: parts.append(covering)
+	return parts
+
+
 static func finish_title(piece: Node3D, group := FINISH_SURFACE) -> String:
+	if group == FINISH_PLANTER: return "Цветочный ящик"
+	if group == FINISH_SHUTTERS:
+		return "Ставни"
 	if group == FINISH_DOOR:
 		return "Дверное полотно"
 	if group == FINISH_FRAME:
+		if piece.has_node("Roof"): return "Каркас и свесы крыши"
 		return "Дверная рама" if placed_opening_kind(piece) == WALL_DOOR else "Рама проёма"
 	if piece.has_node("Wall"):
 		return "Стена"
@@ -1476,7 +2036,11 @@ static func finish_title(piece: Node3D, group := FINISH_SURFACE) -> String:
 	if piece.has_node("Entry"):
 		return "Основание крыльца и ступени"
 	if piece.has_node("Slab"):
-		return "Перекрытие"
+		return "Цоколь" if piece.has_meta(HOUSE_PLINTH_META) else "Перекрытие"
+	if piece.has_node("Column"):
+		return "Угловая стойка" if piece.has_meta(TRIM_WIDTH_META) else "Колонна"
+	if piece.has_node("Cornice/Band"):
+		return "Межэтажный пояс"
 	if piece.has_node("Basin"):
 		return "Камень фонтана"
 	return "Каменный парапет"
@@ -1487,13 +2051,38 @@ static func piece_finish(piece: Node3D, tile_size: float, group := FINISH_SURFAC
 	if parts.is_empty():
 		return {}
 	var material := parts[0].get_active_material(0) as StandardMaterial3D
-	var texture := material.albedo_texture.resource_path if material.albedo_texture != null else ""
-	var finish := maxi(0, ["", STONE_TEXTURE, MASONRY_TEXTURE].find(texture))
-	var scale_factor := material.uv1_scale.x * tile_size * (1.8 if finish == 2 else 2.4) if finish != 0 else 1.0
-	return {"finish": finish, "color": material.albedo_color, "scale": scale_factor}
+	var finish := wall_finish_id(material)
+	var scale_factor := material.uv1_scale.x * tile_size * float(WALL_FINISHES[finish].repeat_m) if finish != 0 else 1.0
+	var settings := {"finish": finish, "color": material.albedo_color, "scale": scale_factor}
+	if group == FINISH_SURFACE and piece.has_meta(TRIM_WIDTH_META):
+		settings.trim_width = piece.get_meta(TRIM_WIDTH_META)
+	return settings
+
+
+static func resize_trim(piece: Node3D, width: float, tile: float) -> Node3D:
+	var source := finish_parts(piece)[0]
+	var color: Color = source.mesh.surface_get_material(0).albedo_color
+	var resized: Node3D
+	if piece.has_node("Column/CornerReturn"):
+		resized = make_column(piece.position, piece.position.y, tile, color, width)
+	else:
+		var end := piece.transform * Vector3(source.mesh.get_aabb().size.x, 0.0, 0.0)
+		resized = make_cornice(piece.position, end, piece.position.y, tile, width, color)
+	resized.name = piece.name
+	resized.transform = piece.transform
+	resized.set_meta(META, piece.get_meta(META))
+	resized.set_meta(LEVEL_META, piece.get_meta(LEVEL_META, 0))
+	return resized
 
 
 static func set_piece_finish(piece: Node3D, material: StandardMaterial3D, group := FINISH_SURFACE) -> void:
+	if material == null:
+		material = piece.get_meta(INITIAL_FINISH_META, {}).get(group)
+	var grain_material: StandardMaterial3D
+	if material != null and WALL_FINISHES[wall_finish_id(material)].get("grain", false):
+		grain_material = material.duplicate() as StandardMaterial3D
+		grain_material.uv1_triplanar = false
+		grain_material.uv1_world_triplanar = false
 	for part in finish_parts(piece, group):
 		# Older parapets have the default teeth material on the instance.
 		# Keep that default on the copied mesh so clearing the override restores it.
@@ -1501,16 +2090,113 @@ static func set_piece_finish(piece: Node3D, material: StandardMaterial3D, group 
 			var mesh := part.mesh.duplicate() as ArrayMesh
 			mesh.surface_set_material(0, part.material_override)
 			part.mesh = mesh
-		part.material_override = material
+		var applied := material
+		if grain_material != null:
+			var boards: int = WALL_FINISHES[wall_finish_id(material)].get("boards", 0)
+			apply_grain_uv(part, 1.0 / (grain_material.uv1_scale.x * boards) if boards > 0 else 0.0)
+			applied = grain_material
+		if material != null and WALL_FINISHES[wall_finish_id(material)].get("roof_only", false):
+			var has_uv := part.mesh is ArrayMesh and bool(part.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV)
+			if material.uv1_triplanar == has_uv:
+				applied = material.duplicate() as StandardMaterial3D
+				applied.uv1_triplanar = not has_uv
+				applied.uv1_world_triplanar = not has_uv
+		part.material_override = applied
+		if piece.has_node("Roof") and str(part.name).ends_with("Slopes"):
+			var profile: String = WALL_FINISHES[wall_finish_id(material)].get("roof_edge", "") if material != null else ""
+			var roof: Dictionary = piece.get_meta(ROOF_META, {})
+			if float(roof.get("height", 0)) > 0:
+				var unit := 0.0
+				for slope in piece.get_node("Roof").get_children():
+					if slope is MeshInstance3D and str(slope.name).ends_with("Slopes"):
+						unit = maxf(unit,slope.get_aabb().end.y / float(roof.height))
+				if applied != null: applied = applied.duplicate() as StandardMaterial3D
+				RoofCovering.apply(part, applied, profile, unit, bool(roof.get("solid_tiles", false)))
+				part.material_override = applied
+
+
+## Metric UVs follow each piece's grain. Compound gable pieces supply their two
+## slopes; ordinary beams/posts use their longest local axis, including rotated beams.
+static func apply_grain_uv(part: MeshInstance3D, board_pitch := 0.0) -> void:
+	var bounds := part.mesh.get_aabb()
+	var extent := bounds.size
+	var axis := Vector3.RIGHT if extent.x >= maxf(extent.y, extent.z) else (Vector3.UP if extent.y >= extent.z else Vector3.BACK)
+	var layout: Dictionary = part.get_meta(GRAIN_META, {})
+	var data := part.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX] if data[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(part.mesh.surface_get_material(0))
+	var count := indices.size() if not indices.is_empty() else vertices.size()
+	for offset in range(0, count, 3):
+		var ids := [offset, offset + 1, offset + 2]
+		if not indices.is_empty(): ids = [indices[offset], indices[offset + 1], indices[offset + 2]]
+		var normal: Vector3 = (vertices[ids[2]] - vertices[ids[0]]).cross(vertices[ids[1]] - vertices[ids[0]]).normalized()
+		var direction: Vector3 = layout.get("axis", axis)
+		if layout.has("mirror_x"):
+			var center: Vector3 = (vertices[ids[0]] + vertices[ids[1]] + vertices[ids[2]]) / 3.0
+			if center.x > float(layout.mirror_x): direction.x = -direction.x
+			if layout.get("eaves", false) and absf(normal.z) < 0.7: direction = Vector3.BACK
+		var along := direction.slide(normal).normalized()
+		if along.length_squared() < 0.01:
+			along = (Vector3.UP if absf(normal.y) < 0.9 else Vector3.BACK).slide(normal).normalized()
+		var across := along.cross(normal).normalized()
+		var board_min := INF
+		var board_span := 0.0
+		if board_pitch > 0 and not layout.has("path"):
+			var upper := -INF
+			for corner in 8:
+				var value := bounds.get_endpoint(corner).dot(across)
+				board_min = minf(board_min, value); upper = maxf(upper, value)
+			board_span = upper - board_min
+		for index: int in ids:
+			surface.set_normal(normals[index])
+			var tex := grain_path_uv(vertices[index], layout.path, absf(normal.z) < 0.5) if layout.has("path") else Vector2(vertices[index].dot(across), vertices[index].dot(along))
+			if board_span > 0.0001:
+				tex.x = (tex.x - board_min) * maxf(1, roundf(board_span / board_pitch)) * board_pitch / board_span
+			surface.set_uv(tex)
+			surface.add_vertex(vertices[index])
+	part.mesh = surface.commit()
+
+
+static func grain_path_uv(point: Vector3, path: PackedVector2Array, side: bool) -> Vector2:
+	var vertex := Vector2(point.x, point.y)
+	var distance := INF
+	var length := 0.0
+	var result := Vector2.ZERO
+	for i in path.size() - 1:
+		var delta := path[i + 1] - path[i]
+		var span := delta.length()
+		if span < 0.0001: continue
+		var t := clampf((vertex - path[i]).dot(delta) / delta.length_squared(), 0, 1)
+		var offset := vertex - (path[i] + delta * t)
+		if offset.length_squared() < distance:
+			distance = offset.length_squared()
+			result = Vector2(point.z if side else offset.dot(delta.orthogonal()) / span, length + t * span)
+		length += span
+	return result
+
+
+static func set_initial_finish(piece: Node3D, material: StandardMaterial3D, group := FINISH_SURFACE) -> void:
+	var initial: Dictionary = piece.get_meta(INITIAL_FINISH_META, {}).duplicate()
+	initial[group] = material
+	piece.set_meta(INITIAL_FINISH_META, initial)
+	set_piece_finish(piece, material, group)
 
 
 static func copy_piece_finish(from: Node3D, to: Node3D, group: int) -> void:
+	var initial: StandardMaterial3D = from.get_meta(INITIAL_FINISH_META, {}).get(group)
+	if initial != null:
+		set_initial_finish(to, initial, group)
 	var parts := finish_parts(from, group)
 	if not parts.is_empty() and parts[0].material_override is StandardMaterial3D:
 		set_piece_finish(to, parts[0].material_override, group)
 
 
-static func remake_opening_wall(wall: Node3D, options: Dictionary, color: Color, finish: int, tile_size: float) -> Node3D:
+static func remake_opening_wall(wall: Node3D, options: Dictionary, color: Color, finish: int, tile_size: float,
+		window_insert: Node3D = null) -> Node3D:
 	var kind := placed_opening_kind(wall)
 	var span := wall_end(wall) / tile_size
 	if kind == WALL_SOLID or not opening_fits(options) or not opening_position_fits(options, span):
@@ -1522,10 +2208,10 @@ static func remake_opening_wall(wall: Node3D, options: Dictionary, color: Color,
 	var current := window_wall_finish(wall)
 	var preserve_finish: bool = side.material_override != null and current.color == color and current.finish == finish
 	var base := side.mesh.surface_get_material(0) as StandardMaterial3D
-	var texture := base.albedo_texture.resource_path if base.albedo_texture != null else ""
-	var base_finish := maxi(0, ["", STONE_TEXTURE, MASONRY_TEXTURE].find(texture))
+	var base_finish := wall_finish_id(base)
 	var next := make_wall(Vector2.ZERO, Vector2(span, 0), kind, surface, tile_size,
-		wall.position.y, false, [], options, base.albedo_color if preserve_finish else color, base_finish if preserve_finish else finish, wall_depth(wall))
+		wall.position.y, false, [], options, base.albedo_color if preserve_finish else color,
+		base_finish if preserve_finish else finish, wall_depth(wall), window_insert)
 	if next == null:
 		return null
 	next.name = wall.name
@@ -1544,6 +2230,8 @@ static func remake_opening_wall(wall: Node3D, options: Dictionary, color: Color,
 		set_piece_finish(next, side.material_override as StandardMaterial3D)
 	copy_piece_finish(wall, next, FINISH_FRAME)
 	copy_piece_finish(wall, next, FINISH_DOOR)
+	copy_piece_finish(wall, next, FINISH_SHUTTERS)
+	copy_piece_finish(wall, next, FINISH_PLANTER)
 	return next
 
 
@@ -1567,7 +2255,14 @@ static func add_opening_crown(body: StaticBody3D, outer: PackedVector2Array, inn
 	add_opening_prism(body, "CrownPlasterRight", outer.slice(middle) + PackedVector2Array([Vector2(right.x, top)]), wall_depth, plaster, tile_size)
 	var reversed_inner := inner.duplicate()
 	reversed_inner.reverse()
-	add_opening_prism(body, "CrownFrame", outer + reversed_inner, frame_depth, trim, tile_size)
+	var crown := add_opening_prism(body, "CrownFrame", outer + reversed_inner, frame_depth, trim, tile_size)
+	if crown != null: crown.set_meta(GRAIN_META, {"path": scaled_grain_path(outer, tile_size)})
+
+
+static func scaled_grain_path(path: PackedVector2Array, tile: float) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	for point in path: result.append(point * tile)
+	return result
 
 
 static func add_double_door(body: StaticBody3D, opening: Rect2, cap: PackedVector2Array,
@@ -1646,18 +2341,21 @@ static func add_opening_prism(body: StaticBody3D, title: String, outline: Packed
 	return visual
 
 
-static func add_opening_grid(body: StaticBody3D, glass: Rect2, cap: PackedVector2Array, columns: int, material: Material, tile_size: float) -> void:
-	var middle_y := glass.get_center().y
-	add_wall_box(body, "GridCrossbar", Vector3(glass.position.x, middle_y - 0.025, -0.05),
-		Vector3(glass.end.x, middle_y + 0.025, 0.05), material, tile_size, false)
+static func add_opening_grid(body: StaticBody3D, glass: Rect2, cap: PackedVector2Array, columns: int, material: Material, tile_size: float, rows := 2) -> void:
+	var half_bar := minf(0.0225, glass.size.x / (columns * 6.0))
+	for row in range(1, rows):
+		var y := lerpf(glass.position.y, glass.end.y, float(row) / rows)
+		var name := "GridCrossbar" if row == 1 else "GridCrossbar%d" % row
+		add_wall_box(body, name, Vector3(glass.position.x, y - half_bar, -0.05),
+			Vector3(glass.end.x, y + half_bar, 0.05), material, tile_size, false)
 	for index in range(1, columns):
 		var x := lerpf(glass.position.x, glass.end.x, float(index) / columns)
 		var end_y := glass.end.y
 		if not cap.is_empty():
 			var sample := float(index) * (cap.size() - 1) / columns
 			end_y = lerpf(cap[floori(sample)].y, cap[ceili(sample)].y, fposmod(sample, 1.0))
-		add_wall_box(body, "GridUpright%d" % index, Vector3(x - 0.025, glass.position.y, -0.05),
-			Vector3(x + 0.025, end_y, 0.05), material, tile_size, false)
+		add_wall_box(body, "GridUpright%d" % index, Vector3(x - half_bar, glass.position.y, -0.05),
+			Vector3(x + half_bar, end_y, 0.05), material, tile_size, false)
 
 
 static func add_door_handle(body: StaticBody3D, x: float, y: float, tile_size: float, mirrored := false, suffix := "") -> void:
@@ -1677,62 +2375,108 @@ static func add_opening_casing(body: StaticBody3D, opening: Rect2, cap: PackedVe
 		top_shape: int, wall_face: float, lower_trim: bool, tile_size: float) -> void:
 	var stone := wall_material(Color("e7d5b5"))
 	var edge := OPENING_BORDER
-	var depth := 0.07
-	var z := wall_face - 0.015625
+	# Lap over the lining and shutter hinge edge instead of meeting on a bare seam.
+	var overlap := 0.03125
+	var depth := CASING_HALF_DEPTH
+	var z := wall_face - CASING_INSET
 	var left := opening.position.x
 	var right := opening.end.x
 	var bottom := opening.position.y
 	var top := opening.end.y
 	var shoulder := top if cap.is_empty() else cap[0].y
-	add_wall_box(body, "CasingLeft", Vector3(left - edge, bottom, z), Vector3(left, shoulder, z + depth * 2.0), stone, tile_size, false)
-	add_wall_box(body, "CasingRight", Vector3(right, bottom, z), Vector3(right + edge, shoulder, z + depth * 2.0), stone, tile_size, false)
+	add_wall_box(body, "CasingLeft", Vector3(left - edge, bottom, z), Vector3(left + overlap, shoulder, z + depth * 2.0), stone, tile_size, false)
+	add_wall_box(body, "CasingRight", Vector3(right - overlap, bottom, z), Vector3(right + edge, shoulder, z + depth * 2.0), stone, tile_size, false)
 	if lower_trim:
 		add_wall_box(body, "CasingSill", Vector3(left - edge, bottom - edge, z),
-			Vector3(right + edge, bottom, z + depth * 2.0), stone, tile_size, false)
+			Vector3(right + edge, bottom + overlap, z + depth * 2.0), stone, tile_size, false)
 	if cap.is_empty():
-		add_wall_box(body, "CasingHead", Vector3(left - edge, top, z), Vector3(right + edge, top + edge, z + depth * 2.0),
+		add_wall_box(body, "CasingHead", Vector3(left - edge, top - overlap, z), Vector3(right + edge, top + edge, z + depth * 2.0),
 			stone, tile_size, false)
 		return
 	var wider := opening_cap((left + right) * 0.5, shoulder, (right - left) * 0.5 + edge, top - shoulder + edge, top_shape)
-	var inner := cap.duplicate()
+	var inner := opening_cap((left + right) * 0.5, shoulder,
+		(right - left) * 0.5 - overlap, top - shoulder - overlap, top_shape)
 	inner.reverse()
 	var crown := add_opening_prism(body, "CasingHead", wider + inner, depth, stone, tile_size, false)
 	if crown != null:
 		crown.position.z = (z + depth) * tile_size
+		crown.set_meta(GRAIN_META, {"path": scaled_grain_path(wider, tile_size)})
+
+
+static func shutter_pivot(opening: Rect2, wall_face: float, casing: bool, clearance: float, side: int) -> Vector3:
+	var edge := OPENING_BORDER * 0.5 if casing else 0.0
+	var x := opening.position.x - edge if side == 0 else opening.end.x + edge
+	var face := wall_face + (CASING_HALF_DEPTH * 2.0 - CASING_INSET if casing else 0.0)
+	return Vector3(x, 0, face + clearance + 0.035 + 0.025)
+
+
+static func hinge_box(surface: SurfaceTool, lo: Vector3, hi: Vector3, tile: float, pose := Transform3D.IDENTITY) -> void:
+	var box := BoxMesh.new()
+	box.size = (hi - lo) * tile
+	surface.append_from(box, 0, pose * Transform3D(Basis.IDENTITY, (lo + hi) * 0.5 * tile))
 
 
 static func add_shutters(body: StaticBody3D, opening: Rect2, cap: PackedVector2Array, wall_face: float,
-		opened: bool, tile_size: float) -> void:
+		opened: bool, tile_size: float, casing := false, clearance := SHUTTER_CLEARANCE) -> void:
 	var paint := wall_material(Color("456458"))
 	var brace_paint := wall_material(Color("567367"))
 	var center := opening.get_center().x
 	var bottom := opening.position.y + 0.025
-	var gap := 0.015625
-	var left_cap := PackedVector2Array([Vector2(opening.position.x, opening.end.y), Vector2(center - gap, opening.end.y)])
-	var right_cap := PackedVector2Array([Vector2(center + gap, opening.end.y), Vector2(opening.end.x, opening.end.y)])
+	var gap := SHUTTER_CENTER_GAP
+	var edge := OPENING_BORDER * 0.5 if casing else 0.0
+	var left := opening.position.x - edge; var right := opening.end.x + edge
+	var shaped := cap
 	if not cap.is_empty():
-		var middle := floori(cap.size() * 0.5)
-		left_cap = cap.slice(0, middle + 1)
-		right_cap = cap.slice(middle)
+		var shoulder := cap[0].y
+		shaped = opening_cap(center, shoulder, opening.size.x * 0.5 + edge, opening.end.y - shoulder,
+			TOP_TRIANGLE if cap.size() == 3 else TOP_ARCH)
+	var left_cap := PackedVector2Array([Vector2(left, opening.end.y), Vector2(center - gap, opening.end.y)])
+	var right_cap := PackedVector2Array([Vector2(center + gap, opening.end.y), Vector2(right, opening.end.y)])
+	if not shaped.is_empty():
+		var middle := floori(shaped.size() * 0.5)
+		left_cap = shaped.slice(0, middle + 1); right_cap = shaped.slice(middle)
 		left_cap[-1] = left_cap[-1].lerp(left_cap[-2], gap / (center - left_cap[-2].x))
 		right_cap[0] = right_cap[0].lerp(right_cap[1], gap / (right_cap[1].x - center))
+	var hardware := SurfaceTool.new(); hardware.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var iron := wall_material(Color("4a4843")); iron.metallic = 0.7; iron.roughness = 0.64
+	hardware.set_material(iron)
 	for side in 2:
 		var crown := left_cap if side == 0 else right_cap
 		var polygon := PackedVector2Array([Vector2(crown[-1].x, bottom), Vector2(crown[0].x, bottom)]) + crown
 		var title := "ShutterLeft" if side == 0 else "ShutterRight"
-		var leaf := add_opening_prism(body, title, polygon, 0.04, paint, tile_size, false)
-		if leaf != null:
-			var hinge_x := opening.position.x if side == 0 else opening.end.x
-			var hinge := Vector3(hinge_x * tile_size, 0, 0)
-			var rotation := Basis(Vector3.UP, (PI - 0.04) * (-1.0 if side == 0 else 1.0)) if opened else Basis.IDENTITY
-			leaf.transform = Transform3D(rotation, hinge - rotation * hinge + Vector3(0, 0, (wall_face + 0.05) * tile_size))
-			var shoulder := minf(crown[0].y, crown[-1].y)
-			for index in 2:
-				var y := lerpf(bottom, shoulder, [0.24, 0.76][index])
-				var brace := add_wall_box(body, "%sBrace%d" % [title, index],
-					Vector3(crown[0].x + 0.03, y - 0.033, -0.05),
-					Vector3(crown[-1].x - 0.03, y + 0.033, 0.05), brace_paint, tile_size, false)
-				brace.transform = leaf.transform * brace.transform
+		var leaf := add_opening_prism(body, title, polygon, 0.015, paint, tile_size, false)
+		if leaf == null: continue
+		leaf.set_meta(GRAIN_META, {"axis": Vector3.UP})
+		var pivot := shutter_pivot(opening, wall_face, casing, clearance, side)
+		var anchor := Vector3(pivot.x, 0, 0.025) * tile_size
+		var rotation := Basis(Vector3.UP, (PI - 0.04) * (-1.0 if side == 0 else 1.0)) if opened else Basis.IDENTITY
+		leaf.transform = Transform3D(rotation, pivot * tile_size - rotation * anchor)
+		var shoulder := minf(crown[0].y, crown[-1].y)
+		var sign_x := 1.0 if side == 0 else -1.0
+		var face := wall_face + (CASING_HALF_DEPTH * 2.0 - CASING_INSET if casing else 0.0)
+		for index in 2:
+			var y := lerpf(bottom, shoulder, [0.24, 0.76][index])
+			var brace := add_wall_box(body, "%sBrace%d" % [title, index],
+				Vector3(crown[0].x + 0.03, y - 0.033, -0.035),
+				Vector3(crown[-1].x - 0.03, y + 0.033, -0.015), brace_paint, tile_size, false)
+			brace.transform = leaf.transform * brace.transform
+			brace.set_meta(GRAIN_META, {"axis": Vector3.RIGHT})
+			# Foot embedded in the casing/jamb, arm to the knuckle, and leaf straps.
+			hinge_box(hardware, Vector3(pivot.x - 0.035, y - 0.055, face - 0.006),
+				Vector3(pivot.x + 0.035, y + 0.055, face + 0.012), tile_size)
+			hinge_box(hardware, Vector3(pivot.x - 0.012, y - 0.025, face + 0.008),
+				Vector3(pivot.x + 0.012, y + 0.025, pivot.z), tile_size)
+			var barrel := CylinderMesh.new()
+			barrel.top_radius = 0.018 * tile_size; barrel.bottom_radius = barrel.top_radius
+			barrel.height = 0.10 * tile_size; barrel.radial_segments = 8; barrel.rings = 1
+			hardware.append_from(barrel, 0, Transform3D(Basis.IDENTITY, Vector3(pivot.x, y, pivot.z) * tile_size))
+			var reach := minf(0.20, (center - left) * 0.42)
+			var a := minf(pivot.x, pivot.x + sign_x * reach); var b := maxf(pivot.x, pivot.x + sign_x * reach)
+			for z in [0.016, -0.041]:
+				hinge_box(hardware, Vector3(a, y - 0.022, z), Vector3(b, y + 0.022, z + 0.005), tile_size, leaf.transform)
+	hardware.index()
+	var visual := MeshInstance3D.new(); visual.name = "WindowHinges"; visual.mesh = hardware.commit()
+	body.add_child(visual)
 
 
 static func strip_outline(a: Vector2, b: Vector2, depth: float) -> PackedVector2Array:
@@ -1789,14 +2533,23 @@ static func make_entry(a: Vector2, b: Vector2, surface: Callable, tile_size: flo
 	return entry
 
 
-static func make_column(point: Vector3, level_y: float, tile_size: float, color: Color) -> Node3D:
+static func make_column(point: Vector3, level_y: float, tile_size: float, color: Color, trim_width := 0.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "PlotColumn"
 	root.position = Vector3(point.x, level_y, point.z)
 	var body := StaticBody3D.new()
 	body.name = "Column"
 	root.add_child(body)
-	add_column(body, "Shaft", Vector2.ZERO, BALCONY_TOP, WALL_HEIGHT_M, wall_material(color), tile_size)
+	var material := wall_material(color)
+	if trim_width > 0.0:
+		root.set_meta(TRIM_WIDTH_META, trim_width)
+		var outside := -FACADE_TRIM_OUTSET
+		var inside := outside + trim_width
+		var backing := -WALL_DEPTH_M * 0.5 + 0.01
+		add_wall_box(body, "Shaft", Vector3(outside, 0.0, outside), Vector3(inside, WALL_HEIGHT_M, backing), material, tile_size, false)
+		add_wall_box(body, "CornerReturn", Vector3(outside, 0.0, backing), Vector3(backing, WALL_HEIGHT_M, inside), material, tile_size, false)
+	else:
+		add_column(body, "Shaft", Vector2.ZERO, BALCONY_TOP, WALL_HEIGHT_M, material, tile_size)
 	return root
 
 
@@ -2076,42 +2829,18 @@ static func add_edge_shrubs(body: StaticBody3D, span: float, depth: float, tile_
 
 static func add_hedge(body: StaticBody3D, span: float, depth: float, height: float, tile_size: float,
 		leaf_scale: float, autumn: bool) -> void:
-	var atlas := load(HEDGE_AUTUMN_LEAVES if autumn else HEDGE_LEAVES) as Texture2D
-	var material := ShaderMaterial.new()
-	material.shader = preload("res://shaders/ember_hedge_leaf_atlas.gdshader")
-	material.set_shader_parameter("leaf_atlas", atlas)
-	material.set_shader_parameter("leaf_patch_m", (HEDGE_AUTUMN_PATCH_M if autumn else HEDGE_LEAF_PATCH_M) * leaf_scale)
-	if autumn:
-		material.set_shader_parameter("autumn", true)
-		material.set_shader_parameter("leaf_tint", Color("f0cf9f"))
 	var crown := MeshInstance3D.new()
 	crown.name = "HedgeCrown"
-	crown.mesh = hedge_shell(span, depth, height, tile_size)
-	crown.material_override = material
+	crown.mesh = HedgeVolume.strip_mesh(span, depth, height, leaf_scale)
+	var bounds := crown.mesh.get_aabb()
+	var visible_size := Vector3(span, height + HEDGE_GROUND_OVERLAP_M, depth) * tile_size
+	crown.scale = visible_size / bounds.size
+	crown.position = -bounds.position * crown.scale - Vector3.UP * HEDGE_GROUND_OVERLAP_M * tile_size
+	var paint := TreeSurface.Species.accepted_parameters(1)
+	TreeSurface.apply_oak_volume_palette(paint, HedgeVolume.OAK_AUTUMN if autumn else HedgeVolume.OAK_GREEN)
+	crown.material_override = TreeSurface.leaf_material(paint, TreeSurface.OAK_STUDY_LEAF_ATLAS, false)
 	body.add_child(crown)
-	var end_gap := 0.09
-	var side_gap := 0.035
-	var rise := height * 0.07
-	var inner_height := minf(height * 0.82, height - rise - 0.14)
-	var interior := MeshInstance3D.new()
-	interior.name = "HedgeInterior"
-	interior.mesh = hedge_shell(span - 2.0 * end_gap, depth - 2.0 * side_gap, inner_height, tile_size, 1.2, height * 0.055, rise)
-	interior.position = Vector3(end_gap, rise, side_gap) * tile_size
-	if autumn:
-		var dry_leaves := material.duplicate() as ShaderMaterial
-		dry_leaves.set_shader_parameter("understory", true)
-		dry_leaves.set_shader_parameter("understory_paint", load(HEDGE_INNER_LEAVES))
-		dry_leaves.set_shader_parameter("leaf_patch_m", HEDGE_AUTUMN_PATCH_M * 0.77 * leaf_scale)
-		interior.material_override = dry_leaves
-	else:
-		var inner_leaves := wall_material(Color("829064"))
-		inner_leaves.albedo_texture = load(HEDGE_INNER_LEAVES) as Texture2D
-		inner_leaves.uv1_scale = Vector3(1.4, 1.4, 1.0)
-		inner_leaves.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-		interior.material_override = inner_leaves
-	interior.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.add_child(interior)
-	add_hedge_sprigs(body, span, depth, height, tile_size, atlas, leaf_scale, autumn)
+
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(span, height * 0.9, depth * 0.8) * tile_size
 	var guard := CollisionShape3D.new()
@@ -2119,181 +2848,6 @@ static func add_hedge(body: StaticBody3D, span: float, depth: float, height: flo
 	guard.shape = shape
 	guard.position = Vector3(span * tile_size, shape.size.y, depth * tile_size) * 0.5
 	body.add_child(guard)
-	add_hedge_branches(body, span, depth, height, tile_size, autumn)
-
-
-static func add_hedge_branches(body: StaticBody3D, span: float, depth: float, height: float, tile_size: float, autumn: bool) -> void:
-	var branches := SurfaceTool.new()
-	branches.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var twig := CylinderMesh.new()
-	twig.radial_segments = 5
-	twig.rings = 0
-	twig.top_radius = 0.55
-	twig.bottom_radius = 1.0
-	twig.height = 1.0
-	twig.cap_bottom = false
-	var count := maxi(1, ceili(span / 1.6))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 12581
-	for index in count:
-		var x := span * (index + 0.5) / count
-		var base := Vector3(x, 0, depth * 0.5)
-		for side: float in [-1.0, 1.0]:
-			if autumn:
-				var face_z := 0.012 if side < 0.0 else depth - 0.012
-				var lean := rng.randf_range(0.17, 0.35) * (-1.0 if rng.randf() < 0.5 else 1.0)
-				var knee := Vector3(x - lean * 0.28, height * 0.31, lerpf(base.z, face_z, 0.82))
-				var fork := Vector3(x + lean * 0.56, height * rng.randf_range(0.47, 0.65), face_z)
-				var tip := Vector3(x + lean, height * rng.randf_range(0.71, 0.93), face_z + side * 0.013)
-				var offshoot := fork + Vector3(-lean * 0.82, height * rng.randf_range(0.11, 0.19), side * 0.01)
-				append_hedge_twig(branches, twig, base, knee, 0.043, tile_size)
-				append_hedge_twig(branches, twig, knee, fork, 0.033, tile_size)
-				append_hedge_twig(branches, twig, fork, tip, 0.021, tile_size)
-				append_hedge_twig(branches, twig, fork, offshoot, 0.012, tile_size)
-				continue
-			var tip_height := height * 0.46 if index % 2 == 0 and side > 0.0 else height * 0.27
-			var tip := base + Vector3(0.12 * side, tip_height, side * depth * 0.26)
-			append_hedge_twig(branches, twig, base, tip, 0.027, tile_size)
-	var wood := MeshInstance3D.new()
-	wood.name = "HedgeBranches"
-	wood.mesh = branches.commit()
-	wood.material_override = wall_material(Color("8c6d51") if autumn else Color("645138"))
-	body.add_child(wood)
-
-
-static func append_hedge_twig(surface: SurfaceTool, twig: CylinderMesh, start: Vector3, tip: Vector3, radius: float, tile_size: float) -> void:
-	var axis := tip - start
-	var basis := Basis(Vector3.UP.cross(axis).normalized(), Vector3.UP.angle_to(axis))
-	basis = basis.scaled_local(Vector3(radius, axis.length(), radius) * tile_size)
-	surface.append_from(twig, 0, Transform3D(basis, (start + tip) * (tile_size * 0.5)))
-
-
-static func hedge_shell(span: float, depth: float, height: float, tile_size: float, spacing := 0.55,
-		crown_wave := 0.0, ground_offset := 0.0) -> ArrayMesh:
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var colors := PackedColorArray()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var bevel := minf(0.22, minf(depth, height) * 0.23)
-	var radius := bevel * 1.35
-	var center := Vector2(span, depth) * 0.5
-	var corners := [Vector2(span - radius, radius), Vector2(span - radius, depth - radius),
-		Vector2(radius, depth - radius), Vector2(radius, radius)]
-	var path := PackedVector2Array()
-	var directions := PackedVector2Array()
-	for corner in 4:
-		for step in 4:
-			var angle := (float(corner) - 1.0 + float(step) / 3.0) * PI * 0.5
-			var normal := Vector2.from_angle(angle)
-			path.append(corners[corner] + normal * radius)
-			directions.append(normal)
-	var perimeter := PackedVector2Array()
-	var outward := PackedVector2Array()
-	for index in path.size():
-		var next := (index + 1) % path.size()
-		var divisions := maxi(1, ceili(path[index].distance_to(path[next]) / spacing))
-		for step in divisions:
-			var t := float(step) / divisions
-			perimeter.append(path[index].lerp(path[next], t))
-			outward.append(directions[index].lerp(directions[next], t).normalized())
-	var layers := [Vector3(-ground_offset - HEDGE_GROUND_OVERLAP_M, bevel * 0.34, -0.35),
-		Vector3(0.30, bevel * 0.14, -0.12),
-		Vector3(height - bevel, 0, 0), Vector3(height - bevel * 0.23, bevel * 0.27, 0.65),
-		Vector3(height, bevel, 1)]
-	var ring_size := perimeter.size()
-	var stride := ring_size + 1
-	var lengths := PackedFloat32Array([0.0])
-	for i in ring_size:
-		lengths.append(lengths[i] + perimeter[i].distance_to(perimeter[(i + 1) % ring_size]))
-	for layer_index in layers.size():
-		var layer: Vector3 = layers[layer_index]
-		for column in stride:
-			var i := column % ring_size
-			var normal := outward[i]
-			var at := perimeter[i] - normal * layer.y
-			var ripple := sin(at.x * 7.9 + at.y * 3.4) * 0.025 + sin(at.x * 13.2 - at.y * 5.7) * 0.014
-			ripple += crown_wave * layer.x / height * (sin(at.x * 1.9 + at.y * 3.1) * 0.68 + sin(at.x * 4.3) * 0.32)
-			if layer_index == 0:
-				ripple = 0.0
-			vertices.append(Vector3(at.x, layer.x + ripple, at.y) * tile_size)
-			normals.append(Vector3(normal.x * (1.0 - absf(layer.z)), layer.z, normal.y * (1.0 - absf(layer.z))).normalized())
-			var shade := 0.72 + float(layer_index) * 0.07
-			colors.append(Color(shade, shade, shade))
-			uvs.append(Vector2(lengths[column], layer.x))
-			if layer_index > 0 and column < ring_size:
-				var a := (layer_index - 1) * stride + column
-				var b := a + 1
-				indices.append_array(PackedInt32Array([a, b + stride, a + stride, a, b, b + stride]))
-	var top_center := vertices.size()
-	vertices.append(Vector3(center.x, height, center.y) * tile_size)
-	normals.append(Vector3.UP)
-	colors.append(Color.WHITE)
-	uvs.append(center)
-	# The cap uses planar meter UVs while the sides unwrap around the perimeter.
-	var last_ring := (layers.size() - 1) * stride
-	for i in ring_size:
-		var point := vertices[last_ring + i]
-		vertices.append(point)
-		normals.append(Vector3.UP)
-		colors.append(Color.WHITE)
-		uvs.append(Vector2(point.x, point.z) / tile_size)
-		indices.append_array(PackedInt32Array([top_center, top_center + i + 1, top_center + (i + 1) % ring_size + 1]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-
-static func add_hedge_sprigs(body: StaticBody3D, span: float, depth: float, height: float, tile_size: float,
-		atlas: Texture2D, leaf_scale: float, autumn: bool) -> void:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var count := maxi(1, floori(span / ((0.68 if autumn else 0.52) * maxf(1.0, leaf_scale))))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7319
-	for side: float in [-1.0, 1.0]:
-		for index in count:
-			var x := 0.21 + (span - 0.42) * (index + rng.randf_range(0.32, 0.68)) / count
-			var y := height - rng.randf_range(0.18, 0.29)
-			var z := 0.015 if side < 0.0 else depth - 0.015
-			var root := Vector3(x, y, z)
-			var rise := Vector3(rng.randf_range(-0.09, 0.09), rng.randf_range(0.25, 0.37), -side * 0.13)
-			var variant := Vector2(index % 2, (index >> 1) % 2) if autumn else Vector2.ZERO
-			hedge_sprig_card(surface, root, rise * leaf_scale, rng.randf_range(0.22, 0.33) * leaf_scale,
-				side, index % 2 == 0, tile_size, variant)
-	var material := wall_material(Color("f0cf9f") if autumn else Color("e3edc9"))
-	material.albedo_texture = atlas
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	material.alpha_scissor_threshold = 0.45
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var leaves := MeshInstance3D.new()
-	leaves.name = "HedgeSprigs"
-	leaves.mesh = surface.commit()
-	leaves.material_override = material
-	leaves.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.add_child(leaves)
-
-
-static func hedge_sprig_card(surface: SurfaceTool, root: Vector3, rise: Vector3, width: float, side: float,
-		flipped: bool, tile_size: float, variant: Vector2) -> void:
-	var half := Vector3.RIGHT * width * 0.5
-	var corners := [root - half, root + half, root + rise + half, root + rise - half]
-	var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
-	var normal := Vector3(0, 0.62, side).normalized()
-	for index in ([0, 1, 2, 0, 2, 3] if side < 0.0 else [0, 2, 1, 0, 3, 2]):
-		var sample: Vector2 = uv[index]
-		if flipped:
-			sample.x = 1.0 - sample.x
-		surface.set_normal(normal)
-		surface.set_uv((variant + sample * 0.96 + Vector2(0.02, 0.02)) * 0.5)
-		surface.add_vertex(corners[index] * tile_size)
 
 
 static func add_portico(body: StaticBody3D, width: float, tile_size: float, canopy_height: float) -> void:
@@ -2459,7 +3013,8 @@ static func entry_corners(entry: Node3D) -> PackedVector3Array:
 	return points
 
 
-static func make_cornice(a: Vector3, b: Vector3, height: float, tile_size: float) -> Node3D:
+static func make_cornice(a: Vector3, b: Vector3, height: float, tile_size: float, trim_width := 0.0,
+		color := Color("dbc4a1")) -> Node3D:
 	var span := Vector2(b.x - a.x, b.z - a.z).length() / tile_size
 	if not is_finite(height) or span < 1.0 or span > MAX_FENCE_M:
 		return null
@@ -2471,31 +3026,44 @@ static func make_cornice(a: Vector3, b: Vector3, height: float, tile_size: float
 	moulding.name = "Cornice"
 	root.add_child(moulding)
 	var face := WALL_DEPTH_M * 0.5 - 0.0125
-	var stone := wall_material(Color("dbc4a1"))
+	var stone := wall_material(color)
+	if trim_width > 0.0:
+		root.set_meta(TRIM_WIDTH_META, trim_width)
+		add_wall_box(moulding, "Band", Vector3(0, -trim_width * 0.5, face),
+			Vector3(span, trim_width * 0.5, WALL_DEPTH_M * 0.5 + 0.035), stone, tile_size, false)
+		return root
 	add_wall_box(moulding, "Lower", Vector3(0, -0.125, face), Vector3(span, -0.0625, 0.26), stone, tile_size, false)
 	add_wall_box(moulding, "Body", Vector3(0, -0.0625, face), Vector3(span, 0.0625, 0.31), stone, tile_size, false)
 	add_wall_box(moulding, "Lip", Vector3(0, 0.0625, face), Vector3(span, 0.125, 0.39), stone, tile_size, false)
 	return root
 
 
-static func make_roof(size: Vector2, shape: int, height: float, color: Color, tile_size: float, bay: Dictionary = {}) -> Node3D:
+static func make_roof(size: Vector2, shape: int, height: float, color: Color, tile_size: float,
+		bay: Dictionary = {}, gable: Dictionary = {}, overhang := ROOF_OVERHANG, solid_tiles := false) -> Node3D:
 	if not size.is_finite() or minf(size.x, size.y) < 2.0 or maxf(size.x, size.y) > MAX_FENCE_M:
 		return null
 	if shape < 0 or shape >= ROOF_FINISHES.size() or not is_finite(height) or height < 0.25 or height > 6.0:
+		return null
+	if not is_finite(overhang) or overhang < 0.125 or overhang > ROOF_OVERHANG:
 		return null
 	if not bay.is_empty() and (not roof_bay_fits(size, bay) or height < 0.75 or shape in [BuildingLayout.ROOF_FLAT, BuildingLayout.ROOF_PARAPET]):
 		return null
 	var roof := Node3D.new()
 	roof.name = "PlotRoof"
 	roof.set_meta(ROOF_META, {"size": size, "shape": shape, "height": height, "color": color, "bay": bay})
+	if solid_tiles: roof.get_meta(ROOF_META).solid_tiles = true
+	if not gable.is_empty():
+		roof.get_meta(ROOF_META).gable = gable.duplicate()
+	if not is_equal_approx(overhang, ROOF_OVERHANG):
+		roof.get_meta(ROOF_META).overhang = overhang
 	var body := StaticBody3D.new()
 	body.name = "Roof"
 	roof.add_child(body)
-	var outline := Rect2(Vector2.ZERO, size).grow(ROOF_OVERHANG)
+	var outline := roof_outline(size, {}, overhang)
 	var slate := wall_material(color)
-	var fascia := wall_material(color.darkened(0.2))
+	var fascia := wall_material(gable.get("timber", color.darkened(0.2)))
 	if not bay.is_empty():
-		add_bay_roof(body, size, bay, shape, height, slate, fascia, tile_size)
+		add_bay_roof(body, size, bay, shape, height, slate, fascia, tile_size, overhang)
 		return roof
 	var a := Vector3(outline.position.x, -0.0625, outline.position.y)
 	var b := Vector3(outline.end.x, 0.0, outline.end.y)
@@ -2506,11 +3074,235 @@ static func make_roof(size: Vector2, shape: int, height: float, color: Color, ti
 		b.y = 0.125
 		add_wall_box(body, "Deck", a, b, slate, tile_size)
 		add_roof_parapet(body, outline, height, fascia, tile_size)
+	elif shape == BuildingLayout.ROOF_GABLE and not gable.is_empty():
+		var dormer := int(gable.get("dormer", 0)) if height >= 1.0 else 0
+		add_gable_roof(body, outline, height, slate, fascia, tile_size, gable.get("thickness", GABLE_SLAB_THICKNESS), dormer)
+		add_gable_ends(body, size, height, gable, tile_size, overhang)
+		if dormer != 0:
+			add_dormer(body, outline, height, gable, tile_size, dormer, slate, fascia)
+		if gable.get("chimney", false):
+			add_chimney(body, size, height, tile_size, dormer)
 	else:
 		b.y = ROOF_EAVE
 		add_wall_box(body, "Deck", a, b, fascia, tile_size)
 		add_roof_slopes(body, outline, shape, height, slate, tile_size, ROOF_EAVE)
 	return roof
+
+
+static func add_gable_roof(body: StaticBody3D, rect: Rect2, height: float, material: Material,
+		fascia: Material, tile: float, depth: float, dormer := 0) -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material)
+	surface.set_smooth_group(-1)
+	var edges := SurfaceTool.new()
+	edges.begin(Mesh.PRIMITIVE_TRIANGLES)
+	edges.set_material(fascia)
+	edges.set_smooth_group(-1)
+	var eaves := roof_ring(rect, ROOF_EAVE)
+	var center := rect.get_center().x
+	var front := Vector3(center, height, rect.position.y)
+	var back := Vector3(center, height, rect.end.y)
+	var thickness := Vector3.UP * depth
+	var slopes := [[eaves[1], eaves[2], back, front], [eaves[3], eaves[0], front, back]]
+	for index in slopes.size():
+		var slope: Array = slopes[index]
+		var a: Vector3 = slope[0]
+		var b: Vector3 = slope[1]
+		var c: Vector3 = slope[2]
+		var d: Vector3 = slope[3]
+		if dormer == index + 1:
+			var cut := dormer_cut(rect, dormer)
+			for strip: Rect2 in [Rect2(0.0, 0.0, cut.position.x, 1.0),
+					Rect2(cut.end.x, 0.0, 1.0 - cut.end.x, 1.0),
+					Rect2(cut.position.x, 0.0, cut.size.x, cut.position.y),
+					Rect2(cut.position.x, cut.end.y, cut.size.x, 1.0 - cut.end.y)]:
+				add_gable_strip(surface, edges, slope, strip, thickness, tile)
+		else:
+			add_gable_strip(surface, edges, slope, Rect2(0.0, 0.0, 1.0, 1.0), thickness, tile)
+		add_roof_quad(edges, b, a, a - thickness, b - thickness, tile)
+		add_roof_quad(edges, c, b, b - thickness, c - thickness, tile)
+		add_roof_quad(edges, a, d, d - thickness, a - thickness, tile)
+	finish_roof_slopes(body, surface, "Slopes")
+	finish_roof_slopes(body, edges, "Eaves")
+	body.get_node("Eaves").set_meta(GRAIN_META, {"axis": Vector3(rect.size.x * 0.5, height - ROOF_EAVE, 0),
+		"mirror_x": rect.get_center().x * tile, "eaves": true})
+
+
+static func add_gable_strip(surface: SurfaceTool, edges: SurfaceTool, slope: Array, rect: Rect2,
+		thickness: Vector3, tile: float) -> void:
+	var ridge: Vector3 = slope[3]
+	var along: Vector3 = slope[2] - ridge
+	var down: Vector3 = slope[0] - ridge
+	var a := ridge + along * rect.position.x + down * rect.end.y
+	var b := ridge + along * rect.end.x + down * rect.end.y
+	var c := ridge + along * rect.end.x + down * rect.position.y
+	var d := ridge + along * rect.position.x + down * rect.position.y
+	var run := along.length()
+	var rise := down.length()
+	var uv := PackedVector2Array([Vector2(rect.position.x * run, rect.end.y * rise),
+		Vector2(rect.end.x * run, rect.end.y * rise), Vector2(rect.end.x * run, rect.position.y * rise),
+		Vector2(rect.position.x * run, rect.position.y * rise)])
+	add_roof_quad(surface, a, b, c, d, tile, uv)
+	add_roof_quad(edges, d - thickness, c - thickness, b - thickness, a - thickness, tile)
+
+
+static func dormer_cut(rect: Rect2, side: int) -> Rect2:
+	var width := minf(1.05, rect.size.y * 0.44) / rect.size.y
+	var center := 0.38 if side == 1 else 0.62
+	return Rect2(center - width * 0.5, 0.24, width, 0.43)
+
+
+static func add_dormer(body: StaticBody3D, rect: Rect2, height: float, gable: Dictionary, tile: float,
+		side: int, slate: Material, fascia: Material) -> void:
+	var cut := dormer_cut(rect, side)
+	var facing := 1.0 if side == 1 else -1.0
+	var span := rect.size.x * 0.5
+	var depth := cut.size.y * span
+	var width := cut.size.x * rect.size.y
+	var base := lerpf(height, ROOF_EAVE, cut.end.y)
+	var top := maxf(0.84, (height - ROOF_EAVE) * cut.size.y + 0.12)
+	var center := Vector3(rect.get_center().x + facing * span * cut.end.y, base, rect.position.y + rect.size.y * 0.38)
+	var dormer := StaticBody3D.new()
+	dormer.name = "Dormer"
+	dormer.position = center * tile
+	dormer.rotation.y = facing * PI * 0.5
+	body.add_child(dormer)
+	var plaster := wall_finish(gable.wall, gable.get("finish", 0), tile)
+	var timber := wall_material(gable.timber)
+	var half := width * 0.5
+	var glass := Rect2(-half + 0.21, 0.19, width - 0.42, minf(0.49, top - 0.34))
+	add_wall_box(dormer, "Left", Vector3(-half, -0.035, -depth), Vector3(-half + 0.12, top, 0.08), plaster, tile)
+	add_wall_box(dormer, "Right", Vector3(half - 0.12, -0.035, -depth), Vector3(half, top, 0.08), plaster, tile)
+	add_wall_box(dormer, "Back", Vector3(-half + 0.12, -0.035, -depth),
+		Vector3(half - 0.12, top, -depth + 0.12), plaster, tile)
+	add_wall_box(dormer, "BelowWindow", Vector3(-half + 0.12, -0.035, -0.06),
+		Vector3(half - 0.12, glass.position.y - 0.065, 0.08), plaster, tile)
+	add_wall_box(dormer, "AboveWindow", Vector3(-half + 0.12, glass.end.y + 0.065, -0.06),
+		Vector3(half - 0.12, top, 0.08), plaster, tile)
+	var pane := add_wall_box(dormer, "WindowPane", Vector3(glass.position.x, glass.position.y, -0.025),
+		Vector3(glass.end.x, glass.end.y, 0.025), window_glass(gable, tile), tile)
+	apply_glass_uv(pane, glass, tile, gable)
+	for x: float in [-half + 0.12, glass.end.x]:
+		add_wall_box(dormer, "FrameJamb", Vector3(x, glass.position.y - 0.065, -0.06),
+			Vector3(x + 0.09, glass.end.y + 0.065, 0.08), timber, tile)
+	for y: float in [glass.position.y - 0.065, glass.end.y]:
+		add_wall_box(dormer, "FrameRail", Vector3(glass.position.x, y, -0.06),
+			Vector3(glass.end.x, y + 0.065, 0.08), timber, tile)
+	add_opening_grid(dormer, glass, PackedVector2Array(), 2, timber, tile)
+	var cover := StaticBody3D.new()
+	cover.name = "DormerRoof"
+	cover.position.y = (top - ROOF_EAVE) * tile
+	dormer.add_child(cover)
+	add_gable_roof(cover, Rect2(-half - 0.09, -depth - 0.05, width + 0.18, depth + 0.19),
+		0.37, slate, fascia, tile, 0.08)
+	var gable_face := add_opening_prism(dormer, "Gable", PackedVector2Array([Vector2(-half, top),
+		Vector2(half, top), Vector2(0.0, top + 0.2)]), 0.055, plaster, tile, false)
+	if gable_face != null:
+		gable_face.position.z = 0.07 * tile
+
+
+static func add_chimney(body: StaticBody3D, size: Vector2, height: float, tile: float, dormer: int) -> void:
+	var side := 1.0 if dormer == 2 else -1.0
+	var center := Vector3(size.x * 0.5 + side * minf(0.30, size.x * 0.08), height, size.y * 0.72)
+	var stone := wall_finish(Color("b6a898"), 6, tile)
+	var rim := wall_finish(Color("8e7e71"), 2, tile)
+	add_wall_box(body, "Chimney", center + Vector3(-0.21, -0.55, -0.23),
+		center + Vector3(0.21, CHIMNEY_ABOVE_RIDGE - 0.12, 0.23), stone, tile)
+	for x: float in [-0.26, 0.18]:
+		add_wall_box(body, "ChimneyRim", center + Vector3(x, CHIMNEY_ABOVE_RIDGE - 0.12, -0.28),
+			center + Vector3(x + 0.08, CHIMNEY_ABOVE_RIDGE, 0.28), rim, tile, false)
+	for z: float in [-0.28, 0.20]:
+		add_wall_box(body, "ChimneyRim", center + Vector3(-0.18, CHIMNEY_ABOVE_RIDGE - 0.12, z),
+			center + Vector3(0.18, CHIMNEY_ABOVE_RIDGE, z + 0.08), rim, tile, false)
+	for part in body.get_children():
+		if part is MeshInstance3D and str(part.name).begins_with("Chimney"):
+			fit_box_finish(part, 2, 3)
+
+
+## Fit a repeating masonry atlas to each box face without partial edge courses.
+static func fit_box_finish(part: MeshInstance3D, columns: int, courses: int) -> void:
+	var material := part.get_active_material(0).duplicate() as StandardMaterial3D
+	var density := material.uv1_scale.x
+	var bounds := part.mesh.get_aabb()
+	var faces := part.mesh.get_faces()
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	material.uv1_triplanar = false
+	material.uv1_world_triplanar = false
+	material.uv1_scale = Vector3.ONE
+	material.uv1_offset = Vector3.ZERO
+	surface.set_material(material)
+	for index in range(0, faces.size(), 3):
+		var normal := (faces[index + 2] - faces[index]).cross(faces[index + 1] - faces[index]).normalized()
+		var u := Vector3.FORWARD if absf(normal.x) > 0.5 else Vector3.RIGHT
+		var v := Vector3.BACK if absf(normal.y) > 0.5 else Vector3.DOWN
+		var span := Vector2(absf(bounds.size.dot(u)), absf(bounds.size.dot(v)))
+		var repeats := Vector2(maxf(1, roundf(span.x * density * columns)) / columns,
+			maxf(1, roundf(span.y * density * courses)) / courses)
+		var start := Vector2(minf(bounds.position.dot(u), bounds.end.dot(u)), minf(bounds.position.dot(v), bounds.end.dot(v)))
+		for corner in 3:
+			var point := faces[index + corner]
+			surface.set_normal(normal)
+			surface.set_uv((Vector2(point.dot(u), point.dot(v)) - start) / span * repeats)
+			surface.add_vertex(point)
+	part.mesh = surface.commit()
+	part.material_override = material
+
+
+static func add_gable_ends(body: StaticBody3D, size: Vector2, height: float, gable: Dictionary, tile: float, overhang: float) -> void:
+	var half := size.x * 0.5
+	var low := lerpf(ROOF_EAVE, height, overhang / (half + overhang)) - 0.05
+	var crown := Vector2(half, height - 0.05)
+	var left := Vector2(0.0, low)
+	var right := Vector2(size.x, low)
+	var plaster := wall_finish(gable.wall, gable.get("finish", 0), tile)
+	var timber := wall_material(gable.timber)
+	var trim := minf(gable.get("trim_width", GABLE_TRIM_WIDTH), height * 0.6)
+	var drop := Vector2(0.0, trim)
+	var beam_offset := Vector2(0.0, float(gable.get("thickness", GABLE_SLAB_THICKNESS)) - 0.05)
+	for end: float in [0.0, size.y]:
+		var outline := PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), right, crown, left])
+		var title := "GableFront" if end == 0.0 else "GableRear"
+		var wall := add_opening_prism(body, title, outline, WALL_DEPTH_M * 0.5, plaster, tile)
+		if wall != null:
+			wall.position.z = end * tile
+			body.get_node(title + "Shape").position.z = wall.position.z
+		if not gable.trim:
+			continue
+		var beams := PackedVector2Array([left - beam_offset, crown - beam_offset, right - beam_offset,
+			right - beam_offset - drop, crown - beam_offset - drop, left - beam_offset - drop])
+		# Join the raking timber inside the horizontal tie; never leave its end below it.
+		var clipped := Geometry2D.intersect_polygons(beams, PackedVector2Array([
+			Vector2(-1, 0), Vector2(size.x + 1, 0), Vector2(size.x + 1, height + 1), Vector2(-1, height + 1)]))
+		if not clipped.is_empty(): beams = clipped[0]
+		var fascia := add_opening_prism(body, title + "Timber", beams, WALL_DEPTH_M * 0.5 + 0.025, timber, tile, false)
+		if fascia != null:
+			fascia.set_meta(GRAIN_META, {"axis": Vector3(half, crown.y - low, 0), "mirror_x": half * tile})
+			fascia.position.z = end * tile
+			var outset := FACADE_TRIM_OUTSET + 0.003125
+			add_wall_box(body, title + "Tie", Vector3(-outset, -0.015625, end - outset),
+				Vector3(size.x + outset, minf(low, trim), end + outset), timber, tile, false)
+			if gable.get("braces", false):
+				var post_top := crown - beam_offset
+				var bottom := Vector2(half, 0.025)
+				var beam_width := trim * 0.66
+				add_facade_brace(body, bottom, post_top, end, beam_width, timber, tile)
+				for corner: Vector2 in [left, right]:
+					var tip := (corner - beam_offset).lerp(post_top, 0.62)
+					var foot := Vector2(lerpf(half, tip.x, 0.28), 0.025)
+					add_facade_brace(body, foot, tip, end, beam_width, timber, tile)
+
+
+static func add_facade_brace(body: StaticBody3D, start: Vector2, end: Vector2, z: float, width: float,
+		material: Material, tile: float) -> void:
+	var half_length := start.distance_to(end) * 0.5
+	var depth := WALL_DEPTH_M * 0.5 + 0.03
+	var beam := add_wall_box(body, "GableBrace", Vector3(-half_length, -width * 0.5, -depth),
+		Vector3(half_length, width * 0.5, depth), material, tile, false)
+	var center := (start + end) * 0.5
+	beam.position = Vector3(center.x, center.y, z) * tile
+	beam.rotation.z = (end - start).angle()
 
 
 static func roof_bay_rect(size: Vector2, bay: Dictionary) -> Rect2:
@@ -2531,8 +3323,8 @@ static func roof_bay_fits(size: Vector2, bay: Dictionary) -> bool:
 	return center - half >= 1.0 and center + half <= length - 1.0
 
 
-static func roof_outline(size: Vector2, bay: Dictionary) -> Rect2:
-	var outline := Rect2(Vector2.ZERO, size).grow(ROOF_OVERHANG)
+static func roof_outline(size: Vector2, bay: Dictionary, overhang := ROOF_OVERHANG) -> Rect2:
+	var outline := Rect2(Vector2.ZERO, size).grow(overhang)
 	if bay.is_empty():
 		return outline
 	var depth := float(bay.depth)
@@ -2567,7 +3359,7 @@ static func roof_border(size: Vector2, bay: Dictionary) -> PackedVector2Array:
 
 
 static func add_bay_roof(body: StaticBody3D, size: Vector2, bay: Dictionary, shape: int, height: float,
-		slate: Material, fascia: Material, tile_size: float) -> void:
+		slate: Material, fascia: Material, tile_size: float, overhang: float) -> void:
 	match int(bay.side):
 		1:
 			body.rotation.y = PI
@@ -2582,14 +3374,14 @@ static func add_bay_roof(body: StaticBody3D, size: Vector2, bay: Dictionary, sha
 		size = Vector2(size.y, size.x)
 	var center := roof_bay_rect(size, bay)
 	var wing_top := minf(1.5, height * 0.4)
-	var left := Rect2(-ROOF_OVERHANG, -ROOF_OVERHANG, center.position.x + ROOF_OVERHANG, size.y + ROOF_OVERHANG * 2.0)
-	var right := Rect2(center.end.x, left.position.y, size.x + ROOF_OVERHANG - center.end.x, left.size.y)
+	var left := Rect2(-overhang, -overhang, center.position.x + overhang, size.y + overhang * 2.0)
+	var right := Rect2(center.end.x, left.position.y, size.x + overhang - center.end.x, left.size.y)
 	for wing: Rect2 in [left, right]:
 		var title := "Left" if wing == left else "Right"
 		add_wall_box(body, title + "Deck", Vector3(wing.position.x, -0.0625, wing.position.y),
 			Vector3(wing.end.x, ROOF_EAVE, wing.end.y), fascia, tile_size)
 		add_roof_slopes(body, wing, BuildingLayout.ROOF_HIP, wing_top, slate, tile_size, ROOF_EAVE, title + "Slopes")
-	var crown := Rect2(center.position - Vector2(0, ROOF_OVERHANG), center.size + Vector2(0, ROOF_OVERHANG * 2.0))
+	var crown := Rect2(center.position - Vector2(0, overhang), center.size + Vector2(0, overhang * 2.0))
 	add_wall_box(body, "BayDeck", Vector3(crown.position.x, wing_top - 0.1, crown.position.y),
 		Vector3(crown.end.x, wing_top, crown.end.y), fascia, tile_size)
 	add_roof_slopes(body, crown, shape, height, slate, tile_size, wing_top, "BaySlopes")
@@ -2673,6 +3465,10 @@ static func add_roof_slopes(body: StaticBody3D, rect: Rect2, shape: int, height:
 		var front := Vector3(ridge.x, height, ridge.y - half)
 		var back := Vector3(ridge.x, height, ridge.y + half)
 		add_roof_ring(surface, lower, PackedVector3Array([front, front, back, back]), tile_size)
+	finish_roof_slopes(body, surface, title)
+
+
+static func finish_roof_slopes(body: StaticBody3D, surface: SurfaceTool, title: String) -> void:
 	surface.generate_normals()
 	var visual := MeshInstance3D.new()
 	visual.name = title
@@ -2692,6 +3488,15 @@ static func add_roof_ring(surface: SurfaceTool, low: PackedVector3Array, high: P
 				continue
 			for vertex: Vector3 in triangle:
 				surface.add_vertex(vertex * tile_size)
+
+
+static func add_roof_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tile: float,
+		uv := PackedVector2Array()) -> void:
+	var vertices := PackedVector3Array([a, b, c, d])
+	for index in [0, 1, 2, 0, 2, 3]:
+		if not uv.is_empty():
+			surface.set_uv(uv[index] * tile)
+		surface.add_vertex(vertices[index] * tile)
 
 
 static func wall_face_hit(wall: Node3D, ray_origin: Vector3, ray_direction: Vector3, tile_size: float) -> Dictionary:
@@ -2755,14 +3560,21 @@ static func make_floor(a: Vector2, b: Vector2, surface: Callable, tile_size: flo
 		var ground: Vector3 = surface.call(point)
 		if not ground.is_finite() or ground.y > floor_y + tile_size * 0.125:
 			return null
+	var size := (finish - start).abs() / tile_size
+	return make_rectangular_slab(Vector3(minf(start.x, finish.x), floor_y, minf(start.z, finish.z)),
+		Vector2(size.x, size.z), tile_size)
+
+
+static func make_rectangular_slab(origin: Vector3, size: Vector2, tile: float, bottom := -0.0625,
+		top := FLOOR_TOP_M, color := Color("a98764"), margin := 0.0) -> Node3D:
 	var floor := Node3D.new()
 	floor.name = "PlotFloor"
-	floor.position = Vector3(minf(start.x, finish.x), floor_y, minf(start.z, finish.z))
+	floor.position = origin
 	var body := StaticBody3D.new()
 	body.name = "Slab"
 	floor.add_child(body)
-	var size := (finish - start).abs() / tile_size
-	add_wall_box(body, "Floor", Vector3(0, -0.0625, 0), Vector3(size.x, FLOOR_TOP_M, size.z), wall_material(Color("a98764")), tile_size)
+	add_wall_box(body, "Floor", Vector3(-margin, bottom, -margin),
+		Vector3(size.x + margin, top, size.y + margin), wall_material(color), tile)
 	return floor
 
 
@@ -3096,9 +3908,27 @@ static func wall_end(wall: Node3D) -> float:
 
 
 static func add_corner(body: StaticBody3D, center: Vector3, a: Vector2, b: Vector2, height: float, material: Material) -> void:
-	var low := PackedVector3Array([center, center + Vector3(a.x, 0, a.y), center + Vector3(b.x, 0, b.y)])
-	if a.cross(b) < 0.0:
-		low = PackedVector3Array([low[0], low[2], low[1]])
+	var polygon := PackedVector2Array([Vector2.ZERO,a])
+	var miter: Variant = Geometry2D.line_intersects_line(a,a.orthogonal(),b,b.orthogonal())
+	# Limit spikes where nearly parallel walls meet; ordinary corners keep flat faces.
+	if miter is Vector2 and miter.length() <= maxf(a.length(),b.length())*4.0:
+		polygon.append(miter)
+	polygon.append(b)
+	# Unequal wall depths can reverse the raw point order at an oblique junction.
+	# Keep a convex filler and its endpoint so mesh and physics use the same volume.
+	polygon = Geometry2D.convex_hull(polygon)
+	polygon.remove_at(polygon.size()-1)
+	while polygon[0]!=Vector2.ZERO:
+		var first := polygon[0]
+		polygon.remove_at(0)
+		polygon.append(first)
+	add_convex_prism(body, polygon, center, height, material, "Corner")
+
+
+static func add_convex_prism(body: StaticBody3D, polygon: PackedVector2Array, center: Vector3,
+		height: float, material: Material, part_name: String) -> void:
+	var low := PackedVector3Array()
+	for point in polygon: low.append(center+Vector3(point.x,0,point.y))
 	var top := PackedVector3Array()
 	for vertex in low:
 		top.append(vertex + Vector3.UP * height)
@@ -3106,21 +3936,21 @@ static func add_corner(body: StaticBody3D, center: Vector3, a: Vector2, b: Vecto
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_material(material)
 	surface.set_smooth_group(-1)
-	for point in [low[0], low[2], low[1], top[0], top[1], top[2]]:
-		surface.add_vertex(point)
-	for i in 3:
-		var next := (i + 1) % 3
+	for i in range(1,low.size()-1):
+		for point in [low[0],low[i+1],low[i],top[0],top[i],top[i+1]]: surface.add_vertex(point)
+	for i in low.size():
+		var next := (i + 1) % low.size()
 		for point in [low[i], low[next], top[next], low[i], top[next], top[i]]:
 			surface.add_vertex(point)
 	surface.generate_normals()
 	var visual := MeshInstance3D.new()
-	visual.name = "Corner"
+	visual.name = part_name
 	visual.mesh = surface.commit()
 	body.add_child(visual, true)
 	var hull := ConvexPolygonShape3D.new()
 	hull.points = low + top
 	var collision := CollisionShape3D.new()
-	collision.name = "CornerShape"
+	collision.name = part_name + "Shape"
 	collision.shape = hull
 	body.add_child(collision, true)
 
@@ -3134,14 +3964,23 @@ static func wall_material(color: Color) -> StandardMaterial3D:
 
 static func wall_finish(color: Color, finish_id: int, tile_size: float) -> StandardMaterial3D:
 	var material := wall_material(color)
-	if finish_id in [1, 2]:
-		var is_masonry := finish_id == 2
-		material.albedo_texture = load(MASONRY_TEXTURE if is_masonry else STONE_TEXTURE) as Texture2D
+	if finish_id > 0 and finish_id < WALL_FINISHES.size():
+		var finish: Dictionary = WALL_FINISHES[finish_id]
+		material.albedo_texture = load(finish.texture) as Texture2D
 		material.uv1_triplanar = true
 		material.uv1_world_triplanar = true
 		material.uv1_triplanar_sharpness = 8.0
-		material.uv1_scale = Vector3.ONE / (tile_size * (1.8 if is_masonry else 2.4))
+		material.uv1_scale = Vector3.ONE / (tile_size * float(finish.repeat_m))
 	return material
+
+
+static func wall_finish_id(material: StandardMaterial3D) -> int:
+	if material.albedo_texture != null:
+		var path := material.albedo_texture.resource_path
+		for index in range(1, WALL_FINISHES.size()):
+			if WALL_FINISHES[index].texture == path:
+				return index
+	return 0
 
 
 static func add_wall_box(body: Node3D, title: String, lo: Vector3, hi: Vector3, material: Material, scale_m: float, collidable := true) -> MeshInstance3D:
@@ -3198,10 +4037,9 @@ static func attach(scene: Node, parent: Node, node: Node3D) -> void:
 		EmberSceneAuthoring.attach_model_instance(scene, parent, node)
 	else:
 		parent.add_child(node, true)
-		node.owner = scene
-		if not node.scene_file_path.is_empty():
-			return
-		for panel in node.get_children():
-			panel.owner = scene
-			for child in panel.get_children():
-				child.owner = scene
+		var pending: Array[Node] = [node]
+		while not pending.is_empty():
+			var part: Node = pending.pop_back()
+			part.owner = scene
+			if part.scene_file_path.is_empty():
+				pending.append_array(part.get_children())

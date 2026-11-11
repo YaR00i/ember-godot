@@ -17,6 +17,7 @@ func check(value: bool, message: String) -> void:
 
 
 func _run() -> void:
+	_check_hedge_ports()
 	var scene := Node3D.new()
 	root.add_child(scene)
 	var props := Node3D.new()
@@ -126,3 +127,27 @@ func _run() -> void:
 		push_error(message)
 	print("test_voxel_object_brush: ", "PASS" if errors.is_empty() else "FAIL", " · ", errors.size(), " errors")
 	quit(0 if errors.is_empty() else 1)
+
+
+func _check_hedge_ports() -> void:
+	var snap := Brush.HedgeSnap
+	var unit := 1.0 / 16.0
+	var shape := Vector4(snap.Volume.CORNER, 48, 19, 14)
+	var at := Vector3(20, 5, 3)
+	var port := {"position": at, "out": Vector3.FORWARD,
+		"size": Vector2(19, 14) * unit, "unit": unit, "node": 1}
+	var ports: Array[Dictionary] = [port]
+	var first := snap.placement(at, shape, unit, 0.0, ports)
+	var rotated := snap.placement(at, shape, unit, PI * 0.5, ports)
+	check(first.get("origin", Vector3.INF).is_equal_approx(at + Vector3.FORWARD * 1.5),
+		"corner's Z socket matches the free end")
+	check(rotated.get("origin", Vector3.INF).is_equal_approx(at + Vector3.FORWARD * 1.5)
+		and rotated.get("basis", Basis.IDENTITY).is_equal_approx(Basis(Vector3.UP, PI * 0.5)),
+		"rotation chooses the other corner socket")
+	check(snap.placement(at, shape, unit * 1.2, 0.0, ports).get("blocked", false),
+		"incompatible module cannot occupy a socket")
+	ports.append({"position": at, "out": Vector3.BACK, "size": port.size, "unit": unit, "node": 2})
+	check(snap.placement(at, shape, unit, 0.0, ports).get("blocked", false),
+		"paired sockets cannot accept another module")
+	check(snap.placement(at + Vector3.RIGHT * 4.0, shape, unit, 0.0, ports).is_empty(),
+		"open ground allows a new run")

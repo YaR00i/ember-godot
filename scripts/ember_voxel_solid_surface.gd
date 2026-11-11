@@ -4,6 +4,7 @@ extends RefCounted
 ## The returned triangles also own collision, picking and floor queries.
 const CONTRACT := "voxel-solid-surface-v4-silhouette-frame-stable-buffers"
 const VOLUME_CONTRACT := "solid-edited-volume-v3-surface-paint-weights"
+const FACADE_CONTRACT := "generated-facade-flat-form-v1"
 const PART_PALETTE_CONTRACT := "solid-part-palette-v1"
 ## Material look applied to solid-surface meshes that carry form normals (CUSTOM0).
 ## 0.35 keeps steep bevels from streaking while staying continuous across edges.
@@ -37,7 +38,7 @@ static func active(model: Dictionary) -> bool:
 static func uses_volume(model: Dictionary) -> bool:
 	if model.get("solidSurface",{}).is_empty():return false
 	var voxels:=VoxMesher.model_channel(model,"voxels")
-	if model.solidSurface.get("topology","hull")=="volume" or occupancy_hash(voxels)!=model.solidSurface.get("occupancy",""):return true
+	if model.solidSurface.get("topology","hull") in ["volume","blocks"] or occupancy_hash(voxels)!=model.solidSurface.get("occupancy",""):return true
 	var ids:=PackedInt32Array(model.get("voxelPartIds",[]))
 	if ids.size()==voxels.size():
 		for index in voxels.size():
@@ -85,7 +86,21 @@ static func validation_errors(data: Dictionary, part_count: int, palette_count: 
 	if data.is_empty(): return errors
 	if data.get("version") != 1 or not data.get("parts") is Array:
 		return ["invalid solid surface version/parts"]
-	if data.get("topology","hull") not in ["hull","volume"]:errors.append("invalid solid surface topology")
+	if data.get("topology","hull") not in ["hull","volume","blocks"]:errors.append("invalid solid surface topology")
+	if data.has("convex_facade"):
+		var operations: Variant = data.convex_facade
+		var signature := str(data.get("facade_voxels", ""))
+		if not operations is Array or operations.is_empty() or operations.size() > 128 or signature.length() != 64 or not signature.is_valid_hex_number():
+			errors.append("invalid generated facade")
+		else:
+			for operation: Variant in operations:
+				if not operation is Dictionary or not operation.get("slot") is int or operation.slot < 0 or operation.slot >= palette_count or not operation.get("planes") is Array or operation.planes.size() < 6 or operation.planes.size() > 32:
+					errors.append("invalid generated facade operation")
+					break
+				for plane: Variant in operation.planes:
+					if not plane is Plane or not plane.is_finite() or not is_equal_approx(plane.normal.length_squared(), 1.0):
+						errors.append("invalid generated facade plane")
+						break
 	if data.has("building_offset"):
 		var offset: Variant = data.building_offset
 		if not offset is Vector3 or not offset.is_finite() or offset.y != 0.0 or offset.length() > 12.0:
@@ -238,7 +253,8 @@ static func look_geometry(model:Dictionary,pulls:PackedFloat32Array)->Dictionary
 		var field:=LivingFaces.new();field.prepare_field(model)
 		living=living_geometry(model,AUTHORED_BLOCK_M,pulls,field)
 		if not living.is_empty():detailed=living.arrays
-	return {"arrays":[detailed,hull,voxel_geometry(model)],"volume":volume,"living":living,"pulls":pulls}
+	var voxel := voxel_geometry(model)
+	return {"arrays":[detailed,hull,voxel],"volume":volume,"living":living,"pulls":pulls}
 
 ## Upload on the main thread and retain the ordinary prop material contracts.
 static func look_meshes(model:Dictionary,geometry:Dictionary)->Array[ArrayMesh]:
@@ -517,36 +533,52 @@ static func living_pulls(material_ids: PackedStringArray) -> PackedFloat32Array:
 
 ## Cached wrapper: the mesh depends on the Source, the object scale and the pull of every palette slot.
 ## Returns an empty mesh when no material asks for a pull.
-static func living_mesh(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> ArrayMesh:
-	# Check the existing derived cache before rescanning every occupied cell.
-	# Include topology: the same voxels can intentionally switch to a volume.
+static func living_key(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> String:
 	var profile:Dictionary=model.get("solidSurface",{})
 	var shape_key := "%d|%d|%d|%d|%s|%s|%d" % [hash(str(profile.get("parts",[]))), hash(VoxMesher.model_channel(model, "voxels")), hash(PackedInt32Array(model.get("voxelPartIds", []))), hash(str(profile.get("occupancy", ""))),str(profile.get("topology","hull")),str(VoxMesher.ember_grid_size(model)),VoxMesher.voxels_per_block(model)]
 	var pull_key := ",".join(Array(pulls).map(func(value: float): return "%.4f" % value))
 	var key := "%s|%.4f|%s" % [shape_key, unit_m, pull_key]
+	return key
+
+static func living_mesh(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> ArrayMesh:
+	var key := living_key(model,unit_m,pulls)
 	if _living_cache.has(key): return _living_cache[key]
-	# Edited volumes still own their exact boundary and physical surface.
 	if uses_volume(model): return volume_mesh(model,true)
+	return publish_living_preparation(prepare_living_data(model,unit_m,pulls,true))
+
+## CPU-only snapshot preparation. Workers never read/write the live GPU cache
+## or the main-thread field memo. The same disk key and geometry builder apply.
+static func prepare_living_data(model: Dictionary, unit_m: float, pulls: PackedFloat32Array, main_thread_field := false) -> Dictionary:
+	var profile: Dictionary = model.get("solidSurface",{})
 	var any := false
 	for pull in pulls: any = any or pull > 0.0
-	if not any or unit_m <= 0.0 or profile.is_empty(): return ArrayMesh.new()
+	if not any or unit_m <= 0.0 or profile.is_empty() or uses_volume(model): return {}
 	var storage:=LivingStorage.new();storage.directory="user://ember-solid-living-cache";storage.max_bytes=128*1024*1024
 	var disk_key:=storage.digest([1,Engine.get_version_info().hex,LIVING_CONTRACT,FORM_CONTRACT,VoxMesher.ember_grid_size(model),VoxMesher.voxels_per_block(model),model.solidSurface,VoxMesher.model_channel(model,"voxels"),PackedInt32Array(model.get("voxelPartIds",[])),unit_m,pulls])
 	var geometry:Dictionary=storage.read(disk_key).get("geometry",{})
-	if geometry.get("arrays") is Array and geometry.arrays.size()==Mesh.ARRAY_MAX and geometry.get("stats") is Dictionary:
-		living_disk_hits+=1
-	else:
-		if _living_field.get("key", "") != shape_key:
-			var field := LivingFaces.new()
-			field.prepare_field(model)
-			_living_field = {"key": shape_key, "field": field}
-		geometry=living_geometry(model,unit_m,pulls,_living_field.field)
+	var hit: bool = geometry.get("arrays") is Array and geometry.arrays.size()==Mesh.ARRAY_MAX and geometry.get("stats") is Dictionary
+	if not hit:
+		var field: LivingFaces
+		var shape_key := living_key(model,unit_m,PackedFloat32Array())
+		if main_thread_field and _living_field.get("key", "") == shape_key:
+			field = _living_field.field
+		else:
+			field = LivingFaces.new();field.prepare_field(model)
+			if main_thread_field: _living_field = {"key":shape_key,"field":field}
+		geometry=living_geometry(model,unit_m,pulls,field)
 		if not geometry.is_empty():storage.write(disk_key,{"geometry":geometry},func():return false);storage.trim()
-	var mesh := _build_living(geometry,pulls)
+	return {"key":living_key(model,unit_m,pulls),"geometry":geometry,"pulls":pulls,"cache_hit":hit}
+
+## Main-thread GPU publication, also used by the ordinary authoring fallback.
+static func publish_living_preparation(prepared: Dictionary) -> ArrayMesh:
+	if prepared.is_empty(): return ArrayMesh.new()
+	var key: String = prepared.key
+	if _living_cache.has(key): return _living_cache[key]
+	if prepared.cache_hit: living_disk_hits += 1
+	var mesh := _build_living(prepared.geometry,prepared.pulls)
 	if _living_cache.size() >= LIVING_CACHE_LIMIT: _living_cache.erase(_living_cache.keys()[0])
 	_living_cache[key] = mesh
 	return mesh
-
 
 static func _build_living(geometry:Dictionary,pulls:PackedFloat32Array) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
@@ -916,7 +948,226 @@ const VOLUME_FACES := [
 ## per crossing cell; each exposed Source face owns a dual quad and its paint.
 ## Shared vertices keep the cavity closed across material/part boundaries.
 ## CPU arrays only; nothing here modifies the Source or creates a renderer.
+## A generated facade is a short ordered list of convex fills and recess cuts.
+## Split each candidate face at intersecting volumes, then keep only the
+## boundary between solid and empty. Roofs and arches retain their planes.
+static func convex_facade_geometry(operations: Array, density: float) -> Array:
+	var solids: Array[Dictionary] = []
+	for operation: Dictionary in operations:
+		var planes: Array[Plane] = []
+		for plane: Plane in operation.planes:
+			plane = plane.normalized()
+			if not planes.any(func(previous: Plane) -> bool: return previous.is_equal_approx(plane)):
+				planes.append(plane)
+		var corners := corners_of(planes)
+		if corners.is_empty():
+			continue
+		solids.append({"planes": planes, "corners": corners, "bounds": facade_bounds(corners), "slot": operation.slot})
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	for index in solids.size():
+		var solid := solids[index]
+		for plane: Plane in solid.planes:
+			var face := face_of(solid.corners, plane)
+			if face.size() < 3:
+				continue
+			var bounds := facade_bounds(face).grow(0.002)
+			var nearby: Array[int] = []
+			for other in solids.size():
+				if solids[other].bounds.grow(0.002).intersects(bounds):
+					nearby.append(other)
+			var fragments: Array[PackedVector3Array] = [face]
+			for other in nearby:
+				if other == index:
+					continue
+				var split: Array[PackedVector3Array] = []
+				for fragment in fragments:
+					split.append_array(partition_facade_face(fragment, solids[other].planes))
+				fragments = split
+				if fragments.size() > 512:
+					return []
+			for fragment in fragments:
+				var center := Vector3.ZERO
+				for point in fragment:
+					center += point
+				center /= fragment.size()
+				var front := facade_winner(center + plane.normal * 0.001, nearby, solids)
+				var back := facade_winner(center - plane.normal * 0.001, nearby, solids)
+				if maxi(front, back) != index:
+					continue
+				var front_slot: int = solids[front].slot if front >= 0 else 0
+				var back_slot: int = solids[back].slot if back >= 0 else 0
+				if (front_slot == 0) == (back_slot == 0):
+					continue
+				var ink := maxi(front_slot, back_slot) / 255.0
+				var normal := plane.normal if front_slot == 0 else -plane.normal
+				if front_slot > 0:
+					fragment.reverse()
+				for triangle in range(1, fragment.size() - 1):
+					if (fragment[triangle] - fragment[0]).cross(fragment[triangle + 1] - fragment[0]).length_squared() < 0.000001:
+						continue
+					for point in [fragment[0], fragment[triangle + 1], fragment[triangle]]:
+						vertices.append(point / density)
+						normals.append(normal)
+						colors.append(Color(1.0, 0.0, 0.0, ink))
+						uv.append(Vector2(ink, ink))
+						uv2.append(Vector2(ink, 0.0))
+	if vertices.is_empty():
+		return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	# The detailed look reads form normals. A shared normal across the recess
+	# and its surrounding wall would shade the wall as a bevel.
+	var form := PackedFloat32Array()
+	form.resize(normals.size() * 4)
+	for index in normals.size():
+		var normal := normals[index]
+		var offset := index * 4
+		form[offset] = normal.x
+		form[offset + 1] = normal.y
+		form[offset + 2] = normal.z
+		form[offset + 3] = 1.0
+	arrays[Mesh.ARRAY_CUSTOM0] = form
+	attach_edge_frame(arrays, vertices, normals)
+	return arrays
+
+
+static func facade_bounds(points: PackedVector3Array) -> AABB:
+	var bounds := AABB(points[0], Vector3.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	return bounds
+
+
+static func facade_winner(point: Vector3, nearby: Array[int], solids: Array[Dictionary]) -> int:
+	for offset in range(nearby.size() - 1, -1, -1):
+		var index := nearby[offset]
+		var solid := solids[index]
+		if solid.planes.all(func(plane: Plane) -> bool: return plane.distance_to(point) <= 0.0001):
+			return index
+	return -1
+
+
+static func partition_facade_face(face: PackedVector3Array, planes: Array[Plane]) -> Array[PackedVector3Array]:
+	var inside := face
+	var pieces: Array[PackedVector3Array] = []
+	for plane in planes:
+		var kept := PackedVector3Array()
+		var outside := PackedVector3Array()
+		for i in inside.size():
+			var a := inside[i]
+			var b := inside[(i + 1) % inside.size()]
+			var da := plane.distance_to(a)
+			var db := plane.distance_to(b)
+			if da <= 0.0001:
+				kept.append(a)
+			else:
+				outside.append(a)
+			if (da <= 0.0001) != (db <= 0.0001):
+				var crossing := a.lerp(b, clampf(da / (da - db), 0.0, 1.0))
+				kept.append(crossing)
+				outside.append(crossing)
+		if kept.size() < 3:
+			return [face]
+		if outside.size() >= 3:
+			pieces.append(outside)
+		inside = kept
+	pieces.append(inside)
+	return pieces
+
+
+static func block_boundary_geometry(model: Dictionary) -> Array:
+	var size := VoxMesher.ember_grid_size(model)
+	var values := VoxMesher.model_channel(model, "voxels")
+	var density := float(VoxMesher.voxels_per_block(model))
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var form := PackedFloat32Array()
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		var width := size[u]
+		var depth := size[v]
+		var mask := PackedByteArray()
+		mask.resize(width * depth)
+		for sign_value: int in [-1, 1]:
+			var normal := Vector3i.ZERO
+			normal[axis] = sign_value
+			for layer in size[axis]:
+				var cell := Vector3i.ZERO
+				cell[axis] = layer
+				for row in depth:
+					cell[v] = row
+					for column in width:
+						cell[u] = column
+						var slot := _volume_sample(values, size, cell)
+						mask[row * width + column] = slot if slot > 0 and _volume_sample(values, size, cell + normal) == 0 else 0
+				for row in depth:
+					for column in width:
+						var slot := mask[row * width + column]
+						if slot == 0:
+							continue
+						var right := column + 1
+						while right < width and mask[row * width + right] == slot:
+							right += 1
+						var bottom := row + 1
+						while bottom < depth and mask.slice(bottom * width + column, bottom * width + right).count(slot) == right - column:
+							bottom += 1
+						for y in range(row, bottom):
+							for x in range(column, right):
+								mask[y * width + x] = 0
+						var a := Vector3.ZERO
+						a[axis] = layer + int(sign_value > 0)
+						a[u] = column
+						a[v] = row
+						var b := a
+						b[u] = right
+						var c := b
+						c[v] = bottom
+						var d := a
+						d[v] = bottom
+						var ink := slot / 255.0
+						var corners := [a, c, b, a, d, c] if sign_value > 0 else [a, b, c, a, c, d]
+						for corner: Vector3 in corners:
+							vertices.append(corner / density)
+							normals.append(Vector3(normal))
+							colors.append(Color(1.0, 0.0, 0.0, ink))
+							uv.append(Vector2(ink, ink))
+							uv2.append(Vector2(ink, 0.0))
+							form.append_array(PackedFloat32Array([normal.x, normal.y, normal.z, 1.0]))
+	if vertices.is_empty():
+		return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_CUSTOM0] = form
+	attach_edge_frame(arrays, vertices, normals)
+	return arrays
+
+
 static func volume_geometry(model: Dictionary) -> Array:
+	if model.solidSurface.get("topology") == "blocks":
+		var profile: Dictionary = model.solidSurface
+		if profile.has("convex_facade") and VoxMesher.model_channel(model, "voxels").hex_encode().sha256_text() == profile.get("facade_voxels", ""):
+			var exact := convex_facade_geometry(profile.convex_facade, float(VoxMesher.voxels_per_block(model)))
+			if not exact.is_empty():
+				return exact
+		return block_boundary_geometry(model)
 	var size := VoxMesher.ember_grid_size(model)
 	var values := VoxMesher.model_channel(model,"voxels")
 	var density := float(VoxMesher.voxels_per_block(model))
@@ -1040,7 +1291,7 @@ static func _volume_point(values:PackedByteArray,size:Vector3i,cell:Vector3i)->V
 ## Flat and smooth lighting share identical positions. Cache only bounded
 ## derived geometry; colour is in the key, so repaint cannot reuse stale slots.
 static func volume_mesh(model:Dictionary,smooth:=false)->ArrayMesh:
-	var key:="%s|%s|%s|%s|%s"%[VOLUME_CONTRACT,VoxMesher.ember_grid_size(model),VoxMesher.voxels_per_block(model),hash(VoxMesher.model_channel(model,"voxels")),hash([model.get("palette",[]),model.solidSurface.roles,model.solidSurface.material_ids])]
+	var key:="%s|%s|%s|%s|%s|%s"%[VOLUME_CONTRACT,model.solidSurface.get("topology","hull"),VoxMesher.ember_grid_size(model),VoxMesher.voxels_per_block(model),hash(VoxMesher.model_channel(model,"voxels")),hash([model.get("palette",[]),model.solidSurface.roles,model.solidSurface.material_ids,model.solidSurface.get("convex_facade",[])])]
 	if not _volume_cache.has(key):
 		if _volume_cache.size()>=3:_volume_cache.erase(_volume_cache.keys()[0])
 		_volume_cache[key]={"arrays":volume_geometry(model)}
@@ -1076,6 +1327,8 @@ static func build_voxel_look(model: Dictionary) -> ArrayMesh:
 
 
 static func voxel_geometry(model: Dictionary) -> Array:
+	if model.solidSurface.get("topology") == "blocks":
+		return block_boundary_geometry(model)
 	var size := VoxMesher.ember_grid_size(model)
 	var voxels := VoxMesher.model_channel(model, "voxels")
 	var density := float(VoxMesher.voxels_per_block(model))

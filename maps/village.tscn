@@ -1,0 +1,1292 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pqvi8"]
+albedo_color = Color(0.8627451, 0.77254903, 0.6431373, 1)
+roughness = 0.86
+
+[sub_resource type="BoxMesh" id="BoxMesh_35upl"]
+size = Vector3(7.5, 3.3, 6)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ces2b"]
+albedo_color = Color(0.3137255, 0.23137255, 0.20392157, 1)
+roughness = 0.86
+
+[sub_resource type="BoxMesh" id="BoxMesh_q5nrs"]
+size = Vector3(7.75, 0.35, 6.2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sq3sw"]
+albedo_color = Color(0.5019608, 0.32941177, 0.27450982, 1)
+roughness = 0.86
+
+[sub_resource type="BoxMesh" id="BoxMesh_dnl03"]
+size = Vector3(8.15, 0.19, 3.94)
+
+[sub_resource type="BoxMesh" id="BoxMesh_0btfk"]
+size = Vector3(1.05, 2.1, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_la0qa"]
+size = Vector3(1.17, 1.23, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ytdmm"]
+albedo_color = Color(0.34117648, 0.42745098, 0.45490196, 1)
+roughness = 0.86
+
+[sub_resource type="BoxMesh" id="BoxMesh_3ag3b"]
+size = Vector3(0.88, 0.95, 0.04)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_nbra3"]
+size = Vector3(7.5, 3.3, 6)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7wo7h"]
+albedo_color = Color(0.8039216, 0.654902, 0.5176471, 1)
+roughness = 0.86
+
+[node name="Village" type="Node3D" unique_id=1282255050]
+
+[node name="House01" type="StaticBody3D" parent="." unique_id=1079180784]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -94, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House01" unique_id=867365039]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House01" unique_id=1902698940]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House01" unique_id=368258445]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House01" unique_id=2131200634]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House01" unique_id=1057493869]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House01" unique_id=252476439]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House01" unique_id=269135471]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House01" unique_id=1951277845]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House01" unique_id=1385394172]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House01" unique_id=1428779930]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House02" type="StaticBody3D" parent="." unique_id=586230791]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -79, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House02" unique_id=1891044665]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House02" unique_id=1216292827]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House02" unique_id=828180950]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House02" unique_id=1432253902]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House02" unique_id=765331627]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House02" unique_id=207174969]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House02" unique_id=900470748]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House02" unique_id=1036016608]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House02" unique_id=1816649929]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House02" unique_id=463772485]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House03" type="StaticBody3D" parent="." unique_id=1116719211]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -64, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House03" unique_id=18471442]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House03" unique_id=251958050]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House03" unique_id=331739200]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House03" unique_id=1049473996]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House03" unique_id=1866392744]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House03" unique_id=1041839508]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House03" unique_id=1657363758]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House03" unique_id=1764941884]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House03" unique_id=37323744]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House03" unique_id=668253105]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House04" type="StaticBody3D" parent="." unique_id=1931644057]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -41, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House04" unique_id=1067725711]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House04" unique_id=480290871]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House04" unique_id=1786410419]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House04" unique_id=777583343]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House04" unique_id=771617369]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House04" unique_id=657863746]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House04" unique_id=563904479]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House04" unique_id=187742437]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House04" unique_id=1752300008]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House04" unique_id=2121229879]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House05" type="StaticBody3D" parent="." unique_id=462624734]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House05" unique_id=1292155998]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House05" unique_id=1546218299]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House05" unique_id=724776476]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House05" unique_id=1256148331]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House05" unique_id=166528353]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House05" unique_id=2123069680]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House05" unique_id=1399749868]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House05" unique_id=1497469621]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House05" unique_id=688472394]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House05" unique_id=868044658]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House06" type="StaticBody3D" parent="." unique_id=1906425717]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4.36, 87)
+
+[node name="Part1" type="MeshInstance3D" parent="House06" unique_id=127381341]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House06" unique_id=304314132]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House06" unique_id=1104562142]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House06" unique_id=1032858977]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House06" unique_id=1827091591]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House06" unique_id=1263147710]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House06" unique_id=237664675]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House06" unique_id=300536518]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House06" unique_id=1658248059]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House06" unique_id=811753083]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House07" type="StaticBody3D" parent="." unique_id=1042029678]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -94, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House07" unique_id=1989336698]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House07" unique_id=116997904]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House07" unique_id=1369190645]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House07" unique_id=1688176519]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House07" unique_id=654386564]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House07" unique_id=831660554]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House07" unique_id=604343397]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House07" unique_id=1952915616]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House07" unique_id=1936371336]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House07" unique_id=1419106258]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House08" type="StaticBody3D" parent="." unique_id=755619562]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -79, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House08" unique_id=1269763559]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House08" unique_id=1087098300]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House08" unique_id=665427014]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House08" unique_id=1852869342]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House08" unique_id=1854122215]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House08" unique_id=1473488801]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House08" unique_id=674737860]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House08" unique_id=766245677]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House08" unique_id=1228054934]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House08" unique_id=1222335533]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House09" type="StaticBody3D" parent="." unique_id=416974649]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -64, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House09" unique_id=709778202]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House09" unique_id=1467091425]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House09" unique_id=2100114364]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House09" unique_id=792577930]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House09" unique_id=26929296]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House09" unique_id=429009532]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House09" unique_id=367641625]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House09" unique_id=1608080145]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House09" unique_id=400546002]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House09" unique_id=2006311328]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House10" type="StaticBody3D" parent="." unique_id=821022116]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -41, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House10" unique_id=1533671721]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House10" unique_id=80889518]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House10" unique_id=908559056]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House10" unique_id=239105661]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House10" unique_id=154609121]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House10" unique_id=1637091528]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House10" unique_id=1160781301]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House10" unique_id=1505291517]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House10" unique_id=171471868]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House10" unique_id=1865072815]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House11" type="StaticBody3D" parent="." unique_id=195814106]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House11" unique_id=14190004]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House11" unique_id=167281343]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House11" unique_id=798583104]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House11" unique_id=959496849]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House11" unique_id=1019011021]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House11" unique_id=957248177]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House11" unique_id=463995571]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House11" unique_id=1548379445]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House11" unique_id=1895006734]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House11" unique_id=897954180]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House12" type="StaticBody3D" parent="." unique_id=1893156717]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4.36, 102)
+
+[node name="Part1" type="MeshInstance3D" parent="House12" unique_id=1095059503]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House12" unique_id=1913491781]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House12" unique_id=664860374]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House12" unique_id=229907479]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House12" unique_id=1460893211]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House12" unique_id=710856470]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House12" unique_id=842128770]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House12" unique_id=276439086]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House12" unique_id=986903177]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House12" unique_id=1658283667]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House13" type="StaticBody3D" parent="." unique_id=37341297]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -94, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House13" unique_id=805395748]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House13" unique_id=498179651]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House13" unique_id=917592296]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House13" unique_id=151679119]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House13" unique_id=2140682290]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House13" unique_id=1451887536]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House13" unique_id=336746096]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House13" unique_id=830496925]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House13" unique_id=1710926073]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House13" unique_id=1191396476]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House14" type="StaticBody3D" parent="." unique_id=121612984]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -79, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House14" unique_id=1796599473]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House14" unique_id=1220957360]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House14" unique_id=1609566619]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House14" unique_id=352239899]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House14" unique_id=1157176611]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House14" unique_id=1292580159]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House14" unique_id=479112961]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House14" unique_id=623098818]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House14" unique_id=642852088]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House14" unique_id=39928677]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House15" type="StaticBody3D" parent="." unique_id=1150529447]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -64, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House15" unique_id=944042596]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House15" unique_id=434253867]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House15" unique_id=1286566335]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House15" unique_id=710448662]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House15" unique_id=1262041624]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House15" unique_id=2113366819]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House15" unique_id=951251190]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House15" unique_id=455473114]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House15" unique_id=1090474829]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House15" unique_id=1949174771]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House16" type="StaticBody3D" parent="." unique_id=443506255]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -41, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House16" unique_id=222840353]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House16" unique_id=513348398]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House16" unique_id=1768992119]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House16" unique_id=734163898]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House16" unique_id=118266009]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House16" unique_id=1483465209]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House16" unique_id=1343992336]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House16" unique_id=1427983577]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House16" unique_id=2038936571]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House16" unique_id=822452633]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House17" type="StaticBody3D" parent="." unique_id=1887532859]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House17" unique_id=280642616]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House17" unique_id=929865046]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House17" unique_id=2005635362]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House17" unique_id=841026562]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House17" unique_id=1323124088]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House17" unique_id=1910768858]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House17" unique_id=119627760]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House17" unique_id=1539915986]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House17" unique_id=504895533]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House17" unique_id=663361888]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House18" type="StaticBody3D" parent="." unique_id=3757089]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4.36, 126)
+
+[node name="Part1" type="MeshInstance3D" parent="House18" unique_id=1917558280]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House18" unique_id=1901735092]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House18" unique_id=808643685]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House18" unique_id=1563981461]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House18" unique_id=1433822548]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House18" unique_id=306741352]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House18" unique_id=1539336980]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House18" unique_id=1013193164]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House18" unique_id=14676290]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House18" unique_id=1715799071]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House19" type="StaticBody3D" parent="." unique_id=498812764]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -94, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House19" unique_id=1054744212]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House19" unique_id=1693235760]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House19" unique_id=1436667744]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House19" unique_id=1829728548]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House19" unique_id=269117044]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House19" unique_id=1479861252]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House19" unique_id=869476175]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House19" unique_id=1686272612]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House19" unique_id=1110565112]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House19" unique_id=388877420]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House20" type="StaticBody3D" parent="." unique_id=733040910]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -79, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House20" unique_id=1445861528]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House20" unique_id=477720601]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House20" unique_id=355942291]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House20" unique_id=1177062210]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House20" unique_id=368840326]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House20" unique_id=374086735]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House20" unique_id=962889127]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House20" unique_id=1488115019]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House20" unique_id=1326983722]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House20" unique_id=323032100]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House21" type="StaticBody3D" parent="." unique_id=294168295]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -64, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House21" unique_id=628115804]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House21" unique_id=1876793178]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House21" unique_id=208523200]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House21" unique_id=1582830056]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House21" unique_id=414612587]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House21" unique_id=214745922]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House21" unique_id=1082464116]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House21" unique_id=1129667915]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House21" unique_id=217789630]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House21" unique_id=521667300]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House22" type="StaticBody3D" parent="." unique_id=1233817911]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -41, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House22" unique_id=1577036044]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House22" unique_id=1249490550]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House22" unique_id=1910315802]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House22" unique_id=2078377091]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House22" unique_id=1011112902]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House22" unique_id=266142134]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House22" unique_id=579292606]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House22" unique_id=1157213620]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House22" unique_id=1280710051]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House22" unique_id=466264420]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House23" type="StaticBody3D" parent="." unique_id=1288730173]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House23" unique_id=650988344]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_7wo7h")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House23" unique_id=570991212]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House23" unique_id=768448138]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House23" unique_id=997574163]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House23" unique_id=1064934191]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House23" unique_id=2085852815]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House23" unique_id=510242178]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House23" unique_id=2052818133]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House23" unique_id=1537071939]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House23" unique_id=125570932]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")
+
+[node name="House24" type="StaticBody3D" parent="." unique_id=2058384138]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4.36, 141)
+
+[node name="Part1" type="MeshInstance3D" parent="House24" unique_id=516414873]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+material_override = SubResource("StandardMaterial3D_pqvi8")
+mesh = SubResource("BoxMesh_35upl")
+
+[node name="Part2" type="MeshInstance3D" parent="House24" unique_id=2098239278]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_q5nrs")
+
+[node name="Part3" type="MeshInstance3D" parent="House24" unique_id=559089620]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, 0.4706259, 0, -0.4706259, 0.88233286, 0, 4.04, -1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part4" type="MeshInstance3D" parent="House24" unique_id=582990480]
+transform = Transform3D(1, 0, 0, 0, 0.88233286, -0.4706259, 0, 0.4706259, 0.88233286, 0, 4.04, 1.64)
+material_override = SubResource("StandardMaterial3D_sq3sw")
+mesh = SubResource("BoxMesh_dnl03")
+
+[node name="Part5" type="MeshInstance3D" parent="House24" unique_id=1624037989]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 3.02)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_0btfk")
+
+[node name="Part6" type="MeshInstance3D" parent="House24" unique_id=1641509892]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part7" type="MeshInstance3D" parent="House24" unique_id=1808338151]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Part8" type="MeshInstance3D" parent="House24" unique_id=1988388566]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.025)
+material_override = SubResource("StandardMaterial3D_ces2b")
+mesh = SubResource("BoxMesh_la0qa")
+
+[node name="Part9" type="MeshInstance3D" parent="House24" unique_id=1907087932]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.96, 3.095)
+material_override = SubResource("StandardMaterial3D_ytdmm")
+mesh = SubResource("BoxMesh_3ag3b")
+
+[node name="Collision" type="CollisionShape3D" parent="House24" unique_id=863193098]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("BoxShape3D_nbra3")

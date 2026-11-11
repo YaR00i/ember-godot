@@ -231,7 +231,7 @@ func _fit_library_layout() -> void:
 	if _navigation == null or not is_inside_tree(): return
 	var room := size
 	if get_parent_control() != null: room = room.min(get_parent_control().size)
-	if Engine.is_editor_hint(): room = room.min(EditorInterface.get_editor_main_screen().size)
+	if Engine.is_editor_hint(): room = room.min(EditorInterface.get_base_control().size)
 	var wide_width := _navigation.get_combined_minimum_size().x + _library.custom_minimum_size.x + _detail_scroll.custom_minimum_size.x + 80.0
 	var wide_height := _navigation.get_combined_minimum_size().y + _header.get_combined_minimum_size().y + 24.0
 	var compact := room.x < wide_width or room.y < wide_height

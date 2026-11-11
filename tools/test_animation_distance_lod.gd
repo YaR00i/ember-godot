@@ -85,6 +85,10 @@ func make_fixture() -> void:
 	visual.unit = 1.0
 	visual.loaded = true
 	visual.current_motion = "idle"
+	# The real visual updates its avatar's crate/bracing offset before sampling.
+	# This synthetic rig still needs that container even without an imported mesh.
+	visual.avatar = Node3D.new()
+	visual.add_child(visual.avatar)
 	rig = Skeleton3D.new()
 	rig.name = "Rig"
 	rig.add_bone("Root")

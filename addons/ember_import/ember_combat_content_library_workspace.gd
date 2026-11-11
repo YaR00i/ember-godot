@@ -18,6 +18,7 @@ const ActionPanel := preload("res://addons/ember_import/ember_combat_action_insp
 const UnitPanel := preload("res://addons/ember_import/ember_combat_unit_inspector_panel.gd")
 const CommonSession = preload("res://addons/ember_import/ember_game_systems_session.gd")
 const CommonStore = preload("res://addons/ember_import/ember_game_systems_store.gd")
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 signal draft_requested(module: String, source: Resource)
 
 const KINDS := ["status", "effect", "action", "unit"]
@@ -46,6 +47,40 @@ var _duplicate_source: Resource
 var _selected_id := ""
 var _kind := "status"
 var _usage_counts := {}
+var _split: HSplitContainer
+var _library_panel: PanelContainer
+var _detail_panel: PanelContainer
+var _compact_pages: TabContainer
+var _compact_page_index := 0
+var _layout_queued := false
+var _refreshing_list := false
+
+
+func _ready() -> void:
+	resized.connect(_queue_library_layout)
+	visibility_changed.connect(_queue_library_layout)
+	get_viewport().size_changed.connect(_queue_library_layout)
+	_queue_library_layout()
+
+
+func _queue_library_layout() -> void:
+	if _layout_queued: return
+	_layout_queued = true; _fit_library_layout.call_deferred()
+
+
+func _fit_library_layout() -> void:
+	_layout_queued = false
+	if _split == null or not is_inside_tree(): return
+	var room := size.min((get_viewport_rect().end - global_position).max(Vector2.ZERO))
+	var compact := room.x < 1100
+	if _compact_pages.get_child_count() == 2: _compact_page_index = _compact_pages.current_tab
+	var panels_parent: Node = _compact_pages if compact else _split
+	for panel in [_library_panel, _detail_panel]:
+		if panel.get_parent() != panels_parent: panel.reparent(panels_parent)
+	_split.visible = not compact; _compact_pages.visible = compact
+	_library_panel.custom_minimum_size.x = 0 if compact else 430
+	_detail_panel.custom_minimum_size.x = 0 if compact else 560
+	if compact: _compact_pages.current_tab = clampi(_compact_page_index, 0, 1)
 
 
 func setup(editor_interface: EditorInterface, undo_redo: Object = null) -> void:
@@ -102,7 +137,7 @@ func refresh(preferred_id := "") -> void:
 func _build() -> void:
 	var heading_panel := PanelContainer.new()
 	heading_panel.add_theme_stylebox_override(
-		"panel", _panel_style(Color(0.055, 0.068, 0.088, 0.92), Color(0.20, 0.25, 0.32), 8)
+		"panel", _panel_style(WorkshopTheme.SURFACE, WorkshopTheme.BORDER, 8)
 	)
 	add_child(heading_panel)
 	var heading_margin := MarginContainer.new()
@@ -119,6 +154,7 @@ func _build() -> void:
 	heading.add_child(title)
 	var subtitle := Label.new()
 	subtitle.text = "Одна база для статусов, эффектов, приёмов, героев и противников"
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	subtitle.modulate = Color(0.62, 0.70, 0.80)
 	subtitle.add_theme_font_size_override("font_size", 12)
 	heading.add_child(subtitle)
@@ -134,17 +170,22 @@ func _build() -> void:
 	add_child(_kind_tabs)
 
 	var split := HSplitContainer.new()
+	_split = split
 	split.name = "CombatContentSplit"
 	split.split_offset = 500
 	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
+	_compact_pages = TabContainer.new(); _compact_pages.name = "CombatContentCompactPages"
+	_compact_pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_compact_pages.hide(); add_child(_compact_pages)
 	var library_panel := PanelContainer.new()
+	_library_panel = library_panel; library_panel.name = "Каталог"
 	library_panel.custom_minimum_size.x = 430
 	library_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	library_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	library_panel.add_theme_stylebox_override(
-		"panel", _panel_style(Color(0.045, 0.055, 0.071, 0.72), Color(0.16, 0.20, 0.26), 6)
+		"panel", _panel_style(WorkshopTheme.SURFACE_LOW, WorkshopTheme.BORDER, 6)
 	)
 	split.add_child(library_panel)
 	var library_margin := MarginContainer.new()
@@ -209,11 +250,12 @@ func _build() -> void:
 	library.add_child(library_hint)
 
 	var detail_panel := PanelContainer.new()
+	_detail_panel = detail_panel; detail_panel.name = "Карточка"
 	detail_panel.custom_minimum_size.x = 560
 	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	detail_panel.add_theme_stylebox_override(
-		"panel", _panel_style(Color(0.055, 0.064, 0.080, 0.72), Color(0.16, 0.20, 0.26), 6)
+		"panel", _panel_style(WorkshopTheme.SURFACE, WorkshopTheme.BORDER, 6)
 	)
 	split.add_child(detail_panel)
 	var detail_margin := MarginContainer.new()
@@ -260,6 +302,7 @@ func _build() -> void:
 	_status.add_theme_font_size_override("font_size", 12)
 	status_margin.add_child(_status)
 	_build_create_dialog()
+	_queue_library_layout()
 
 
 func _build_create_dialog() -> void:
@@ -354,6 +397,7 @@ func _resource_description(resource: Resource) -> String:
 func _refresh_list() -> void:
 	if _list == null:
 		return
+	_refreshing_list = true
 	var all := _resources()
 	var query := _search.text.strip_edges().to_lower() if _search != null else ""
 	_list.clear()
@@ -398,6 +442,7 @@ func _refresh_list() -> void:
 	_summary.text = "%d всего · %d показано" % [
 		all.size(), shown,
 	]
+	_refreshing_list = false
 
 
 func _usage_copy(resource: Resource) -> String:
@@ -436,6 +481,8 @@ func _on_item_selected() -> void:
 		return
 	_selected_id = str(item.get_metadata(0))
 	_show_selected()
+	if _compact_pages.visible and not _refreshing_list:
+		_compact_pages.current_tab = 1; _compact_page_index = 1
 
 
 func _on_item_activated() -> void:
@@ -541,6 +588,7 @@ func _show_selected() -> void:
 	toolbar.add_child(inspect)
 	var save := Button.new()
 	save.name = "CombatContentSave"
+	save.theme_type_variation = &"WorkshopPrimaryButton"
 	save.text = "Сохранить"
 	save.tooltip_text = "Записать изменения выбранного статуса, эффекта, действия или бойца."
 	save.disabled = resource.resource_path.is_empty()

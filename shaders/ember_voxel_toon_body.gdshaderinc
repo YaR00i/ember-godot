@@ -12,6 +12,7 @@ render_mode cull_back;
 #endif
 
 uniform int toon_steps : hint_range(3, 5) = 4;
+#include "res://shaders/ember_object_snow.gdshaderinc"
 #ifdef EMBER_OBJECT_FACETED_LEAVES
 uniform sampler2D faceted_leaf_shape : filter_linear_mipmap, repeat_disable;
 uniform float faceted_leaf_shape_amount : hint_range(0.0,1.0) = 0.0;
@@ -34,6 +35,12 @@ varying float voxel_object_light_weight;
 #include "res://shaders/ember_object_look_clip.gdshaderinc"
 #ifdef EMBER_OBJECT_PAINTED_FOLIAGE_STUDY
 #include "res://shaders/ember_painted_foliage_study.gdshaderinc"
+#endif
+#ifdef EMBER_OAK_V9_LIGHT
+#define EMBER_VEGETATION_CUSTOM_LIGHT
+#include "res://world_look/grass_lighting.gdshaderinc"
+uniform vec3 oak_leaf_shadow_tint : source_color = vec3(0.56, 0.72, 0.58);
+uniform float oak_leaf_shadow_fill : hint_range(0.0, 0.5) = 0.16;
 #endif
 #ifdef EMBER_OBJECT_BARK_STUDY
 #include "res://shaders/ember_object_bark_study.gdshaderinc"
@@ -123,6 +130,8 @@ void fragment() {
 		}
 	}
 #endif
+	ember_object_snow(surface_local_position, (INV_VIEW_MATRIX * vec4(VERTEX,1.0)).xyz,
+		mat3(INV_VIEW_MATRIX) * normalize(NORMAL), ALBEDO, ROUGHNESS, SPECULAR);
  // Extrapolate the continuous view position; never reconstruct it through world space.
  vec3 local_normal = normalize(cross(dFdx(surface_local_position), dFdy(surface_local_position)) + vec3(0.0000001));
  vec3 sample_delta = ember_texel_sample(surface_local_position, surface_local_position, local_normal, voxel_light_cell, 0.0);
@@ -151,6 +160,11 @@ void light() {
 		leaf_attenuation=mix(1.0,ATTENUATION,painted_leaf_shadow_strength);
 	}
 #endif
+#ifdef EMBER_OAK_V9_LIGHT
+	float diffuse = ember_vegetation_diffuse(dot(NORMAL, LIGHT), leaf_attenuation);
+	vec3 shade = mix(oak_leaf_shadow_tint * oak_leaf_shadow_fill, vec3(1.0), diffuse);
+	DIFFUSE_LIGHT = max(DIFFUSE_LIGHT, LIGHT_COLOR * shade / PI);
+#else
 	vec2 leaf_response=ember_painterly_light(NORMAL,NORMAL,NORMAL,NORMAL,VIEW,LIGHT,1.0,rim_weight);
 	float brightness=leaf_response.x;
 	vec3 tint=ember_painted_grass_tint(NORMAL,LIGHT,ALBEDO*LIGHT_COLOR);
@@ -172,6 +186,7 @@ void light() {
 		float shade=smoothstep(0.08,0.92,1.0-leaf_attenuation);
 		DIFFUSE_LIGHT+=LIGHT_COLOR*mix(vec3(0.85,0.96,1.0),painterly_grass_shadow_color,shade)*shade*painterly_grass_shadow_fill/PI;
 	}
+#endif
 #else
 	float surface_attenuation = ATTENUATION;
 #ifdef EMBER_OBJECT_BARK_STUDY

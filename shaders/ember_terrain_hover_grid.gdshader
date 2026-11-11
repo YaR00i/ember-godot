@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_back, blend_mix;
 
+#include "res://shaders/ember_surface_grid.gdshaderinc"
+
 uniform vec2 fade_center;
 uniform float brush_radius = 8.0;
 uniform float fade_radius = 24.0;
@@ -23,15 +25,8 @@ void vertex() {
 	terrain_normal = NORMAL;
 }
 
-float grid_line(vec2 position, float spacing, float width_px) {
-	vec2 phase = mod(position, vec2(spacing));
-	vec2 distance_to_line = min(phase, vec2(spacing) - phase);
-	vec2 pixel = max(fwidth(position) * width_px, vec2(0.045));
-	vec2 line = vec2(1.0) - smoothstep(vec2(0.0), pixel, distance_to_line);
-	return max(line.x, line.y);
-}
-
 void fragment() {
+	if (CAMERA_VISIBLE_LAYERS == (1u << 18u)) { discard; }
 	if (side_paint) {
 		vec3 offset = terrain_position - side_center;
 		vec3 tangent = offset - side_normal * dot(offset, side_normal);
@@ -50,8 +45,8 @@ void fragment() {
 		discard;
 	}
 	float fade = 1.0 - smoothstep(brush_radius, fade_radius, distance_to_brush);
-	float subblock = grid_line(terrain_xz, subblock_size, 1.4);
-	float block = grid_line(terrain_xz, block_size, 1.6);
+	float subblock = surface_grid_line(terrain_xz, subblock_size, 1.4, 0.045);
+	float block = surface_grid_line(terrain_xz, block_size, 1.6, 0.045);
 	float white_alpha = max(subblock * 0.57, block * 0.82);
 
 	vec2 from_start = terrain_xz - selected_origin;

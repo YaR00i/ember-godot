@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://pieces/geometry/rock_mesh.res" id="mesh"]
+[ext_resource type="Shape3D" path="res://pieces/geometry/rock_collision.res" id="shape"]
+[ext_resource type="Material" path="res://pieces/materials/rock.tres" id="look"]
+
+[node name="Скала" type="StaticBody3D"]
+collision_mask = 0
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(2.4, 0, 0, 0, 2.4, 0, 0, 0, 2.4, -3.6, 0, -2.4)
+mesh = ExtResource("mesh")
+material_override = ExtResource("look")
+instance_shader_parameters/mesh_units_to_meters = 2.4
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(2.4, 0, 0, 0, 2.4, 0, 0, 0, 2.4, -3.6, 0, -2.4)
+shape = ExtResource("shape")

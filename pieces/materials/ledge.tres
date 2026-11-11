@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://38j03gqv47vp"]
+
+[ext_resource type="Shader" uid="uid://y4fpfxkldogd" path="res://pieces/materials/location_piece.gdshader" id="shader"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("shader")
+shader_parameter/top_uv_scale = 0.25
+shader_parameter/side_uv_scale = 0.25
+shader_parameter/sides = Color(0.98, 0.98, 0.98, 1)
+shader_parameter/top = Color(1, 1, 1, 1)

@@ -94,7 +94,7 @@ func build(document: EmberTerrainPilotResource, shapes: Array[Dictionary], phase
 				var cell := Vector2i(point)
 				if cell.x < 0 or cell.y < 0 or cell.x >= document.width or cell.y >= document.depth: continue
 				var column := document.column_index(cell.x, cell.y)
-				if document.column_value("water_materials", column) == 0 or document.column_value("water_levels", column) <= document.column_value("heights", column): continue
+				if document.column_value("water_materials", column) == 0 or document.column_value("water_levels", column) <= document.water_floor_value(column): continue
 				# A local field cannot couple different authored water levels.
 				if document.column_value("water_levels", column) != document.column_value("water_levels", document.column_index(clampi(center_cell.x, 0, document.width - 1), clampi(center_cell.y, 0, document.depth - 1))): continue
 				fluid[index] = 1
@@ -109,7 +109,7 @@ func build(document: EmberTerrainPilotResource, shapes: Array[Dictionary], phase
 					var channel := _bilinear(phase, point / 16.0 - Vector2.ONE * 0.5)
 					var radius: float = lerpf(0.30, 3.0, settings.opening)
 					spatial = (channel.r + (sqrt(channel.g * channel.g + radius * radius) - radius) * 1.35) * TAU / maxf(settings.spacing, 3.0)
-					var depth := float(document.column_value("water_levels", column) - document.column_value("heights", column)) + float(settings.get("offset",0.0))
+					var depth := float(document.column_value("water_levels", column) - document.water_floor_value(column)) + float(settings.get("offset",0.0))
 					var bank: float = sea.shore_distance(point) * 3.0 / 8.0 if sea != null and sea.has_method("shore_distance") else (shore.get_pixel(clampi(cell.x, 0, shore.get_width()-1), clampi(cell.y, 0, shore.get_height()-1)).r * 255.0 / 8.0 if shore != null else 20.0)
 					taper = smoothstep(0.0, 12.0, depth) * smoothstep(0.25, 3.0, bank)
 				for frame in FRAMES:

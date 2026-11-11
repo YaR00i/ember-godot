@@ -78,6 +78,9 @@ const ASYNC_METHODS: Array[String] = [
 
 
 func _ready() -> void:
+	if OS.has_feature("template"):
+		set_process(false)
+		return
 	# Independent saved-data checks must not replace the gameplay IPC handshake.
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--ember-library-check="):
@@ -134,7 +137,7 @@ func _exit_tree() -> void:
 	_signal_watchers.clear()
 	_signal_watcher_gen.clear()
 	# Clean up ready handshake file so the editor doesn't see a stale signal
-	if FileAccess.file_exists(_ready_path):
+	if not _ready_path.is_empty() and FileAccess.file_exists(_ready_path):
 		DirAccess.remove_absolute(_ready_path)
 
 

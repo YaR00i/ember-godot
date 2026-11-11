@@ -68,10 +68,9 @@ static func resource_path(unit_id: String) -> String:
 
 static func _resource_files() -> PackedStringArray:
 	var result := PackedStringArray()
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return result
-	for filename in dir.get_files():
+	var files := ResourceLoader.list_directory(ROOT)
+	files.sort()
+	for filename in files:
 		if filename.get_extension().to_lower() == "tres":
 			result.append(filename)
 	return result

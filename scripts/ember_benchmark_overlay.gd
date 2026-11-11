@@ -4,6 +4,7 @@ extends Label
 
 const SHADOW_PROFILES := [0, 2, 4, 8, 12, 16]
 const SAMPLE_COUNT := 240
+const DiagnosticView=preload("res://scripts/ember_world_diagnostic_view.gd")
 
 var map: EmberMapLoader
 var _samples := PackedFloat32Array()
@@ -18,13 +19,20 @@ var _original_debug_draw := Viewport.DEBUG_DRAW_DISABLED
 var _original_lod_threshold := 1.0
 var _automatic_lod := true
 var _owns_geometry_view := false
+var _diagnostic_view:Node
+var _journal_enabled := false
 
 
 func _ready() -> void:
 	_samples.resize(SAMPLE_COUNT)
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	position = Vector2(14, 52)
+	position = Vector2(14, 80)
+	autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	size.x=minf(1050.,get_viewport().get_visible_rect().size.x-28.)
+	add_theme_font_size_override("font_size",14)
+	var background=StyleBoxFlat.new();background.bg_color=Color(0.025,0.04,0.065,0.86)
+	background.set_content_margin_all(10.);add_theme_stylebox_override("normal",background)
 	add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 	add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.92))
 	add_theme_constant_override("shadow_offset_x", 2)
@@ -38,9 +46,12 @@ func _ready() -> void:
 		_automatic_lod = viewport.mesh_lod_threshold > 0.0
 		_viewport_rid = viewport.get_viewport_rid()
 		RenderingServer.viewport_set_measure_render_time(_viewport_rid, true)
+	if "--ember-world-trace" in OS.get_cmdline_user_args():
+		set_world_journal(true)
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_diagnostic_view):_diagnostic_view.close()
 	if _owns_geometry_view and is_instance_valid(get_viewport()):
 		get_viewport().debug_draw = _original_debug_draw
 		get_viewport().mesh_lod_threshold = _original_lod_threshold
@@ -53,10 +64,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if key == null or not key.pressed or key.echo:
 		return
 	if key.keycode == KEY_F2:
-		if key.shift_pressed:
+		if key.alt_pressed:
+			set_world_journal(not _journal_enabled)
+		elif key.ctrl_pressed:
+			set_geometry_view(0)
+		elif key.shift_pressed:
 			set_geometry_lod_enabled(not _automatic_lod)
 		else:
-			set_geometry_view((_geometry_view + 1) % 3)
+			set_geometry_view((_geometry_view + 1) % 6)
 		visible = true
 		get_viewport().set_input_as_handled()
 	elif key.keycode == KEY_F3:
@@ -84,12 +99,33 @@ func _remember_geometry_view() -> void:
 	_owns_geometry_view = true
 
 
+func set_world_journal(enabled: bool, log_path := "") -> void:
+	_journal_enabled = enabled
+	_sync_diagnostic_view(log_path)
+	if is_instance_valid(_diagnostic_view):
+		print("EMBER_WORLD_JOURNAL ", ProjectSettings.globalize_path(_diagnostic_view.log_path))
+
+func _sync_diagnostic_view(log_path := "") -> void:
+	if _journal_enabled or _geometry_view >= 3:
+		if not is_instance_valid(_diagnostic_view):
+			_diagnostic_view=DiagnosticView.new()
+			add_child(_diagnostic_view)
+			_diagnostic_view.mode=_geometry_view
+			_diagnostic_view.start(map, log_path)
+		_diagnostic_view.mode=_geometry_view
+	elif is_instance_valid(_diagnostic_view):
+		_diagnostic_view.close()
+		_diagnostic_view.queue_free()
+		_diagnostic_view=null
+
 func set_geometry_view(mode: int) -> void:
 	_remember_geometry_view()
-	_geometry_view = clampi(mode, 0, 2)
-	get_viewport().debug_draw = [
-		_original_debug_draw, Viewport.DEBUG_DRAW_LIGHTING, Viewport.DEBUG_DRAW_WIREFRAME,
-	][_geometry_view]
+	_geometry_view = clampi(mode, 0, 5)
+	if _geometry_view>=3:
+		get_viewport().debug_draw=Viewport.DEBUG_DRAW_DISABLED
+	else:
+		get_viewport().debug_draw = [_original_debug_draw, Viewport.DEBUG_DRAW_LIGHTING, Viewport.DEBUG_DRAW_WIREFRAME][_geometry_view]
+	_sync_diagnostic_view()
 	_reset_samples()
 
 
@@ -144,9 +180,18 @@ func _summary() -> String:
 		shadow_primitives=RenderingServer.viewport_get_render_info(_viewport_rid,RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW,RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)
 	var budget := map.omni_shadow_count if map else 0
 	var atlas := map.lamp_shadow_size if map else 0
+	if is_instance_valid(_diagnostic_view):
+		return "\n".join([
+			"ДИАГНОСТИКА · F2 вид · Ctrl+F2 обычный · Shift+F2 LOD · F3 скрыть",
+			"Вид: %s · %s"%[["цвета фактического LOD","загрузка и очереди","стоимость и ошибки"][_geometry_view-3],"LOD мешей включены" if _automatic_lod else "LOD мешей выключены"],
+			_diagnostic_view.summary(),
+			"CPU %.2f / GPU %.2f ms · draws %d (+тени %d) · tri %d (+тени %d)"%[cpu_ms,gpu_ms,visible_draws,shadow_draws,visible_primitives,shadow_primitives],
+			"Служебный вид меняет alpha/ветер; FPS здесь не принимает игровую оптимизацию."
+		])
 	return "\n".join([
-		"ДИАГНОСТИКА · F2 вид · Shift+F2 LOD · F3 скрыть · F4 свет · F7 крыша",
-		"Вид: %s · LOD: %s" % [["обычный","без материалов (свет прежний)","сетка фактической геометрии"][_geometry_view],"автоматически по камере" if _automatic_lod else "полная геометрия, LOD выключены"],
+		"ДИАГНОСТИКА · F2 вид · Ctrl+F2 обычный · Shift+F2 LOD · F3 скрыть · F4 свет · F7 крыша",
+		"Вид: %s · LOD: %s" % [["обычный","без материалов (свет прежний)","сетка фактической геометрии","цвета фактического LOD","загрузка и очереди","стоимость и ошибки"][_geometry_view],"автоматически по камере" if _automatic_lod else "полные индексы мешей; Terrain3D clipmap отдельно"],
+		_diagnostic_view.summary() if is_instance_valid(_diagnostic_view) else "",
 		"Служебный вид меняет alpha/vertex эффекты; это диагностика, не игровой FPS PASS." if _geometry_view>0 else "Плотность, дальность, физика и исходные материалы сохраняются.",
 		"локальные тени: %d/%d · budget %d · atlas %d" % [
 			map.omni_shadow_active_count() if map else 0,
