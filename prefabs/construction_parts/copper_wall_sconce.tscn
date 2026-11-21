@@ -1,0 +1,113 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.227451, 0.231373, 0.223529, 1)
+roughness = 0.77
+
+[sub_resource type="StandardMaterial3D" id="Copper"]
+albedo_color = Color(0.607843, 0.352941, 0.215686, 1)
+roughness = 0.77
+
+[sub_resource type="StandardMaterial3D" id="Shade"]
+albedo_color = Color(1, 0.835294, 0.560784, 1)
+roughness = 0.77
+emission_enabled = true
+emission = Color(1, 0.835294, 0.560784, 1)
+emission_energy_multiplier = 0.65
+
+[sub_resource type="BoxMesh" id="PlateIron"]
+material = SubResource("Iron")
+size = Vector3(0.112, 0.29, 0.028)
+
+[sub_resource type="BoxMesh" id="ArmIron"]
+material = SubResource("Iron")
+size = Vector3(0.042, 0.042, 0.17)
+
+[sub_resource type="BoxMesh" id="StemCopper"]
+material = SubResource("Copper")
+size = Vector3(0.061, 0.094, 0.064)
+
+[sub_resource type="BoxMesh" id="FootCopper"]
+material = SubResource("Copper")
+size = Vector3(0.18, 0.032, 0.159)
+
+[sub_resource type="BoxMesh" id="GlassShade"]
+material = SubResource("Shade")
+size = Vector3(0.129, 0.155, 0.124)
+
+[sub_resource type="BoxMesh" id="FrameIron"]
+material = SubResource("Iron")
+size = Vector3(0.017, 0.158, 0.018)
+
+[sub_resource type="CylinderMesh" id="RoofCopper"]
+material = SubResource("Copper")
+top_radius = 0
+bottom_radius = 0.5
+height = 1.0
+radial_segments = 4
+rings = 1
+
+[sub_resource type="CylinderMesh" id="FinialIron"]
+material = SubResource("Iron")
+top_radius = 0.5
+bottom_radius = 0.5
+height = 1.0
+radial_segments = 6
+rings = 1
+
+[node name="CopperWallSconce" type="Node3D"]
+
+[node name="Plate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, 0.014)
+mesh = SubResource("PlateIron")
+
+[node name="Arm" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.061, 0.095)
+mesh = SubResource("ArmIron")
+
+[node name="Stem" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.026, 0.173)
+mesh = SubResource("StemCopper")
+
+[node name="Foot" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.031, 0.171)
+mesh = SubResource("FootCopper")
+
+[node name="Glass" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.116, 0.171)
+mesh = SubResource("GlassShade")
+
+[node name="Frame" type="MeshInstance3D" parent="."]
+position = Vector3(-0.067, 0.116, 0.104)
+mesh = SubResource("FrameIron")
+
+[node name="Frame2" type="MeshInstance3D" parent="."]
+position = Vector3(0.067, 0.116, 0.104)
+mesh = SubResource("FrameIron")
+
+[node name="Frame3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.067, 0.116, 0.238)
+mesh = SubResource("FrameIron")
+
+[node name="Frame4" type="MeshInstance3D" parent="."]
+position = Vector3(0.067, 0.116, 0.238)
+mesh = SubResource("FrameIron")
+
+[node name="Roof" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.233, 0.171)
+scale = Vector3(0.203, 0.083, 0.18)
+rotation = Vector3(0, 0.785398, 0)
+mesh = SubResource("RoofCopper")
+
+[node name="Finial" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.28, 0.171)
+scale = Vector3(0.044, 0.036, 0.044)
+mesh = SubResource("FinialIron")
+
+[node name="Light" type="OmniLight3D" parent="."]
+position = Vector3(0, 0.11, 0.245)
+light_color = Color(1, 0.79, 0.52, 1)
+light_energy = 0.8
+light_specular = 0.0
+omni_range = 2.8
+metadata/ember_keep_light_settings = true

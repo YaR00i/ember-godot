@@ -20,12 +20,12 @@ static func set_push(
 		return
 	if state.has("grid") and actor.has("cell") and target.has("cell"):
 		var target_cell: Vector2i = target.get("cell", Vector2i.ZERO)
-		var destination := push_destination(state, actor.cell, target_cell)
-		if destination != INVALID_CELL:
+		var push_target := push_destination(state, actor.cell, target_cell)
+		if push_target != INVALID_CELL:
 			var moves: Dictionary = resolved.get("moves", {})
-			moves[str(target.get("id", ""))] = destination
+			moves[str(target.get("id", ""))] = push_target
 			resolved["moves"] = moves
-			var fall := Terrain.fall_damage(state, target_cell, destination)
+			var fall := Terrain.fall_damage(state, target_cell, push_target)
 			if fall > 0:
 				DamageRules.add_damage(resolved, str(target.get("id", "")), fall)
 				resolved["fallDamage"] = int(resolved.get("fallDamage", 0)) + fall

@@ -109,13 +109,14 @@ Godot-плагин **Ember Migration Tools** объединяет основны
 
 ## Быстрый запуск
 
-Целевая версия — **Godot 4.7.2 Forward+**. Проверенный Windows-бинарник находится
+Рабочая версия — **Godot 4.8 beta 2 Forward+**. Windows-бинарник находится
 в `tools/godot/`.
 
-- `edit.bat` — открыть проект в редакторе Godot;
-- `run.bat` — запустить основную сцену;
-- `scenes/fan_town.tscn` — текущая основная запускаемая сцена;
-- `scenes/agent_sandbox.tscn` — механический sandbox исследования;
+- Ярлык **Ember — редактор** на рабочем столе и `edit.bat` открывают Островную деревню.
+  Меню **Карты** в верхней панели 3D открывает остальные игровые карты в том же редакторе.
+- `run.bat` или `F5` — начать игру на [Островной деревне](scenes/ember_village_island/ember_village_island.tscn) или продолжить сохранение.
+- Основная карта для редактирования — Островная деревня. В игре она доступна
+  через «Esc → Проверка локаций → Основная карта».
 - `scenes/combat_lab.tscn` — боевая лаборатория и тестовые арены.
 
 Основное управление исследованием:
@@ -150,7 +151,7 @@ runtime и новые Resources от него не зависят.
 Узкие Godot-тесты запускаются без открытия editor:
 
 ```powershell
-tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path . --script res://tools/test_combat_grid.gd
+tools\godot\Godot_v4.8-beta2_win64_console.exe --headless --path . --script res://tools/test_combat_grid.gd
 ```
 
 Пакетная проверка базовых контрактов:

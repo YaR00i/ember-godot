@@ -26,6 +26,7 @@ void vertex() {
 }
 
 void fragment() {
+	if (CAMERA_VISIBLE_LAYERS == (1u << 18u)) { discard; }
 	if (side_paint) {
 		vec3 offset = terrain_position - side_center;
 		vec3 tangent = offset - side_normal * dot(offset, side_normal);

@@ -27,7 +27,10 @@ def prepare(source, destination):
         shutil.copyfile(asset, destination / 'scenes' / asset.name)
     for asset in (source / 'scenes').glob('traversal_*_park.tscn'):
         shutil.copyfile(asset, destination / 'scenes' / asset.name)
-    shutil.copytree(source / 'content/world_terrains/chapter1', destination / 'content/world_terrains/chapter1')
+    shutil.copytree(source / 'scenes/chapter1_ground', destination / 'scenes/chapter1_ground')
+    shutil.copytree(source / 'addons/terrain_3d', destination / 'addons/terrain_3d', dirs_exist_ok=True)
+    for relative in ('world_look', 'ember_assets'):
+        shutil.copytree(source / relative, destination / relative, dirs_exist_ok=True)
     for relative in ('prefabs/voxels/vox_painted_maple_autumn_palette.tscn',
                      'content/voxel_models/vox_painted_maple_autumn_palette.tres',
                      'prefabs/voxels/meshes/grass_card_contour.res',
@@ -38,9 +41,11 @@ def prepare(source, destination):
                      'prefabs/items/chapter1_ice_slope.tscn',
                      'prefabs/items/chapter1_pipe_slide.tscn',
                      'prefabs/items/chapter1_team_gate.tscn',
+                     'prefabs/items/chapter1_team_bridge.tscn',
                      'prefabs/items/chapter1_tide_cache.tscn',
                      'prefabs/items/chapter1_fishing_stop.tscn',
                      'prefabs/items/chapter1_tide_battle.tscn', 'prefabs/items/shore_boar_visual.tscn',
+                     'prefabs/items/shore_keeper_visual.tscn', 'prefabs/voxels/vox_fan_flowers.tscn',
                      'prefabs/items/autumn_leaf_pile.scn', 'prefabs/items/autumn_leaf_scatter.scn',
                      'content/material_studies/foliage/autumn_leaf_atlas_v2.res',
                      'prefabs/voxels/meshes/quest_carry_crate_block.res',
@@ -67,7 +72,7 @@ renderer/rendering_method="gl_compatibility"
 ''', encoding='utf-8')
 
 
-def run(source, project, script_source, godot, resume, existing, day1=False, day1_clip=False, team_gate=False, tide_cache=False, fishing=False, pressure_battle=False, zipline=False, ice_slope=False, pipe_slide=False, traversal_parks=False):
+def run(source, project, script_source, godot, resume, existing, day1=False, day1_clip=False, team_gate=False, tide_cache=False, fishing=False, pressure_battle=False, zipline=False, ice_slope=False, pipe_slide=False, traversal_parks=False, day2=False, day2_side=False, day2_with_errands=False):
     target = project / 'tools/test_chapter1_blockout.gd'
     if target.resolve() != script_source.resolve():
         shutil.copyfile(script_source, target)
@@ -78,6 +83,12 @@ def run(source, project, script_source, godot, resume, existing, day1=False, day
         command += ['--', '--resume-interiors']
     elif day1_clip:
         command += ['--', '--day1-clip']
+    elif day2_with_errands:
+        command += ["--", "--day2-with-errands"]
+    elif day2_side:
+        command += ["--", "--day2-side"]
+    elif day2:
+        command += ["--", "--day2"]
     elif day1:
         command += ['--', '--day1']
     elif team_gate:
@@ -105,7 +116,8 @@ def run(source, project, script_source, godot, resume, existing, day1=False, day
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
     output = result.stdout + result.stderr
     print(output, end='')
-    if result.returncode or 'ERROR:' in output or 'CHECK FAIL' in output or 'CHAPTER1 BLOCKOUT PASS' not in result.stdout:
+    passed = 'CHAPTER1 BLOCKOUT PASS' in result.stdout or 'CHAPTER1 TERRAIN3D PASS' in result.stdout
+    if result.returncode or 'ERROR:' in output or 'CHECK FAIL' in output or not passed:
         raise SystemExit(1)
 
 
@@ -115,6 +127,9 @@ def main():
     parser.add_argument('--fixture', type=Path)
     parser.add_argument('--godot', type=Path)
     parser.add_argument('--resume-interiors', action='store_true')
+    parser.add_argument('--day2', action='store_true', help='Play Day 1 handoff and the complete main route of Day 2')
+    parser.add_argument('--day2-side', action='store_true', help='Play and reload the three independent fair errands')
+    parser.add_argument('--day2-with-errands', action='store_true', help='Play both days with all three fair errands on Terrain3D')
     parser.add_argument('--day1', action='store_true', help='Check only the authored first-day quest route')
     parser.add_argument('--day1-clip', action='store_true', help='Check Day 1 with a staged local Hoshi clip at handover')
     parser.add_argument('--team-gate', action='store_true', help='Check the companion lever and cave gate')
@@ -132,7 +147,7 @@ def main():
     if args.fixture:
         if args.day1_clip:
             parser.error('--day1-clip writes quest fixtures and requires a fresh disposable project')
-        run(source, args.fixture.resolve(), script, godot, args.resume_interiors, True, args.day1, team_gate=args.team_gate, tide_cache=args.tide_cache, fishing=args.fishing, pressure_battle=args.pressure_battle, zipline=args.zipline, ice_slope=args.ice_slope, pipe_slide=args.pipe_slide, traversal_parks=args.traversal_parks)
+        run(source, args.fixture.resolve(), script, godot, args.resume_interiors, True, args.day1, team_gate=args.team_gate, tide_cache=args.tide_cache, fishing=args.fishing, pressure_battle=args.pressure_battle, zipline=args.zipline, ice_slope=args.ice_slope, pipe_slide=args.pipe_slide, traversal_parks=args.traversal_parks, day2=args.day2, day2_side=args.day2_side, day2_with_errands=args.day2_with_errands)
     else:
         with tempfile.TemporaryDirectory(prefix='ember-chapter1-gate-') as temporary:
             project = Path(temporary)
@@ -142,7 +157,7 @@ def main():
                 (project / local).mkdir(parents=True, exist_ok=True)
                 for name in ('avatar.scn', 'motion.res'):
                     shutil.copyfile(source / local / name, project / local / name)
-            run(source, project, script, godot, args.resume_interiors, False, args.day1, args.day1_clip, args.team_gate, args.tide_cache, args.fishing, args.pressure_battle, args.zipline, args.ice_slope, args.pipe_slide, args.traversal_parks)
+            run(source, project, script, godot, args.resume_interiors, False, args.day1, args.day1_clip, args.team_gate, args.tide_cache, args.fishing, args.pressure_battle, args.zipline, args.ice_slope, args.pipe_slide, args.traversal_parks, args.day2, args.day2_side, args.day2_with_errands)
 
 
 if __name__ == '__main__':

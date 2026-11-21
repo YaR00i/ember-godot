@@ -14,7 +14,7 @@ static var _pending_encounter_id := ""
 static var _active_encounter_id := ""
 static var _return_scene_path := ""
 static var _return_action_id := ""
-static var _return_steps: Array[Dictionary] = []
+static var _return_rewards: Array[Dictionary] = []
 static var _pending_party_snapshot: Dictionary = {}
 static var _active_party_snapshot: Dictionary = {}
 static var _pending_inventory_snapshot: Dictionary = {}
@@ -88,6 +88,9 @@ static func change_scene(
 		last_start_error = "\n".join(validation)
 		return ERR_INVALID_DATA
 	if progress != null:
+		if not progress.can_interrupt_companion_hold():
+			last_start_error = "Сначала закрепи проход."
+			return ERR_BUSY
 		var roster_errors := encounter.active_party_errors(progress.active_hero_ids)
 		if not roster_errors.is_empty():
 			last_start_error = "\n".join(roster_errors)
@@ -109,7 +112,7 @@ static func change_scene(
 	_active_strategy_snapshot = []
 	_return_scene_path = tree.current_scene.scene_file_path
 	_result_applied = false
-	_return_steps.clear()
+	_return_rewards.clear()
 	_in_place_host = weakref(world_host) if world_host != null else null
 	var error: Error = world_host.begin_in_place(encounter) if world_host != null else tree.change_scene_to_file(COMBAT_SCENE)
 	if error != OK:
@@ -183,7 +186,7 @@ static func finish(
 	var report := CombatResult.build(encounter, combat_state, outcome)
 	var host: Node = _in_place_host.get_ref() if _in_place_host != null else null
 	if is_instance_valid(host): host.prepare_return(combat_state)
-	_return_steps.clear()
+	_return_rewards.clear()
 	if progress != null:
 		progress.apply_combat_result(
 			combat_state,
@@ -200,8 +203,13 @@ static func finish(
 			var item_id := str(raw_step.get("itemId", ""))
 			var before := int(progress.inventory.get(item_id, 0))
 			var granted := progress.grant_item(item_id, int(raw_step.get("count", 1)), false)
-			if granted.get("ok", false):
-				_return_steps.append({"type": "show_item_reward", "itemId": item_id, "before": before, "after": int(progress.inventory.get(item_id, before))})
+			var added := int(progress.inventory.get(item_id, before)) - before
+			if granted.get("ok", false) and added > 0:
+				_return_rewards.append({
+					"itemId": item_id,
+					"nameRu": str(granted.nameRu),
+					"count": added,
+				})
 		progress.save_autosave()
 		if not is_instance_valid(host): progress.arm_saved_spawn_restore()
 	_return_action_id = encounter.action_for_outcome(outcome).strip_edges()
@@ -220,7 +228,7 @@ static func finish(
 		return_path = progress.resume_scene_path() if progress != null else EmberMapTransition.scene_path(EmberMapTransition.DEFAULT_MAP_ID)
 	if return_path.is_empty() or not ResourceLoader.exists(return_path):
 		_return_action_id = ""
-		_return_steps.clear()
+		_return_rewards.clear()
 		return ERR_FILE_NOT_FOUND
 	return tree.change_scene_to_file(return_path)
 
@@ -289,7 +297,7 @@ static func abandon_active_encounter() -> void:
 	_active_strategy_snapshot = []
 	_return_scene_path = ""
 	_return_action_id = ""
-	_return_steps.clear()
+	_return_rewards.clear()
 	_result_applied = false
 
 
@@ -299,11 +307,9 @@ static func consume_return_action() -> String:
 	return result
 
 
-static func consume_return_steps() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for step in _return_steps:
-		result.append(step.duplicate(true))
-	_return_steps.clear()
+static func consume_return_rewards() -> Array[Dictionary]:
+	var result := _return_rewards
+	_return_rewards = []
 	return result
 
 

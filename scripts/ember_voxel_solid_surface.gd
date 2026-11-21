@@ -246,7 +246,7 @@ static func look_geometry(model:Dictionary,pulls:PackedFloat32Array)->Dictionary
 	for pull in pulls:has_pull=has_pull or pull>0.0
 	if volume and not detailed.is_empty():
 		var custom:PackedFloat32Array=detailed[Mesh.ARRAY_CUSTOM0]
-		var normals:=PackedVector3Array();normals.resize(custom.size()/4)
+		var normals:=PackedVector3Array();normals.resize(int(float(custom.size())/4))
 		for i in normals.size():normals[i]=Vector3(custom[i*4],custom[i*4+1],custom[i*4+2])
 		detailed[Mesh.ARRAY_NORMAL]=normals
 	elif not volume and has_pull:
@@ -509,7 +509,7 @@ static func detailed_volume_from_boundary(boundary:ArrayMesh)->ArrayMesh:
 	for surface in boundary.get_surface_count():
 		var arrays:=boundary.surface_get_arrays(surface)
 		var custom:PackedFloat32Array=arrays[Mesh.ARRAY_CUSTOM0]
-		var normals:=PackedVector3Array();normals.resize(custom.size()/4)
+		var normals:=PackedVector3Array();normals.resize(int(float(custom.size())/4))
 		for i in normals.size():normals[i]=Vector3(custom[i*4],custom[i*4+1],custom[i*4+2])
 		arrays[Mesh.ARRAY_NORMAL]=normals;arrays[Mesh.ARRAY_TANGENT]=null
 		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},CUSTOM_FORMAT)
@@ -533,36 +533,52 @@ static func living_pulls(material_ids: PackedStringArray) -> PackedFloat32Array:
 
 ## Cached wrapper: the mesh depends on the Source, the object scale and the pull of every palette slot.
 ## Returns an empty mesh when no material asks for a pull.
-static func living_mesh(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> ArrayMesh:
-	# Check the existing derived cache before rescanning every occupied cell.
-	# Include topology: the same voxels can intentionally switch to a volume.
+static func living_key(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> String:
 	var profile:Dictionary=model.get("solidSurface",{})
 	var shape_key := "%d|%d|%d|%d|%s|%s|%d" % [hash(str(profile.get("parts",[]))), hash(VoxMesher.model_channel(model, "voxels")), hash(PackedInt32Array(model.get("voxelPartIds", []))), hash(str(profile.get("occupancy", ""))),str(profile.get("topology","hull")),str(VoxMesher.ember_grid_size(model)),VoxMesher.voxels_per_block(model)]
 	var pull_key := ",".join(Array(pulls).map(func(value: float): return "%.4f" % value))
 	var key := "%s|%.4f|%s" % [shape_key, unit_m, pull_key]
+	return key
+
+static func living_mesh(model: Dictionary, unit_m: float, pulls: PackedFloat32Array) -> ArrayMesh:
+	var key := living_key(model,unit_m,pulls)
 	if _living_cache.has(key): return _living_cache[key]
-	# Edited volumes still own their exact boundary and physical surface.
 	if uses_volume(model): return volume_mesh(model,true)
+	return publish_living_preparation(prepare_living_data(model,unit_m,pulls,true))
+
+## CPU-only snapshot preparation. Workers never read/write the live GPU cache
+## or the main-thread field memo. The same disk key and geometry builder apply.
+static func prepare_living_data(model: Dictionary, unit_m: float, pulls: PackedFloat32Array, main_thread_field := false) -> Dictionary:
+	var profile: Dictionary = model.get("solidSurface",{})
 	var any := false
 	for pull in pulls: any = any or pull > 0.0
-	if not any or unit_m <= 0.0 or profile.is_empty(): return ArrayMesh.new()
+	if not any or unit_m <= 0.0 or profile.is_empty() or uses_volume(model): return {}
 	var storage:=LivingStorage.new();storage.directory="user://ember-solid-living-cache";storage.max_bytes=128*1024*1024
-	var disk_key:=storage.digest([1,Engine.get_version_info().hex,LIVING_CONTRACT,FORM_CONTRACT,VoxMesher.ember_grid_size(model),VoxMesher.voxels_per_block(model),model.solidSurface,VoxMesher.model_channel(model,"voxels"),PackedInt32Array(model.get("voxelPartIds",[])),unit_m,pulls])
+	var disk_key:=LivingStorage.digest([1,Engine.get_version_info().hex,LIVING_CONTRACT,FORM_CONTRACT,VoxMesher.ember_grid_size(model),VoxMesher.voxels_per_block(model),model.solidSurface,VoxMesher.model_channel(model,"voxels"),PackedInt32Array(model.get("voxelPartIds",[])),unit_m,pulls])
 	var geometry:Dictionary=storage.read(disk_key).get("geometry",{})
-	if geometry.get("arrays") is Array and geometry.arrays.size()==Mesh.ARRAY_MAX and geometry.get("stats") is Dictionary:
-		living_disk_hits+=1
-	else:
-		if _living_field.get("key", "") != shape_key:
-			var field := LivingFaces.new()
-			field.prepare_field(model)
-			_living_field = {"key": shape_key, "field": field}
-		geometry=living_geometry(model,unit_m,pulls,_living_field.field)
+	var hit: bool = geometry.get("arrays") is Array and geometry.arrays.size()==Mesh.ARRAY_MAX and geometry.get("stats") is Dictionary
+	if not hit:
+		var field: LivingFaces
+		var shape_key := living_key(model,unit_m,PackedFloat32Array())
+		if main_thread_field and _living_field.get("key", "") == shape_key:
+			field = _living_field.field
+		else:
+			field = LivingFaces.new();field.prepare_field(model)
+			if main_thread_field: _living_field = {"key":shape_key,"field":field}
+		geometry=living_geometry(model,unit_m,pulls,field)
 		if not geometry.is_empty():storage.write(disk_key,{"geometry":geometry},func():return false);storage.trim()
-	var mesh := _build_living(geometry,pulls)
+	return {"key":living_key(model,unit_m,pulls),"geometry":geometry,"pulls":pulls,"cache_hit":hit}
+
+## Main-thread GPU publication, also used by the ordinary authoring fallback.
+static func publish_living_preparation(prepared: Dictionary) -> ArrayMesh:
+	if prepared.is_empty(): return ArrayMesh.new()
+	var key: String = prepared.key
+	if _living_cache.has(key): return _living_cache[key]
+	if prepared.cache_hit: living_disk_hits += 1
+	var mesh := _build_living(prepared.geometry,prepared.pulls)
 	if _living_cache.size() >= LIVING_CACHE_LIMIT: _living_cache.erase(_living_cache.keys()[0])
 	_living_cache[key] = mesh
 	return mesh
-
 
 static func _build_living(geometry:Dictionary,pulls:PackedFloat32Array) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
@@ -682,7 +698,7 @@ class LivingFaces extends RefCounted:
 			for i in current.size():
 				var value := current[i]
 				if value == 0.0: continue
-				var position: int = (i / stride) % length
+				var position: int = (int(float(i) / stride)) % length
 				for k in range(-radius, radius + 1):
 					var q := position + k
 					if q < 0 or q >= length: continue
@@ -1286,7 +1302,7 @@ static func volume_mesh(model:Dictionary,smooth:=false)->ArrayMesh:
 	if not arrays.is_empty():
 		if smooth:
 			var custom:PackedFloat32Array=arrays[Mesh.ARRAY_CUSTOM0]
-			var normals:=PackedVector3Array();normals.resize(custom.size()/4)
+			var normals:=PackedVector3Array();normals.resize(int(float(custom.size())/4))
 			for i in normals.size():normals[i]=Vector3(custom[i*4],custom[i*4+1],custom[i*4+2])
 			arrays[Mesh.ARRAY_NORMAL]=normals
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},CUSTOM_FORMAT)
@@ -1355,7 +1371,7 @@ static func voxel_geometry(model: Dictionary) -> Array:
 ## this into a silhouette test: an edge frames the rim only when this facet faces the camera and its
 ## neighbour faces away, so the rim follows the outline of the shape and never crosses its surface.
 static func attach_edge_frame(arrays: Array, vertices: PackedVector3Array, normals: PackedVector3Array) -> void:
-	var tri_count := vertices.size() / 3
+	var tri_count := int(float(vertices.size()) / 3)
 	var weld := {}; var welded := PackedInt32Array(); welded.resize(vertices.size())
 	for i in vertices.size():
 		var key := Vector3i((vertices[i] * 1000.0).round())

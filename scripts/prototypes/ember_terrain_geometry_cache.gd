@@ -46,6 +46,11 @@ class EditorSurfaceJob extends RefCounted:
 	var _water_options:Dictionary
 	var cache_hit := false
 	var elapsed_us := 0
+	var started_us := 0
+	var finished_us := 0
+	var native_input_us := 0
+	var native_key_us := 0
+	var native_read_us := 0
 	var invalid := 0
 	var _cache: RefCounted
 	var _source: Terrain
@@ -56,7 +61,29 @@ class EditorSurfaceJob extends RefCounted:
 		_cache=cache;_source=snapshot;_tile=tile;_blend=blend;_water_options=water_options;_memo=memo
 	func run(cancelled:Callable)->void:
 		var started:=Time.get_ticks_usec()
+		started_us=started
 		if cancelled.call():return
+		if _water_options.get("native_ground",false):
+			var mesh_input:=Mesher.native_water_input(_source,_tile)
+			native_input_us=Time.get_ticks_usec()-started
+			var view:Terrain=mesh_input.source
+			var options:=_water_options.duplicate();options.erase("native_ground")
+			var key_started:=Time.get_ticks_usec()
+			var entry_key:String=Storage.digest(["native-water-geometry-v1",Engine.get_version_info().hex,_tile,mesh_input.bounds,mesh_input.start,mesh_input.field,view.water_floor_values(),view.floor_present,view.water_levels,view.water_materials,view.palette,options])
+			native_key_us=Time.get_ticks_usec()-key_started
+			var read_started:=Time.get_ticks_usec()
+			result=_cache.read_geometry_arrays(entry_key) if not _cache.directory.is_empty() else {}
+			native_read_us=Time.get_ticks_usec()-read_started
+			cache_hit=not result.is_empty()
+			if not cache_hit:
+				var arrays:=Mesher.prepare_native_water(mesh_input,options)
+				if cancelled.call():result={};return
+				result={"ground_arrays":[],"water_arrays":arrays,"collision_faces":PackedVector3Array(),"water_source_vertices":0 if arrays.is_empty() else arrays[Mesh.ARRAY_VERTEX].size()}
+				if not _cache.directory.is_empty():
+					_cache.disk.directory=_cache.directory
+					_cache.disk.write(entry_key,{"version":VERSION,"ground":[],"water":arrays,"collision_faces":PackedVector3Array(),"water_source_vertices":result.water_source_vertices},cancelled)
+			if cancelled.call():result={};return
+			result.cache_key=entry_key;finished_us=Time.get_ticks_usec();elapsed_us=finished_us-started;_source=null;return
 		var input:=Mesher.editor_surface_input(_source,_tile.x*64,_tile.y*64,64)
 		var stride:int=int(_water_options.get("far_stride",1))
 		var policy:Array=["editor-top-native-lod-v1",_blend]

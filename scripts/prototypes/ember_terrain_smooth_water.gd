@@ -14,15 +14,15 @@ static func append(source, bounds: Rect2i, field: Dictionary, triangles) -> void
 	for z in range(region.position.y,region.end.y):
 		for x in range(region.position.x,region.end.x):
 			var index: int = source.column_index(x,z)
-			if source.water_materials[index] <= 0 or source.water_levels[index] <= source.heights[index]: continue
+			if source.water_materials[index] <= 0 or source.water_levels[index] <= source.water_floor_value(index): continue
 			var local := x-region.position.x+(z-region.position.y)*region.size.x
 			seeds[local]=index; queue.append(local)
 	var cursor := 0
 	while cursor < queue.size():
 		var local := queue[cursor]; cursor+=1
 		if distances[local] >= Smooth.HALO: continue
-		var p := region.position+Vector2i(local%region.size.x,local/region.size.x)
-		var seed := seeds[local]; var level: int = source.water_levels[seed]
+		var p := region.position+Vector2i(local%region.size.x,int(float(local)/region.size.x))
+		var random_seed := seeds[local]; var level: int = source.water_levels[random_seed]
 		for delta: Vector2i in NEIGHBOURS:
 			var next := p+delta
 			if not region.has_point(next): continue
@@ -30,18 +30,18 @@ static func append(source, bounds: Rect2i, field: Dictionary, triangles) -> void
 			if seeds[target] >= 0: continue
 			var index: int = source.column_index(next.x,next.y)
 			# Do not fill authored dry depressions, holes or a different water body.
-			if source.heights[index] < level or source.top_materials[index] <= 0 or source.water_materials[index] > 0: continue
-			seeds[target]=seed; distances[target]=distances[local]+1; queue.append(target)
+			if source.water_floor_value(index) < level or source.top_materials[index] <= 0 or source.water_materials[index] > 0: continue
+			seeds[target]=random_seed; distances[target]=distances[local]+1; queue.append(target)
 	for z in range(bounds.position.y,bounds.end.y):
 		for x in range(bounds.position.x,bounds.end.x):
-			var seed := seeds[x-region.position.x+(z-region.position.y)*region.size.x]
-			if seed < 0: continue
-			var level := float(source.origin_y+source.water_levels[seed])
+			var random_seed := seeds[x-region.position.x+(z-region.position.y)*region.size.x]
+			if random_seed < 0: continue
+			var level := float(source.origin_y+source.water_levels[random_seed])
 			var a := Vector3(x,Smooth.corner(field,x,z),z)
 			var b := Vector3(x+1,Smooth.corner(field,x+1,z),z)
 			var c := Vector3(x,Smooth.corner(field,x,z+1),z+1)
 			var d := Vector3(x+1,Smooth.corner(field,x+1,z+1),z+1)
-			var color: Color = source.palette[source.water_materials[seed]]
+			var color: Color = source.palette[source.water_materials[random_seed]]
 			# Same diagonal and heights as ground, collision and picking.
 			_emit([a,b,c],level,color,triangles)
 			_emit([b,d,c],level,color,triangles)

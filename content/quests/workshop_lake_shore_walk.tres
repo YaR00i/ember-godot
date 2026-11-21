@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3 uid="uid://cb7esvqa7qd7"]
+
+[ext_resource type="Script" uid="uid://mu1tcaiwiubc" path="res://scripts/ember_quest_resource.gd" id="1_vscku"]
+
+[resource]
+script = ExtResource("1_vscku")
+quest_id = "workshop_lake_shore_walk"
+definition = {
+"editorLayout": {},
+"id": "workshop_lake_shore_walk",
+"objectives": [{
+"counterEventId": "",
+"directionRu": "",
+"flagId": "workshop_lake_shore_walk_sign",
+"handoverItemId": "",
+"id": "read_sign",
+"optional": false,
+"progressMode": "flag",
+"purchaseItemId": "",
+"purchaseShopId": "",
+"requiredCount": 1,
+"requiresObjectiveIds": Array[String]([]),
+"textRu": "Прочитать указатель у озера",
+"worldAction": "",
+"worldTargetId": ""
+}, {
+"counterEventId": "",
+"directionRu": "От указателя иди к большой серой скале у воды. Остановись у таблички «Камень у воды».",
+"flagId": "workshop_lake_shore_walk_stone",
+"handoverItemId": "",
+"id": "reach_stone",
+"optional": false,
+"progressMode": "flag",
+"purchaseItemId": "",
+"purchaseShopId": "",
+"requiredCount": 1,
+"requiresObjectiveIds": Array[String](["read_sign"]),
+"textRu": "Дойти до камня у воды",
+"worldAction": "",
+"worldTargetId": ""
+}],
+"showWhenAvailable": false,
+"statusFlagId": "workshop_lake_shore_walk_status",
+"summaryRu": "Прочитай указатель у озера и дойди до камня на берегу.",
+"titleRu": "К камню у воды"
+}

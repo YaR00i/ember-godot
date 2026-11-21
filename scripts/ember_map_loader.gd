@@ -8,14 +8,23 @@ extends Node3D
 const SurfaceProjection := preload("res://scripts/ember_voxel_surface_projection.gd")
 const TerrainResource := preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
 const TerrainProjection := preload("res://scripts/prototypes/ember_terrain_pilot_projection.gd")
+const NativeTerrainBridge=preload("res://scripts/ember_terrain3d_bridge.gd")
 const SolidLayers = preload("res://scripts/ember_solid_material_layers.gd")
 const ObjectLOD = preload("res://scripts/prototypes/ember_terrain_mesh_lod.gd")
-const RuntimeShadowLod = preload("res://scripts/ember_runtime_shadow_lod.gd")
+const ConstructionDraw = preload("res://scripts/ember_construction_draw.gd")
+const GrassColors := preload("res://world_look/terrain3d_grass_colors.gd")
+const NativeWaterPreview = preload("res://world_look/water.gdshader")
+const WaterOwnership = preload("res://world_look/ember_water_surface_ownership.gd")
+var _preview_water_ownership := {}
+var _preview_river_outlets: Array[MeshInstance3D] = []
+const WorldEvents = preload("res://scripts/ember_world_diagnostic_events.gd")
+const WORLD_NPC_GROUP := &"ember_world_npcs"
 const PACKED_OBJECT_INDEX := "res://ember-prepared/objects/map.json"
 signal anomaly_materials_changed
 signal quality_changed
 signal surface_object_changed(bounds: AABB)
 signal detail_scatter_changed(patch: Node) # Derived publication/release;no authored state.
+signal world_light_changed
 
 # Derived editor presentation only. Scene nodes, authored bindings and physical
 # surfaces remain owned by the same props; no second population or save format.
@@ -44,6 +53,9 @@ var _object_far_source: WeakRef
 var _object_far_resource: EmberVoxelModelResource
 var _object_far_loading := ""
 var _object_far_load_failed := {}
+var _object_prepared_host: WeakRef
+var _object_prepared_resident := false
+var _object_prepared_source_id := 0
 var _object_lod_task := -1
 var _object_lod_job: ObjectLOD.ObjectJob
 var _object_lod_source: WeakRef
@@ -56,62 +68,6 @@ var _physics_activity_suspended:Dictionary={}
 var _physics_activity_scan:Array=[]
 var _physics_activity_cursor:=0
 var _physics_activity_enabled:=true
-var _runtime_shadow_context:Dictionary={}
-var _runtime_shadow_props:Dictionary={}
-var _runtime_shadow_lights:Array=[]
-var _runtime_shadow_lights_dirty:=true
-var _runtime_shadow_enabled:=true
-
-func set_runtime_shadow_lod_enabled(enabled:bool)->void:
-	# Runtime QA control only; source data, other LOD and editor state are unchanged.
-	_runtime_shadow_enabled=enabled
-	if not enabled:_restore_runtime_shadows()
-	_runtime_shadow_context.clear();_object_detail_poll=0.0
-
-func _restore_runtime_shadows()->void:
-	for reference:WeakRef in _runtime_shadow_props.values():
-		var prop:=reference.get_ref() as EmberVoxelProp
-		if is_instance_valid(prop):prop.restore_runtime_shadow_lod()
-	_runtime_shadow_props.clear()
-
-func _update_runtime_shadow_context()->void:
-	if not _runtime_shadow_enabled or Engine.is_editor_hint() or not editor_object_detail_enabled():
-		if not _runtime_shadow_props.is_empty():_restore_runtime_shadows()
-		_runtime_shadow_context.clear();return
-	for light in _runtime_shadow_lights:
-		if not is_instance_valid(light) or not light.is_inside_tree():_runtime_shadow_lights_dirty=true;break
-	if _runtime_shadow_lights_dirty:
-		var scope:Node=get_tree().current_scene
-		if scope==null or (scope!=self and not scope.is_ancestor_of(self)):scope=get_parent()
-		_runtime_shadow_lights=scope.find_children("*","Light3D",true,false) if scope!=null else []
-		_runtime_shadow_lights_dirty=false
-	var anchors:Array[Vector3]=[]
-	var camera:=get_viewport().get_camera_3d()
-	# Shadow quality follows the viewer/party; distant crates still pin physics,
-	# but their unseen receivers must not force full shadow geometry everywhere.
-	if camera!=null and camera.get_parent() is EmberFollowCamera:
-		var target:Node3D=camera.get_parent().target
-		if is_instance_valid(target):anchors.append(target.global_position)
-		if target is EmberPlayer and is_instance_valid(target.party_followers):
-			for follower in target.party_followers._followers:
-				if is_instance_valid(follower):anchors.append(follower.global_position)
-	var next:=RuntimeShadowLod.context(self,camera,_runtime_shadow_lights,anchors)
-	if next.get("signature",[])!=_runtime_shadow_context.get("signature",[]):
-		# Sun preset/rotation, local light or terrain changes restore before rendering.
-		_restore_runtime_shadows()
-	elif next.get("receivers",[])!=_runtime_shadow_context.get("receivers",[]):
-		# Camera/actor return is immediate; only admission remains staggered.
-		for id in _runtime_shadow_props.keys():
-			var prop:=(_runtime_shadow_props[id] as WeakRef).get_ref() as EmberVoxelProp
-			if not is_instance_valid(prop) or not prop.recheck_runtime_shadow_receivers(next):_runtime_shadow_props.erase(id)
-	_runtime_shadow_context=next
-
-func _update_prop_shadow(prop:EmberVoxelProp,protected:bool=false)->void:
-	if protected or Engine.is_editor_hint() or _runtime_shadow_context.is_empty():
-		prop.restore_runtime_shadow_lod();_runtime_shadow_props.erase(prop.get_instance_id());return
-	if prop.update_runtime_shadow_lod(_runtime_shadow_context):_runtime_shadow_props[prop.get_instance_id()]=weakref(prop)
-	else:_runtime_shadow_props.erase(prop.get_instance_id())
-
 func set_physics_activity_source(source:Node)->void:
 	_restore_physics_activity()
 	_physics_activity_source=weakref(source) if is_instance_valid(source) else null
@@ -319,15 +275,12 @@ func _poll_object_details(max_props:int=0)->void:
 		var prop:=(_object_details[id] as WeakRef).get_ref() as EmberVoxelProp
 		if not is_instance_valid(prop) or not is_ancestor_of(prop):
 			_object_details.erase(id);_object_detail_pending.erase(id);continue
-		if prop.owner==null:
-			_update_prop_shadow(prop,true);continue
+		if prop.owner == null: continue
 		if not prop.object_detail_safe():
-			_update_prop_shadow(prop,true)
 			_object_detail_pending.erase(id);continue
 		var protected:=prop.authoring_source!=null or (prop.authoring_preview!=null and is_instance_valid(prop.authoring_preview.get_ref()))
 		for node:Node in selected:
 			if node==prop or prop.is_ancestor_of(node):protected=true;break
-		_update_prop_shadow(prop,protected)
 		var area := _object_area(projection,prop)
 		_object_detail_distances[id] = projection.detail_policy.distance_m(area)
 		var wanted:bool=projection.detail_policy.object_resident(area,prop._distance_resident if prop._distance_managed else false,protected)
@@ -335,12 +288,22 @@ func _poll_object_details(max_props:int=0)->void:
 			prop.packed_detail_wanted = wanted or float(_object_detail_distances[id]) <= projection.detail_policy.object_release_m
 			if prop.packed_detail_wanted: _request_packed_detail(prop)
 			else: prop.packed_detail_mesh = null
-		if not prop._distance_ready or not prop._distance_managed or wanted!=prop._distance_resident:_object_detail_pending[id]=wanted
-		else:_object_detail_pending.erase(id) # A camera reversal cancels obsolete preparation.
+		if not prop._distance_ready or not prop._distance_managed or wanted!=prop._distance_resident:
+			if WorldEvents.active and _object_detail_pending.get(id,not wanted)!=wanted: _trace_static(prop,"queued","EDITOR_PROTECTED" if protected else "INSIDE_DETAIL_RANGE" if wanted else "OUTSIDE_DETAIL_RANGE",wanted)
+			_object_detail_pending[id]=wanted
+		elif _object_detail_pending.erase(id) and WorldEvents.active:
+			_trace_static(prop,"cancelled","DESIRED_STATE_ALREADY_PRESENT",wanted)
 	_object_detail_order=_object_detail_pending.keys()
 	_object_detail_order.sort_custom(func(a:int,b:int):
 		if _object_detail_pending[a]!=_object_detail_pending[b]:return _object_detail_pending[a]
 		return float(_object_detail_distances.get(a, INF)) < float(_object_detail_distances.get(b, INF)))
+
+func _trace_static(prop: EmberVoxelProp, stage: String, reason: String, resident: bool) -> void:
+	var visual := prop.get_node_or_null("Mesh")
+	var render_node: Variant = null
+	if visual != null: render_node = str(visual.get_path())
+	WorldEvents.record(prop,"static",stage,{"reason":reason,"representation":"near" if resident else "far",
+		"bounds":prop.object_detail_bounds(),"asset":prop.model_id,"render_node":render_node})
 
 func _request_object_lod(prop:EmberVoxelProp)->void:
 	if not prop.object_lod_allowed():return
@@ -407,6 +370,8 @@ func _prepare_object_depth(mesh: ArrayMesh, host: EmberVoxelProp) -> bool:
 	return false
 
 func _invalidate_object_far(id: int) -> void:
+	if _object_prepared_source_id == id:
+		_object_prepared_host = null; _object_prepared_source_id = 0
 	SolidLayers._forget_prepared(id)
 	if _object_far_job != null and _object_far_source.get_ref() != null and _object_far_source.get_ref().get_instance_id() == id: _object_far_job.stale = true
 	for reference: WeakRef in _object_details.values():
@@ -433,17 +398,37 @@ func _finish_object_far(wait: bool = false) -> void:
 	_object_far_task = -1
 	var job := _object_far_job
 	var source := _object_far_source.get_ref() as ArrayMesh
+	if not wait and not job.stale and source != null and editor_object_detail_enabled() and not job.living.is_empty():
+		var solid := preload("res://scripts/ember_voxel_solid_surface.gd")
+		var model := EmberVoxelPrefab.model_of(_object_far_resource.to_definition(true))
+		var living := solid.publish_living_preparation(job.living)
+		if living.get_surface_count() == 0: living = source
+		elif not living.has_meta("solid_surface_material_ids"): solid.apply_materials(living,model)
+		# Read packed channels only after upload. The second CPU step is the
+		# same face-descriptor builder used by the synchronous original.
+		var faces := SolidLayers.preparation_job(living, model)
+		faces.host = job.host; faces.resident = job.resident
+		_object_far_job = faces
+		_object_far_task = WorkerThreadPool.add_task(faces.run, false, "Ember object face descriptors")
+		return
 	_object_far_job = null
 	_object_far_source = null
 	_object_far_resource = null
 	if wait or job.stale or source == null or not editor_object_detail_enabled(): return
-	SolidLayers.publish_preparation(source, job)
+	var target := job.publish_source.get_ref() as ArrayMesh if job.publish_source != null else source
+	if target == null: return
+	SolidLayers.publish_preparation(target, job)
+	_object_prepared_host = job.host
+	_object_prepared_resident = job.resident
+	_object_prepared_source_id = source.get_instance_id()
 
-func _prepare_object_far(prop: EmberVoxelProp) -> bool:
+func _prepare_object_materials(prop: EmberVoxelProp, resident: bool) -> bool:
 	var material_mesh := prop.object_far_material_mesh()
 	if material_mesh != null and not _prepare_object_depth(material_mesh, prop): return false
+	if resident and prop.packed_detail_mesh != null and prop.authoring_source == null: return true
 	var mesh := prop.object_far_preparation_mesh()
 	if mesh == null: return true
+	if _object_prepared_host != null and _object_prepared_host.get_ref() == prop and _object_prepared_resident == resident and _object_prepared_source_id == mesh.get_instance_id(): return true
 	var path := "res://content/voxel_models/%s.tres" % prop.model_id
 	var resource := prop.authoring_source
 	if resource == null: resource = EmberVoxelProp._solid_sources.get(path)
@@ -453,16 +438,32 @@ func _prepare_object_far(prop: EmberVoxelProp) -> bool:
 			if ResourceLoader.load_threaded_request(path) == OK: _object_far_loading = path
 			else: _object_far_load_failed[path] = true
 		return false
-	if resource.solid_surface.is_empty() or not SolidLayers.needs_preparation(mesh): return true
+	if resource.solid_surface.is_empty(): return true
+	var solid := preload("res://scripts/ember_voxel_solid_surface.gd")
+	var pulls := solid.living_pulls(mesh.get_meta("solid_surface_material_ids", PackedStringArray())) if resident else PackedFloat32Array()
+	var deformed := false
+	for pull in pulls: deformed = deformed or pull > 0.0
+	if not deformed and not SolidLayers.needs_preparation(mesh): return true
+	# Admit a CPU snapshot only when its worker slot is available. A large
+	# voxel/ownership field must not be cloned on every waiting frame.
 	if _object_far_task >= 0 or _object_lod_task >= 0 or _object_depth_task >= 0: return false
-	var job := SolidLayers.preparation_job(mesh, EmberVoxelPrefab.model_of(resource.to_definition(true)))
+	var model := EmberVoxelPrefab.model_of(resource.to_definition(true))
+	var target := mesh
+	if deformed:
+		var cached := solid._living_cache.get(solid.living_key(model,solid.AUTHORED_BLOCK_M,pulls)) as ArrayMesh
+		if cached != null: target = cached
+	if (not deformed or target != mesh) and not SolidLayers.needs_preparation(target): return true
+	if _object_far_task >= 0 or _object_lod_task >= 0 or _object_depth_task >= 0: return false
+	var job := SolidLayers.preparation_job(target, model)
+	job.near = deformed and target == mesh; job.pulls = pulls
+	job.host = weakref(prop); job.resident = resident
 	var invalidate := _invalidate_object_far.bind(mesh.get_instance_id())
 	if not mesh.changed.is_connected(invalidate): mesh.changed.connect(invalidate)
 	if not resource.changed.is_connected(invalidate): resource.changed.connect(invalidate)
 	_object_far_resource = resource
 	_object_far_source = weakref(mesh)
 	_object_far_job = job
-	_object_far_task = WorkerThreadPool.add_task(job.run, false, "Ember far face descriptors")
+	_object_far_task = WorkerThreadPool.add_task(job.run, false, "Ember object face descriptors")
 	return false
 
 func _finish_object_lod(wait: bool = false) -> void:
@@ -488,9 +489,13 @@ func _finish_object_lod(wait: bool = false) -> void:
 
 func _process(_delta:float)->void:
 	var callback_started := Time.get_ticks_usec()
-	_update_runtime_shadow_context()
+	# The compact detail queue only needs to run for legacy ground or while
+	# retiring work from a compact document that has just been detached.
+	if compact_terrain == null and _object_details.is_empty() and _object_lod_cache.is_empty() \
+		and _object_depth_task < 0 and _object_far_task < 0 and _object_lod_task < 0 \
+		and _object_far_loading.is_empty() and _packed_mesh_loading.is_empty():
+		return
 	var started := Time.get_ticks_usec()
-	_object_detail_profile.shadow_context_us = started - callback_started
 	for key: String in ["finish_depth_us","finish_far_us","finish_lod_us","poll_us","preflight_us","apply_us","snapshot_us","attach_us"]: _object_detail_profile[key] = 0
 	_object_detail_profile.profile_frame = Engine.get_process_frames()
 	_process_object_details(_delta)
@@ -516,6 +521,7 @@ func _process_object_details(_delta:float)->void:
 	if Engine.is_editor_hint() and is_instance_valid(terrain) and terrain.editor_ground_opening():
 		return
 	if not editor_object_detail_enabled():
+		_object_prepared_host = null; _object_prepared_source_id = 0
 		if _object_lod_job != null: _object_lod_job.stale = true
 		if _object_far_job != null: _object_far_job.stale = true
 		if _object_depth_job != null: _object_depth_job.stale = true
@@ -535,6 +541,16 @@ func _process_object_details(_delta:float)->void:
 	var started:=Time.get_ticks_usec()
 	while not _object_detail_order.is_empty() and not _object_detail_pending.has(_object_detail_order[0]):_object_detail_order.pop_front()
 	var near_urgent:bool=not _object_detail_order.is_empty() and _object_detail_pending[_object_detail_order[0]]
+	# Consume a completed host before admitting another CPU preparation. This
+	# also prevents bounded shared caches evicting a ready result in a long queue.
+	if _object_prepared_host != null:
+		var prepared := _object_prepared_host.get_ref() as EmberVoxelProp
+		if is_instance_valid(prepared) and _object_detail_pending.get(prepared.get_instance_id(), not _object_prepared_resident) == _object_prepared_resident:
+			var id := prepared.get_instance_id()
+			_object_detail_order.erase(id); _object_detail_order.push_front(id)
+			near_urgent = _object_prepared_resident
+		else:
+			_object_prepared_host = null; _object_prepared_source_id = 0
 	if not near_urgent and not _object_lod_attach.is_empty():
 		var count:=0
 		while not _object_lod_attach.is_empty() and count<4 and Time.get_ticks_usec()-started<4000:
@@ -555,18 +571,22 @@ func _process_object_details(_delta:float)->void:
 		var prop:=(_object_details[id] as WeakRef).get_ref() as EmberVoxelProp
 		if is_instance_valid(prop) and prop.owner!=null and is_ancestor_of(prop) and prop.object_detail_safe():
 			if resident and not _request_packed_detail(prop):
+				if WorldEvents.active: _trace_static(prop,"waiting","WAITING_PACKED_MESH",resident)
 				_object_detail_order.append(id)
 				return # Keep the published mesh and collision while reading.
-			if not resident:
-				phase = Time.get_ticks_usec()
-				var ready := _prepare_object_far(prop)
-				_object_detail_profile.preflight_us = Time.get_ticks_usec() - phase
-				if not ready:
-					_object_detail_order.append(id)
-					return
+			phase = Time.get_ticks_usec()
+			var materials_ready := _prepare_object_materials(prop, resident)
+			_object_detail_profile.preflight_us = Time.get_ticks_usec() - phase
+			if not materials_ready:
+				if WorldEvents.active: _trace_static(prop,"waiting","WAITING_MATERIALS",resident)
+				_object_detail_order.append(id)
+				return
 			_object_detail_pending.erase(id)
 			phase = Time.get_ticks_usec()
 			prop.apply_object_detail(resident)
+			if WorldEvents.active: _trace_static(prop,"published","PRESENTATION_ASSIGNED",resident)
+			if _object_prepared_host != null and _object_prepared_host.get_ref() == prop:
+				_object_prepared_host = null; _object_prepared_source_id = 0
 			_object_detail_profile.apply_us = Time.get_ticks_usec() - phase
 			_object_detail_profile.apply_model = prop.model_id
 			_object_detail_profile.apply_resident = resident
@@ -593,6 +613,8 @@ func _process_object_details(_delta:float)->void:
 
 func object_detail_profile()->Dictionary:
 	var result:=_object_detail_profile.duplicate()
+	result.pending_near = _object_detail_pending.values().count(true)
+	result.pending_far = _object_detail_pending.values().count(false)
 	result.pending=_object_detail_pending.size()+_object_lod_waiting.size()+_object_lod_attach.size()+int(_object_lod_task >= 0)+int(_object_far_task >= 0)+int(_object_depth_task >= 0)+int(not _object_far_loading.is_empty());result.shared_lod_meshes=_object_lod_cache.size()
 	result.near=0;result.far=0;result.living_meshes=0
 	for reference:WeakRef in _object_details.values():
@@ -601,6 +623,16 @@ func object_detail_profile()->Dictionary:
 		result["near" if prop._distance_resident else "far"]+=1
 		if prop._living_mesh!=null:result.living_meshes+=1
 	return result
+
+func required_object_detail_pending() -> bool:
+	if not editor_object_detail_enabled(): return false
+	if _object_detail_pending.values().has(true): return true
+	# Classification itself is budgeted. Do not reveal a fresh map before
+	# its authored props have received their first distance decision.
+	for id: int in _object_details:
+		var prop := (_object_details[id] as WeakRef).get_ref() as EmberVoxelProp
+		if is_instance_valid(prop) and prop.owner != null and prop.object_detail_safe() and not _object_detail_distances.has(id): return true
+	return false
 
 ## One scene-owned presentation; -1 preserves the authored appearance of older maps.
 ## Physical ground, object colliders and editable Source are shared by all three looks.
@@ -612,6 +644,9 @@ func object_detail_profile()->Dictionary:
 
 func _refresh_world_look() -> void:
 	if not is_inside_tree(): return
+	if native_terrain!=null:
+		if not is_instance_valid(_native_terrain_bridge):return
+		if not _native_terrain_bridge.apply_world_look():return
 	if is_instance_valid(_visual_surface_projection) and _visual_surface_projection.has_method("set_world_look"):
 		_visual_surface_projection.set_world_look(world_look)
 	_apply_world_look_branch(self)
@@ -650,6 +685,89 @@ func _apply_world_look_branch(parent: Node) -> void:
 			compact_ground_style = 0
 			push_warning("Размер детальной земли превышает бюджет этой карты: %d колонок." % smooth_column_limit())
 		_refresh_visual_surface_projection()
+## Explicit migration. Regions/control maps become the height/paint owner;
+## compact_terrain retains import metadata, water, palette and compatible plans.
+@export_storage var native_terrain:Resource:
+	set(value):
+		if native_terrain==value:return
+		native_terrain=value
+		if is_inside_tree():_ensure_native_terrain.call_deferred()
+var _native_terrain_bridge:Node
+var _native_grass_colors: GrassColors.ColorBinding
+var _native_terrain_loading:=false
+var native_terrain_error:=""
+
+func _ensure_native_terrain()->void:
+	if not is_inside_tree() or _native_terrain_loading:return
+	if native_terrain==null:return
+	if is_instance_valid(_native_terrain_bridge):return
+	if not is_instance_valid(_visual_surface_projection):return
+	_native_terrain_loading=true
+	var bridge:=NativeTerrainBridge.new();add_child(bridge)
+	var existing:=get_node_or_null("Terrain3D") as Node3D
+	if await bridge.load_map(_visual_surface_projection,native_terrain,null,existing):
+		_native_terrain_bridge=bridge
+		_apply_native_plant_defaults()
+		_refresh_world_look()
+		if existing==null and Engine.is_editor_hint():
+			var editor:=Engine.get_singleton("EditorInterface")
+			bridge.make_authoring_node(self,editor.call("get_edited_scene_root"))
+		native_terrain_error=""
+	else:
+		native_terrain_error=bridge.error;bridge.queue_free()
+		push_error("Terrain3D: "+native_terrain_error)
+	_native_terrain_loading=false
+
+# A Godot-authored Terrain3D scene already owns its native regions and material.
+# The compact import bridge remains the owner for converted legacy maps.
+@export var authored_terrain3d: Node3D
+
+
+func native_terrain_node()->Node3D:
+	return _native_terrain_bridge.terrain if is_instance_valid(_native_terrain_bridge) else authored_terrain3d
+
+
+func bind_authored_terrain_actor(actor: Node3D, camera: Camera3D) -> void:
+	if not is_instance_valid(authored_terrain3d):
+		return
+	authored_terrain3d.set_camera(camera)
+	authored_terrain3d.set_collision_target(actor)
+	authored_terrain3d.collision.update(Vector2i(2147483647, 2147483647), true)
+
+func save_native_terrain()->bool:
+	if native_terrain==null:return true
+	if _native_terrain_loading or not is_instance_valid(_native_terrain_bridge):native_terrain_error="Дождитесь подключения Terrain3D.";return false
+	var ok:bool=_native_terrain_bridge.save_current()
+	if not ok:native_terrain_error=_native_terrain_bridge.error
+	return ok
+
+func convert_to_native_terrain(directory:String,scene_owner:Node,progress:Callable=Callable())->bool:
+	if world_look!=0:native_terrain_error="Перед импортом выберите детальный облик карты: он является источником остальных представлений.";return false
+	if native_terrain!=null:return is_instance_valid(native_terrain_node())
+	if _native_terrain_loading:return false
+	_native_terrain_loading=true;native_terrain_error=""
+	var bridge:=NativeTerrainBridge.new();add_child(bridge)
+	if progress.is_valid():bridge.import_stage_changed.connect(progress)
+	var saved_path:=directory.path_join("map.tres")
+	var ok:=false
+	if FileAccess.file_exists(saved_path):
+		ok=await bridge.load_map(_visual_surface_projection,ResourceLoader.load(saved_path))
+	else:
+		ok=await bridge.import_map(_visual_surface_projection)
+		if ok:
+			bridge.descriptor.native_controls=true
+			bridge.provider.palette_ids=bridge.descriptor.palette_ids
+			bridge.terrain.material.set_shader_param("ember_native_controls",true)
+			bridge._bind_native_assets()
+			ok=bridge.save_map(directory)!=null
+	if ok:
+		bridge.make_authoring_node(self,scene_owner)
+		_native_terrain_bridge=bridge
+		native_terrain=bridge.descriptor
+	else:
+		native_terrain_error=bridge.error;bridge.queue_free()
+	_native_terrain_loading=false
+	return ok
 ## Optional fine-grid smooth appearance; the source columns stay unchanged.
 @export_enum("Воксельная земля", "Детальная земля") var compact_ground_style := 0:
 	set(value):
@@ -809,14 +927,37 @@ func set_editor_surface_preview(source: EmberVoxelModelResource, origin := Vecto
 @export_group("1 · Атмосфера")
 @export_subgroup("Туман")
 @export var fog_enabled := true
+@export_range(0.0, 1.0, 0.01) var fog_strength := 0.28
 @export var fog_depth_begin := 48.0
 @export var fog_depth_end := 340.0
+@export var fog_light_color := Color("aebfd0")
 @export var fog_aerial := 0.5
 @export var fog_sky_affect := 0.8
 @export var fog_sun_scatter := 0.16
 @export var fog_color_mix := 0.2
 
+@export_subgroup("Объёмный свет и вид из дома")
+@export var volumetric_fog_enabled := true
+@export var volumetric_fog_albedo := Color.WHITE
+@export_range(0.0, 0.04, 0.0005) var volumetric_fog_density_m := 0.0015
+@export_range(12.0, 240.0, 1.0) var volumetric_fog_range_m := 115.0
+@export_range(0.0, 1.0, 0.01) var volumetric_sky_affect := 0.70
+@export_range(0.0, 2.0, 0.05) var sky_sunbeam_strength := 1.0
+@export_range(2.0, 14.0, 0.25) var exterior_view_distance_m := 6.5
+@export_range(0.0, 100.0, 1.0, "suffix:%") var exterior_blur_percent := 36.0
+@export_range(0.0, 100.0, 1.0, "suffix:%") var exterior_darkness_percent := 45.0
+@export_range(0.0, 100.0, 1.0, "suffix:%") var interior_door_fill_percent := 100.0
+@export_range(0.0, 100.0, 1.0, "suffix:%") var interior_bounce_strength := 7.0
+@export_color_no_alpha var interior_bounce_color := Color.WHITE
+@export var interior_bounce_shadows := false
+
 @export_subgroup("Небо")
+@export var sky_clouds_enabled := true
+@export var sky_cloud_highlight := Color(1.0, 1.13 / 1.16, 1.08 / 1.16).linear_to_srgb()
+@export var sky_cloud_shade := Color(0.48, 0.58, 0.69).linear_to_srgb()
+@export_range(0.0, 0.65, 0.01) var sky_cloud_shadow_strength := 0.27
+@export_range(0.1, 0.95, 0.01) var sky_cloud_cover := 0.61
+@export_range(0.0, 16.0, 0.25) var sky_cloud_speed_m := 3.5
 @export var sky_energy := 1.2
 @export var star_amount := 0.85
 @export var moon_disc_size := 0.034
@@ -862,8 +1003,10 @@ func set_editor_surface_preview(source: EmberVoxelModelResource, origin := Vecto
 @export var camera_fov := 40.0
 @export var camera_distance := 120.0
 @export var camera_polar := 0.95
+@export var camera_close_polar := 0.0
 @export var camera_yaw := 0.785398
 @export var camera_look_height := 6.0
+@export_range(0.05, 1.0, 0.01) var camera_min_zoom := EmberFollowCamera.WHEEL_ZOOM_MIN
 @export var camera_near := 1.0
 @export var camera_far := 5000.0
 @export_enum("Off:0", "2x:1", "4x:2", "8x:3") var msaa_3d := 2
@@ -928,6 +1071,7 @@ func set_lighting_test_profile(shadow_count: int) -> void:
 
 const WorldPresets = preload("res://content/world_presets/library.tres")
 @export_group("Общие пресеты мира")
+@export_enum("Свет карты:-1", "Утро:3", "День:1", "Вечер:0", "Ночь:2") var world_light_profile := -1
 @export var sky_preset: Sky:
 	set(value):
 		sky_preset = value
@@ -939,32 +1083,259 @@ const WorldPresets = preload("res://content/world_presets/library.tres")
 @export var default_npc_model: PackedScene
 @export_group("")
 
+var _light_before: Dictionary = {}
+var _sky_beams: Node3D
+
+
+func world_environment_node() -> WorldEnvironment:
+	var world := _content_node("Look/WorldEnvironment") as WorldEnvironment
+	if world == null and get_parent() != null:
+		world = get_parent().get_node_or_null("Lighting/WorldEnvironment") as WorldEnvironment
+	return world
+
+
+func world_sun_node() -> DirectionalLight3D:
+	var sun := _content_node("Look/Sun") as DirectionalLight3D
+	if sun == null and get_parent() != null:
+		sun = get_parent().get_node_or_null("Lighting/Sun") as DirectionalLight3D
+	return sun
+
+
+func supports_world_light() -> bool:
+	var world := world_environment_node()
+	return is_instance_valid(authored_terrain3d) and world_sun_node() != null and world != null and world.environment != null
+
+
+func uses_world_light_profile() -> bool:
+	return not _light_before.is_empty()
+
+
+func apply_world_light(override: int = EmberLights.MAP_LIGHT) -> void:
+	if not supports_world_light():
+		return
+	var index := world_light_profile if override == EmberLights.MAP_LIGHT else override
+	var sun := world_sun_node()
+	var world := world_environment_node()
+	if index < 0 or index >= EmberLights.MATERIAL_LIGHT_PRESETS.size():
+		if _light_before.is_empty():
+			return
+		world.environment = _light_before.environment
+		sun.rotation = _light_before.rotation
+		sun.light_color = _light_before.color
+		sun.light_energy = _light_before.energy
+		_light_before.clear()
+	else:
+		if _light_before.is_empty():
+			_light_before = {"environment": world.environment, "rotation": sun.rotation,
+				"color": sun.light_color, "energy": sun.light_energy}
+		var environment := (_light_before.environment as Environment).duplicate() as Environment
+		var preset: Dictionary = EmberLights.MATERIAL_LIGHT_PRESETS[index]
+		sun.rotation_degrees = Vector3(-preset.elevation, preset.azimuth, 0.0)
+		EmberLights.apply_material_light_preset(sun, environment, index)
+		environment.sky = EmberLights.world_light_sky(index)
+		environment.background_mode = Environment.BG_SKY
+		environment.ambient_light_sky_contribution = 0.0
+		environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		world.environment = environment
+	apply_authored_atmosphere()
+	world_light_changed.emit()
+
 
 func apply_world_presets() -> void:
-	var world := _content_node("Look/WorldEnvironment") as WorldEnvironment
+	var world := world_environment_node()
 	if world == null or world.environment == null:
 		return
 	var environment := world.environment
 	if sky_preset != null:
 		environment.sky = sky_preset
 		environment.background_mode = Environment.BG_SKY
+	apply_authored_atmosphere()
+
+
+func apply_authored_atmosphere() -> void:
+	var world := world_environment_node()
+	if world == null or world.environment == null: return
+	var environment := world.environment
+	var unit := maxf(imported_tile_size, 0.01)
 	if weather_preset != null:
+		environment.fog_mode = weather_preset.fog_mode
 		environment.fog_enabled = weather_preset.fog_enabled
 		environment.fog_density = weather_preset.fog_density
+		environment.fog_depth_begin = weather_preset.fog_depth_begin
+		environment.fog_depth_end = weather_preset.fog_depth_end
 		environment.fog_light_color = weather_preset.fog_light_color
+	else:
+		environment.fog_mode = Environment.FOG_MODE_DEPTH
+		environment.fog_enabled = fog_enabled
+		environment.fog_density = fog_strength
+		environment.fog_depth_begin = fog_depth_begin * unit
+		environment.fog_depth_end = maxf(fog_depth_end, fog_depth_begin + 1.0) * unit
+		environment.fog_light_color = fog_light_color
+		environment.fog_aerial_perspective = fog_aerial
+		environment.fog_sun_scatter = fog_sun_scatter
+	environment.volumetric_fog_enabled = volumetric_fog_enabled and RenderingServer.get_current_rendering_method() == "forward_plus"
+	environment.volumetric_fog_albedo = volumetric_fog_albedo
+	environment.volumetric_fog_density = volumetric_fog_density_m / unit
+	environment.volumetric_fog_length = volumetric_fog_range_m * unit
+	environment.volumetric_fog_sky_affect = volumetric_sky_affect
+	var night := environment.sky == EmberLights.world_light_sky(EmberLights.NIGHT_LIGHT)
+	environment.fog_sky_affect = minf(fog_sky_affect, 0.08) if night else fog_sky_affect
+	_refresh_sky_clouds(environment, unit)
+
+
+func _refresh_sky_clouds(environment: Environment, unit: float) -> void:
+	var clouds := sky_clouds_enabled and environment.background_mode == Environment.BG_SKY and environment.sky != null
+	var shafts := clouds and environment.volumetric_fog_enabled and volumetric_fog_density_m > 0.0
+	var strength := sky_sunbeam_strength if shafts else 0.0
+	var sun := world_sun_node()
+	if not is_instance_valid(_sky_beams):
+		if not clouds or sun == null: return
+		_sky_beams = preload("res://scripts/ember_sky_sunbeams.gd").new()
+		_sky_beams.name = "EmberSkySunbeams"
+		add_child(_sky_beams, false, Node.INTERNAL_MODE_BACK)
+	_sky_beams.configure(sun, spawn_world(), unit, clouds, sky_cloud_cover, sky_cloud_speed_m,
+		strength, volumetric_fog_density_m, sky_cloud_shadow_strength)
+	_sky_beams.set_colors(sky_cloud_highlight, sky_cloud_shade, environment.volumetric_fog_albedo,
+		EmberLights.WORLD_LIGHT_SKIES.find(environment.sky))
+
+
+var _road_finish_pending := false
+var _hedge_crowns: Node3D
+var _hedge_crowns_pending := false
+
+
+func queue_hedge_crowns() -> void:
+	if _hedge_crowns_pending or not is_inside_tree():
+		return
+	_hedge_crowns_pending = true
+	_rebuild_hedge_crowns.call_deferred()
+
+
+func _rebuild_hedge_crowns() -> void:
+	_hedge_crowns_pending = false
+	if not is_inside_tree():
+		return
+	var props := _content_node("Props") as Node3D
+	if props == null:
+		return
+	if not is_instance_valid(_hedge_crowns):
+		_hedge_crowns = load("res://scripts/ember_hedge_crowns.gd").new()
+		_hedge_crowns.name = "EmberHedgeCrowns"
+		add_child(_hedge_crowns, false, Node.INTERNAL_MODE_BACK)
+	_hedge_crowns.rebuild(props)
+
+
+func queue_native_road_finish() -> void:
+	if _road_finish_pending or not is_instance_valid(authored_terrain3d):
+		return
+	_road_finish_pending = true
+	_rebuild_native_road_finish.call_deferred()
+
+
+func _rebuild_native_road_finish() -> void:
+	_road_finish_pending = false
+	if not is_inside_tree() or not has_meta(&"_ember_terrain_plan"): return
+	var plan: Resource = get_meta(&"_ember_terrain_plan")
+	var props := _content_node("Props") as Node3D
+	if plan != null and props != null:
+		load("res://addons/ember_import/ember_native_level.gd").refresh_saved_contacts(props)
+		load("res://scripts/ember_native_road_finish.gd").rebuild(props, plan.regions)
+		if authored_terrain3d is Terrain3D and props.get_children().any(func(node: Node): return node.has_meta(&"_ember_roadside_row")):
+			load("res://addons/ember_import/ember_native_roadside.gd").rebuild_map(self, plan.regions)
+
+
+func _apply_native_plant_defaults() -> void:
+	var terrain := native_terrain_node() as Terrain3D
+	if terrain == null or terrain.data == null:
+		return
+	load("res://world_look/ember_terrain3d_world_defaults.gd").apply_plants(terrain)
+	if terrain is GrassColors:
+		_native_grass_colors = null
+	elif _native_grass_colors == null or not _native_grass_colors.matches(terrain):
+		_native_grass_colors = GrassColors.ColorBinding.new(terrain)
+
+
+func _connect_native_water_preview() -> void:
+	var terrain := authored_terrain3d as Terrain3D
+	var props := _content_node("Props")
+	if terrain == null or props == null or terrain.data == null: return
+	terrain.data.maps_changed.connect(_bind_native_water_preview)
+	props.child_entered_tree.connect(_native_water_preview_changed)
+	props.child_exiting_tree.connect(_native_water_preview_changed)
+	_rebuild_native_water_ownership()
+
+
+func _native_water_preview_changed(node: Node) -> void:
+	if node.has_meta(&"_ember_watercourse_id"): _rebuild_native_water_ownership.call_deferred()
+
+
+func _rebuild_native_water_ownership() -> void:
+	if not is_inside_tree(): return
+	var terrain := authored_terrain3d as Terrain3D
+	var props := _content_node("Props") as Node3D
+	var ocean := terrain.ocean_material as ShaderMaterial if terrain != null else null
+	var plan: Resource = get_meta(&"_ember_terrain_plan") if has_meta(&"_ember_terrain_plan") else null
+	_preview_river_outlets.clear()
+	_preview_water_ownership.clear()
+	var connected := get_parent().get_node_or_null("ConnectedWater")
+	if props != null and ocean != null and ocean.shader == NativeWaterPreview and plan != null and connected != null:
+		if connected.sea_wave_wrap_coast or connected.sea_wave_area.has_area():
+			_preview_river_outlets = WaterOwnership.outlets(props, terrain, plan.regions)
+			_preview_water_ownership = WaterOwnership.build(_preview_river_outlets, ocean.get_shader_parameter("sea_level"))
+	_bind_native_water_preview()
+
+
+func _bind_native_water_preview() -> void:
+	var terrain := authored_terrain3d as Terrain3D
+	var props := _content_node("Props")
+	if terrain == null or props == null or terrain.data == null: return
+	var heights := terrain.data.get_height_maps_rid()
+	var regions := terrain.data.get_region_map()
+	var has_bed := heights.is_valid() and regions.size() == 1024 and not terrain.data.get_region_locations().is_empty()
+	var materials: Dictionary = {terrain.ocean_material: false}
+	for river in props.get_children():
+		if not river.has_meta(&"_ember_watercourse_id"): continue
+		var water := river.get_node_or_null("Вода") as MeshInstance3D
+		if water != null: materials[water.material_override] = _preview_river_outlets.has(water)
+	for candidate in materials:
+		var material := candidate as ShaderMaterial
+		if material == null or material.shader != NativeWaterPreview: continue
+		WaterOwnership.bind(material, _preview_water_ownership, materials[candidate])
+		var rid := material.get_rid()
+		# Borrow the native height texture. It stays with Terrain3D and out of the saved material.
+		RenderingServer.material_set_param(rid, &"_preview_bed_bound", has_bed)
+		if has_bed:
+			RenderingServer.material_set_param(rid, &"_preview_height_maps", heights)
+			RenderingServer.material_set_param(rid, &"_preview_regions", regions)
+			RenderingServer.material_set_param(rid, &"_preview_region_size", float(terrain.region_size))
+			RenderingServer.material_set_param(rid, &"_preview_vertex_spacing", terrain.vertex_spacing)
 
 
 func _ready() -> void:
+	var begin:=Time.get_ticks_usec()
 	apply_world_presets()
 	get_tree().node_added.connect(_style_rim_node_added)
 	refresh_style_rim.call_deferred()
 	_refresh_world_look.call_deferred()
 	apply_authored_lighting()
 	_refresh_visual_surface_projection()
+	_apply_native_plant_defaults.call_deferred()
+	queue_native_road_finish()
+	if Engine.is_editor_hint():
+		_connect_native_water_preview.call_deferred()
+	else:
+		if native_terrain_node() != null or compact_terrain != null:
+			var plant_motion := preload("res://scripts/ember_plant_motion.gd").new()
+			plant_motion.name = "PlantMotion"
+			plant_motion.unit = maxf(0.01, imported_tile_size)
+			add_child(plant_motion, false, Node.INTERNAL_MODE_BACK)
+		var props := _content_node("Props")
+		if props != null:
+			ConstructionDraw.apply_saved(props)
 
+	preload("res://scripts/ember_startup_diagnostics.gd").span("map_ready",begin)
 
 func apply_authored_lighting() -> void:
-	_restore_runtime_shadows()
 	if _voxel_mat == null:
 		_voxel_mat = EmberVoxelPrefab.voxel_material()
 	if _voxel_mat:
@@ -1007,7 +1378,6 @@ func _tune_look_environment() -> void:
 	# Contact shading belongs to the authored Environment, like exposure.
 	e.ssil_enabled = false
 	e.sdfgi_enabled = false
-	e.volumetric_fog_enabled = false
 	EmberLights.apply_diorama_environment(e,
 		_content_node("Look/Sun") as DirectionalLight3D if compact_material_light_mode == 0 else null)
 
@@ -1060,7 +1430,7 @@ func apply_quality() -> void:
 	if follow:
 		follow.cam_near = camera_near
 		follow.cam_far = play_camera_far()
-		follow.apply_exploration_framing(camera_fov, camera_distance, camera_polar, imported_tile_size)
+		follow.apply_exploration_framing(camera_fov, camera_distance, camera_polar, imported_tile_size, camera_min_zoom)
 		follow.look_height = camera_look_height
 
 
@@ -1089,7 +1459,7 @@ func _isolate_lamp_host_shadows(node: Node) -> void:
 func _retune_omnis(node: Node, map_range: float, energy: float, col: Color) -> void:
 	var omni := node as OmniLight3D
 	if omni:
-		if omni.visible:
+		if omni.visible and not omni.get_meta(&"ember_keep_light_settings", false):
 			omni.light_color = col
 			omni.light_energy = energy
 			if lamp_use_map_range:
@@ -1142,10 +1512,15 @@ func omni_shadow_candidate_count() -> int:
 func _collect_focus_omnis(node: Node, lamps: Array, world: Vector3) -> void:
 	var omni := node as OmniLight3D
 	if omni:
+		if omni.get_meta(&"ember_keep_light_shadows", false): return
 		if omni.visible:
 			var parent := omni.get_parent()
 			var mid := str(parent.get("model_id")) if parent else ""
-			if EmberLights.omni_casts_world_shadow(mid):
+			var mount := parent.get_parent() if parent != null else null
+			var facade := omni.has_meta(&"ember_facade_light") or (mount != null and (
+				str(mount.name).begins_with("АвторскийФонарь") or str(mount.name).begins_with("FacadeLantern")
+				or mount.has_meta(&"_ember_wall_decor_asset")))
+			if facade or EmberLights.omni_casts_world_shadow(mid):
 				lamps.append([omni.global_position.distance_squared_to(world), omni])
 			elif omni.shadow_enabled:
 				omni.shadow_enabled = false
@@ -1155,6 +1530,8 @@ func _collect_focus_omnis(node: Node, lamps: Array, world: Vector3) -> void:
 
 
 func has_authored_content() -> bool:
+	if is_instance_valid(authored_terrain3d):
+		return true
 	# A native scene may have no props; its saved ground is authored content.
 	# Never fall through to legacy reimport for either ground representation.
 	if compact_terrain != null and compact_terrain.validation_errors().is_empty():
@@ -1225,7 +1602,7 @@ func safe_spawn_world(point: Vector3) -> Vector3:
 	prepare_physics_destination(point)
 	# Terrain authoring can raise land around an unchanged entry marker. Resolve
 	# against the same physical surface, without rewriting authored node positions.
-	if compact_terrain != null:
+	if compact_terrain != null or is_instance_valid(authored_terrain3d):
 		var floor_sample := surface_floor_sample(point)
 		if floor_sample.get("solid", false): point.y = maxf(point.y, floor_sample.position.y)
 	return point
@@ -1257,8 +1634,12 @@ func _region_nodes() -> Array[EmberRegion]:
 		if branch == null: continue
 		var pending: Array[Node] = []
 		pending.assign(branch.get_children())
-		while not pending.is_empty():
-			var node := pending.pop_front() as Node
+		# Visit in the same breadth-first order without shifting all remaining
+		# scene nodes on every step. Recovery can do this during a physics tick.
+		var cursor := 0
+		while cursor < pending.size():
+			var node := pending[cursor]
+			cursor += 1
 			if visited.has(node.get_instance_id()): continue
 			visited[node.get_instance_id()] = true
 			if node is EmberRegion: result.append(node as EmberRegion)
@@ -1268,12 +1649,12 @@ func _region_nodes() -> Array[EmberRegion]:
 
 func _region_position(region: Node3D) -> Vector3:
 	if region.is_inside_tree(): return region.global_position
-	var position := Vector3.ZERO
+	var world_position := Vector3.ZERO
 	var current: Node = region
 	while current != null and current != self:
-		if current is Node3D: position = (current as Node3D).transform * position
+		if current is Node3D: world_position = (current as Node3D).transform * world_position
 		current = current.get_parent()
-	return position
+	return world_position
 
 
 func refresh_region_runtime() -> void:
@@ -1325,8 +1706,8 @@ func resolved_visual_surface() -> EmberVoxelModelResource:
 func _world_surface_matches(surface: EmberVoxelModelResource) -> bool:
 	if surface == null:
 		return false
-	var owner := str(surface.material.get("semanticOwner", "")).strip_edges()
-	if not owner.is_empty() and owner != map_id:
+	var surface_owner := str(surface.material.get("semanticOwner", "")).strip_edges()
+	if not surface_owner.is_empty() and surface_owner != map_id:
 		return false
 	var expected := _expected_world_surface_blocks()
 	return (
@@ -1349,6 +1730,12 @@ func surface_floor_sample(global_point: Vector3) -> Dictionary:
 	return surface_floor_sample_with_candidates(global_point,null)
 
 func surface_floor_sample_with_candidates(global_point: Vector3, candidates: Variant) -> Dictionary:
+	if native_terrain == null and is_instance_valid(authored_terrain3d):
+		var height: float = authored_terrain3d.data.get_surface_height(global_point)
+		if is_finite(height):
+			var at := Vector3(global_point.x, height, global_point.z)
+			return {"solid": true, "position": at}
+		return {"solid": false}
 	if not is_instance_valid(_visual_surface_projection):
 		return {"solid": false}
 	var terrain: Dictionary=_visual_surface_projection.call("floor_surface_sample", global_point)
@@ -1364,13 +1751,80 @@ func surface_floor_sample_with_candidates(global_point: Vector3, candidates: Var
 	return result
 
 
-func _solid_floor_candidates(bounds:AABB)->Array:
-	var candidates:Array=[]
+const SOLID_FLOOR_BUCKET := 128.0 # World units. Bounds tests retain the exact query.
+var _solid_floor_started := false
+var _solid_floor_entries: Dictionary = {}
+var _solid_floor_buckets: Dictionary = {}
+var _solid_floor_wide: Dictionary = {}
+
+
+func _solid_floor_tiles(bounds: AABB) -> Rect2i:
+	var low := Vector2i((Vector2(bounds.position.x,bounds.position.z)/SOLID_FLOOR_BUCKET).floor())
+	var high := Vector2i((Vector2(bounds.end.x,bounds.end.z)/SOLID_FLOOR_BUCKET).floor())
+	return Rect2i(low, high-low+Vector2i.ONE)
+
+
+func _update_solid_floor_prop(prop: Node3D, active := true) -> void:
+	if not _solid_floor_started: return
+	var id := prop.get_instance_id()
+	var previous: Dictionary = _solid_floor_entries.get(id,{})
+	_solid_floor_entries.erase(id)
+	_solid_floor_wide.erase(id)
+	if not previous.is_empty():
+		for key: Vector2i in previous.keys_used:
+			var bucket: Dictionary = _solid_floor_buckets[key]
+			bucket.erase(id)
+			if bucket.is_empty(): _solid_floor_buckets.erase(key)
+	if not active: return
+	var box: AABB = prop.surface_floor_bounds()
+	var keys: Array[Vector2i] = []
+	var tiles := _solid_floor_tiles(box) if box.is_finite() else Rect2i()
+	if not box.is_finite() or box==AABB() or tiles.get_area()>64:
+		_solid_floor_wide[id]=true
+	else:
+		for z in range(tiles.position.y,tiles.end.y):
+			for x in range(tiles.position.x,tiles.end.x):
+				var key:=Vector2i(x,z)
+				if not _solid_floor_buckets.has(key):_solid_floor_buckets[key]={}
+				_solid_floor_buckets[key][id]=true
+				keys.append(key)
+	_solid_floor_entries[id]={"node":weakref(prop),"bounds":box,"keys_used":keys}
+
+
+static func _floor_xz_overlaps(box: AABB, bounds: AABB) -> bool:
+	return box==AABB() or (box.end.x>=bounds.position.x and box.position.x<=bounds.end.x and box.end.z>=bounds.position.z and box.position.z<=bounds.end.z)
+
+
+func _scan_solid_floor_candidates(bounds: AABB) -> Array:
+	var candidates: Array = []
 	for prop in get_tree().get_nodes_in_group(&"ember_solid_surface"):
 		if not is_ancestor_of(prop):continue
 		if prop.authoring_preview!=null and is_instance_valid(prop.authoring_preview.get_ref()):candidates.append(prop);continue
-		var box:AABB=prop.surface_floor_bounds()
-		if box==AABB() or (box.end.x>=bounds.position.x and box.position.x<=bounds.end.x and box.end.z>=bounds.position.z and box.position.z<=bounds.end.z):candidates.append(prop)
+		if _floor_xz_overlaps(prop.surface_floor_bounds(),bounds):candidates.append(prop)
+	return candidates
+
+
+func _solid_floor_candidates(bounds:AABB)->Array:
+	# Editing can replace the physical preview independently of runtime props.
+	if Engine.is_editor_hint() or not bounds.is_finite():return _scan_solid_floor_candidates(bounds)
+	var tiles := _solid_floor_tiles(bounds)
+	if tiles.get_area()>256:return _scan_solid_floor_candidates(bounds)
+	if not _solid_floor_started:
+		_solid_floor_started=true
+		for prop in get_tree().get_nodes_in_group(&"ember_solid_surface"):
+			if is_ancestor_of(prop):_update_solid_floor_prop(prop)
+	var ids:=_solid_floor_wide.duplicate()
+	for z in range(tiles.position.y,tiles.end.y):
+		for x in range(tiles.position.x,tiles.end.x):
+			var key:=Vector2i(x,z)
+			if _solid_floor_buckets.has(key):ids.merge(_solid_floor_buckets[key])
+	var candidates:Array=[]
+	for id:int in ids:
+		var entry:Dictionary=_solid_floor_entries[id]
+		var prop:Node=entry.node.get_ref()
+		if is_instance_valid(prop) and prop.is_inside_tree() and _floor_xz_overlaps(entry.bounds,bounds):candidates.append(prop)
+	# Candidate order participates in overlapping support and saved placement keys.
+	candidates.sort_custom(func(a:Node,b:Node)->bool:return b.is_greater_than(a))
 	return candidates
 
 func _solid_floor_sample(global_point: Vector3, candidates:Variant=null) -> Dictionary:
@@ -1416,6 +1870,7 @@ func _refresh_visual_surface_projection() -> void:
 				_visual_surface_projection.queue_free()
 			_visual_surface_projection = TerrainProjection.new()
 			_visual_surface_projection.name = "DerivedCompactWorldTerrain"
+			_visual_surface_projection.native_ground_pending=native_terrain!=null
 			_visual_surface_projection.source = terrain
 			_visual_surface_projection.smooth_column_limit = smooth_column_limit()
 			_visual_surface_projection.water_visual_material = compact_water_visual_material
@@ -1434,23 +1889,35 @@ func _refresh_visual_surface_projection() -> void:
 		_visual_surface_projection.set_world_look(world_look)
 		_visual_surface_projection.scale = Vector3.ONE * (imported_tile_size / float(TerrainResource.CELLS_PER_BLOCK))
 		_visual_surface_projection.object_floor_sampler=_solid_floor_sample
-		var terrain_visual := _content_node("Terrain/Mesh") as Node3D
-		var terrain_collision := _content_node("Terrain/Collision") as StaticBody3D
-		if terrain_visual != null:
-			terrain_visual.hide()
-		if terrain_collision != null:
-			terrain_collision.collision_layer = 0
+		if native_terrain!=null:_ensure_native_terrain.call_deferred()
+		var base_visual := _content_node("Terrain/Mesh") as Node3D
+		var base_collision := _content_node("Terrain/Collision") as StaticBody3D
+		if base_visual != null:
+			base_visual.hide()
+		if base_collision != null:
+			base_collision.collision_layer = 0
+		update_configuration_warnings()
+		return
+	var terrain_visual := _content_node("Terrain/Mesh") as Node3D
+	var terrain_collision := _content_node("Terrain/Collision") as StaticBody3D
+	var has_surface_preview := Engine.is_editor_hint() and _editor_surface_preview != null
+	var source := _editor_surface_preview if has_surface_preview else resolved_visual_surface()
+	# Direct Terrain3D scenes only need a voxel projection when they also own a surface.
+	if is_instance_valid(authored_terrain3d) and native_terrain == null \
+		and source == null and terrain_visual == null and terrain_collision == null:
+		if is_instance_valid(_visual_surface_projection):
+			var previous_projection := _visual_surface_projection
+			_visual_surface_projection = null
+			remove_child(previous_projection)
+			previous_projection.queue_free()
 		update_configuration_warnings()
 		return
 	if not is_instance_valid(_visual_surface_projection):
 		_visual_surface_projection = SurfaceProjection.new()
 		_visual_surface_projection.name = "DerivedVoxelWorldSurface"
 		add_child(_visual_surface_projection)
-	var terrain_visual := _content_node("Terrain/Mesh") as Node3D
-	var terrain_collision := _content_node("Terrain/Collision") as StaticBody3D
 	var expected := _expected_world_surface_blocks()
-	var source := _editor_surface_preview if Engine.is_editor_hint() and _editor_surface_preview != null else resolved_visual_surface()
-	_visual_surface_projection.position = _editor_surface_origin if Engine.is_editor_hint() and _editor_surface_preview != null else surface_origin
+	_visual_surface_projection.position = _editor_surface_origin if has_surface_preview else surface_origin
 	_visual_surface_projection.call(
 		"configure",
 		source,
@@ -1524,12 +1991,13 @@ func _get_configuration_warnings() -> PackedStringArray:
 
 
 func _exit_tree() -> void:
+	_native_grass_colors = null
+	_solid_floor_started=false
+	_solid_floor_entries.clear();_solid_floor_buckets.clear();_solid_floor_wide.clear()
 	_finish_packed_detail(true)
 	_packed_object_index.clear()
 	_packed_index_checked = false
 	_packed_mesh_failures.clear()
-	_restore_runtime_shadows()
-	_runtime_shadow_context.clear();_runtime_shadow_lights_dirty=true
 	_restore_physics_activity()
 	_finish_object_depth(true)
 	_finish_object_far(true)
@@ -1538,8 +2006,6 @@ func _exit_tree() -> void:
 		get_tree().node_added.disconnect(_style_rim_node_added)
 
 func _style_rim_node_added(node: Node) -> void:
-	if node.get_meta(RuntimeShadowLod.DERIVED_PROXY_META,false):return
-	if node is Light3D:_runtime_shadow_lights_dirty=true
 	if node is GeometryInstance3D: _apply_style_rim_weak.call_deferred(weakref(node))
 	if node.has_method("set_world_look") and node != _visual_surface_projection:
 		_apply_added_world_look.call_deferred(weakref(node))
@@ -1573,7 +2039,6 @@ func _apply_style_rim_branch(parent: Node) -> void:
 
 func _apply_style_rim_instance(node: Node) -> void:
 	if not is_instance_valid(node) or not node.is_inside_tree(): return
-	if node.get_meta(RuntimeShadowLod.DERIVED_PROXY_META,false):return
 	var scope := get_parent() if get_parent() != null else self
 	if not scope.is_ancestor_of(node): return
 	var parent := node.get_parent()
@@ -1591,5 +2056,5 @@ func _apply_style_rim_instance(node: Node) -> void:
 		if material is ShaderMaterial and material.shader != null:
 			var code: String = material.shader.code
 			if code.contains("ember_compact_terrain_body.gdshaderinc") or code.contains("ember_stylized_rim.gdshaderinc") or code.contains("ember_painterly_light.gdshaderinc") or code.contains("ember_voxel_toon_body.gdshaderinc"):
-				RuntimeShadowLod.forward_instance_parameter(visual,"ember_style_rim_master", compact_style_rim_enabled)
+				visual.set_instance_shader_parameter("ember_style_rim_master", compact_style_rim_enabled)
 				return

@@ -1,0 +1,71 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/striped_canvas_canopy.tscn" id="1_f642s"]
+
+[node name="striped_canvas_canopy" type="Node3D" unique_id=208615872]
+metadata/ember_import_source = "res://prefabs/construction_parts/striped_canvas_canopy.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=1181058473 instance=ExtResource("1_f642s")]
+
+[node name="Ledger" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.167, 0.023)
+
+[node name="FrontBar" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.015, 0.63)
+
+[node name="Stripe" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, -0.48, 0.082, 0.326)
+
+[node name="Valance" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.48, -0.064, 0.643)
+
+[node name="Stripe2" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, -0.32, 0.082, 0.326)
+
+[node name="Valance2" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, -0.064, 0.643)
+
+[node name="Stripe3" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, -0.16, 0.082, 0.326)
+
+[node name="Valance3" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.16, -0.064, 0.643)
+
+[node name="Stripe4" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, 0, 0.082, 0.326)
+
+[node name="Valance4" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.064, 0.643)
+
+[node name="Stripe5" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, 0.16, 0.082, 0.326)
+
+[node name="Valance5" parent="Source" index="11"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.16, -0.064, 0.643)
+
+[node name="Stripe6" parent="Source" index="12"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, 0.32, 0.082, 0.326)
+
+[node name="Valance6" parent="Source" index="13"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, -0.064, 0.643)
+
+[node name="Stripe7" parent="Source" index="14"]
+transform = Transform3D(1, 0, 0, 0, 0.9582439, -0.2859522, 0, 0.2859522, 0.9582439, 0.48, 0.082, 0.326)
+
+[node name="Valance7" parent="Source" index="15"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.48, -0.064, 0.643)
+
+[node name="Brace" parent="Source" index="16"]
+transform = Transform3D(1, 0, 0, 0, 0.98419976, 0.17706153, 0, -0.17706153, 0.98419976, -0.43, -0.073, 0.32)
+
+[node name="WallBracket" parent="Source" index="17"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.43, -0.078, 0.017)
+
+[node name="Brace2" parent="Source" index="18"]
+transform = Transform3D(1, 0, 0, 0, 0.98419976, 0.17706153, 0, -0.17706153, 0.98419976, 0.43, -0.073, 0.32)
+
+[node name="WallBracket2" parent="Source" index="19"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.43, -0.078, 0.017)
+
+[editable path="Source"]

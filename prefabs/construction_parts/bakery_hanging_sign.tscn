@@ -1,0 +1,108 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.27451, 0.278431, 0.298039, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="Oak"]
+albedo_color = Color(0.654902, 0.490196, 0.317647, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="Blue"]
+albedo_color = Color(0.321569, 0.419608, 0.4, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="Bread"]
+albedo_color = Color(0.862745, 0.670588, 0.4, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="Wheat"]
+albedo_color = Color(0.964706, 0.882353, 0.678431, 1)
+roughness = 0.78
+
+[sub_resource type="BoxMesh" id="Bracket"]
+material = SubResource("Iron")
+size = Vector3(0.038, 0.047, 0.58)
+
+[sub_resource type="BoxMesh" id="Plate"]
+material = SubResource("Iron")
+size = Vector3(0.105, 0.255, 0.03)
+
+[sub_resource type="BoxMesh" id="Brace"]
+material = SubResource("Iron")
+size = Vector3(0.024, 0.028, 0.48)
+
+[sub_resource type="BoxMesh" id="Border"]
+material = SubResource("Oak")
+size = Vector3(0.075, 0.45, 0.53)
+
+[sub_resource type="BoxMesh" id="Face"]
+material = SubResource("Blue")
+size = Vector3(0.083, 0.374, 0.455)
+
+[sub_resource type="SphereMesh" id="Loaf"]
+material = SubResource("Bread")
+radius = 0.5
+height = 1.0
+radial_segments = 12
+rings = 5
+
+[sub_resource type="BoxMesh" id="Score"]
+material = SubResource("Wheat")
+size = Vector3(0.182, 0.014, 0.027)
+
+[sub_resource type="BoxMesh" id="Hanger"]
+material = SubResource("Iron")
+size = Vector3(0.03, 0.116, 0.03)
+
+[node name="BakeryHangingSign" type="Node3D"]
+
+[node name="Bracket" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.29, 0.29)
+mesh = SubResource("Bracket")
+
+[node name="Plate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.21, 0.015)
+mesh = SubResource("Plate")
+
+[node name="Brace" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.176, 0.205)
+rotation = Vector3(-0.52, 0, 0)
+mesh = SubResource("Brace")
+
+[node name="Border" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.005, 0.409)
+mesh = SubResource("Border")
+
+[node name="Face" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.005, 0.409)
+mesh = SubResource("Face")
+
+[node name="Loaf" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.025, 0.409)
+rotation = Vector3(-0.26, 0, 0)
+scale = Vector3(0.196, 0.141, 0.281)
+mesh = SubResource("Loaf")
+
+[node name="Score" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.018, 0.346)
+rotation = Vector3(-0.48, 0, 0)
+mesh = SubResource("Score")
+
+[node name="Score2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.017, 0.409)
+rotation = Vector3(-0.48, 0, 0)
+mesh = SubResource("Score")
+
+[node name="Score3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.004, 0.472)
+rotation = Vector3(-0.48, 0, 0)
+mesh = SubResource("Score")
+
+[node name="Hanger" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.232, 0.258)
+mesh = SubResource("Hanger")
+
+[node name="Hanger2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.232, 0.56)
+mesh = SubResource("Hanger")

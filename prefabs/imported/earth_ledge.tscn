@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://pieces/02 Earth Ledge.tscn" id="1_v23ah"]
+
+[node name="earth_ledge" type="Node3D" unique_id=2054305969]
+metadata/ember_import_source = "res://pieces/02 Earth Ledge.tscn"
+
+[node name="Source" parent="." unique_id=1040331788 instance=ExtResource("1_v23ah")]
+
+[editable path="Source"]

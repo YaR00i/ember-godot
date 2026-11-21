@@ -5,8 +5,13 @@ extends Node3D
 ## can coalesce them while using the same authored and physical surface.
 
 signal all_tiles_ready
+signal surface_overlays_changed
 
 const TILE_SIZE := 64
+const DiagnosticEvents=preload("res://scripts/ember_world_diagnostic_events.gd")
+## Every published ground representation participates in the water floor pass.
+## Residency and water-field commits must not decide whether the floor exists.
+const UNDERWATER_FLOOR_LAYER := 1 << 18
 const REPEAT_EDIT_BUILD_INTERVAL_US := 50000
 const RUNTIME_GROUND_LOD_BIAS := 1.0 # Native camera-space error, one pixel at the default viewport threshold.
 const EDIT_GROUND_LOD_BIAS := 100000.0 # Keep fine render indices under the existing brush overlay.
@@ -66,13 +71,18 @@ func _new_tile_host(host_name:String,resident_slot:=false)->Node3D:
 	var tile:=Node3D.new();tile.name=host_name
 	for label in ["Ground","Water"]:
 		var visual:=MeshInstance3D.new();visual.name=label
-		if label == "Ground": visual.layers |= LeafCover.GROUND_LAYER
+		if label == "Ground": visual.layers |= LeafCover.GROUND_LAYER | UNDERWATER_FLOOR_LAYER
 		visual.lod_bias=(RUNTIME_GROUND_LOD_BIAS if ground_style==1 else 0.25) if label=="Ground" else (1.0 if Engine.is_editor_hint() else RUNTIME_WATER_LOD_BIAS)
 		tile.add_child(visual)
+		if label=="Ground":_sync_height_source_visual(visual)
 	var body:=StaticBody3D.new();body.name="GroundPhysics";tile.add_child(body)
+	if uses_native_ground():
+		body.set_meta("native_previous_layer",body.collision_layer);body.collision_layer=0
+		body.process_mode=Node.PROCESS_MODE_DISABLED
 	var shape:=CollisionShape3D.new();shape.name="Shape";body.add_child(shape)
 	if resident_slot:
 		var edge:=MeshInstance3D.new();edge.name="ResidencyEdge"
+		edge.layers |= UNDERWATER_FLOOR_LAYER
 		edge.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;tile.add_child(edge)
 		tile.set_meta("_ember_resident_slot",true);tile.hide()
 	add_child(tile)
@@ -81,7 +91,7 @@ func _new_tile_host(host_name:String,resident_slot:=false)->Node3D:
 
 func _prepare_resident_tile_slots()->void:
 	if not _editor_residency_allowed():return
-	var capacity:=maxi(1,smooth_column_limit/(TILE_SIZE*TILE_SIZE))
+	var capacity:=maxi(1,int(float(smooth_column_limit)/(TILE_SIZE*TILE_SIZE)))
 	while _resident_tile_slots.size()+_tiles.size()<capacity:
 		var slot:=_new_tile_host("ResidentTerrainSlot_%d"%_resident_slot_sequence,true)
 		_resident_slot_sequence+=1;_resident_tile_slots.append(slot)
@@ -95,7 +105,7 @@ func _take_tile_host(key:Vector2i)->Node3D:
 
 func _release_tile_host(tile:Node3D)->void:
 	_forget_water(tile)
-	var capacity:=maxi(1,smooth_column_limit/(TILE_SIZE*TILE_SIZE))
+	var capacity:=maxi(1,int(float(smooth_column_limit)/(TILE_SIZE*TILE_SIZE)))
 	if tile.has_meta("_ember_resident_slot") and _editor_residency_allowed() and _resident_tile_slots.size()+_tiles.size()<=capacity:
 		for label in ["Ground","Water","ResidencyEdge"]:
 			var visual:=tile.get_node(label) as MeshInstance3D
@@ -113,10 +123,10 @@ static func supports_editor_residency(terrain:TerrainResource,budget:int)->bool:
 	return terrain!=null and terrain.is_sectioned() and terrain.width*terrain.depth>budget
 
 func _editor_residency_allowed()->bool:
-	return supports_editor_residency(document,smooth_column_limit) and ground_style==1
+	return not uses_native_ground() and supports_editor_residency(document,smooth_column_limit) and ground_style==1
 
 func _overview_section(key:Vector2i)->Vector2i:
-	return Vector2i(key.x/6,key.y/6)
+	return Vector2i(int(float(key.x)/6),int(float(key.y)/6))
 
 func _far_material(base:ShaderMaterial)->ShaderMaterial:
 	var id:=base.get_instance_id()
@@ -136,12 +146,26 @@ func _clear_overviews()->void:
 		remove_child(entry.node);entry.node.queue_free()
 	_overviews.clear()
 
+func _trace_surface(consumer: String, stage: String, key: Vector2i, coarse: bool, generation: int, reason: String, visual: MeshInstance3D = null) -> void:
+	var span := 6*TILE_SIZE if coarse else TILE_SIZE
+	var box := global_transform * AABB(Vector3(key.x*span,document.origin_y,key.y*span),Vector3(span,document.height_limit,span))
+	var row := {"local_id":("overview/" if coarse else "tile/")+str(key)+("/water" if consumer=="water" else ""),
+		"generation":generation, "source_revision":_column_revision, "reason":reason, "bounds":box,
+		"representation":"coarse" if coarse else "fine"}
+	if reason=="RETAINED_FALLBACK": row.retained_fallback=true
+	if is_instance_valid(visual):
+		row.render_node = str(visual.get_path())
+		row.published_mesh = visual.mesh!=null and visual.mesh.get_surface_count()>0
+		row.render_layers = visual.layers
+	DiagnosticEvents.record(self,consumer,stage,row)
+
 func _queue_overview(key:Vector2i)->void:
 	if (not _opening_overview and not _editor_residency_allowed()) or not document.sections.has(key):return
 	_overview_revision[key]=int(_overview_revision.get(key,0))+1
 	if _overview_jobs.has(key):_overview_jobs[key].cancellation.set_cancelled(true)
 	if key not in _overview_pending:_overview_pending.append(key)
 	_overview_sort_needed=true
+	if DiagnosticEvents.active:_trace_surface("ground","queued",key,true,_overview_revision[key],"OVERVIEW_REQUIRED")
 	set_process(true)
 
 func _overview_mesh(arrays:Array,patches:Dictionary,covered:Dictionary)->ArrayMesh:
@@ -159,6 +183,13 @@ func _overview_mesh(arrays:Array,patches:Dictionary,covered:Dictionary)->ArrayMe
 
 func _update_overview_ground(entry:Dictionary,covered:Dictionary)->void:
 	var ground:MeshInstance3D=entry.node.get_node("Ground")
+	if height_source!=null:
+		_sync_height_source_visual(ground);return
+	# Sparse/water-only overviews legitimately have no opaque floor. Do not
+	# feed an absent vertex stream into the dynamic index upload builder.
+	var arrays:Array=entry.data.arrays
+	if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX].is_empty():
+		ground.mesh=null;entry.erase("ground_coverage");return
 	var state:Dictionary=entry.get("ground_coverage",{})
 	if state.is_empty() or state.revision!=entry.get("revision",0):
 		state={"mesh":ArrayMesh.new(),"revision":entry.get("revision",0),"mask":PackedByteArray()}
@@ -195,6 +226,7 @@ func _publish_overview(key:Vector2i,covered:Dictionary)->void:
 	var region:Dictionary=_water_regions.get(key,{})
 	var ground_material:=_region_ground_material(key)
 	var ground:MeshInstance3D=entry.node.get_node("Ground")
+	ground.layers |= UNDERWATER_FLOOR_LAYER
 	_update_overview_ground(entry,covered)
 	ground.material_override=_far_material(ground_material)
 	_apply_battle_grid_overlay(ground)
@@ -203,6 +235,8 @@ func _publish_overview(key:Vector2i,covered:Dictionary)->void:
 	if join==null and closure.get_surface_count()>0:
 		join=MeshInstance3D.new();join.name="ResidencyEdge";join.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;entry.node.add_child(join)
 	if join!=null:
+		_sync_height_source_visual(join)
+		join.layers |= UNDERWATER_FLOOR_LAYER
 		join.mesh=closure;join.material_override=ground.material_override
 		_apply_battle_grid_overlay(join)
 	var water:MeshInstance3D=entry.node.get_node("Water")
@@ -210,6 +244,13 @@ func _publish_overview(key:Vector2i,covered:Dictionary)->void:
 	_track_water(water)
 	water.material_override=region.get("water",_water_material);water.visible=not _water_hidden
 	_overview_dirty.erase(key)
+	if DiagnosticEvents.active:
+		var generation := int(entry.get("revision",0))
+		var retained := generation < int(_overview_revision.get(key,0))
+		var reason := "RETAINED_FALLBACK" if retained else "OVERVIEW_ASSIGNED"
+		_trace_surface("ground","published",key,true,generation,reason,ground)
+		if water.mesh!=null and water.mesh.get_surface_count()>0:
+			_trace_surface("water","published",key,true,generation,reason,water)
 
 func _forget_fine_tile(key:Vector2i,restore_overview:=true)->void:
 	# Restore the overview first. There is never a frame with neither surface.
@@ -218,7 +259,11 @@ func _forget_fine_tile(key:Vector2i,restore_overview:=true)->void:
 	if restore_overview:
 		var covered:=_tiles.duplicate();covered.erase(key)
 		_publish_overview(region,covered)
-	var tile:Node3D=_tiles[key];_release_tile_host(tile);_tiles.erase(key)
+	var tile:Node3D=_tiles[key]
+	_release_tile_host(tile);_tiles.erase(key)
+	if DiagnosticEvents.active:
+		_trace_surface("ground","released",key,false,int(_geometry_requests.get(key,0)),"OVERVIEW_TAKES_OVER")
+		_trace_surface("water","released",key,false,int(_geometry_requests.get(key,0)),"OVERVIEW_TAKES_OVER")
 	for data:Dictionary in [_look_meshes,_smooth_fields,_editor_surface_layouts,_detail_full_tiles,_detail_requested,_geometry_keys,_ground_lod_cache,_geometry_requests,_geometry_prepared]:data.erase(key)
 	_look_pending.erase(key)
 	_profile_add("resident_tiles_released",1)
@@ -255,8 +300,10 @@ func _sync_ground_residency()->void:
 		if wanted.has(key):continue
 		var index:=key.x+key.y*_pending_tile_columns
 		_pending.erase(key);_pending_flags[index]=0;_pending_edit_flags[index]=0
+		var cancelled_request := int(_geometry_requests.get(key,0)) if DiagnosticEvents.active else 0
 		_geometry_requests.erase(key);_geometry_prepared.erase(key)
 		if _editor_surface_jobs.has(key):_editor_surface_jobs[key].cancellation.set_cancelled(true)
+		if DiagnosticEvents.active: _trace_surface("ground","cancelled",key,false,cancelled_request,"OUTSIDE_RESIDENCY_RANGE")
 	for key:Vector2i in _tiles:
 		if not wanted.has(key) and _overviews.has(_overview_section(key)):
 			# Observer polling only coalesces requests. Keep the existing surface
@@ -279,9 +326,9 @@ func _poll_overviews(frame_started:int,budget_us:int)->void:
 			_profile_add("overview_stale",1);continue
 		if not _overviews.has(key):
 			var node:=Node3D.new();node.name="TerrainOverview_%d_%d"%[key.x,key.y];add_child(node)
-			for name in ["Ground","Water"]:
-				var visual:=MeshInstance3D.new();visual.name=name;node.add_child(visual)
-				if name == "Ground": visual.layers |= LeafCover.GROUND_LAYER
+			for local_name in ["Ground","Water"]:
+				var visual:=MeshInstance3D.new();visual.name=local_name;node.add_child(visual)
+				if local_name == "Ground": visual.layers |= LeafCover.GROUND_LAYER
 			var edge:=MeshInstance3D.new();edge.name="ResidencyEdge"
 			edge.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.add_child(edge)
 			_overviews[key]={"node":node}
@@ -299,7 +346,7 @@ func _poll_overviews(frame_started:int,budget_us:int)->void:
 			_overview_sort_needed=false
 		var key:Vector2i=_overview_pending.pop_front()
 		var part:TerrainResource=document.sections[key]
-		var job:=MeshBuilder.OverviewJob.new(document.working_copy(),Rect2i(key*384,Vector2i(part.width,part.depth)))
+		var job:=MeshBuilder.OverviewJob.new(document.working_copy(),Rect2i(key*384,Vector2i(part.width,part.depth)),not water_volume_sides)
 		var cancellation:=MeshLOD.Cancellation.new()
 		var task:=WorkerThreadPool.add_task(job.run.bind(cancellation.is_cancelled),false,"Ember terrain overview")
 		if task<0:
@@ -325,7 +372,7 @@ func _ground_material_distance_allowed()->bool:
 func _apply_ground_distance_material(key:Vector2i,camera:Camera3D,active:bool)->void:
 	if not _tiles.has(key):return
 	var visual:=(_tiles[key] as Node3D).get_node("Ground") as MeshInstance3D
-	var region:Dictionary=_water_regions.get(Vector2i(key.x/6,key.y/6),{})
+	var region:Dictionary=_water_regions.get(Vector2i(int(float(key.x)/6),int(float(key.y)/6)),{})
 	var override_material:=region.get("ground") as ShaderMaterial
 	var base:ShaderMaterial=override_material if override_material!=null else _ground_material as ShaderMaterial
 	var use_far:=false
@@ -370,6 +417,24 @@ func editor_ground_opening() -> bool:
 func detail_world_anchor() -> Vector3:
 	return to_global(Vector3(detail_policy.anchor.x,0,detail_policy.anchor.y))
 
+var _detail_fade_frame := -1
+var _detail_fade_anchor := Vector3.ZERO
+
+func detail_fade_world_anchor() -> Vector3:
+	if Engine.is_editor_hint(): return detail_world_anchor()
+	var frame := Engine.get_process_frames()
+	if _detail_fade_frame == frame: return _detail_fade_anchor
+	_detail_fade_frame = frame
+	var camera := _editor_detail_camera()
+	_detail_fade_anchor = detail_world_anchor()
+	if camera != null and camera.get_parent() is EmberFollowCamera:
+		var actor:Node3D = camera.get_parent().target
+		if is_instance_valid(actor): _detail_fade_anchor = actor.global_position
+	elif camera != null:
+		var local := _detail_camera_target(camera)
+		_detail_fade_anchor = to_global(local)
+	return _detail_fade_anchor
+
 func _local_detail_area(world_area: Rect2) -> Rect2:
 	return DetailPolicy.local_area(world_area, global_transform.affine_inverse(), global_position.y)
 
@@ -394,6 +459,7 @@ func _detail_foreground_ready()->bool:
 	return _detail_local_area_ready(Vector3(low.x,0,low.y),Vector3(high.x,0,high.y))
 
 func _detail_local_area_ready(a:Vector3,b:Vector3)->bool:
+	if uses_native_ground():return height_source!=null and height_source.active()
 	for z in range(floori(minf(a.z,b.z)/TILE_SIZE),floori(maxf(a.z,b.z)/TILE_SIZE)+1):
 		for x in range(floori(minf(a.x,b.x)/TILE_SIZE),floori(maxf(a.x,b.x)/TILE_SIZE)+1):
 			var key:=Vector2i(x,z)
@@ -438,6 +504,23 @@ func _runtime_support_tiles(camera:Camera3D)->Dictionary:
 			for x in range(centre.x-1,centre.x+2):result[Vector2i(x,z)]=true
 	return result
 
+func streams_runtime_floor() -> bool:
+	return not Engine.is_editor_hint() and _editor_residency_allowed()
+
+
+func runtime_character_floor_ready(world_position: Vector3, clearance: float) -> bool:
+	var area := _local_detail_area(Rect2(Vector2(world_position.x, world_position.z),
+		Vector2.ZERO).grow(clearance))
+	for z in range(floori(area.position.y / TILE_SIZE), floori(area.end.y / TILE_SIZE) + 1):
+		for x in range(floori(area.position.x / TILE_SIZE), floori(area.end.x / TILE_SIZE) + 1):
+			var key := Vector2i(x, z)
+			# A published tile keeps its old shape during refresh. A hole or
+			# an area outside the source is a valid absence of ground.
+			if not _tiles.has(key) and document.has_column(x * TILE_SIZE, z * TILE_SIZE):
+				return false
+	return true
+
+
 func prepare_runtime_body_support(world_position:Vector3)->void:
 	if Engine.is_editor_hint() or document==null:return
 	var point:=to_local(world_position)
@@ -448,6 +531,18 @@ func prepare_runtime_body_support(world_position:Vector3)->void:
 			var key:=Vector2i(x,z)
 			if not _runtime_support.has(key):_runtime_support[key]=true;changed=true
 	if changed:_detail_poll_seconds=0.0;set_process(true)
+
+func _detail_camera_target(camera:Camera3D)->Vector3:
+	var ray_origin:=to_local(camera.global_position)
+	var ray_direction:=global_basis.inverse()*(-camera.global_basis.z)
+	# Stable plane: never derive the next focus from the previous focus.
+	var cell:=Vector2i(int(float(document.width)/2),int(float(document.depth)/2))
+	var height:float=document.origin_y+document.column_value("heights",document.column_index(cell.x,cell.y))
+	var t:float=(height-ray_origin.y)/ray_direction.y if absf(ray_direction.y)>0.001 else -1.0
+	return ray_origin+ray_direction*t if t>0 and t<100000 else ray_origin
+
+
+var _last_cover_observer_us := 0
 
 func _poll_detail_observer(delta:float,force:=false)->void:
 	if document==null or not is_inside_tree():return
@@ -463,20 +558,27 @@ func _poll_detail_observer(delta:float,force:=false)->void:
 		# Orbit/zoom changes render visibility. Preparation follows the actor.
 		target=to_local(camera.get_parent().target.global_position)
 	else:
-		var ray_origin:=to_local(camera.global_position)
-		var ray_direction:=global_basis.inverse()*(-camera.global_basis.z)
-		# Stable plane: never derive the next focus from the previous focus.
-		var cell:=Vector2i(document.width/2,document.depth/2)
-		var height:float=document.origin_y+document.column_value("heights",document.column_index(cell.x,cell.y))
-		var t:float=(height-ray_origin.y)/ray_direction.y if absf(ray_direction.y)>0.001 else -1.0
-		target=ray_origin+ray_direction*t if t>0 and t<100000 else ray_origin
+		target=_detail_camera_target(camera)
 	if not Engine.is_editor_hint():_runtime_support=_runtime_support_tiles(camera)
 	if detail_policy.anchor.distance_to(Vector2(target.x,target.z))>=TILE_SIZE:_overview_sort_needed=true
-	detail_policy.anchor=Vector2(target.x,target.z)
+	var next_anchor:=Vector2(target.x,target.z)
+	var now:=Time.get_ticks_usec()
+	var travel:=next_anchor-detail_policy.anchor
+	detail_policy.cover_lead=Vector2.ZERO
+	# The native clipmap already covers the forward window. Keep the
+	# sectioned path within the ground it can certify before publication.
+	if uses_native_ground() and not Engine.is_editor_hint() and not force and _detail_observer_valid and _last_cover_observer_us>0:
+		var elapsed:float=(now-_last_cover_observer_us)/1000000.0
+		var unit:float=detail_policy.cells_per_m
+		if elapsed>=0.04 and elapsed<=1.0 and travel.length()<40.0*unit:
+			detail_policy.cover_lead=(travel*(1.25/elapsed)).limit_length(56.0*unit)
+	_last_cover_observer_us=now
+	detail_policy.anchor=next_anchor
 	DetailPreparation.for_projection(self).invalidate_detail_poll()
 	camera_anchor=Vector2i(detail_policy.anchor)
 	_detail_observer_valid=true
 	_sync_ground_residency()
+	if uses_native_ground():return
 	if ground_style==1:
 		for key:Vector2i in _tiles:
 			_apply_ground_lod_bias(key)
@@ -500,7 +602,9 @@ func set_world_look(value: int) -> void:
 	if value == 2 and _opening_overview:
 		_opening_overview = false
 		_clear_overviews()
-	_look_pending.assign(_tiles.keys())
+	# Native presentations already contain every tile. Hidden import meshes
+	# must not prepare another set of appearances from the frozen snapshot.
+	_look_pending.assign(_tiles.keys() if height_source==null else [])
 	_refresh_look_materials()
 	set_process(true)
 
@@ -543,6 +647,7 @@ func _apply_tile_look(key: Vector2i) -> void:
 	if not _tiles.has(key) or not _look_meshes.has(key): return
 	var variants: Dictionary = _look_meshes[key]
 	var visual := (_tiles[key] as Node3D).get_node("Ground") as MeshInstance3D
+	_sync_height_source_visual(visual)
 	if world_look <= 0 or ground_style != 1:
 		visual.mesh = variants[0]
 		return
@@ -552,6 +657,7 @@ func _apply_tile_look(key: Vector2i) -> void:
 ## Shared preparation for whole-map and local looks. The sphere never calls
 ## this while moving; both endpoints are ready before its field is enabled.
 func _canonical_look_mesh(key:Vector2i)->ArrayMesh:
+	if height_source!=null and height_source.presentation!=null and height_source.presentation.ready:return height_source.presentation.meshes[key][0]
 	# Alternate appearances and anomaly carriers retain their established fine
 	# topology, even when the ordinary flat render surface is only two triangles.
 	if not _editor_surface_layouts.has(key):return _look_meshes[key][0]
@@ -562,6 +668,7 @@ func _canonical_look_mesh(key:Vector2i)->ArrayMesh:
 	return SmoothSurface.publish_render_mesh(arrays)
 
 func prepared_look_mesh(key: Vector2i, look: int) -> ArrayMesh:
+	if height_source!=null and height_source.presentation!=null and height_source.presentation.ready:return height_source.presentation.meshes[key][look]
 	var variants: Dictionary = _look_meshes[key]
 	if not variants.has(look):
 		var base: ArrayMesh = variants[0]
@@ -572,19 +679,22 @@ func prepared_look_mesh(key: Vector2i, look: int) -> ArrayMesh:
 
 
 func prepared_anomaly_meshes(key: Vector2i, host: Node) -> Dictionary:
-	var variants: Dictionary = _look_meshes[key]
+	var native:=height_source!=null and height_source.presentation!=null
+	var variants: Dictionary = height_source.presentation.meshes[key] if native else _look_meshes[key]
+	var input_source=height_source.presentation.document if native else document
 	if not variants.has("anomaly"):
 		var start := key*TILE_SIZE
 		var bounds := Rect2i(start,Vector2i(mini(TILE_SIZE,document.width-start.x),mini(TILE_SIZE,document.depth-start.y)))
-		var storage = preload("res://scripts/prototypes/ember_derived_data_cache.gd").new()
+		const AnomalyStorage = preload("res://scripts/prototypes/ember_derived_data_cache.gd")
+		var storage = AnomalyStorage.new()
 		storage.directory = "user://ember-anomaly-cache"
 		storage.max_bytes = 128*1024*1024
 		# Include the complete local halo, not the whole document/revision.
 		# Risers depend on raw heights as well as the smoothed reference mesh.
-		var part = document.dense_window(bounds.grow(SmoothSurface.HALO).intersection(Rect2i(0,0,document.width,document.depth)))
-		var field := _smooth_field(key)
+		var part = input_source.dense_window(bounds.grow(SmoothSurface.HALO).intersection(Rect2i(0,0,input_source.width,input_source.depth)))
+		var field:Dictionary=height_source.presentation.fields[key] if native else _smooth_field(key)
 		var canonical:=_canonical_look_mesh(key)
-		var cache_key: String = storage.digest([LookBake.ANOMALY_CACHE_VERSION,Engine.get_version_info().hex,bounds,document.width,document.depth,document.origin_y,part.heights,part.top_materials,field,canonical.surface_get_arrays(0)])
+		var cache_key: String = AnomalyStorage.digest([LookBake.ANOMALY_CACHE_VERSION,Engine.get_version_info().hex,bounds,document.width,document.depth,document.origin_y,part.heights,part.top_materials,field,canonical.surface_get_arrays(0)])
 		var saved: Dictionary = storage.read(cache_key)
 		var meshes: Dictionary = {}
 		if saved.get("terrain_carriers") is Array and saved.terrain_carriers.size() == 3:
@@ -593,7 +703,7 @@ func prepared_anomaly_meshes(key: Vector2i, host: Node) -> Dictionary:
 				mesh.set("_surfaces",saved.terrain_carriers[look])
 				meshes[look] = mesh
 		else:
-			meshes = await LookBake.anomaly_carrier(canonical,prepared_look_mesh(key,1),document,field,bounds,host)
+			meshes = await LookBake.anomaly_carrier(canonical,prepared_look_mesh(key,1),input_source,field,bounds,host)
 			if meshes.is_empty() or not host.anomaly_preparation_valid(): return {}
 			storage.write(cache_key,{"terrain_carriers":[meshes[0].get("_surfaces"),meshes[1].get("_surfaces"),meshes[2].get("_surfaces")]},func(): return not host.anomaly_preparation_valid())
 			storage.trim(256*1024*1024)
@@ -777,7 +887,7 @@ func pending_runtime_lod_count() -> int:
 
 
 func _uses_geometry_preparation() -> bool:
-	return not Engine.is_editor_hint() and ground_style!=1 and runtime_geometry_cache_enabled and not runtime_geometry_cache_directory.is_empty() and not _geometry_prepare_disabled
+	return not uses_native_ground() and not Engine.is_editor_hint() and ground_style!=1 and runtime_geometry_cache_enabled and not runtime_geometry_cache_directory.is_empty() and not _geometry_prepare_disabled
 
 
 func _start_geometry_preparation() -> void:
@@ -970,7 +1080,71 @@ func set_ground_style(next: int) -> void:
 	open_document(current)
 
 
+var height_source:RefCounted
+var native_ground_pending:=false # transient load intent; never a saved second owner
+var _native_water_document:=0
+var _native_water_revision:=-1
+var _native_water_present:=false
+
+func _needs_native_water()->bool:
+	if document==null:return false
+	if _native_water_document==document.get_instance_id() and _native_water_revision==_column_revision:return _native_water_present
+	_native_water_revision=_column_revision
+	_native_water_document=document.get_instance_id();_native_water_present=false
+	var parts:Array=document.sections.values() if document.is_sectioned() else [document]
+	for part:TerrainResource in parts:
+		if part.water_materials.count(0)!=part.water_materials.size():_native_water_present=true;break
+	return _native_water_present
+
+func uses_native_ground()->bool:return native_ground_pending or height_source!=null
+
+func invalidate_native_water(bounds:Rect2i)->void:
+	if not uses_native_ground() or document==null:return
+	var dirty:=bounds.grow(SmoothSurface.HALO)
+	for z in range(maxi(0,floori(float(dirty.position.y)/TILE_SIZE)),ceili(float(dirty.end.y)/TILE_SIZE)):
+		for x in range(maxi(0,floori(float(dirty.position.x)/TILE_SIZE)),ceili(float(dirty.end.x)/TILE_SIZE)):_queue_tile(Vector2i(x,z),false)
+	set_process(true)
+
+func _sync_height_source_visual(visual:MeshInstance3D)->void:
+	if height_source!=null:
+		if not visual.has_meta("native_previous_visibility"):visual.set_meta("native_previous_visibility",visual.visible)
+		visual.hide()
+	elif visual.has_meta("native_previous_visibility"):
+		visual.visible=bool(visual.get_meta("native_previous_visibility"));visual.remove_meta("native_previous_visibility")
+
+func set_height_source(provider:RefCounted)->void:
+	if height_source==provider:return
+	_cancel_mesh_lods();_clear_overviews()
+	if provider!=null:_clear_resident_tile_slots()
+	height_source=provider
+	native_ground_pending=provider!=null
+	if provider!=null and first_tile_ms<0:first_tile_ms=Time.get_ticks_msec()-_started_ms
+	_opening_overview=false;_look_meshes.clear();_look_pending.clear()
+	for host:Node in _tiles.values():
+		if provider!=null:
+			host.get_node("Ground").mesh=null
+			host.get_node("GroundPhysics/Shape").shape=null
+	for visual:MeshInstance3D in find_children("*","MeshInstance3D",true,false):
+		if visual.name in ["Ground","ResidencyEdge"]:_sync_height_source_visual(visual)
+	for body:StaticBody3D in find_children("GroundPhysics","StaticBody3D",true,false):
+		if provider!=null:
+			if not body.has_meta("native_previous_layer"):body.set_meta("native_previous_layer",body.collision_layer)
+			body.collision_layer=0
+			body.process_mode=Node.PROCESS_MODE_DISABLED
+		elif body.has_meta("native_previous_layer"):
+			body.collision_layer=int(body.get_meta("native_previous_layer"));body.remove_meta("native_previous_layer")
+			body.process_mode=Node.PROCESS_MODE_INHERIT
+	_smooth_fields.clear();_query_field.clear();_query_point.clear();_navigation_grid.clear()
+	_column_revision+=1
+	if document!=null:
+		for key:Vector2i in document.tile_keys(TILE_SIZE):_queue_tile(key,false)
+	set_process(true)
+
+func surface_height_signature(key:Vector2i)->String:
+	return height_source.signature(key) if height_source!=null and height_source.active() else ""
+
 func _smooth_field(key: Vector2i) -> Dictionary:
+	if height_source!=null:return height_source.field(key)
 	# Offline authoring/floor queries remain valid outside resident physics.
 	# Keep only the last such field, rather than accumulating a whole world.
 	if _editor_residency_allowed() and not _resident_tiles.has(key) and not _tiles.has(key):
@@ -986,6 +1160,9 @@ func _smooth_field(key: Vector2i) -> Dictionary:
 
 
 func _smooth_height(point: Vector2) -> float:
+	if height_source!=null:
+		var hit:Dictionary=height_source.floor_sample(to_global(Vector3(point.x,0,point.y)))
+		return to_local(hit.position).y if hit.get("solid",false) else NAN
 	var key:=Vector2i(floori(point.x/TILE_SIZE),floori(point.y/TILE_SIZE))
 	if _smooth_fields.has(key):return SmoothSurface.sample(_smooth_fields[key],point)
 	if key==_query_field_key and _query_field_revision==_column_revision:return SmoothSurface.sample(_query_field,point)
@@ -1002,7 +1179,7 @@ func prepare_floor_query(global_point:Vector3)->bool:
 	if ground_style!=1:return true
 	var local:=to_local(global_point);var cell:=Vector2i(floori(local.x),floori(local.z))
 	if cell.x<0 or cell.y<0 or cell.x>=document.width or cell.y>=document.depth:return false
-	var key:=Vector2i(cell.x/TILE_SIZE,cell.y/TILE_SIZE)
+	var key:=Vector2i(int(float(cell.x)/TILE_SIZE),int(float(cell.y)/TILE_SIZE))
 	if _smooth_fields.has(key) or (key==_query_field_key and _query_field_revision==_column_revision):return true
 	var revision:=_column_revision;var document_id:=document.get_instance_id()
 	while not _query_point_tasks.is_empty():
@@ -1175,7 +1352,7 @@ func open_document(next_source: TerrainResource) -> bool:
 		for key:Vector2i in document.sections:_queue_overview(key)
 		_sync_ground_residency()
 	else:
-		_opening_overview = _startup_budget_allowed and document.is_sectioned() and ground_style == 1 and world_look != 2
+		_opening_overview = not uses_native_ground() and _startup_budget_allowed and document.is_sectioned() and ground_style == 1 and world_look != 2
 		if _opening_overview:
 			for key: Vector2i in document.sections:
 				_queue_overview(key)
@@ -1197,7 +1374,7 @@ func open_resized_document(next_source: TerrainResource, previous_source: Terrai
 	if document == null or source != previous_source or not document.same_terrain_data(previous_source) or section_cells <= 0 or section_cells % TILE_SIZE != 0 or direction not in ["west", "east", "north", "south"] or next_source == null:
 		return false
 	if document.is_sectioned() and next_source.is_sectioned():
-		var shift := Vector2i((next_source.width - document.width) / TILE_SIZE if direction == "west" else 0, (next_source.depth - document.depth) / TILE_SIZE if direction == "north" else 0)
+		var shift := Vector2i(int(float((next_source.width - document.width)) / TILE_SIZE) if direction == "west" else 0, int(float((next_source.depth - document.depth)) / TILE_SIZE) if direction == "north" else 0)
 		return _open_changed_sections(next_source, shift)
 	var old_size := Vector2i(document.width, document.depth)
 	var new_size := Vector2i(next_source.width, next_source.depth)
@@ -1214,7 +1391,7 @@ func open_resized_document(next_source: TerrainResource, previous_source: Terrai
 		return false
 	var growing := delta.x > 0 or delta.y > 0
 	_cancel_mesh_lods()
-	var tile_delta := section_cells / TILE_SIZE * (1 if growing else -1)
+	var tile_delta := int(float(section_cells) / TILE_SIZE) * (1 if growing else -1)
 	var offset := Vector2i(tile_delta if direction == "west" else 0, tile_delta if direction == "north" else 0)
 	var new_tile_size := Vector2i(ceili(float(new_size.x) / TILE_SIZE), ceili(float(new_size.y) / TILE_SIZE))
 	var kept := {}
@@ -1264,7 +1441,7 @@ func open_resized_document(next_source: TerrainResource, previous_source: Terrai
 	for z in new_tile_size.y:
 		for x in new_tile_size.x:
 			var key := Vector2i(x, z)
-			var on_seam := (direction == "west" and x == (section_cells / TILE_SIZE if growing else 0)) or (direction == "east" and x == (old_size.x / TILE_SIZE - 1 if growing else new_tile_size.x - 1)) or (direction == "north" and z == (section_cells / TILE_SIZE if growing else 0)) or (direction == "south" and z == (old_size.y / TILE_SIZE - 1 if growing else new_tile_size.y - 1))
+			var on_seam := (direction == "west" and x == (int(float(section_cells) / TILE_SIZE) if growing else 0)) or (direction == "east" and x == (int(float(old_size.x) / TILE_SIZE) - 1 if growing else new_tile_size.x - 1)) or (direction == "north" and z == (int(float(section_cells) / TILE_SIZE) if growing else 0)) or (direction == "south" and z == (int(float(old_size.y) / TILE_SIZE) - 1 if growing else new_tile_size.y - 1))
 			if not _tiles.has(key) or on_seam:
 				_queue_tile(key, false)
 	_prioritize_pending()
@@ -1283,7 +1460,8 @@ func _open_changed_sections(next_source: TerrainResource, shift: Vector2i) -> bo
 	var previous := document
 	var changed := {}
 	var colors_changed := previous.palette != next_source.palette
-	var part_shift := shift / (TerrainResource.Sections.CELLS / TILE_SIZE)
+	var part_stride := int(float(TerrainResource.Sections.CELLS) / TILE_SIZE)
+	var part_shift := Vector2i(Vector2(shift) / float(part_stride))
 	for key: Vector2i in previous.sections:
 		var moved := key + part_shift
 		if not next_source.sections.has(moved): changed[moved] = true
@@ -1299,8 +1477,8 @@ func _open_changed_sections(next_source: TerrainResource, shift: Vector2i) -> bo
 			changed_tiles[key] = true
 	elif local_restore:
 		for section: Vector2i in changed:
-			var start:=section*(TerrainResource.Sections.CELLS/TILE_SIZE)
-			var span:=TerrainResource.Sections.CELLS/TILE_SIZE
+			var start:=section*(int(float(TerrainResource.Sections.CELLS)/TILE_SIZE))
+			var span:=int(float(TerrainResource.Sections.CELLS)/TILE_SIZE)
 			for z in range(start.y,start.y+span):
 				for x in range(start.x,start.x+span):
 					var bounds:=Rect2i(Vector2i(x,z)*TILE_SIZE,Vector2i.ONE*TILE_SIZE).intersection(Rect2i(0,0,next_source.width,next_source.depth))
@@ -1355,8 +1533,8 @@ func _open_changed_sections(next_source: TerrainResource, shift: Vector2i) -> bo
 		for key: Vector2i in changed_tiles:_queue_tile(key,false)
 	else:
 		for key: Vector2i in changed:
-			var start := key * (TerrainResource.Sections.CELLS / TILE_SIZE)
-			var span := TerrainResource.Sections.CELLS / TILE_SIZE
+			var start := key * (int(float(TerrainResource.Sections.CELLS) / TILE_SIZE))
+			var span := int(float(TerrainResource.Sections.CELLS) / TILE_SIZE)
 			for z in range(start.y - 1, start.y + span + 1):
 				for x in range(start.x - 1, start.x + span + 1): _queue_tile(Vector2i(x, z), false)
 	if previous.surface_rules!=next_source.surface_rules:
@@ -1392,6 +1570,13 @@ func _process(_delta: float) -> void:
 	_poll_detail_observer(_delta)
 	_update_ground_material_distance()
 	var budget_us:=_publication_budget_us()
+	var native_input_started:=Time.get_ticks_usec()
+	var native_input:TerrainResource=height_source.water_snapshot() if height_source!=null and _needs_native_water() else null
+	if height_source!=null:_profile_add("native_water_snapshot_us",Time.get_ticks_usec()-native_input_started)
+	if height_source!=null and not _needs_native_water():
+		# Local basin owners need no regional water/ground projection at all.
+		for host:Node in _tiles.values():_forget_water(host);remove_child(host);host.queue_free()
+		_tiles.clear();_pending.clear();_pending_flags.fill(0);_pending_edit_flags.fill(0)
 	# Large-world ground and vegetation spend one shared frame allowance.
 	# This gives travelling ground more progress without stacking 4 + 8 ms.
 	if _editor_residency_allowed():budget_us=mini(budget_us,DetailPreparation.for_projection(self).remaining_us())
@@ -1432,6 +1617,26 @@ func _process(_delta: float) -> void:
 		if _editor_surface_jobs.has(key):
 			_pending.append(key)
 			continue
+		if uses_native_ground():
+			if native_input==null:
+				_pending.push_front(key);break
+			if prepared.is_empty():
+				_pending.append(key)
+				if _editor_surface_jobs.size()<clampi(OS.get_processor_count()-4,1,4):
+					var cache:=GeometryCache.new();cache.directory=runtime_geometry_cache_directory if runtime_geometry_cache_enabled else ""
+					var swash_tiles:Dictionary=_staged_water_fields.pending_dry_tiles() if _staged_water_fields!=null else (_sea_swash.dry_tiles if _sea_swash!=null else {})
+					var fall:RefCounted=_staged_water_fields.waterfall if _staged_water_fields!=null else _waterfall
+					var options:Dictionary={"native_ground":true,"step":water_mesh_step,"sides":water_volume_sides,"swash":swash_tiles.get(key,PackedVector4Array()),"sheet":fall.tiles.get(key,{}) if fall!=null else {}}
+					var job:=cache.editor_job(native_input,key,false,options)
+					var cancellation:=MeshLOD.Cancellation.new()
+					var submitted_us:=Time.get_ticks_usec()
+					var task:=WorkerThreadPool.add_task(job.run.bind(cancellation.is_cancelled),false,"Ember native water")
+					_editor_surface_jobs[key]={"job":job,"task":task,"request":_geometry_requests.get(key,0),"cancellation":cancellation,"epoch":_editor_brush_epoch,"live":false,"native_water":true,"submitted_us":submitted_us}
+					if DiagnosticEvents.active: _trace_surface("water","calculating",key,false,int(_geometry_requests.get(key,0)),"NATIVE_WATER_WORKER_ADMITTED")
+				continue
+			_pending_flags[index]=0;_pending_edit_flags[index]=0
+			_rebuild_tile(key,prepared)
+			continue
 		if Engine.is_editor_hint() and ground_style==1 and not document.is_sectioned() and _editor_surface_layouts.has(key) and _detail_full_tiles.get(key,true) and _detail_full_requested(key):
 			if _editor_surface_jobs.size()>=clampi(OS.get_processor_count()-4,1,2):
 				_pending.append(key)
@@ -1449,10 +1654,16 @@ func _process(_delta: float) -> void:
 					_profile_add("editor_shape_jobs",1)
 				continue
 		if ground_style==1 and not _geometry_prepare_disabled:
-			_pending.append(key)
 			# Preparation is CPU-only and shares one immutable source snapshot.
 			# Reserve four logical CPUs for rendering, input, audio and the OS.
-			if _editor_surface_jobs.size()+_overview_jobs.size()<clampi(OS.get_processor_count()-4,1,4):
+			var can_submit := _editor_surface_jobs.size() + _overview_jobs.size() < clampi(OS.get_processor_count() - 4, 1, 4)
+			if not can_submit and not Engine.is_editor_hint():
+				# Leave the next admission at the head while workers are full.
+				# Completed publications are handled before this loop.
+				_pending.push_front(key)
+				break
+			_pending.append(key)
+			if can_submit:
 				if _geometry_snapshot_revision!=_column_revision:
 					_geometry_snapshot=document.working_copy();_geometry_snapshot_revision=_column_revision
 					_editor_fingerprint_memo = GeometryCache.EditorFingerprintMemo.new()
@@ -1469,6 +1680,7 @@ func _process(_delta: float) -> void:
 				var task:=WorkerThreadPool.add_task(prepare_job.run.bind(cancellation.is_cancelled),false,"Ember terrain preparation")
 				if task>=0:
 					_editor_surface_jobs[key]={"job":prepare_job,"task":task,"request":_geometry_requests.get(key,0),"cancellation":cancellation,"epoch":_editor_brush_epoch,"live":_live_brush_active,"bounds":Rect2i(key*TILE_SIZE,Vector2i(mini(TILE_SIZE,document.width-key.x*TILE_SIZE),mini(TILE_SIZE,document.depth-key.y*TILE_SIZE))),"prepare":true,"water_revision":_water_revision,"detail_full":water_options.far_stride==1}
+					if DiagnosticEvents.active: _trace_surface("ground","calculating",key,false,int(_geometry_requests.get(key,0)),"TERRAIN_WORKER_ADMITTED")
 					_profile_add("editor_prepare_jobs",1)
 				else:
 					_geometry_prepare_disabled=true;_profile_add("geometry_prepare_worker_failures",1)
@@ -1522,6 +1734,24 @@ func _poll_editor_surface_jobs(frame_started: int,budget_us:=4000) -> void:
 			WorkerThreadPool.wait_for_task_completion(record.task)
 			record.task=-1
 		var newer_request: bool=record.request!=_geometry_requests.get(key,0)
+		if record.get("native_water",false):
+			if not newer_request and uses_native_ground() and not record.job.result.is_empty():
+				var now:=Time.get_ticks_usec()
+				var waiting:int=maxi(0,record.job.started_us-record.get("submitted_us",record.job.started_us))
+				var publication_wait:int=maxi(0,now-record.job.finished_us)
+				_profile_add("native_water_worker_wait_us",waiting)
+				_profile_add("native_water_result_wait_us",publication_wait)
+				_profile["native_water_max_worker_wait_us"]=maxi(int(_profile.get("native_water_max_worker_wait_us",0)),waiting)
+				_profile["native_water_max_result_wait_us"]=maxi(int(_profile.get("native_water_max_result_wait_us",0)),publication_wait)
+				_profile_add("native_water_input_us",record.job.native_input_us)
+				_profile_add("native_water_key_us",record.job.native_key_us)
+				_profile_add("native_water_read_us",record.job.native_read_us)
+				_geometry_prepared[key]={"cache_key":record.job.result.cache_key,"data":record.job.result}
+				_profile_add("native_water_cache_hits" if record.job.cache_hit else "native_water_cache_misses",1)
+				_profile_add("native_water_prepare_us",record.job.elapsed_us)
+				if not record.job.cache_hit and not runtime_geometry_cache_directory.is_empty():_mesh_lod_jobs["cache_maintenance"]={"kind":"cache_maintenance","directory":runtime_geometry_cache_directory}
+			_editor_surface_jobs.erase(key)
+			continue
 		# One completed sculpt step must reach the viewport even if more input
 		# arrived meanwhile. Only the same stroke and unchanged paint/topology
 		# can publish progressively; Undo/cancel/open retain strict invalidation.
@@ -1573,6 +1803,37 @@ func _poll_editor_surface_jobs(frame_started: int,budget_us:=4000) -> void:
 
 
 func _rebuild_tile(key: Vector2i, prepared: Dictionary = {}, prepared_smooth: Dictionary = {}, generated:Dictionary={}) -> void:
+	if uses_native_ground():
+		if prepared.is_empty():_queue_tile(key,false);return
+		if _geometry_keys.get(key,"")==prepared.cache_key:return
+		_geometry_keys[key]=prepared.cache_key
+		var local_tile:=_tiles.get(key) as Node3D
+		# Terrain3D already owns the solid ground. An empty water result needs
+		# neither render nodes nor a legacy body in the physics space.
+		if prepared.data.water_arrays.is_empty():
+			if local_tile!=null:
+				_tiles.erase(key)
+				_mesh_lod_jobs.erase(Vector3i(key.x,key.y,1))
+				_release_tile_host(local_tile)
+			if DiagnosticEvents.active:
+				_trace_surface("water","published",key,false,int(_geometry_requests.get(key,0)),"NATIVE_WATER_EMPTY")
+			return
+		if _geometry_cache==null:_geometry_cache=GeometryCache.new()
+		var native_started:=Time.get_ticks_usec()
+		if local_tile==null:local_tile=_take_tile_host(key);_tiles[key]=local_tile
+		_profile_add("native_water_host_us",Time.get_ticks_usec()-native_started)
+		native_started=Time.get_ticks_usec()
+		var data:Dictionary=GeometryCache.publish_geometry(prepared.data)
+		_profile_add("native_water_upload_us",Time.get_ticks_usec()-native_started)
+		native_started=Time.get_ticks_usec()
+		var water:=_queue_water_lod(key,data.water,data.water_arrays)
+		if water.get_surface_count()>0:water.surface_set_material(0,_water_material)
+		local_tile.get_node("Water").mesh=water;local_tile.get_node("Water").visible=not _water_hidden
+		_track_water(local_tile.get_node("Water"));_apply_region_materials(key,local_tile)
+		_profile_add("native_water_attach_us",Time.get_ticks_usec()-native_started)
+		_profile_add("native_water_tiles",1)
+		if DiagnosticEvents.active: _trace_surface("water","published",key,false,int(_geometry_requests.get(key,0)),"NATIVE_WATER_ASSIGNED",local_tile.get_node("Water"))
+		return
 	var tile_started := Time.get_ticks_usec()
 	var started := tile_started
 	var swash_tiles: Dictionary = _staged_water_fields.pending_dry_tiles() if _staged_water_fields != null else (_sea_swash.dry_tiles if _sea_swash != null else {})
@@ -1646,6 +1907,7 @@ func _rebuild_tile(key: Vector2i, prepared: Dictionary = {}, prepared_smooth: Di
 	if ground_mesh.get_surface_count() > 0:
 		ground_mesh.surface_set_material(0, _ground_material)
 	(tile.get_node("Ground") as MeshInstance3D).mesh = ground_mesh
+	(tile.get_node("Ground") as MeshInstance3D).layers |= UNDERWATER_FLOOR_LAYER
 	_look_meshes[key] = {0: ground_mesh}
 	_apply_tile_look(key)
 	_apply_battle_grid_overlay(tile.get_node("Ground"), _editor_hover_overlay if _editor_hover_tiles.has(key) else null)
@@ -1674,21 +1936,33 @@ func _rebuild_tile(key: Vector2i, prepared: Dictionary = {}, prepared_smooth: Di
 	var shape_node:=tile.get_node("GroundPhysics/Shape") as CollisionShape3D
 	shape_node.position=generated.get("collision_position",Vector3.ZERO)
 	shape_node.shape=collision
+	if height_source!=null:
+		var body:=tile.get_node("GroundPhysics") as StaticBody3D
+		if not body.has_meta("native_previous_layer"):body.set_meta("native_previous_layer",body.collision_layer)
+		body.collision_layer=0
 	if _editor_residency_allowed():
 		var edge:=tile.get_node_or_null("ResidencyEdge") as MeshInstance3D
 		if edge==null:
 			edge=MeshInstance3D.new();edge.name="ResidencyEdge";tile.add_child(edge)
 			edge.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		edge.layers |= UNDERWATER_FLOOR_LAYER
 		var begin:=key*TILE_SIZE
 		var edge_arrays:Array=generated.get("residency_edge_upload",{}).get("arrays",generated.get("residency_edge_arrays",[]))
 		edge.mesh=MeshBuilder.publish_residency_edge(edge_arrays) if not edge_arrays.is_empty() else MeshBuilder.residency_edge(document,Rect2i(begin,Vector2i(mini(TILE_SIZE,document.width-begin.x),mini(TILE_SIZE,document.depth-begin.y))),_smooth_fields.get(key,{}))
 		generated.erase("residency_edge_upload")
+		_sync_height_source_visual(edge)
 		edge.material_override=_far_material(_region_ground_material(_overview_section(key)))
 		_apply_battle_grid_overlay(edge)
 		_overview_dirty[_overview_section(key)]=true
 	elif _opening_overview and _overviews.has(_overview_section(key)):
 		_overview_dirty[_overview_section(key)] = true
 	tile.visible = not _editor_hidden_edge_keys.has(key)
+	if DiagnosticEvents.active:
+		var generation := int(_geometry_requests.get(key,0))
+		_trace_surface("ground","published",key,false,generation,"TILE_ASSIGNED",tile.get_node("Ground"))
+		var water := tile.get_node("Water") as MeshInstance3D
+		if water.mesh!=null and water.mesh.get_surface_count()>0:
+			_trace_surface("water","published",key,false,generation,"TILE_ASSIGNED",water)
 	_profile_add("collision_attach_us", Time.get_ticks_usec() - started)
 	_profile_add("tile_builds", 1)
 	_profile["max_tile_us"] = maxi(int(_profile.get("max_tile_us", 0)), Time.get_ticks_usec() - tile_started)
@@ -1718,7 +1992,7 @@ func apply_surface_rules(rules: Dictionary,cells: Array) -> void:
 		_mark_smooth_neighbours(cell,dirty,grid,true,_pending_tile_columns,_pending_tile_rows)
 	for index in dirty.size():
 		if dirty[index]==0:continue
-		var key:=Vector2i(index%_pending_tile_columns,index/_pending_tile_columns)
+		var key:=Vector2i(index%_pending_tile_columns,int(float(index)/_pending_tile_columns))
 		_smooth_fields.erase(key);_tile_revisions[index]=_column_revision;_surface_tile_revisions[index]=_column_revision;_queue_tile(key,true)
 	_navigation_grid.clear();set_process(true)
 
@@ -1818,6 +2092,7 @@ func set_battle_grid_overlay(overlay: Material, world_bounds: Rect2) -> void:
 	# overlay when combat ends. Newly published fine and overview tiles inherit it.
 	_battle_grid_overlay = overlay
 	_battle_grid_bounds = world_bounds
+	surface_overlays_changed.emit()
 	for key: Vector2i in _tiles:
 		_apply_battle_grid_overlay(_tiles[key].get_node("Ground"), _editor_hover_overlay if _editor_hover_tiles.has(key) else null)
 		var edge := _tiles[key].get_node_or_null("ResidencyEdge") as MeshInstance3D
@@ -1861,6 +2136,7 @@ func set_editor_hover_overlay(overlay: Material, tile_keys: Array[Vector2i]) -> 
 	affected.merge(requested)
 	_editor_hover_overlay = overlay
 	_editor_hover_tiles = requested
+	surface_overlays_changed.emit()
 	for key:Vector2i in affected:_apply_ground_lod_bias(key)
 	_sync_ground_residency()
 	return changes
@@ -1902,7 +2178,7 @@ func floor_footprint_clear(center:Vector3,radius:float,unit:float)->bool:
 			if height<=0 or document.surface_role_for_palette(document.column_value("top_materials",index))=="stone":return false
 		var physical:float=document.origin_y+height
 		if ground_style==1:
-			var key:=Vector2i(cell.x/TILE_SIZE,cell.y/TILE_SIZE)
+			var key:=Vector2i(int(float(cell.x)/TILE_SIZE),int(float(cell.y)/TILE_SIZE))
 			if key!=field_key:field_key=key;field=_smooth_field(key)
 			physical=SmoothSurface.sample(field,Vector2(local.x,local.z))
 		if absf((world*Vector3(local.x,physical,local.z)).y-center.y)>0.055*unit:return false
@@ -1910,6 +2186,7 @@ func floor_footprint_clear(center:Vector3,radius:float,unit:float)->bool:
 
 
 func floor_surface_sample(global_point: Vector3) -> Dictionary:
+	if height_source!=null:return height_source.floor_sample(global_point)
 	if document == null:
 		return {"solid": false}
 	var local := to_local(global_point)
@@ -1920,10 +2197,10 @@ func floor_surface_sample(global_point: Vector3) -> Dictionary:
 	var height := document.column_value("heights", index)
 	if height <= 0:
 		return {"solid": false, "cell": cell}
-	var physical_height: float = _smooth_height(Vector2(local.x,local.z)) if ground_style == 1 else document.origin_y+height
+	var physical_height: float = _smooth_height(Vector2(local.x,local.z)) if ground_style == 1 else float(document.origin_y+height)
 	return {
 		"solid": true,
-		"physics_ready":not _editor_residency_allowed() or _tiles.has(Vector2i(cell.x/TILE_SIZE,cell.y/TILE_SIZE)),
+		"physics_ready":not _editor_residency_allowed() or _tiles.has(Vector2i(int(float(cell.x)/TILE_SIZE),int(float(cell.y)/TILE_SIZE))),
 		"cell": cell,
 		"height_voxel": physical_height-document.origin_y-1,
 		"palette_index": document.column_value("top_materials", index),
@@ -1974,7 +2251,7 @@ func pick_ground_top(ray_start: Vector3, ray_end: Vector3,surface_details:=false
 		var index := document.column_index(x, z)
 		var height := document.column_value("heights", index)
 		if ground_style == 1 and not (surface_details and world_look==2) and height > 0 and document.column_value("top_materials",index)>0:
-			var f := _smooth_field(Vector2i(x/TILE_SIZE,z/TILE_SIZE))
+			var f := _smooth_field(Vector2i(int(float(x)/TILE_SIZE),int(float(z)/TILE_SIZE)))
 			var a := Vector3(x,SmoothSurface.corner(f,x,z),z)
 			var b := Vector3(x+1,SmoothSurface.corner(f,x+1,z),z)
 			var c := Vector3(x,SmoothSurface.corner(f,x,z+1),z+1)
@@ -2065,7 +2342,7 @@ func clear_water_regions() -> void:
 
 
 func _apply_region_materials(key: Vector2i, tile: Node3D) -> void:
-	var region: Dictionary = _water_regions.get(Vector2i(key.x / 6, key.y / 6), {})
+	var region: Dictionary = _water_regions.get(Vector2i(int(float(key.x) / 6), int(float(key.y) / 6)), {})
 	var water: ShaderMaterial = region.get("water")
 	if water != null: water.set_shader_parameter("sea_smooth_shore", ground_style == 1 and world_look == 0)
 	(tile.get_node("Water") as MeshInstance3D).material_override = region.get("water")
@@ -2114,6 +2391,10 @@ func water_surface_sample(global_point: Vector3) -> Dictionary:
 	if cell.x < 0 or cell.y < 0 or cell.x >= document.width or cell.y >= document.depth:
 		return {"wet": false, "cell": cell, "block_world_size": block_world_size}
 	var index := document.column_index(cell.x, cell.y)
+	var floor_height:float=document.origin_y+document.column_value("heights",index)
+	if height_source!=null:
+		floor_height=_smooth_height(Vector2(local.x,local.z))
+		if not is_finite(floor_height):floor_height=-1048576.0
 	if _sea_swash != null:
 		var swash: Dictionary = _sea_swash.sample(cell, false)
 		if not swash.is_empty() and (bool(swash.dry_bank) or (_sea_swash.active_height > 0.001 and _sea_swash.coastal_influence(float(swash.distance)) > 0.001)):
@@ -2124,7 +2405,7 @@ func water_surface_sample(global_point: Vector3) -> Dictionary:
 					var base := float(document.origin_y + document.column_value("water_levels", index)) + 0.085 + _water_surface_offset_voxels
 					detail_surface = lerpf(base, detail_surface, _sea_swash.coastal_influence(float(swash.distance)))
 				if _wave_obstacles != null and not bool(swash.dry_bank): detail_surface += _wave_obstacles.sample(point).x
-				return {"wet": detail_surface > _smooth_height(point) + 0.02, "cell": cell,
+				return {"wet": detail_surface > (floor_height if height_source!=null else _smooth_height(point)) + 0.02, "cell": cell,
 					"block_world_size": block_world_size, "position": to_global(Vector3(local.x,detail_surface,local.z)), "flow": Vector2.ZERO,
 					"open_swell_weight": 0.0 if swash.dry_bank else 1.0 - _sea_swash.coastal_influence(float(swash.distance))}
 			if bool(swash.dry_bank) and float(swash.coverage) <= 0.05:
@@ -2134,11 +2415,11 @@ func water_surface_sample(global_point: Vector3) -> Dictionary:
 				var base := float(document.origin_y + document.column_value("water_levels", index)) + 0.085 + _water_surface_offset_voxels
 				surface = lerpf(base, surface, _sea_swash.coastal_influence(float(swash.distance)))
 			if _wave_obstacles != null and not bool(swash.dry_bank): surface += _wave_obstacles.sample(Vector2(local.x, local.z)).x
-			if bool(swash.dry_bank): surface = maxf(surface, document.origin_y + document.column_value("heights", index) + 0.025)
+			if bool(swash.dry_bank): surface = maxf(surface, floor_height + 0.025)
 			return {"wet": true, "cell": cell, "block_world_size": block_world_size,
 				"position": to_global(Vector3(local.x, surface, local.z)), "flow": Vector2.ZERO}
 	var level := document.column_value("water_levels", index)
-	if level <= document.column_value("heights", index) or document.column_value("water_materials", index) == 0:
+	if document.origin_y + level <= floor_height or document.column_value("water_materials", index) == 0:
 		return {"wet": false, "cell": cell, "block_world_size": block_world_size}
 	return {
 		"wet": true,
@@ -2148,7 +2429,7 @@ func water_surface_sample(global_point: Vector3) -> Dictionary:
 			+ (_waterfall.displacement(Vector2(local.x, local.z)) if _waterfall != null and level == _waterfall.info.get("lower_level", -1) else 0.0), local.z)),
 		"block_world_size": block_world_size,
 		"flow": document.flow_at_cell(cell.x, cell.y),
-		"open_swell_weight": smoothstep(0.0, 12.0, float(level - document.column_value("heights", index))),
+		"open_swell_weight": smoothstep(0.0, 12.0, float(document.origin_y + level - floor_height)),
 	}
 
 
@@ -2175,14 +2456,14 @@ func navigation_path(global_start: Vector3, global_goal: Vector3, max_step_voxel
 	for block in blocks:
 		var height := block_heights[block.x + block.y * width]
 		var p := Vector2((block.x+0.5)*TerrainResource.CELLS_PER_BLOCK,(block.y+0.5)*TerrainResource.CELLS_PER_BLOCK)
-		var y: float = _physical_height(p,_smooth_height(p) if ground_style == 1 else document.origin_y+height)
+		var y: float = _physical_height(p,(_smooth_height(p) as Variant) if ground_style == 1 else document.origin_y+height)
 		result.append(to_global(Vector3(p.x,y+1,p.y)))
 	return result
 
 
 func _build_navigation_grid() -> Dictionary:
-	var width := document.width / TerrainResource.CELLS_PER_BLOCK
-	var depth := document.depth / TerrainResource.CELLS_PER_BLOCK
+	var width := int(float(document.width) / TerrainResource.CELLS_PER_BLOCK)
+	var depth := int(float(document.depth) / TerrainResource.CELLS_PER_BLOCK)
 	var block_heights := PackedInt32Array()
 	block_heights.resize(width * depth)
 	block_heights.fill(-1)
@@ -2190,22 +2471,22 @@ func _build_navigation_grid() -> Dictionary:
 	if document.is_sectioned():
 		for address: Vector2i in document.sections:
 			var part := document.sections[address] as TerrainResource
-			areas.append(Rect2i(address * (TerrainResource.Sections.CELLS / TerrainResource.CELLS_PER_BLOCK), Vector2i(ceili(float(part.width) / TerrainResource.CELLS_PER_BLOCK), ceili(float(part.depth) / TerrainResource.CELLS_PER_BLOCK))))
+			areas.append(Rect2i(address * (int(float(TerrainResource.Sections.CELLS) / TerrainResource.CELLS_PER_BLOCK)), Vector2i(ceili(float(part.width) / TerrainResource.CELLS_PER_BLOCK), ceili(float(part.depth) / TerrainResource.CELLS_PER_BLOCK))))
 	else:
 		areas.append(Rect2i(0, 0, width, depth))
 	for area in areas:
 		for bz in range(area.position.y, area.end.y):
 			for bx in range(area.position.x, area.end.x):
 				var samples: Array[int] = []
-				for oz in [TerrainResource.CELLS_PER_BLOCK / 4, TerrainResource.CELLS_PER_BLOCK / 2, TerrainResource.CELLS_PER_BLOCK * 3 / 4]:
-					for ox in [TerrainResource.CELLS_PER_BLOCK / 4, TerrainResource.CELLS_PER_BLOCK / 2, TerrainResource.CELLS_PER_BLOCK * 3 / 4]:
+				for oz in [int(float(TerrainResource.CELLS_PER_BLOCK) / 4), int(float(TerrainResource.CELLS_PER_BLOCK) / 2), int(float(TerrainResource.CELLS_PER_BLOCK * 3) / 4)]:
+					for ox in [int(float(TerrainResource.CELLS_PER_BLOCK) / 4), int(float(TerrainResource.CELLS_PER_BLOCK) / 2), int(float(TerrainResource.CELLS_PER_BLOCK * 3) / 4)]:
 						var height := document.column_value("heights", document.column_index(bx * TerrainResource.CELLS_PER_BLOCK + ox, bz * TerrainResource.CELLS_PER_BLOCK + oz))
 						if height > 0:
 							var point := Vector2(bx*TerrainResource.CELLS_PER_BLOCK+ox,bz*TerrainResource.CELLS_PER_BLOCK+oz)
-							samples.append(roundi(_physical_height(point,_smooth_height(point) if ground_style==1 else document.origin_y+height)-document.origin_y)-1)
+							samples.append(roundi(_physical_height(point,(_smooth_height(point) as Variant) if ground_style==1 else document.origin_y+height)-document.origin_y)-1)
 				if samples.size() >= 5:
 					samples.sort()
-					block_heights[bx + bz * width] = samples[samples.size() / 2]
+					block_heights[bx + bz * width] = samples[int(float(samples.size()) / 2)]
 	return {"width": width, "depth": depth, "heights": block_heights}
 
 
@@ -2213,7 +2494,7 @@ func apply_heights(indices: PackedInt32Array, values: PackedInt32Array) -> void:
 	if document == null or indices.size() != values.size():
 		return
 	for index in indices:
-		if index < 0 or not document.has_column(index % document.width, index / document.width):
+		if index < 0 or not document.has_column(index % document.width, int(float(index) / document.width)):
 			return
 	var tops := PackedByteArray()
 	var waters := PackedInt32Array()
@@ -2225,18 +2506,18 @@ func apply_heights(indices: PackedInt32Array, values: PackedInt32Array) -> void:
 	apply_columns(indices, values, tops, waters, water_colors)
 
 
-func apply_side_materials(values:Dictionary,written_source:TerrainResource) -> void:
+func apply_side_materials(values:Dictionary,_written_source:TerrainResource) -> void:
 	if document==null or values.is_empty():return
 	_ensure_surface_tile_revisions()
 	document.write_side_overrides(values)
 	var dirty:Dictionary={}
 	_column_revision+=1
 	for index:int in values:
-		var cell:=Vector2i(index%document.width,index/document.width)
+		var cell:=Vector2i(index%document.width,int(float(index)/document.width))
 		# Detail triangles/pick use the neighbouring source columns. Only the
 		# local tile and its one-cell halo need new attributes.
-		for z in range(maxi(0,cell.y-1)/TILE_SIZE,mini(document.depth-1,cell.y+1)/TILE_SIZE+1):
-			for x in range(maxi(0,cell.x-1)/TILE_SIZE,mini(document.width-1,cell.x+1)/TILE_SIZE+1):dirty[Vector2i(x,z)]=true
+		for z in range(int(float(maxi(0,cell.y-1))/TILE_SIZE),int(float(mini(document.depth-1,cell.y+1))/TILE_SIZE)+1):
+			for x in range(int(float(maxi(0,cell.x-1))/TILE_SIZE),int(float(mini(document.width-1,cell.x+1))/TILE_SIZE)+1):dirty[Vector2i(x,z)]=true
 	for key:Vector2i in dirty:
 		_surface_tile_revisions[key.x+key.y*_pending_tile_columns]=_column_revision
 		_queue_tile(key,true)
@@ -2259,8 +2540,8 @@ func apply_columns(indices: PackedInt32Array, heights: PackedInt32Array, tops: P
 	var all_tops := document.top_materials
 	var all_waters := document.water_levels
 	var all_water_colors := document.water_materials
-	var tile_columns := (document.width + TILE_SIZE - 1) / TILE_SIZE
-	var tile_rows := (document.depth + TILE_SIZE - 1) / TILE_SIZE
+	var tile_columns := int(float((document.width + TILE_SIZE - 1)) / TILE_SIZE)
+	var tile_rows := int(float((document.depth + TILE_SIZE - 1)) / TILE_SIZE)
 	var dirty := PackedByteArray()
 	dirty.resize(tile_columns * tile_rows)
 	var grid_dirty := PackedByteArray()
@@ -2283,9 +2564,9 @@ func apply_columns(indices: PackedInt32Array, heights: PackedInt32Array, tops: P
 		all_waters[index] = maxi(0, waters[i])
 		all_water_colors[index] = water_colors[i]
 		var x := index % document.width
-		var z := index / document.width
+		var z := int(float(index) / document.width)
 		if ground_style == 1: _mark_smooth_neighbours(Vector2i(x,z),dirty,grid_dirty,grid_changed,tile_columns,tile_rows)
-		var tile_index := x / TILE_SIZE + z / TILE_SIZE * tile_columns
+		var tile_index := int(float(x) / TILE_SIZE) + int(float(z) / TILE_SIZE) * tile_columns
 		dirty[tile_index] = 1
 		if grid_changed: grid_dirty[tile_index] = 1
 		if x % TILE_SIZE == 0 and x > 0:
@@ -2305,7 +2586,7 @@ func apply_columns(indices: PackedInt32Array, heights: PackedInt32Array, tops: P
 		if dirty[tile_index] == 0:
 			continue
 		has_dirty = true
-		var key := Vector2i(tile_index % tile_columns, tile_index / tile_columns)
+		var key := Vector2i(tile_index % tile_columns, int(float(tile_index) / tile_columns))
 		_queue_tile(key, true)
 	if has_dirty:
 		document.heights = all_heights
@@ -2349,8 +2630,8 @@ func _apply_section_columns(indices: PackedInt32Array, heights: PackedInt32Array
 	for i in indices.size():
 		var index := indices[i]
 		if index < 0 or index >= count: continue
-		var cell := Vector2i(index % width, index / width)
-		var address := Vector2i(cell.x / TerrainResource.Sections.CELLS, cell.y / TerrainResource.Sections.CELLS)
+		var cell := Vector2i(index % width, int(float(index) / width))
+		var address := Vector2i(int(float(cell.x) / TerrainResource.Sections.CELLS), int(float(cell.y) / TerrainResource.Sections.CELLS))
 		if address != read_address:
 			read_address = address
 			part = document.sections.get(address) as TerrainResource
@@ -2379,7 +2660,7 @@ func _apply_section_columns(indices: PackedInt32Array, heights: PackedInt32Array
 		changed_parts[address] = true
 		has_grid_dirty = has_grid_dirty or grid_changed
 		if ground_style == 1: _mark_smooth_neighbours(cell,dirty,grid_dirty,grid_changed,_pending_tile_columns,_pending_tile_rows)
-		var tile_index := cell.x / TILE_SIZE + cell.y / TILE_SIZE * _pending_tile_columns
+		var tile_index := int(float(cell.x) / TILE_SIZE) + int(float(cell.y) / TILE_SIZE) * _pending_tile_columns
 		dirty[tile_index] = 1
 		if grid_changed: grid_dirty[tile_index] = 1
 		# Interior neighbours belong to this same tile. Only boundary columns
@@ -2394,7 +2675,7 @@ func _apply_section_columns(indices: PackedInt32Array, heights: PackedInt32Array
 		if cell.y % TILE_SIZE == TILE_SIZE - 1: neighbours.append(cell + Vector2i.DOWN)
 		for point in neighbours:
 			if not document.has_column(point.x, point.y): continue
-			var neighbour_index := point.x / TILE_SIZE + point.y / TILE_SIZE * _pending_tile_columns
+			var neighbour_index := int(float(point.x) / TILE_SIZE) + int(float(point.y) / TILE_SIZE) * _pending_tile_columns
 			dirty[neighbour_index] = 1
 			if grid_changed: grid_dirty[neighbour_index] = 1
 	if not has_dirty: return
@@ -2409,7 +2690,7 @@ func _apply_section_columns(indices: PackedInt32Array, heights: PackedInt32Array
 	for tile_index in dirty.size():
 		if dirty[tile_index] != 0:
 			_surface_tile_revisions[tile_index]=_column_revision
-			_queue_tile(Vector2i(tile_index % _pending_tile_columns, tile_index / _pending_tile_columns), true)
+			_queue_tile(Vector2i(tile_index % _pending_tile_columns, int(float(tile_index) / _pending_tile_columns)), true)
 		if grid_dirty[tile_index] != 0: _tile_revisions[tile_index] = _column_revision
 	if has_grid_dirty: _navigation_grid.clear()
 	if changed_water: _water_revision += 1
@@ -2417,8 +2698,8 @@ func _apply_section_columns(indices: PackedInt32Array, heights: PackedInt32Array
 
 
 func _mark_smooth_neighbours(cell: Vector2i, dirty: PackedByteArray, grid: PackedByteArray, changed: bool, columns: int, rows: int) -> void:
-	var begin := (cell-Vector2i(SmoothSurface.HALO,SmoothSurface.HALO))/TILE_SIZE
-	var end := (cell+Vector2i(SmoothSurface.HALO,SmoothSurface.HALO))/TILE_SIZE
+	var begin := Vector2i(Vector2(cell - Vector2i(SmoothSurface.HALO, SmoothSurface.HALO)) / float(TILE_SIZE))
+	var end := Vector2i(Vector2(cell + Vector2i(SmoothSurface.HALO, SmoothSurface.HALO)) / float(TILE_SIZE))
 	for z in range(maxi(0,begin.y),mini(rows-1,end.y)+1):
 		for x in range(maxi(0,begin.x),mini(columns-1,end.x)+1):
 			dirty[x+z*columns] = 1
@@ -2452,7 +2733,7 @@ func surface_tile_revision(key:Vector2i)->int:
 	# deliberately excludes paint-only edits and keeps its previous semantics.
 	if key.x<0 or key.y<0 or key.x>=_pending_tile_columns or key.y>=_pending_tile_rows:return -1
 	_ensure_surface_tile_revisions()
-	return _surface_tile_revisions[key.x+key.y*_pending_tile_columns]
+	return hash([_surface_tile_revisions[key.x+key.y*_pending_tile_columns],height_source.tile_revision(key)]) if height_source!=null else _surface_tile_revisions[key.x+key.y*_pending_tile_columns]
 
 func _ensure_surface_tile_revisions()->void:
 	# Existing tool instances can survive a script refresh with an empty new cache.
@@ -2498,10 +2779,12 @@ func _queue_tile(key: Vector2i, front: bool) -> void:
 	if _pending_flags[index] != 0:
 		if front: _pending_edit_flags[index] = 1
 		_profile_add("coalesced_tile_requests", 1)
+		if DiagnosticEvents.active: _trace_surface("water" if uses_native_ground() else "ground","queued",key,false,_geometry_request_serial,"SUPERSEDED_TILE_REQUEST")
 		return
 	_pending_flags[index] = 1
 	_pending_edit_flags[index] = 1 if front else 0
 	_pending_since_us[index] = Time.get_ticks_usec()
+	if DiagnosticEvents.active:_trace_surface("water" if uses_native_ground() else "ground","queued",key,false,_geometry_request_serial,"EDIT_OR_PRIORITY" if front else "TILE_IN_RESIDENCY_RANGE")
 	if front:
 		_pending.push_front(key)
 	else:
@@ -2513,7 +2796,10 @@ func _prioritize_pending() -> void:
 	var live:=Engine.is_editor_hint() and _live_brush_active
 	var anchor:=_editor_brush_center if live else camera_anchor
 	var centre_offset:=Vector2.ONE*TILE_SIZE*0.5 if live else Vector2.ZERO
+	var support := _runtime_support if streams_runtime_floor() else {}
 	_pending.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var body_support := support.has(a)
+		if body_support != support.has(b): return body_support
 		var distance_a := (Vector2(a * TILE_SIZE)+centre_offset - Vector2(anchor)).length_squared()
 		var distance_b := (Vector2(b * TILE_SIZE)+centre_offset - Vector2(anchor)).length_squared()
 		return distance_a < distance_b if distance_a != distance_b else a.y < b.y if a.y != b.y else a.x < b.x
@@ -2522,7 +2808,11 @@ func _prioritize_pending() -> void:
 
 
 func pending_tile_count() -> int:
-	return _pending.size()
+	var preparing:bool=height_source!=null and height_source.presentation!=null and (height_source.presentation.busy or get_parent()._native_terrain_bridge!=null and get_parent()._native_terrain_bridge._looks_requested)
+	return _pending.size()+int(preparing)
+
+func presentation_tiles()->Dictionary:
+	return height_source.presentation.tiles if height_source!=null and height_source.presentation!=null else _tiles
 
 
 func built_tile_count() -> int:

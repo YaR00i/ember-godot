@@ -123,5 +123,5 @@ func _run() -> void:
 		printerr("FAIL retired save destination: ", "; ".join(_errors))
 		quit(1)
 		return
-	print("PASS retired save destination; seven cities/missing map -> native entry, v1/v2/progress/backup, normal coordinates, atomic menu refusal")
+	print("PASS retired save destination; retired/missing map -> native entry, v1/v2/progress/backup, normal coordinates, atomic menu refusal")
 	quit(0)

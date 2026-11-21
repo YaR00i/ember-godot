@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="EmberCombatAiProfileResource" format=3]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_ai_profile_resource.gd" id="1"]
+[resource]
+script = ExtResource("1")
+profile_id = "lake_marksman"
+display_name = "Держит дистанцию"
+description = "Меняет позицию для открытого выстрела, держится подальше от ближайшего противника и освобождает мокрые клетки для цепного разряда союзника."
+target_priority = 2
+positioning_behavior = 2
+avoid_ally_chains = true

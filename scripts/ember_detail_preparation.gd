@@ -2,7 +2,9 @@
 extends RefCounted
 ## Shared preparation budget and disposable scatter data. GrassPatch still owns
 ## authored settings and placement; this module never changes the map/terrain.
+const GrassProfile = preload("res://scripts/ember_grass_profile.gd")
 const DetailPolicy = preload("res://scripts/prototypes/ember_world_detail_policy.gd")
+const Bundle = preload("res://scripts/prototypes/ember_terrain_prepared_bundle.gd")
 const Storage = preload("res://scripts/prototypes/ember_derived_data_cache.gd")
 const Materials = preload("res://scripts/ember_voxel_surface_materials.gd")
 const ROOT := "user://ember-detail-scatter-cache"
@@ -14,6 +16,7 @@ const DISK_BUDGET := 128 * 1024 * 1024
 const WRITE_QUEUE_BYTES := 8 * 1024 * 1024
 const WRITE_QUEUE_LIMIT := 16
 const READ_QUEUE_LIMIT := 2 # Includes completed payloads waiting for a budget turn.
+const PACKED_READ_QUEUE_LIMIT := 12
 static var cache_root := ROOT
 static var _contexts: Dictionary = {}
 static var _detail_shaders: Dictionary = {} # At most two private-material templates, shared shaders.
@@ -85,8 +88,15 @@ var _cache_write_task:=-1
 var _cache_write_bytes:=0
 var cache_writes_skipped:=0
 var _cache_reads:Array[CacheReadJob]=[]
+var _pending_packed_reads:Array[CacheReadJob]=[]
+var _packed_read_anchor:=Vector3.INF
+var _packed_read_order_dirty:=false
 var cache_read_jobs_started:=0
 var cache_read_worker_us:=0
+var fingerprint_us:=0
+var fingerprint_tiles:=0
+var material_reads:=0
+var material_reuses:=0
 var _trim_task := -1
 var _trim_job: CacheTrimJob
 var cache_trim_us := 0
@@ -97,7 +107,11 @@ var _material_saved:Dictionary={} # Immutable saved inputs for the current batch
 var _saved_material_patterns:Dictionary={}
 var _role_payloads:Dictionary={} # Bounded saved CPU packing; shared PNG banks remain weak.
 var _material_digest_job:MaterialDigestJob # One worker/finished result per context.
+var _shipped_role_payloads:Dictionary={}
+var packed_materials:Dictionary={}
 const SAVED_MATERIAL_LIMIT:=16
+var _inflight_patches:Dictionary={}
+var _inflight_epoch:=-1
 var _sleeping: Dictionary = {} # IDs -> weak nodes; authored patches keep their existing owner.
 var _sleeping_order: Array[int] = []
 var _sleeping_cursor := 0
@@ -210,6 +224,7 @@ func _queue_budget_frame() -> void:
 	if _released:return
 	_finish_material_digest()
 	_finish_cache_reads()
+	_start_packed_reads()
 	_finish_cache_writes()
 	_finish_cache_trim()
 	_poll_terrain_jobs()
@@ -260,11 +275,17 @@ static func cancel_patch(host:Node)->void:
 	for context in _contexts.values():context._cancel_patch(host)
 
 func _cancel_patch(host:Node)->void:
+	_inflight_patches.erase(host.get_instance_id())
 	_forget_sleeping_id(host.get_instance_id())
 	if _material_digest_job!=null and _material_digest_job.host.get_ref()==host:
 		_material_digest_job.abandoned=true;_material_digest_job.notify_ready()
 	for job:CacheReadJob in _cache_reads.duplicate():
 		if job.host.get_ref()==host:
+			job.abandoned=true;job.notify_ready()
+	for i in range(_pending_packed_reads.size()-1,-1,-1):
+		var job:=_pending_packed_reads[i]
+		if job.host.get_ref()==host:
+			_pending_packed_reads.remove_at(i)
 			job.abandoned=true;job.notify_ready()
 	for entry:Dictionary in _terrain_jobs.values():
 		if entry.host.get_ref()==host:entry.job.cancel();entry.job.notify_ready()
@@ -343,10 +364,14 @@ func _release() -> void:
 	for job:CacheReadJob in _cache_reads.duplicate():
 		job.abandoned=true;job.notify_ready()
 	_finish_cache_reads(true)
+	var pending:=_pending_packed_reads
+	_pending_packed_reads=[]
+	for job in pending:job.abandoned=true;job.notify_ready()
+	packed_materials.clear()
 	# Accepted content-addressed snapshots remain valid when their patch leaves.
 	# Drain on context teardown, never on a patch's ordinary release/return.
 	_finish_cache_writes(true)
-	_material_patterns.clear();_material_saved.clear();_saved_material_patterns.clear();_role_payloads.clear()
+	_material_patterns.clear();_material_saved.clear();_saved_material_patterns.clear();_role_payloads.clear();_shipped_role_payloads.clear()
 	if _trim_job!=null:_trim_job.cancel()
 	_finish_cache_trim(true)
 	var jobs:=_terrain_jobs.duplicate();_terrain_jobs.clear()
@@ -359,6 +384,10 @@ func _release() -> void:
 	var waiting:=_budget_waiters.duplicate();waiting.append_array(_next_budget_waiters)
 	_budget_waiters.clear();_next_budget_waiters.clear()
 	for turn:BudgetTurn in waiting:turn.ready.emit()
+	for stored_reference:WeakRef in _inflight_patches.values():
+		var patch:Node=stored_reference.get_ref()
+		if is_instance_valid(patch):patch.set_process(true)
+	_inflight_patches.clear()
 	wake_sleeping()
 
 static func moved_sleeping_patch(patch:Node)->void:
@@ -413,7 +442,9 @@ func _refresh_sleeping_candidates(projection:Node)->void:
 	var center:=Vector2i(floori(anchor.x/64.0),floori(anchor.y/64.0))
 	var radius:=ceili(maxf(projection.detail_policy.detail_prepare_m,projection.detail_policy.detail_release_m)*projection.detail_policy.cells_per_m/64.0)+1
 	var active:bool=projection.editor_detail_active()
-	var state:Array=[center,radius,active]
+	var ahead:Vector2=anchor+projection.detail_policy.cover_lead
+	var lead_center:=Vector2i((ahead/64.0).floor())
+	var state:Array=[center,lead_center,radius,active]
 	if not _sleeping_index_dirty and state==_sleeping_candidate_state:return
 	var previous:Array[int]=[]
 	if state==_sleeping_candidate_state:previous=_sleeping_candidates
@@ -425,9 +456,10 @@ func _refresh_sleeping_candidates(projection:Node)->void:
 	if not active:_sleeping_candidates.assign(_sleeping_order)
 	else:
 		wanted=_sleeping_large.duplicate()
-		for z in range(center.y-radius,center.y+radius+1):
-			for x in range(center.x-radius,center.x+radius+1):
-				if _sleeping_bins.has(Vector2i(x,z)):wanted.merge(_sleeping_bins[Vector2i(x,z)])
+		for focus:Vector2i in [center] if lead_center==center else [center,lead_center]:
+			for z in range(focus.y-radius,focus.y+radius+1):
+				for x in range(focus.x-radius,focus.x+radius+1):
+					if _sleeping_bins.has(Vector2i(x,z)):wanted.merge(_sleeping_bins[Vector2i(x,z)])
 		_sleeping_candidates.assign(wanted.keys())
 	# Release/reindex inside the same window must not restart a budget-limited
 	# scan at its conservative far neighbours on every frame. Continue at the
@@ -438,11 +470,33 @@ func _refresh_sleeping_candidates(projection:Node)->void:
 			_sleeping_candidate_cursor=_sleeping_candidates.find(id)
 			break
 
+func suspend_inflight_patch(patch:Node)->void:
+	_inflight_patches[patch.get_instance_id()]=weakref(patch)
+	patch.set_process(false)
+
+func resume_inflight_patch(patch:Node)->void:
+	if _inflight_patches.erase(patch.get_instance_id()):
+		patch.set_process(true)
+
+func _poll_inflight_patches(projection:Node)->void:
+	if _inflight_patches.is_empty():return
+	var epoch:=detail_poll_epoch()
+	if epoch==_inflight_epoch:return
+	_inflight_epoch=epoch
+	for id:int in _inflight_patches.keys():
+		var tracked:WeakRef=_inflight_patches.get(id)
+		var patch:Node=tracked.get_ref() if tracked!=null else null
+		if patch==null or not patch.is_inside_tree():
+			_inflight_patches.erase(id)
+		elif not projection.detail_area_resident(patch._world_area(),true):
+			patch._process(0.0)
+
 func poll_sleeping() -> void:
 	# Disposable admission index under the existing preparation owner. Exact
 	# residency is still decided by the patch/Projection, never by these bins.
 	var began:=Time.get_ticks_usec();var projection:Node=projection_ref.get_ref()
 	if projection==null:return
+	_poll_inflight_patches(projection)
 	_refresh_sleeping_candidates(projection)
 	# Runtime has an authoritative policy/source epoch. Once every candidate
 	# was checked, identical inputs cannot admit another patch. Editor/custom
@@ -469,7 +523,8 @@ func poll_sleeping() -> void:
 				var area:=DetailPolicy.local_area(patch._world_area(),inverse,projection.global_position.y)
 				if not projection.detail_policy.detail_resident(area,false):continue
 			patch._process(0.0)
-			if patch._detail_resident:patch.set_process(true);_forget_sleeping_id(id)
+			if patch._detail_resident:
+				patch.set_process(not _inflight_patches.has(id));_forget_sleeping_id(id)
 		else:
 			# A paused ancestor can resume without changing distance/source.
 			# Keep retrying that incomplete admission instead of caching its skip.
@@ -483,8 +538,8 @@ func poll_sleeping() -> void:
 		else:_sleeping_cursor+=1
 
 func wake_sleeping() -> void:
-	for reference: WeakRef in _sleeping.values():
-		var patch: Node = reference.get_ref()
+	for stored_reference: WeakRef in _sleeping.values():
+		var patch: Node = stored_reference.get_ref()
 		if patch == null: continue
 		patch._detail_poll_projection_id = 0
 		patch._dirty = true
@@ -527,7 +582,7 @@ func bind_saved_material_roles(material:ShaderMaterial,roles:PackedStringArray,i
 		if not entry.is_empty():saved[id]=entry.source
 	_bind_saved_role_payload(material,roles,ids,palette,saved,revisions)
 
-func _bind_saved_role_payload(material:ShaderMaterial,roles:PackedStringArray,ids:PackedStringArray,palette:PackedColorArray,saved:Dictionary,revisions:Array)->void:
+func _bind_saved_role_payload(material:ShaderMaterial,roles:PackedStringArray,ids:PackedStringArray,palette:PackedColorArray,saved:Dictionary,revisions:Array)->Dictionary:
 	# Frame-local caller copies may be edited. Pack only the private saved
 	# templates and include their file contents plus palette/layout in the key.
 	var key:=var_to_bytes([roles,ids,palette,revisions,Materials.terrain_role_texture_revisions(saved)]).hex_encode()
@@ -535,7 +590,9 @@ func _bind_saved_role_payload(material:ShaderMaterial,roles:PackedStringArray,id
 		var prepared:=Materials.prepare_terrain_roles(roles,ids,palette,saved)
 		if _role_payloads.size()>=SAVED_MATERIAL_LIMIT:_role_payloads.erase(_role_payloads.keys()[0])
 		_role_payloads[key]=prepared
-	Materials.apply_prepared_terrain_roles(material,_role_payloads[key])
+	var payload:Dictionary=_role_payloads[key]
+	Materials.apply_prepared_terrain_roles(material,payload)
+	return payload
 
 func _material_role_paths(roles:PackedStringArray,ids:PackedStringArray)->Dictionary:
 	var paths:Dictionary={}
@@ -553,7 +610,15 @@ func bind_saved_material_roles_async(material:ShaderMaterial,roles:PackedStringA
 	# Immutable layout while the worker checks saved bytes. Only private saved
 	# templates enter the payload; live profile images remain binding-owned.
 	roles=roles.duplicate();ids=ids.duplicate();palette=palette.duplicate()
-	while _material_digest_job!=null:
+	# Exported preset files are immutable. Reuse their role payload within
+	# this map while keeping per-patch ShaderMaterials and editor refreshes.
+	var layout_key := Storage.digest([roles,ids,palette]) if OS.has_feature("template") else ""
+	while true:
+		if _shipped_role_payloads.has(layout_key):
+			material_reuses+=1
+			Materials.apply_prepared_terrain_roles(material,_shipped_role_payloads[layout_key])
+			return true
+		if _material_digest_job==null:break
 		if not await wait_for_turn(host):return false
 		if _released or not is_instance_valid(host) or not cancelled.is_valid() or cancelled.call():return false
 	var paths:=_material_role_paths(roles,ids)
@@ -563,6 +628,7 @@ func bind_saved_material_roles_async(material:ShaderMaterial,roles:PackedStringA
 	job.task=WorkerThreadPool.add_task(job.run,false,"Ember saved material digests")
 	if job.task<0:return false
 	_material_digest_job=job
+	material_reads+=1
 	await job.ready
 	if _released or job.abandoned or not is_instance_valid(host) or not cancelled.is_valid():
 		_abandon_material_digest(job);return false
@@ -587,7 +653,11 @@ func bind_saved_material_roles_async(material:ShaderMaterial,roles:PackedStringA
 			entry=_saved_material_patterns.get(path,{}) if source!=null else {}
 		revisions.append([id,entry.get("digest","")])
 		if not entry.is_empty():saved[id]=entry.source
-	_bind_saved_role_payload(material,roles,ids,palette,saved,revisions)
+	var payload:=_bind_saved_role_payload(material,roles,ids,palette,saved,revisions)
+	if not layout_key.is_empty():
+		if _shipped_role_payloads.size()>=SAVED_MATERIAL_LIMIT:
+			_shipped_role_payloads.erase(_shipped_role_payloads.keys()[0])
+		_shipped_role_payloads[layout_key]=payload
 	return true
 
 func _abandon_material_digest(job:MaterialDigestJob)->void:
@@ -656,6 +726,9 @@ static func for_projection(projection: Node3D) -> RefCounted:
 		var context := new()
 		context.projection_ref = weakref(projection)
 		context.disk.directory = cache_root
+		if cache_root == ROOT and not Engine.is_editor_hint():
+			context.disk.packaged_directory = Bundle.map_details_directory(projection)
+			context.disk.packaged_for_directory = ROOT
 		context.disk.magic = "EDSCATR1"
 		context.disk.max_bytes = 4 * 1024 * 1024
 		if projection.is_inside_tree():
@@ -678,7 +751,7 @@ func _queued_work_reserve_us() -> int:
 	# Foreground callers and queued publication share the same allowance.
 	# A permanently busy foreground must leave a bounded turn for queued work,
 	# rather than consuming the entire allowance on every frame forever.
-	return mini(1000, frame_budget_us() / 3) if not _budget_dispatching and has_pending_work() else 0
+	return mini(1000, int(float(frame_budget_us()) / 3)) if not _budget_dispatching and has_pending_work() else 0
 
 func remaining_us() -> int:
 	available()
@@ -707,12 +780,16 @@ func content_key(projection: Node3D, stamp: Array, inputs: Array, host: Node, ca
 				if not await wait_for_turn(host):return ""
 				if cancelled.call(): return ""
 			if projection.document != source: return ""
+			var fingerprint_start:=Time.get_ticks_usec()
 			var bounds := Rect2i(tile * 64, Vector2i(64,64)).intersection(Rect2i(0,0,source.width,source.depth))
 			var digest := "outside"
 			if bounds.has_area():
 				var part = source.dense_window(bounds)
-				digest = Storage.digest([part.heights, part.top_materials, part.water_levels, part.surface_rules])
+				var native_signature:String=projection.surface_height_signature(tile)
+				digest = Storage.digest([part.heights, part.top_materials, part.water_levels, part.surface_rules,native_signature]) if not native_signature.is_empty() else Storage.digest([part.heights, part.top_materials, part.water_levels, part.surface_rules])
 			_fingerprints[tile] = {"revision":revision,"digest":digest}
+			fingerprint_us+=Time.get_ticks_usec()-fingerprint_start
+			fingerprint_tiles+=1
 		dependencies.append([tile,_fingerprints[tile].digest])
 	return Storage.digest([VERSION,Engine.get_version_info().hex,stamp.slice(1,9),inputs,dependencies])
 
@@ -723,17 +800,20 @@ func read(key: String) -> Dictionary:
 	else:hits+=1
 	return looks
 
-func read_async(key:String,host:Node,cancelled:Callable)->Dictionary:
+func read_async(key:String,host:Node,cancelled:Callable,render_look:=-1,render_profile: Array=GrassProfile.UNSCALED)->Dictionary:
 	if key.is_empty() or _released or not is_instance_valid(host) or not cancelled.is_valid() or cancelled.call():return {}
-	while _cache_reads.size()>=READ_QUEUE_LIMIT:
+	while render_look<0 and _cache_reads.size()>=READ_QUEUE_LIMIT:
 		if not await wait_for_turn(host):return {}
 		if _released or not is_instance_valid(host) or not cancelled.is_valid() or cancelled.call():return {}
 	var job:=CacheReadJob.new();job.key=key;job.host=weakref(host);job.cache_script=disk.get_script()
 	for field:String in ["directory","magic","format_version","extension","max_bytes","packaged_directory","packaged_for_directory"]:job.settings[field]=disk.get(field)
-	job.task=WorkerThreadPool.add_task(job.run,false,"Ember scatter cache read")
-	if job.task<0:
-		disk.failures+=1;misses+=1;return {} # Optional cache miss, never synchronous fallback.
-	_cache_reads.append(job);cache_read_jobs_started+=1
+	job.render_look=render_look;job.render_profile=render_profile
+	if render_look>=0 and _cache_reads.size()>=PACKED_READ_QUEUE_LIMIT:
+		_pending_packed_reads.append(job)
+		_packed_read_order_dirty=true
+	elif not _start_cache_read(job):
+		misses+=1
+		return {}
 	await job.ready
 	if _released or job.abandoned or not is_instance_valid(host) or not cancelled.is_valid():
 		_abandon_cache_read(job);return {}
@@ -750,7 +830,34 @@ func read_async(key:String,host:Node,cancelled:Callable)->Dictionary:
 	_cache_reads.erase(job)
 	if looks.is_empty():misses+=1
 	else:hits+=1
-	return looks
+	return job.result if render_look>=0 and not looks.is_empty() else looks
+
+func _start_cache_read(job:CacheReadJob)->bool:
+	job.task=WorkerThreadPool.add_task(job.run,false,"Ember scatter cache read")
+	if job.task<0:
+		disk.failures+=1
+		return false
+	_cache_reads.append(job)
+	cache_read_jobs_started+=1
+	return true
+
+func _start_packed_reads()->void:
+	if _pending_packed_reads.is_empty() or _cache_reads.size()>=PACKED_READ_QUEUE_LIMIT:return
+	var projection:Node=projection_ref.get_ref()
+	var anchor:Vector3=projection.detail_world_anchor() if projection!=null else Vector3.ZERO
+	if _packed_read_order_dirty or anchor!=_packed_read_anchor:
+		_packed_read_anchor=anchor
+		_packed_read_order_dirty=false
+		for job in _pending_packed_reads:
+			var host:Node=job.host.get_ref()
+			job.band=_preparation_band(host) if is_instance_valid(host) else 0
+		_pending_packed_reads.sort_custom(func(a:CacheReadJob,b:CacheReadJob)->bool:return a.band>b.band)
+	while not _pending_packed_reads.is_empty() and _cache_reads.size()<PACKED_READ_QUEUE_LIMIT:
+		var job:CacheReadJob=_pending_packed_reads.pop_back()
+		var host:Node=job.host.get_ref()
+		if not is_instance_valid(host) or not _spatial_host_current(host) or not _start_cache_read(job):
+			job.abandoned=true
+			job.notify_ready()
 
 func _abandon_cache_read(job:CacheReadJob)->void:
 	job.abandoned=true
@@ -774,6 +881,9 @@ func _finish_cache_reads(wait:=false)->void:
 
 class CacheReadJob extends RefCounted:
 	signal ready
+	var render_look:=-1
+	var band:=0
+	var render_profile: Array=GrassProfile.UNSCALED
 	var key:String
 	var host:WeakRef # Main-thread tracking only; run() never accesses the Node.
 	var cache_script:Script
@@ -791,8 +901,15 @@ class CacheReadJob extends RefCounted:
 		# callback on the worker; object decoding stays disabled in Storage.
 		var began:=Time.get_ticks_usec();var target=cache_script.new()
 		for field:String in settings:target.set(field,settings[field])
-		var looks:=validate(target.read(key))
-		result={"looks":looks,"elapsed_us":Time.get_ticks_usec()-began}
+		var stored:Dictionary=target.read(key)
+		var looks:=validate(stored)
+		result={"looks":looks}
+		if render_look>=0 and looks.has(render_look):
+			var buffer:Variant=GrassProfile.saved_buffer(stored,render_look,looks[render_look].size(),render_profile)
+			result["baked"]=buffer!=null
+			if buffer==null:buffer=GrassProfile.packed_buffer(looks[render_look],render_profile)
+			result["buffer"]=buffer
+		result["elapsed_us"]=Time.get_ticks_usec()-began
 		for field:String in ["read_us","read_bytes","invalid","failures","packaged_hits"]:result[field]=target.get(field)
 	static func validate(data:Dictionary)->Dictionary:
 		var looks:Variant=data.get("looks")

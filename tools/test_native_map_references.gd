@@ -71,8 +71,10 @@ func _run() -> void:
 	runtime_map.add_child(interact)
 	check(interact.resolved_action_script_id() == "native_chain", "interaction skipped the nested native region binding")
 	runtime_scene.free()
-	check(EmberInteractionContent.map_exists("landscape_compact"), "current native map missing")
-	check(EmberInteractionContent.region_ids("landscape_compact").has("landscape_compact_start"), "current native entrance missing without JOI")
+	var active_maps := EmberInteractionContent.map_ids()
+	check("ember_village_island" in active_maps, "island in a nested folder is missing from the editor map list")
+	check(EmberInteractionContent.region_ids("ember_village_island").has("island_entry"), "island entrance missing without JOI")
+	check("landscape_compact" not in active_maps and "coastal_house_interior" not in active_maps, "retired maps are offered as new transition targets")
 	check(not EmberInteractionContent.map_exists("combat_lab"), "non-map lab offered as a transition map")
 	ProjectSettings.set_setting("ember/pack_path", previous_pack)
 	if not errors.is_empty():

@@ -25,6 +25,11 @@ func field() -> EmberTerrainPilotResource:
 			source.heights[i] = 4 if x < 64 else 8 + (x - 64) / 4
 			source.water_levels[i] = 8 if x < 64 else 0
 			source.water_materials[i] = 2 if x < 64 else 0
+	if "native-float" in OS.get_cmdline_user_args():
+		var snapshot:=preload("res://scripts/prototypes/ember_water_terrain_snapshot.gd").from_document(source)
+		snapshot.floor_values.resize(count);snapshot.floor_present.resize(count);snapshot.floor_present.fill(1)
+		for i in count:snapshot.floor_values[i]=source.heights[i]+0.375
+		return snapshot
 	return source
 
 func _run() -> void:

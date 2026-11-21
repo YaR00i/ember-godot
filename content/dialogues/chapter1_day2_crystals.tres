@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_day2_crystals"
+document = {
+  "id": "chapter1_day2_crystals",
+  "nameRu": "Кристальный грот",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "Это кристаллы. Слышишь, как они отзываются на ветер из прохода?",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Кай",
+      "textRu": "Так вот что ребята слышали. Смотри, какой здесь свет…",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

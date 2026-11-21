@@ -4,6 +4,7 @@ extends RefCounted
 const Catalog = preload("res://addons/ember_import/ember_game_systems_catalog.gd")
 const ItemStore = preload("res://addons/ember_import/ember_item_store.gd")
 const SPECS := {
+	"civilian": [EmberCivilianCard.ROOT, "civilian_id", preload("res://scripts/ember_civilian_card.gd")],
 	"start": ["res://content/game_start", "start_id", preload("res://scripts/ember_game_start_resource.gd")],
 	"item": ["res://content/items", "item_id", preload("res://scripts/ember_item_resource.gd")],
 	"status": ["res://content/combat/statuses", "status_id", preload("res://scripts/prototypes/ember_combat_status_resource.gd")],

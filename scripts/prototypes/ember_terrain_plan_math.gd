@@ -1,7 +1,9 @@
 @tool
 extends RefCounted
 const Sections=preload("res://scripts/prototypes/ember_terrain_sections.gd")
-const MAX_WORLD_M:=Sections.MAX_AXIS*Sections.CELLS/16
+const MAX_WORLD_M:=int(float(Sections.MAX_AXIS*Sections.CELLS)/16)
+const MIN_BANK_GAP := 2.0
+const MAX_BANK_GAP := 24.0
 ## Shared influence sampling. No scene, renderer or storage mutation.
 static func plan_is_path(region: Dictionary) -> bool:
 	return region.get("kind") in ["river","road","coast"]
@@ -80,7 +82,7 @@ const COAST_DEFAULTS := {"water_m":0.0,"depth_m":1.25,"shore_m":3.0}
 const RIVER_DEFAULTS := {"width_m": 4.0, "depth_m": 1.0, "shore_m": 2.0, "flow": 0.65}
 const MOUNTAIN_DEFAULTS := {"height_m": 12.0, "summit_m": 4.0, "slope_m": 8.0}
 const ROAD_DEFAULTS := {"width_m":4.0,"edge_m":2.0,"grade_percent":25.0}
-const ROAD_SURFACES := ["soil", "paving"]
+const ROAD_SURFACES := ["soil", "paving", "stone"]
 const STREET_GATE_WIDTH_M := 1.5
 const GROVE_DEFAULTS := {"density":0.6,"spacing_m":6.0,"slope_percent":25.0,"seed":7,"model_ids":[]}
 const PLACEMENT_DEFAULTS := {"density":0.6,"spacing_m":6.0,"clearance_m":0.5,"slope_percent":25.0,"seed":7,"model_ids":[]}
@@ -117,7 +119,7 @@ static func parameter_error(values: Dictionary, kind := "plateau") -> String:
 		if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)):
 			return "Параметры области должны быть конечными числами."
 	if kind == "road":
-		if values.get("surface", "soil") not in ROAD_SURFACES: return "Покрытие дороги: грунт или брусчатка."
+		if values.get("surface", "soil") not in ROAD_SURFACES: return "Выберите грунт, брусчатку или каменные плиты."
 		if values.width_m < 2 or values.width_m > 12: return "Ширина дороги: от 2 до 12 м."
 		if values.edge_m < 0.5 or values.edge_m > 8: return "Мягкий край дороги: от 0,5 до 8 м."
 		if values.grade_percent < 1 or values.grade_percent > 50: return "Допустимый уклон дороги: от 1 до 50%."
@@ -183,9 +185,9 @@ static func mountain_weight(bounds: Rect2i, point_m: Vector2, values: Dictionary
 		var radial := p.length()/reach
 		var foot := 1.0-smoothstep(0.55,1.0,radial)
 		var crest := Vector2(p.x+0.10-0.12*sin(p.y*3.0),p.y-0.07)
-		var distance := Vector2(crest.x*1.9,crest.y*0.85).length()
+		var local_distance := Vector2(crest.x*1.9,crest.y*0.85).length()
 		var crown := clampf(summit/radius,0.04,0.55)
-		var body := pow(1.0-smoothstep(crown*0.15,1.08,distance),1.25)
+		var body := pow(1.0-smoothstep(crown*0.15,1.08,local_distance),1.25)
 		body *= 0.82+0.18*cos((p.y+0.13)*7.0)
 		var shoulder_a := 0.48*(1.0-smoothstep(0.0,0.60,(p-Vector2(0.30,-0.29)).length()))
 		var shoulder_b := 0.34*(1.0-smoothstep(0.0,0.52,(p-Vector2(-0.33,0.35)).length()))
@@ -212,18 +214,344 @@ static func lake_height(distance_m: float, original_m: float, values: Dictionary
 	if distance_m < shore: return lerpf(original_m,bank,smoothstep(0.0,shore,distance_m))
 	return lerpf(bank,float(values.water_m)-float(values.depth_m),smoothstep(shore,shore*2.0,distance_m))
 
-static func path_curve(points: PackedVector2Array) -> Curve2D:
+static func path_curve(points: PackedVector2Array, loop := false) -> Curve2D:
 	# A private derived cache. Only control points belong to the scene plan.
 	var curve := Curve2D.new(); curve.bake_interval = 0.5
 	for i in points.size():
 		var handle := Vector2.ZERO
-		if i > 0 and i < points.size()-1:
-			handle = (points[i+1]-points[i-1]).normalized()*minf(points[i].distance_to(points[i-1]),points[i].distance_to(points[i+1]))*0.22
+		if loop or (i > 0 and i < points.size()-1):
+			var next := points[(i + 1) % points.size()]
+			var previous := points[i - 1]
+			handle = (next - previous).normalized() * minf(points[i].distance_to(previous), points[i].distance_to(next)) * (0.35 if loop else 0.22)
 		curve.add_point(points[i],-handle,handle)
+	if loop and not points.is_empty():
+		curve.add_point(points[0], curve.get_point_in(0), curve.get_point_out(0))
 	return curve
 
-static func path_error(points: Variant, extent := Vector2i.ZERO) -> String:
+static func path_value_profile(points: PackedVector2Array, values: PackedFloat32Array, curve: Curve2D,
+		fallback: float, minimum: float, maximum: float, loop := false) -> Curve:
+	if values.is_empty() or points.size() != values.size(): return null
+	var length := curve.get_baked_length()
+	if length <= 0.0: return null
+	var profile := Curve.new()
+	profile.min_value = minimum
+	profile.max_value = maximum
+	for i in values.size():
+		var station := curve.get_closest_offset(points[i])
+		if i == 0: station = 0.0
+		if i == values.size() - 1 and not loop: station = length
+		profile.add_point(Vector2(station / length, values[i] if values[i] != 0.0 else fallback),
+			0.0, 0.0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+	if loop: profile.add_point(Vector2(1.0, values[0] if values[0] != 0.0 else fallback), 0.0, 0.0,
+		Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+	return profile
+
+
+static func point_widths_valid(value: Variant, points: Variant, minimum: float, maximum: float) -> bool:
+	if not value is PackedFloat32Array or not points is PackedVector2Array or value.size() != points.size(): return false
+	for width: float in value:
+		if not is_finite(width) or (width != 0.0 and (width < minimum or width > maximum)): return false
+	return true
+
+
+static func road_lift_profile(road: Dictionary, curve: Curve2D) -> Curve:
+	return path_value_profile(road.points_m, road.get("road_lift_m", PackedFloat32Array()), curve, 0.0, 0.0, 12.0)
+
+
+static func road_point_width(road: Dictionary, index: int) -> float:
+	var widths: PackedFloat32Array = road.get("road_widths_m", PackedFloat32Array())
+	return widths[index] if index >= 0 and index < widths.size() and widths[index] > 0.0 else float(road.parameters.width_m)
+
+
+static func max_road_width(road: Dictionary) -> float:
+	var widest := float(road.parameters.width_m)
+	for width: float in road.get("road_widths_m", PackedFloat32Array()): widest = maxf(widest, width)
+	return widest
+
+
+static func road_widths_for_points(road: Dictionary, points: PackedVector2Array) -> PackedFloat32Array:
+	var widths: PackedFloat32Array = road.get("road_widths_m", PackedFloat32Array())
+	var previous: PackedVector2Array = road.points_m
+	if widths.is_empty(): return widths
+	if points.size() == previous.size(): return widths.duplicate()
+	var curve := road_curve(road)
+	var profile := road_width_profile(road, curve)
+	var result := PackedFloat32Array()
+	for point in points:
+		var index := previous.find(point)
+		var station := curve.get_closest_offset(point)
+		var width := profile.sample(station / curve.get_baked_length()) if index < 0 else widths[index]
+		result.append(width)
+	return result
+
+
+static func road_width_profile(road: Dictionary, curve: Curve2D) -> Curve:
+	return path_value_profile(road.points_m, road.get("road_widths_m", PackedFloat32Array()),
+		curve, float(road.parameters.width_m), 0.8, 32.0, road.get("closed_loop", false))
+
+
+static func road_with_width_profile(road: Dictionary, curve: Curve2D, attachment: Dictionary) -> Dictionary:
+	if not road.has("road_widths_m") or attachment.has("point_width_profile"): return attachment
+	return attachment.merged({"point_width_profile": road_width_profile(road, curve),
+		"point_width_length": curve.get_baked_length()})
+
+
+static func platform_line(points: PackedVector2Array, line: Dictionary) -> Dictionary:
+	var radii: PackedFloat32Array = line.get("radii", PackedFloat32Array()).duplicate()
+	radii.resize(points.size())
+	radii[0] = -1.0
+	radii[-1] = -1.0
+	return {"points_m": points, "corner_radii_m": radii, "parameters": {"width_m": line.width}}
+
+
+static func road_radii(road: Dictionary) -> PackedFloat32Array:
+	var points: PackedVector2Array = road.points_m
+	var values: Variant = road.get("corner_radii_m")
+	if values is PackedFloat32Array and values.size() == points.size(): return values.duplicate()
+	var defaults := PackedFloat32Array()
+	defaults.resize(points.size())
+	defaults.fill(-1.0)
+	return defaults
+
+
+static func road_corner_limits(road: Dictionary, index: int) -> Dictionary:
+	var points: PackedVector2Array = road.points_m
+	if index <= 0 or index >= points.size() - 1: return {}
+	var incoming := points[index - 1].direction_to(points[index])
+	var outgoing := points[index].direction_to(points[index + 1])
+	var angle := absf(incoming.angle_to(outgoing))
+	if angle <= 0.01 or angle >= PI - 0.01: return {}
+	var left := points[index - 1].distance_to(points[index]) * (1.0 if index == 1 else 0.5)
+	var right := points[index].distance_to(points[index + 1]) * (1.0 if index == points.size() - 2 else 0.5)
+	var half_width := max_road_width(road) * 0.5
+	var factor := tan(angle * 0.5)
+	var room := minf(left, right) - 0.06
+	var miter := maxf(0.25, half_width * factor + 0.125)
+	return {"min": half_width + 0.15, "max": room / factor, "miter": miter, "sharp": room >= miter}
+
+
+static func road_corner_error(road: Dictionary) -> String:
+	if not road.has("corner_radii_m"): return ""
+	var points: Variant = road.get("points_m")
+	var radii: Variant = road.corner_radii_m
+	if not points is PackedVector2Array or not radii is PackedFloat32Array or radii.size() != points.size() or radii.size() < 2:
+		return "Для углов дороги нужны радиусы по её точкам."
+	var width: Variant = road.get("parameters", {}).get("width_m")
+	if not (width is float or width is int) or not is_finite(float(width)) or float(width) <= 0.0:
+		return "Для углов дороги нужна корректная ширина."
+	for i in radii.size():
+		var radius: float = radii[i]
+		if radius == -1.0: continue
+		if not is_finite(radius) or radius < 0.0 or i == 0 or i == radii.size() - 1:
+			return "Некорректный радиус угла дороги."
+		var limits := road_corner_limits(road, i)
+		if limits.is_empty():
+			if radius == 0.0 and (points[i] - points[i - 1]).dot(points[i + 1] - points[i]) > 0.0: continue
+			return "Задайте поворот между прямыми отрезками."
+		if radius == 0.0 and not limits.sharp:
+			return "Для чёткого угла не хватает места. Разнесите точки или сузьте дорогу."
+		if radius > 0.0 and (radius < limits.min - 0.001 or radius > limits.max + 0.001):
+			return "На этом углу радиус должен быть от %.2f до %.2f м." % [limits.min, limits.max] if limits.max >= limits.min else "Для скругления не хватает длины отрезков."
+	return ""
+
+
+static func road_curve(road: Dictionary) -> Curve2D:
+	var points: PackedVector2Array = road.points_m
+	if road.get("closed_loop", false): return path_curve(points, true)
+	if not road.has("corner_radii_m"): return path_curve(points)
+	var radii := road_radii(road)
+	var curve := Curve2D.new()
+	curve.bake_interval = 0.125
+	for i in points.size():
+		var point := points[i]
+		if i == 0 or i == points.size() - 1:
+			curve.add_point(point)
+			continue
+		var incoming := points[i - 1].direction_to(point)
+		var outgoing := point.direction_to(points[i + 1])
+		var radius := radii[i]
+		if radius > 0.0:
+			append_corner_fillet(curve, point, incoming, outgoing, radius)
+		elif radius == 0.0:
+			curve.add_point(point)
+		else:
+			var span := minf(points[i - 1].distance_to(point), point.distance_to(points[i + 1]))
+			var handle := points[i - 1].direction_to(points[i + 1]) * span * 0.22
+			curve.add_point(point, -handle if radii[i - 1] < 0.0 else Vector2.ZERO,
+				handle if radii[i + 1] < 0.0 else Vector2.ZERO)
+	return curve
+
+
+static func append_corner_fillet(curve: Curve2D, point: Vector2, incoming: Vector2, outgoing: Vector2, radius: float) -> void:
+	var angle := absf(incoming.angle_to(outgoing))
+	var trim := radius * tan(angle * 0.5)
+	var handle := radius * (4.0 / 3.0) * tan(angle * 0.25)
+	curve.add_point(point - incoming * trim, Vector2.ZERO, incoming * handle)
+	curve.add_point(point + outgoing * trim, -outgoing * handle, Vector2.ZERO)
+
+
+static func road_frame(curve: Curve2D, station: float) -> Transform2D:
+	var length := curve.get_baked_length()
+	var loop := length > 0.0 and curve.get_point_position(0) == curve.get_point_position(curve.point_count - 1)
+	var before := fposmod(station - 0.25, length) if loop else maxf(0.0, station - 0.25)
+	var after := fposmod(station + 0.25, length) if loop else minf(length, station + 0.25)
+	var tangent := curve.sample_baked(before).direction_to(curve.sample_baked(after))
+	return Transform2D(Vector2(tangent.y, -tangent.x), tangent, curve.sample_baked(station))
+
+
+static func road_frames(road: Dictionary, curve: Curve2D, spacing := 0.125) -> Array[Transform2D]:
+	var frames: Array[Transform2D] = []
+	var previous := 0.0
+	var points: PackedVector2Array = road.points_m
+	var radii := road_radii(road)
+	for i in range(1, points.size() - 1):
+		if radii[i] != 0.0: continue
+		var limits := road_corner_limits(road, i)
+		if limits.is_empty() or not limits.sharp: continue
+		var center := points[i]
+		var at := curve.get_closest_offset(center)
+		var reach: float = limits.miter
+		var incoming := points[i - 1].direction_to(center)
+		var outgoing := center.direction_to(points[i + 1])
+		var a := Vector2(incoming.y, -incoming.x)
+		var b := Vector2(outgoing.y, -outgoing.x)
+		var joint := (a + b) / (1.0 + incoming.dot(outgoing))
+		_append_road_frames(frames, curve, previous, at - reach, spacing)
+		var first := center - incoming * reach
+		frames[frames.size() - 1] = Transform2D(a, incoming, first)
+		_append_miter_frames(frames, first, center, a, joint, spacing)
+		_append_miter_frames(frames, center, center + outgoing * reach, joint, b, spacing)
+		previous = at + reach
+	_append_road_frames(frames, curve, previous, curve.get_baked_length(), spacing)
+	return frames
+
+
+static func _append_road_frames(frames: Array[Transform2D], curve: Curve2D, first: float, last: float, spacing: float) -> void:
+	if frames.is_empty(): frames.append(road_frame(curve, first))
+	if last <= first: return
+	var count := ceili((last - first) / spacing)
+	for i in range(1, count + 1):
+		frames.append(road_frame(curve, lerpf(first, last, float(i) / count)))
+
+
+static func _append_miter_frames(frames: Array[Transform2D], first: Vector2, last: Vector2, a: Vector2, b: Vector2, spacing: float) -> void:
+	var count := maxi(1, ceili(first.distance_to(last) * 2.0 / spacing))
+	var along := first.direction_to(last)
+	for i in range(1, count + 1):
+		var t := float(i) / count
+		frames.append(Transform2D(a.lerp(b, t), along, first.lerp(last, t)))
+
+
+static func road_end_profile(host: Dictionary, end: int) -> Dictionary:
+	var curve := road_curve(host)
+	var frame := road_frame(curve, 0.0 if end == 0 else curve.get_baked_length())
+	return {"point": host.points_m[0 if end == 0 else -1], "axis": -frame.y if end == 0 else frame.y,
+		"width": road_point_width(host, 0 if end == 0 else host.points_m.size() - 1)}
+
+
+static func road_attachment_profile(road: Dictionary, regions: Array) -> Dictionary:
+	var attachment := {}
+	var join: Dictionary = road.get("road_end_join", road.get("road_join", {}))
+	if not road.get("closed_loop", false) and not join.is_empty():
+		for host: Dictionary in regions:
+			if host.id != join.host: continue
+			attachment = road_end_profile(host, join.end) if join.has("end") else road_branch_profile(road, host)
+			break
+	return road_with_width_profile(road, road_curve(road), attachment) if road.has("road_widths_m") else attachment
+
+
+static func road_branch_profile(road: Dictionary, host: Dictionary) -> Dictionary:
+	if road.has("road_lift_m") or host.has("road_lift_m") or road.get("road_structure", {}).get("span", false) \
+			or host.get("road_structure", {}).get("span", false):
+		return {}
+	var axis := road_branch_frame(host, road.road_join.fraction).y
+	var lead := road_frame(road_curve(road), 0.0).y
+	var host_half := road_width_on_line(host, float(road.road_join.fraction)) * 0.5
+	var road_half := road_point_width(road, 0) * 0.5
+	# Keep the cap all the way inside the host so the exposed edges meet its curbs.
+	var cap_half := host_half * 0.85 / maxf(0.001, absf(axis.dot(lead)))
+	return {"branch_half": minf(road_half, cap_half),
+		"branch_median_start": host_half / maxf(0.35, absf(axis.cross(lead))) + 0.6}
+
+
+static func road_end_error(profile: Dictionary, points: PackedVector2Array, width: float) -> String:
+	var lead := points[1] - points[0]
+	var axis: Vector2 = profile.axis
+	var turn := absf(axis.angle_to(lead))
+	if turn > PI / 6.0:
+		return "Первый отрезок должен идти вперёд от стыка. Поворот добавьте дальше."
+	var minimum := maxf(2.0 + maxf(width, profile.width) * sin(turn), absf(width - profile.width) + 0.5)
+	if lead.length() + 0.001 < minimum:
+		return "Удлините первый отрезок, чтобы поместился переход ширины."
+	return ""
+
+
+static func _road_transition_length(road: Dictionary) -> float:
+	return minf(4.0, road.points_m[0].distance_to(road.points_m[1]) * 0.65)
+
+
+static func road_width_on_line(road: Dictionary, fraction: float) -> float:
+	if road.has("road_widths_m"):
+		var profile := road_width_profile(road, road_curve(road))
+		if profile != null: return profile.sample(clampf(fraction, 0.0, 1.0))
+	return float(road.parameters.width_m)
+
+
+static func road_half_width(road: Dictionary, profile: Dictionary, station: float) -> float:
+	var width := float(road.parameters.width_m)
+	var custom: Curve = profile.get("point_width_profile")
+	if custom != null:
+		width = custom.sample(clampf(station / float(profile.point_width_length), 0.0, 1.0))
+	if profile.has("branch_half"):
+		var throat := minf(1.0, _road_transition_length(road))
+		return lerpf(profile.branch_half, width * 0.5, smoothstep(0.0, throat, station))
+	if not profile.has("width"): return width * 0.5
+	return lerpf(profile.width, width, smoothstep(0.0, _road_transition_length(road), station)) * 0.5
+
+
+static func road_pavement_frame(road: Dictionary, frame: Transform2D, profile: Dictionary, station: float, edge := 0.0) -> Transform2D:
+	if profile.has("axis"):
+		var axis: Vector2 = profile.axis
+		frame.x = Vector2(axis.y, -axis.x).lerp(frame.x, smoothstep(0.0, _road_transition_length(road), station))
+	frame.x *= road_half_width(road, profile, station) + edge
+	return frame
+
+
+static func road_end_outline(road: Dictionary, curve: Curve2D, profile: Dictionary, edge := 0.0) -> PackedVector2Array:
+	profile = road_with_width_profile(road, curve, profile)
+	var left := PackedVector2Array()
+	var right := PackedVector2Array()
+	var station := 0.0
+	var previous := curve.get_point_position(0)
+	for frame in road_frames(road, curve, 0.25):
+		station += previous.distance_to(frame.origin)
+		previous = frame.origin
+		var section := road_pavement_frame(road, frame, profile, station, edge)
+		left.append(section.origin + section.x)
+		right.append(section.origin - section.x)
+	right.reverse()
+	left.append_array(right)
+	return left
+
+
+static func road_region_bounds(road: Dictionary, extent: Vector2i, profile := {}) -> Rect2i:
+	if not road.get("closed_loop", false) and not road.has("corner_radii_m") and not road.has("road_widths_m") and profile.is_empty():
+		return road_bounds(road.points_m, road.parameters, extent)
+	var curve := road_curve(road)
+	var limits := Rect2(curve.get_point_position(0), Vector2.ZERO)
+	for point: Vector2 in road.points_m:
+		limits = limits.expand(point)
+	for point in road_end_outline(road, curve, profile, float(road.parameters.edge_m)):
+		limits = limits.expand(point)
+	# Rect2 excludes its far edge, including when the last point lands on a whole metre.
+	limits = limits.grow(0.01)
+	var first := Vector2i(limits.position.floor())
+	return Rect2i(first, Vector2i(limits.end.ceil()) - first).intersection(Rect2i(Vector2i.ZERO, extent))
+
+
+static func path_error(points: Variant, extent := Vector2i.ZERO, loop := false) -> String:
 	if not points is PackedVector2Array or points.size() < 2 or points.size() > 32: return "У линии должно быть от 2 до 32 точек."
+	if loop and points.size() < 3: return "Кольцу нужны хотя бы три точки."
 	var length := 0.0
 	for i in points.size():
 		if not is_finite(points[i].x) or not is_finite(points[i].y) or points[i].x < 0 or points[i].y < 0 or points[i].x >= MAX_WORLD_M or points[i].y >= MAX_WORLD_M: return "Точки линии должны находиться внутри карты."
@@ -232,12 +560,94 @@ static func path_error(points: Variant, extent := Vector2i.ZERO) -> String:
 			var distance: float = points[i].distance_to(points[i-1])
 			if distance < 1: return "Между соседними точками нужен хотя бы 1 м."
 			length += distance
+	if loop:
+		var closing: float = points[-1].distance_to(points[0])
+		if closing < 1.0: return "Между соседними точками нужен хотя бы 1 м."
+		length += closing
 	if length > 96: return "Первая проба линии ограничена длиной 96 м."
-	for i in range(points.size()-1):
-		for j in range(i+2,points.size()-1):
-			if Geometry2D.segment_intersects_segment(points[i],points[i+1],points[j],points[j+1]) != null:
+	var segments: int = points.size() if loop else points.size() - 1
+	for i in segments:
+		for j in range(i + 2, segments):
+			if loop and i == 0 and j == segments - 1: continue
+			if Geometry2D.segment_intersects_segment(points[i], points[i+1], points[j], points[(j+1)%points.size()]) != null:
 				return "Линия не должна пересекать сама себя. Развилки добавим отдельно."
 	return ""
+
+
+static func road_ring_error(road: Dictionary, extent := Vector2i.ZERO) -> String:
+	var points: PackedVector2Array = road.points_m
+	var error := path_error(points, extent, true)
+	if not error.is_empty(): return error
+	var hull := Geometry2D.convex_hull(points)
+	if hull.size() != points.size() + 1:
+		return "Оставьте точки по внешнему контуру кольца."
+	var curve := road_curve(road)
+	if curve.get_baked_length() > 96.0: return "Длина кольца должна быть не больше 96 м."
+	var inner := Geometry2D.offset_polygon(curve.get_baked_points().slice(0, -1), -max_road_width(road) * 0.5 - 1.0)
+	if inner.size() != 1 or Geometry2D.is_polygon_clockwise(inner[0]):
+		return "Раздвиньте точки, чтобы внутри кольца осталось место для площади."
+	return ""
+
+static func parallel_roads(guide: PackedVector2Array, width: float, gap: float, extent: Vector2i,
+		other_width := -1.0, gaps := PackedFloat32Array()) -> Dictionary:
+	var error := path_error(guide, extent)
+	if not error.is_empty(): return {"error": error}
+	if not is_finite(gap) or gap < MIN_BANK_GAP or gap > MAX_BANK_GAP:
+		return {"error": "Задайте промежуток между краями улиц от %.0f до %.0f м." % [MIN_BANK_GAP, MAX_BANK_GAP]}
+	var widths := Vector2(width, other_width if other_width > 0.0 else width)
+	# Offset both the tangent lines and their circular fillets around the same centers.
+	if not gaps.is_empty() and not point_widths_valid(gaps, guide, MIN_BANK_GAP, MAX_BANK_GAP):
+		return {"error": "У каждой точки канала должна быть допустимая ширина."}
+	var widest := gap
+	for value: float in gaps: widest = maxf(widest, value)
+	var center_radius := gap * 0.5 + maxf(widths.x, widths.y) + 0.5
+	var bank_radius := widest * 0.5 + maxf(widths.x, widths.y) + 0.5
+	var center_radii := PackedFloat32Array()
+	var normals := PackedVector2Array()
+	var turns := PackedFloat32Array()
+	for index in guide.size():
+		var incoming := guide[maxi(0, index - 1)].direction_to(guide[index])
+		var outgoing := guide[index].direction_to(guide[mini(index + 1, guide.size() - 1)])
+		if index == 0: incoming = outgoing
+		if index == guide.size() - 1: outgoing = incoming
+		var dot := incoming.dot(outgoing)
+		if dot < -0.95: return {"error": "Разведите точки. Обе улицы должны поместиться на повороте."}
+		var tangent := (incoming + outgoing) / (1.0 + dot)
+		normals.append(Vector2(-tangent.y, tangent.x))
+		var turn := incoming.angle_to(outgoing)
+		var side := signf(turn) if absf(turn) > 0.01 else 0.0
+		turns.append(side)
+		center_radii.append(center_radius if side != 0.0 else -1.0)
+
+	var roads: Array[Dictionary] = []
+	var outlines: Array[PackedVector2Array] = []
+	var map := Rect2(Vector2.ZERO, Vector2(extent))
+	for side in 2:
+		var road_width := widths[side]
+		var points := PackedVector2Array()
+		var radii := PackedFloat32Array()
+		for index in guide.size():
+			var local_gap := gaps[index] if not gaps.is_empty() and gaps[index] > 0.0 else gap
+			var offset := (local_gap + road_width) * (-0.5 if side == 0 else 0.5)
+			points.append(guide[index] + normals[index] * offset)
+			radii.append(-1.0 if turns[index] == 0.0 else bank_radius - offset * turns[index])
+		error = path_error(points, extent)
+		if not error.is_empty(): return {"error": error}
+		var road := {"points_m": points, "parameters": {"width_m": road_width}, "corner_radii_m": radii}
+		if not road_corner_error(road).is_empty():
+			return {"error": "Для двух улиц не хватает места на повороте. Разнесите точки или уменьшите промежуток."}
+		var curve := road_curve(road)
+		var outline := road_end_outline(road, curve, {})
+		if extent != Vector2i.ZERO:
+			for point in outline:
+				if not map.has_point(point): return {"error": "Край одной из улиц выходит за карту."}
+		roads.append(road)
+		outlines.append(outline)
+	if not Geometry2D.intersect_polygons(outlines[0], outlines[1]).is_empty():
+		return {"error": "На этой трассе улицы пересекаются. Разнесите точки или уменьшите промежуток."}
+	var center := {"points_m": guide, "corner_radii_m": center_radii, "parameters": {"width_m": 1.0}}
+	return {"roads": roads, "center": center, "gap_profile_m": gaps.duplicate()}
+
 
 static func path_bounds(points: PackedVector2Array, width_m: float, edge_m: float, extent: Vector2i) -> Rect2i:
 	var samples := path_curve(points).get_baked_points()
@@ -247,6 +657,38 @@ static func path_bounds(points: PackedVector2Array, width_m: float, edge_m: floa
 	var start := Vector2i((lower-Vector2.ONE*radius).floor())
 	var end := Vector2i((upper+Vector2.ONE*radius).ceil())
 	return Rect2i(start,end-start).intersection(Rect2i(Vector2i.ZERO,extent))
+
+static func connected_streets(selected_id: String, regions: Array) -> Array[Dictionary]:
+	var roads: Array[Dictionary] = []
+	var result: Array[Dictionary] = []
+	for road: Dictionary in regions:
+		if road.get("kind") != "road" or not road.get("enabled", true) or road.has("support_placement_id"):
+			continue
+		if road.id == selected_id:
+			result.append(road)
+		else:
+			roads.append(road)
+	var cursor := 0
+	while cursor < result.size():
+		var street := result[cursor]
+		cursor += 1
+		for i in range(roads.size() - 1, -1, -1):
+			var other := roads[i]
+			if _streets_touch(street, other):
+				result.append(other)
+				roads.remove_at(i)
+	return result
+
+
+static func _streets_touch(a: Dictionary, b: Dictionary) -> bool:
+	for key in ["road_join", "road_end_join", "road_finish_join"]:
+		if a.get(key, {}).get("host") == b.id or b.get(key, {}).get("host") == a.id: return true
+	var ends: PackedVector2Array = b.points_m
+	for point: Vector2 in [a.points_m[0], a.points_m[-1]]:
+		if point.distance_to(ends[0]) < 0.025 or point.distance_to(ends[-1]) < 0.025:
+			return true
+	return false
+
 
 static func street_block(selected_id: String, regions: Array) -> Dictionary:
 	var roads := {}
@@ -265,14 +707,14 @@ static func street_block(selected_id: String, regions: Array) -> Dictionary:
 	if not roads.has(selected_id):
 		return {}
 	# Remove dead ends from the perimeter search. They can still be alleys.
-	var loose := connections.keys().filter(func(point: Vector2): return connections[point].size() == 1)
+	var loose := connections.keys().filter(func(local_point: Vector2): return connections[local_point].size() == 1)
 	while not loose.is_empty():
-		var point: Vector2 = loose.pop_back()
-		if connections[point].size() != 1:
+		var local_point: Vector2 = loose.pop_back()
+		if connections[local_point].size() != 1:
 			continue
-		var id: String = connections[point][0]
-		for end in ends[id]:
-			connections[end].erase(id)
+		var local_id: String = connections[local_point][0]
+		for end in ends[local_id]:
+			connections[end].erase(local_id)
 			if connections[end].size() == 1:
 				loose.append(end)
 	if not connections[ends[selected_id][0]].has(selected_id):
@@ -285,7 +727,7 @@ static func street_block(selected_id: String, regions: Array) -> Dictionary:
 	while not ring.has(id):
 		var road: Dictionary = roads[id]
 		var reversed: bool = point != ends[id][0]
-		var samples := path_curve(road.points_m).get_baked_points()
+		var samples := road_curve(road).get_baked_points()
 		if reversed:
 			samples.reverse()
 		samples.resize(samples.size() - 1)
@@ -310,7 +752,7 @@ static func street_block(selected_id: String, regions: Array) -> Dictionary:
 	for road: Dictionary in roads.values():
 		if ring.has(road.id):
 			continue
-		var line := path_curve(road.points_m).get_baked_points()
+		var line := road_curve(road).get_baked_points()
 		if not Geometry2D.clip_polyline_with_polygon(line, outline).is_empty():
 			continue
 		var attached := false
@@ -347,8 +789,9 @@ static func street_plot_candidates(road: Dictionary, regions: Array, extent: Vec
 	var reserved: Array[PackedVector2Array] = []
 	var existing_lots: Array[PackedVector2Array] = []
 	var corridors: Array[PackedVector2Array] = []
-	var curve := path_curve(road.points_m)
-	var distance_from_road := float(road.parameters.width_m) * 0.5 + float(road.parameters.edge_m) + setback
+	var curve := road_curve(road)
+	var profile := road_attachment_profile(road, regions)
+	var edge_offset := float(road.parameters.edge_m) + setback
 	for region: Dictionary in regions:
 		var kind: String = region.get("kind", "")
 		if kind == "construction":
@@ -358,10 +801,15 @@ static func street_plot_candidates(road: Dictionary, regions: Array, extent: Vec
 				reserved.append(plan_controls(region))
 			elif kind in ["road", "river"]:
 				var selected: bool = region.id == road.id
-				var line := curve if selected else path_curve(region.points_m)
+				var line := curve if selected else road_curve(region)
 				var edge := float(region.parameters.edge_m if kind == "road" else region.parameters.shore_m)
-				var radius := distance_from_road if selected else float(region.parameters.width_m) * 0.5 + edge
-				corridors.append_array(Geometry2D.offset_polyline(line.get_baked_points(), radius, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND))
+				if region.has("road_end_join") or region.has("road_join"):
+					var attachment := profile if selected else road_attachment_profile(region, regions)
+					corridors.append(road_end_outline(region, line, attachment, edge_offset if selected else edge))
+				else:
+					var radius := float(region.parameters.width_m) * 0.5 + (edge_offset if selected else edge)
+					var join := Geometry2D.JOIN_MITER if region.has("corner_radii_m") else Geometry2D.JOIN_ROUND
+					corridors.append_array(Geometry2D.offset_polyline(line.get_baked_points(), radius, join, Geometry2D.END_ROUND))
 	var map_bounds := Rect2i(Vector2i.ZERO, extent)
 	var length := curve.get_baked_length()
 	var station := size.x * 0.5
@@ -383,7 +831,7 @@ static func street_plot_candidates(road: Dictionary, regions: Array, extent: Vec
 			continue
 		var normal := Vector2(-tangent.y, tangent.x) * side
 		var along := tangent * side
-		var front := curve.sample_baked(at) + normal * (distance_from_road + 0.75)
+		var front := curve.sample_baked(at) + normal * (road_half_width(road, profile, at) + edge_offset + 0.75)
 		var frame := Transform2D(along, normal, front - along * (size.x * 0.5))
 		var bounds := plot_bounds(frame, size)
 		var lot := {"bounds": bounds, "plot_frame": frame, "plot_size_m": size}
@@ -404,8 +852,20 @@ static func street_plot_candidates(road: Dictionary, regions: Array, extent: Vec
 
 static func street_frontage(road: Dictionary, plot: Dictionary) -> Dictionary:
 	var frame := plot_frame(plot)
+	if plot.get("free_placement", false):
+		var local_rect := plot_rect(plot)
+		var local_gate := Vector2(lerpf(local_rect.position.x, local_rect.end.x, plot.get("entrance_fraction", 0.5)), local_rect.position.y)
+		var half := STREET_GATE_WIDTH_M * 0.5
+		if minf(local_gate.x - local_rect.position.x, local_rect.end.x - local_gate.x) < half + 0.08: return {}
+		var local_left := PackedVector2Array([local_rect.position, local_gate - Vector2.RIGHT * half])
+		var local_right := PackedVector2Array([local_gate + Vector2.RIGHT * half, Vector2(local_rect.end.x, local_gate.y)])
+		return {"runs": [frame * local_left, frame * local_right],
+			"approach": frame * PackedVector2Array([local_gate, local_gate - Vector2.DOWN * 0.9])}
+	if road.is_empty(): return {}
 	var inverse := frame.affine_inverse()
-	var curve := path_curve(inverse * road.points_m)
+	var local := road.duplicate()
+	local.points_m = inverse * road.points_m
+	var curve := road_curve(local)
 	var rect := plot_rect(plot)
 	var center := rect.get_center()
 	var toward := curve.get_closest_point(center) - center
@@ -428,7 +888,7 @@ static func street_frontage(road: Dictionary, plot: Dictionary) -> Dictionary:
 		var station := first
 		first = last
 		last = station
-	var middle := (first + last) * 0.5
+	var middle := lerpf(first, last, float(plot.get("entrance_fraction", 0.5)))
 	var axis := _street_normal(curve, middle)
 	var side := signf(axis.dot(center - curve.sample_baked(middle)))
 	var lane := float(road.parameters.width_m) * 0.5
@@ -436,7 +896,9 @@ static func street_frontage(road: Dictionary, plot: Dictionary) -> Dictionary:
 	var offset := shoulder + 0.2
 	var left := PackedVector2Array()
 	var right := PackedVector2Array()
-	if last - first < 3.5 or last - first > 48.0 or side == 0.0:
+	var gate_half := STREET_GATE_WIDTH_M * 0.5
+	if last - first < 3.5 or last - first > 48.0 or side == 0.0 \
+			or minf(middle - first, last - middle) < gate_half + 0.25:
 		return {}
 	for points in [[first, middle - STREET_GATE_WIDTH_M * 0.5], [middle + STREET_GATE_WIDTH_M * 0.5, last]]:
 		var run := PackedVector2Array()
@@ -473,7 +935,8 @@ static func street_frontage(road: Dictionary, plot: Dictionary) -> Dictionary:
 				var point: Vector2 = run[index].lerp(run[index + 1], float(j) / steps)
 				if curve.get_closest_point(point).distance_to(point) < shoulder + 0.07:
 					return {}
-	return {"runs": [frame * left, frame * right], "approach": frame * approach, "road": road.id}
+	return {"runs": [frame * left, frame * right], "approach": frame * approach,
+		"road": road.id, "stations": Vector2(first, last)}
 
 
 static func _street_normal(curve: Curve2D, station: float) -> Vector2:
@@ -504,6 +967,38 @@ static func path_sample(curve: Curve2D, point: Vector2, width_m: float, edge_m: 
 	if distance >= width_m*0.5+edge_m: return {}
 	var tangent := (curve.sample_baked(minf(offset+0.5,curve.get_baked_length()))-curve.sample_baked(maxf(offset-0.5,0))).normalized()
 	return {"distance":distance,"offset":offset,"tangent":tangent}
+
+
+static func road_branch_anchor(host: Dictionary, point: Vector2, within_pavement := true) -> Dictionary:
+	var curve := road_curve(host)
+	var length := curve.get_baked_length()
+	var station := curve.get_closest_offset(point)
+	var anchor := curve.sample_baked(station)
+	var margin := maxf(1.0, float(host.parameters.width_m) * 0.5)
+	if (not host.get("closed_loop", false) and (station < margin or station > length - margin)
+			or (within_pavement and anchor.distance_to(point) > margin + 0.3)):
+		return {}
+	return {"point": anchor, "host": host.id, "fraction": clampf(station / length, 0.000001, 0.999999)}
+
+
+static func road_branch_frame(host: Dictionary, fraction: float) -> Transform2D:
+	var curve := road_curve(host)
+	return road_frame(curve, curve.get_baked_length() * fraction)
+
+
+static func road_branch_error(host: Dictionary, fraction: float, points: PackedVector2Array,
+		opposite := PackedVector2Array()) -> String:
+	var curve := road_curve(host)
+	var tangent := road_frame(curve, curve.get_baked_length() * fraction).y
+	var lead := points[0].direction_to(points[1])
+	if absf(tangent.dot(lead)) > 0.75 or points[-1].distance_to(curve.get_closest_point(points[-1])) <= float(host.parameters.width_m) * 0.5 + 0.5:
+		return "Выведите ответвление в сторону от главной дороги."
+	if opposite.size() >= 2:
+		var side := tangent.cross(opposite[0].direction_to(opposite[1]))
+		var end_side := tangent.cross(points[-1] - points[0])
+		if tangent.cross(lead) * side >= 0.0 or end_side * side >= 0.0:
+			return "Проведите новую ветку с противоположной стороны перекрёстка."
+	return ""
 
 
 static func bridge_road_edge(curve: Curve2D, center: Vector2, toward: Vector2, half_width: float) -> Vector2:
@@ -547,9 +1042,9 @@ static func river_height(distance: float, original_m: float, water_m: float, val
 	if distance >= half: return lerpf(bank,original_m,smoothstep(half,half+float(values.shore_m),distance))
 	return lerpf(water_m-float(values.depth_m),water_m+0.25,smoothstep(0.0,half,distance))
 
-static func grove_random(seed: int, cell: Vector2i, channel: int) -> float:
+static func grove_random(random_seed: int, cell: Vector2i, channel: int) -> float:
 	# Stable channels: rejecting a wet/occupied point never shifts later variants.
-	var value := (seed*104729+cell.x*73856093+cell.y*19349663+channel*83492791)&0x7fffffff
+	var value := (random_seed*104729+cell.x*73856093+cell.y*19349663+channel*83492791)&0x7fffffff
 	value = ((value^(value>>13))*1274126177)&0x7fffffff
 	return float(value)/2147483648.0
 

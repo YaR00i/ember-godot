@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberShopResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_shop_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+shop_id = "chapter1_fair_cook_menu"
+definition = {
+  "id": "chapter1_fair_cook_menu",
+  "nameRu": "Кухня к ярмарке",
+  "listings": [
+    {
+      "itemId": "chapter1_cooked_fish",
+      "buyPrice": 6,
+      "sellPrice": 3,
+      "stock": 4
+    }
+  ]
+}

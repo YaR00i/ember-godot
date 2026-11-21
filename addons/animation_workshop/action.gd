@@ -101,6 +101,12 @@ static func validate_general(clip:Animation,skeleton:Skeleton3D)->String:
 	if data.fade_in+data.fade_out>clip.length:return "Сумма переходов длиннее движения."
 	if not data.get("priority") is int or data.priority<0 or data.priority>100:return "Приоритет должен быть от 0 до 100."
 	if not data.get("contexts") is PackedStringArray or data.contexts.is_empty():return "Выбери хотя бы один допустимый контекст."
+	for hand in data.get("hands",PackedStringArray()):
+		if hand not in ["left_arm","right_arm"]:return "Неизвестная занятая рука: "+str(hand)
+	if data.get("weapon","").is_empty() and (clip.has_marker(&"grip") or clip.has_marker(&"release")):return "Для захвата или отпускания выбери предмет."
+	if not data.get("weapon","").is_empty():
+		if data.slot=="equip" and not clip.has_marker(&"grip"):return "Для доставания нужен маркер «Взять»."
+		if data.slot=="unequip" and not clip.has_marker(&"release"):return "Для уборки нужен маркер «Отпустить»."
 	for time_name in clip.get_marker_names():
 		var at:=clip.get_marker_time(time_name)
 		if at<0.0 or at>clip.length:return "Маркер вне клипа: "+time_name

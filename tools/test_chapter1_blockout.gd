@@ -10,6 +10,7 @@ var output := ""
 var transitions := 0
 var screenshots: Dictionary = {}
 var resume_interiors := false
+var chapter_with_errands := false
 
 func _init() -> void:
 	_run.call_deferred()
@@ -26,6 +27,7 @@ func descendants(node: Node) -> Array[Node]:
 
 func _run() -> void:
 	resume_interiors = "--resume-interiors" in OS.get_cmdline_user_args()
+	chapter_with_errands = "--day2-with-errands" in OS.get_cmdline_user_args()
 	state = root.get_node("EmberExploreProgress")
 	state.persistence_enabled = false; state.restore_enabled = false
 	output = "user://ember-tests/chapter1-gate-%d" % Time.get_ticks_usec()
@@ -34,9 +36,23 @@ func _run() -> void:
 	state.storage_root = output.path_join("saves")
 	state.legacy_storage_root = output.path_join("legacy-unused")
 	state.reset_new_game(); Transition.clear_for_test()
+	if "--bindings" in OS.get_cmdline_user_args():
+		check_chapter_bindings()
+		quit(0 if errors.is_empty() else 1)
+		return
+	if "--course-camera" in OS.get_cmdline_user_args():
+		await test_linked_course(true)
+		if errors.is_empty():
+			await test_camera_zone_authoring()
+		quit(0 if errors.is_empty() else 1)
+		return
+	if "--linked-course" in OS.get_cmdline_user_args():
+		await test_linked_course()
+		quit(0 if errors.is_empty() else 1)
+		return
 	if "--traversal-parks" in OS.get_cmdline_user_args():
 		await test_traversal_parks()
-		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: three parks / free ice / branch jumps / climb rope")
+		if errors.is_empty(): print("TRAVERSAL PARKS PASS: Terrain3D / free ice / descent tuning / branch jumps / climb rope / curved tube")
 		quit(0 if errors.is_empty() else 1)
 		return
 	if "--pipe-slide" in OS.get_cmdline_user_args():
@@ -56,6 +72,7 @@ func _run() -> void:
 		quit(0 if errors.is_empty() else 1)
 		return
 	if "--pressure-battle" in OS.get_cmdline_user_args():
+		state.set_active_hero_ids(["protagonist", "mira"], false)
 		await test_pressure_battle()
 		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: carry / battle plate / passage / return")
 		quit(0 if errors.is_empty() else 1)
@@ -72,7 +89,18 @@ func _run() -> void:
 		return
 	if "--team-gate" in OS.get_cmdline_user_args():
 		await test_team_gate()
-		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: companion hold, cancel, leader switch, reopen and saved latch")
+		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: flow, drawbridge, both recovery zones, fixed passage and party reunion")
+		quit(0 if errors.is_empty() else 1)
+		return
+	if "--day2-side" in OS.get_cmdline_user_args():
+		await test_day2_side_quests()
+		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: optional fair quests / real catch, gather, carry / partial and complete reload")
+		quit(0 if errors.is_empty() else 1)
+		return
+	if "--day2" in OS.get_cmdline_user_args() or chapter_with_errands:
+		if check_chapter_ground():
+			await test_day2()
+		if errors.is_empty(): print("CHAPTER1 TERRAIN3D PASS: Day 1 handoff / Day 2 coast, cave, grotto, evening / errands=", chapter_with_errands)
 		quit(0 if errors.is_empty() else 1)
 		return
 	if "--day1" in OS.get_cmdline_user_args() or "--day1-clip" in OS.get_cmdline_user_args():
@@ -98,7 +126,9 @@ func _run() -> void:
 			if node is EmberInteract:
 				if node.kind == "door": check(not node.target_map_id.is_empty() and not node.target_region_id.is_empty(), "unbound door: %s/%s" % [id, scene.get_path_to(node)])
 				if node.kind == "shop": check(not node.shop_id.is_empty(), "unbound shop: " + id)
-				if node.kind == "talk": check(not node.script_id.is_empty(), "unbound talk: " + id)
+				if node.kind == "talk":
+					var quest_giver: bool = node.get_script() == preload("res://scripts/ember_quest_giver_interact.gd")
+					check(quest_giver or not node.script_id.is_empty(), "unbound talk: " + id)
 			if node is EmberRegion or node is EmberInteract:
 				if not node.target_map_id.is_empty():
 					rows.append({"path": str(scene.get_path_to(node)), "map": node.target_map_id, "region": node.target_region_id})
@@ -131,6 +161,108 @@ func _run() -> void:
 		printerr("CHAPTER1 BLOCKOUT FAIL ", errors)
 	quit(0 if errors.is_empty() else 1)
 
+func check_chapter_bindings() -> void:
+	var quest_store := preload("res://addons/ember_import/ember_quest_store.gd")
+	var actions := preload("res://addons/ember_import/ember_action_script_store.gd")
+	var scene_count := 0
+	var entries := {}
+	var links: Array[Dictionary] = []
+	var quest_ids := {}
+	var action_ids := {}
+	for suffix in MAPS:
+		var id := "chapter1_" + str(suffix)
+		var path := Transition.scene_path(id)
+		var packed := load(path) as PackedScene
+		if not check(packed != null, "chapter scene is missing: " + path):
+			continue
+		var scene := packed.instantiate()
+		scene_count += 1
+		var map := scene.get_node_or_null("Map") as EmberMapLoader
+		if not check(map != null and map.map_id == id and scene.get("map_id") == id, "incorrect map ID: " + path):
+			scene.free()
+			continue
+		check(chapter_has_terrain(map), "chapter map has no saved Terrain3D regions: " + path)
+		var named := {}
+		for region in map._region_nodes():
+			var key := region.region_id
+			if key.is_empty():
+				continue
+			check(not named.has(key), "%s has duplicate region %s" % [id, key])
+			named[key] = true
+		entries[id] = named
+		check(named.has("entry"), id + " has no default entry")
+
+		for node in descendants(scene):
+			var location := "%s/%s" % [id, scene.get_path_to(node)]
+			if node is EmberInteract or node is EmberRegion:
+				if not node.target_map_id.is_empty():
+					links.append({"location": location, "map": node.target_map_id, "region": node.target_region_id})
+				elif node is EmberInteract and node.kind == "door":
+					check(node.swing_leaf() != null, location + " has no destination or swing leaf")
+				if not node.script_id.is_empty():
+					action_ids[node.script_id] = true
+			if node is EmberInteract:
+				if not node.fallback_script_id.is_empty():
+					action_ids[node.fallback_script_id] = true
+				if not node.quest_id.is_empty():
+					quest_ids[node.quest_id] = true
+				if not node.shop_id.is_empty():
+					check(not EmberShopCatalog.definition(node.shop_id).is_empty(), location + " has an unknown shop")
+		scene.free()
+	for link in links:
+		if entries.has(link.map):
+			check(not str(link.region).is_empty() and entries[link.map].has(link.region),
+				"%s has no destination region %s/%s" % [link.location, link.map, link.region])
+		else:
+			var external := load(Transition.scene_path(link.map)) as PackedScene
+			if not check(external != null, "%s points to missing map %s" % [link.location, link.map]):
+				continue
+			var scene := external.instantiate()
+			var map := scene.get_node_or_null("Map") as EmberMapLoader
+			check(map != null and map.map_id == link.map and map.find_region(link.region) != null,
+				"%s has no external destination %s/%s" % [link.location, link.map, link.region])
+			scene.free()
+	for id in quest_ids:
+		var issues := quest_store.validation_errors(quest_store.document(id))
+		check(issues.is_empty(), "invalid quest %s: %s" % [id, issues])
+	for id in action_ids:
+		var action := actions.document(id)
+		if not action.is_empty():
+			var issues := actions.validation_errors(action)
+			check(issues.is_empty(), "invalid action %s: %s" % [id, issues])
+			continue
+		# Runtime falls back to a direct dialogue for the same script ID.
+		var session := EmberDialogueSession.new()
+		var dialogue := EmberInteractionContent.dialogue_for_id(id)
+		check(session.start(dialogue) and not session.current_text().is_empty(), "invalid dialogue link: " + id)
+	if errors.is_empty():
+		print("CHAPTER1 BINDINGS PASS: %d Terrain3D scenes, %d transitions, %d quests, %d action or dialogue links"
+			% [scene_count, links.size(), quest_ids.size(), action_ids.size()])
+
+
+func chapter_has_terrain(map: EmberMapLoader) -> bool:
+	if map == null or not is_instance_valid(map.authored_terrain3d):
+		return false
+	var directory: String = map.authored_terrain3d.data_directory
+	if not directory.begins_with("res://"):
+		return false
+	for file in DirAccess.get_files_at(directory):
+		if file.begins_with("terrain3d") and file.ends_with(".res"):
+			return true
+	return false
+
+
+func check_chapter_ground() -> bool:
+	for suffix in MAPS:
+		var path := Transition.scene_path("chapter1_" + suffix)
+		var scene := (load(path) as PackedScene).instantiate()
+		var saved := chapter_has_terrain(scene.get_node("Map"))
+		scene.free()
+		if not check(saved, "chapter map has no saved Terrain3D regions: " + path):
+			return false
+	return true
+
+
 func wait_map(id: String) -> bool:
 	for frame in 2400:
 		await process_frame
@@ -139,7 +271,11 @@ func wait_map(id: String) -> bool:
 			var player = current_scene.get_node_or_null("Player")
 			if not check(player != null, "missing player: " + id): return false
 			check(player.global_position.is_finite() and player.global_position.y > -16, "unsupported player: " + id)
-			check(state.active_hero_ids == ["protagonist", "mira"], "blockout roster changed: " + id)
+			var map := current_scene.get_node("Map") as EmberMapLoader
+			if not check(map.authored_terrain3d is Terrain3D and not map.authored_terrain3d.data.get_region_locations().is_empty(),
+				"chapter scene without saved Terrain3D ground: " + id): return false
+			if not chapter_with_errands and "--day2" not in OS.get_cmdline_user_args() and "--day2-side" not in OS.get_cmdline_user_args():
+				check(state.active_hero_ids == ["protagonist", "mira"], "blockout roster changed: " + id)
 			check(current_scene.get_node_or_null("PartyFollowers") != null, "followers absent: " + id)
 			if id in ["chapter1_centre", "chapter1_general_store"] and not screenshots.has(id):
 				screenshots[id] = true
@@ -175,6 +311,7 @@ func physics_ticks(count: int) -> void:
 
 
 func test_pipe_slide() -> void:
+	state.set_active_hero_ids(["protagonist", "mira"], false)
 	if not await goto_map("chapter1_woodland"): return
 	var player := current_scene.get_node("Player") as EmberPlayer
 	var route = current_scene.get_node("Map/Props/PipeSlide")
@@ -476,6 +613,7 @@ func test_vine_fork() -> void:
 
 
 func test_traversal_parks() -> void:
+	state.set_active_hero_ids(["protagonist", "mira"], false)
 	if not await goto_map("chapter1_woodland"): return
 	for index in 3:
 		var door := current_scene.get_node("Map/Props/ParkDoor%d" % index) as EmberInteract
@@ -486,6 +624,8 @@ func test_traversal_parks() -> void:
 		if not await wait_map(park): return
 		player = current_scene.get_node("Player") as EmberPlayer
 		player.camera_rig.yaw = 0.0
+		var map := current_scene.get_node("Map") as EmberMapLoader
+		check(chapter_has_terrain(map) and map.compact_terrain == null, "park did not use authored Terrain3D")
 		if index == 0:
 			await test_ice_sled(player)
 			player.global_position = Vector3(300, 9.4, 189)
@@ -539,22 +679,66 @@ func test_traversal_parks() -> void:
 				"park route did not reach the switched exit")
 			if index == 2:
 				var rope = current_scene.get_node("Map/Props/ClimbRope")
+				check(rope.route_point(0.0).y - rope.route_point(1.0).y > player.tile_size * 3.0,
+					"climb park does not provide enough height to assess regrips")
 				player.global_position = rope.route_point(1.0) + Vector3.UP * 0.5
 				check(not player.begin_zipline(rope), "rope worked from below before release")
 				player.global_position = rope.route_point(0.0)
-				check(player.activate_interact(rope) and state.flags.get(rope.rope_flag, false), "rope was not released from above")
+				check(player.activate_interact(rope) and state.flags.get(rope.rope_flag, false)
+					and rope.get_node("RouteLine").is_visible_in_tree(), "rope was not visible after release")
 				player.global_position = rope.route_point(1.0) + Vector3.UP * 0.5
 				await physics_ticks(5)
 				if not check(player._nearest() == rope and player.activate_interact(rope) and player.zipline == rope,
 					"deployed rope was not usable from below"): return
-				await physics_ticks(17)
-				var tail: Vector3 = rope.rope_offset(1.0)
-				await physics_ticks(9)
-				check(rope.rope_offset(0.0).is_zero_approx() and tail.distance_to(rope.rope_offset(1.0)) > 0.2,
-					"climbing rope did not sway at the free end")
-				await physics_ticks(99)
+				var tail: Vector3 = rope._climb_span.points[-1]
+				var tail_travel := 0.0
+				var held_frames := 0
+				var regripped := [false, false]
+				var previous := {}
+				var render_origin: AABB = rope.get_node("RouteLine").get_aabb()
+				for tick in 80:
+					await physics_frame
+					tail_travel = maxf(tail_travel, tail.distance_to(rope._climb_span.points[-1]))
+					var contact := player.cable_hand_targets()
+					if contact.get("weight", 0.0) < 0.99:
+						continue
+					for hand in 2:
+						if contact.opening[hand] > 0.7:
+							regripped[hand] = true
+						if not previous.is_empty() and is_zero_approx(contact.opening[hand]) and is_zero_approx(previous.opening[hand]):
+							held_frames += 1
+							check(is_equal_approx(contact.distances[hand], previous.distances[hand]),
+								"a closed hand slid along the rope")
+					previous = contact
+				check(held_frames > 20 and regripped.all(func(value): return value), "both hands must hold and regrip")
+				check(not rope.get_node("RouteLine").get_aabb().is_equal_approx(render_origin),
+					"the rendered rope did not follow the loaded span")
+				var points: PackedVector3Array = rope._climb_span.points
+				check(points[0].is_equal_approx(rope._climb_anchor()) and tail_travel > 0.05,
+					"climbing rope anchor/free-end regression: %s, tail travel %.3f" % [points[0], tail_travel])
+				var span_length := 0.0
+				for point in range(1, points.size()):
+					span_length += points[point - 1].distance_to(points[point])
+				var rope_length: float = rope._climb_seed[0].distance_to(rope._climb_seed[-1])
+				check(absf(span_length - rope_length) < 0.7, "the climbing rope stretched: %.3f / %.3f" % [span_length, rope_length])
+				var hands := player.cable_hand_targets()
+				check(hands.get("points", PackedVector3Array()).size() == 2, "climb did not expose two grip targets")
+				if DisplayServer.get_name() != "headless":
+					await RenderingServer.frame_post_draw
+					root.get_texture().get_image().save_png(output.path_join("climb-rope.png"))
+				var ride_ticks := ceili(rope.duration() * Engine.physics_ticks_per_second)
+				var party_ticks := ceili(player.party_followers._followers.size() * rope.follower_delay() * Engine.physics_ticks_per_second)
+				await physics_ticks(ride_ticks + party_ticks - 80 + 15)
 				check(player.zipline == null and player.global_position.distance_to(rope.route_point(0.0)) < 2.0,
 					"rope ascent did not land on the upper deck")
+				if not check(player.activate_interact(rope) and player.zipline == rope, "could not descend from the upper deck"): return
+				await physics_ticks(ride_ticks + party_ticks + 15)
+				check(player.zipline == null and player.global_position.distance_to(rope.route_point(1.0)) < 2.0,
+					"rope descent did not land on the lower path")
+		if index == 0:
+			await test_long_descent(player)
+		elif index == 2:
+			await test_park_tube(player)
 		var back := current_scene.get_node("Map/Props/Return") as EmberInteract
 		player.global_position = back.global_position
 		if not check(player.activate_interact(back), "return door refused"): return
@@ -566,6 +750,263 @@ func test_traversal_parks() -> void:
 	if await wait_map("traversal_cable_park"):
 		var deployed = current_scene.get_node("Map/Props/ClimbRope")
 		check(deployed.get_node("RouteLine").visible and deployed._rope_deployed(), "released rope was lost after reentry")
+		state.persistence_enabled = true
+		var cold := EmberExploreState.new()
+		cold.storage_root = state.storage_root
+		cold.legacy_storage_root = state.legacy_storage_root
+		check(state.save_slot(0) and cold.load_slot(0) and cold.flags.get(deployed.rope_flag, false),
+			"saved deployment could not be read by a fresh state")
+		cold.free()
+		state.persistence_enabled = false
+
+
+func test_linked_course(check_camera := false) -> void:
+	state.set_active_hero_ids(["protagonist", "mira"], false)
+	if not await goto_map("traversal_cable_park"): return
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var props := current_scene.get_node("Map/Props")
+	var cable := props.get_node("CourseCable") as Node3D
+	var vine := props.get_node("CourseVine") as Node3D
+	var tube := props.get_node("CourseTube") as Node3D
+	var ice := props.get_node("CourseIce") as Node3D
+	for waypoint in [Vector3(111, 0, 350), Vector3(142, 0, 354), Vector3(184, 0, 354)]:
+		if not await cave_walk_to(player, waypoint): return
+	if not check(player._nearest() == cable, "walking to the upper deck did not expose F"): return
+	var camera := player.camera_rig
+	var views: Array[int] = []
+	if check_camera:
+		var circuit := props.get_node("CourseCameraSignals")
+		check(circuit.diagnostics.is_empty(), "camera circuit has invalid connections")
+		cave_key(KEY_9, &"")
+		await physics_ticks(2)
+		var panel := camera._tuning_panel
+		check(is_instance_valid(panel) and panel.visible, "F6 playtest did not open the tuning panel")
+		if not is_instance_valid(panel): return
+		var zone := props.get_node("CameraJumpSide") as Area3D
+		var slot: int = panel._zones.find(zone) + 1
+		panel._picker.select(slot)
+		panel._picker.item_selected.emit(slot)
+		var before := camera.view_camera().global_transform
+		panel._fields.view_angle.value = 42.0
+		panel._fields.view_height.value = 18.0
+		panel._fields.view_distance.value = 76.0
+		panel._fields.transition_seconds.value = 0.3
+		await physics_ticks(40)
+		check(zone.view_angle == 42.0 and zone.view_height == 18.0 and zone.view_distance == 76.0
+			and absf(zone.transition_seconds - 0.3) < 0.001 and not before.is_equal_approx(camera.view_camera().global_transform),
+			"zone tuning did not change the live camera")
+		if DisplayServer.get_name() != "headless":
+			var shot := output.path_join("camera-tuning.png")
+			root.get_texture().get_image().save_png(shot)
+			print("CAMERA CAPTURE ", ProjectSettings.globalize_path(shot))
+		cave_key(KEY_9, &"")
+		await physics_ticks(2)
+		check(not panel.visible, "camera panel did not close")
+		for binding in [[KEY_6, EmberFollowCamera.View.ISO], [KEY_7, EmberFollowCamera.View.REAR], [KEY_8, EmberFollowCamera.View.SIDE], [KEY_5, EmberFollowCamera.View.AUTO]]:
+			cave_key(binding[0], &"")
+			await physics_ticks(3)
+			check(camera.current_camera_view() == binding[1], "manual camera key did not switch to %s" % binding[1])
+		await physics_ticks(30)
+	cave_key(KEY_F, &"interact")
+	await physics_ticks(4)
+	if not check(player.zipline == cable, "F did not mount the course cable"): return
+
+	var frequency := float(Engine.physics_ticks_per_second)
+	var dt := 1.0 / frequency
+	var cable_speed := 0.0
+	var vine_speed := 0.0
+	var tube_speed := 0.0
+	var launch_speed := Vector3.ZERO
+	var landing := Vector3.ZERO
+	var jumping := false
+	var input_sent := false
+	var landed := false
+	for tick in 500:
+		var before := player.global_position
+		var route := player.zipline
+		var was_airborne := player._route_airborne
+		if route == cable and not input_sent and player._zipline_elapsed >= cable.duration() * 0.40:
+			Input.action_press("move_east")
+			input_sent = true
+		await physics_frame
+		if input_sent:
+			Input.action_release("move_east")
+		if check_camera:
+			var active := camera.current_camera_view()
+			if tick > 18 and active != EmberFollowCamera.View.AUTO and (views.is_empty() or views.back() != active):
+				views.append(active)
+				var zone := camera.current_camera_zone()
+				check(zone != null, "automatic camera has no active zone")
+			if tick == 12:
+				cave_key(KEY_6, &"")
+			elif tick == 18:
+				check(camera.current_camera_view() == EmberFollowCamera.View.ISO and player.zipline == cable,
+					"camera override interrupted the ride or did not take effect")
+				cave_key(KEY_5, &"")
+				views.clear()
+			if DisplayServer.get_name() != "headless" and camera._camera_blend_clock >= camera._camera_blend_duration:
+				var label: String = {EmberFollowCamera.View.SIDE: "side", EmberFollowCamera.View.REAR: "rear"}.get(active, "")
+				var shot := output.path_join("course-camera-" + label + ".png")
+				if not label.is_empty() and not FileAccess.file_exists(shot):
+					root.get_texture().get_image().save_png(shot)
+					print("CAMERA CAPTURE ", ProjectSettings.globalize_path(shot))
+		var measured := before.distance_to(player.global_position) / dt
+		if route == cable and not input_sent and player._zipline_elapsed > 0.35:
+			cable_speed = measured
+		if player._vine_target == vine:
+			jumping = true
+		if route == vine and player.zipline == vine and vine_speed == 0.0:
+			vine_speed = measured
+		if route == tube and player.zipline == tube and not player._route_airborne and tube_speed == 0.0:
+			tube_speed = measured
+		if not was_airborne and player._route_airborne:
+			launch_speed = player.velocity
+		if player.zipline == null:
+			var contact := player._ice_contact()
+			landed = was_airborne and contact.has("collider") and contact.collider.get_parent() == ice
+			landing = player.global_position
+			break
+	var landing_momentum := player._ice_momentum
+	if check_camera:
+		check(views == [EmberFollowCamera.View.SIDE, EmberFollowCamera.View.REAR, EmberFollowCamera.View.ISO],
+			"camera zones did not play in route order: %s" % [views])
+		check(camera.current_camera_zone() == props.get_node("CameraIceIso"),
+			"overlapping ice and tube camera zones used the wrong priority")
+		await physics_ticks(1)
+		cave_key(KEY_7, &"")
+		await physics_ticks(3)
+		check(camera.current_camera_view() == EmberFollowCamera.View.REAR and player._sliding_on_ice,
+			"manual view did not override the ice zone")
+		cave_key(KEY_5, &"")
+		await physics_ticks(3)
+		check(camera.current_camera_view() == EmberFollowCamera.View.ISO, "auto did not return to the occupied zone")
+	var launch_forward := Vector3(launch_speed.x, 0.0, launch_speed.z)
+	check(jumping and cable_speed > 50.0, "course jump did not run")
+	check(absf(cable_speed - vine_speed) < 2.0 and absf(cable_speed - tube_speed) < 2.0,
+		"route speed was lost across links: %.2f / %.2f / %.2f" % [cable_speed, vine_speed, tube_speed])
+	check(launch_speed.y > 10.0 and absf(launch_speed.length() - tube_speed) < 2.0,
+		"tube launch did not preserve speed along its lip: %s" % launch_speed)
+	check(landed and landing_momentum.is_equal_approx(launch_forward) and player._sliding_on_ice,
+		"air exit did not deliver its horizontal velocity to the course ice: %s / %s" % [landing, player._ice_momentum])
+	await physics_ticks(45)
+	check(player.global_position.x > landing.x + 45.0 and player._sliding_on_ice,
+		"ice run did not continue beyond the landing")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var shot := output.path_join("linked-course-ice.png")
+		root.get_texture().get_image().save_png(shot)
+		print("LINKED COURSE CAPTURE ", ProjectSettings.globalize_path(shot))
+	await physics_ticks(100)
+	check(player.is_on_floor() and not player._sliding_on_ice and player._ice_momentum.is_zero_approx()
+		and player.global_position.x < 767.0, "course did not stop safely on solid ground: %s" % player.global_position)
+	if errors.is_empty():
+		print("LINKED COURSE PASS: cable %.1f / vine %.1f / tube %.1f / launch %.1f / ice entry %.1f" %
+			[cable_speed, vine_speed, tube_speed, launch_speed.length(), launch_forward.length()])
+
+
+func test_camera_zone_authoring() -> void:
+	var history := UndoRedo.new()
+	var actions := EmberObjectInspectorActions.new()
+	actions.configure(history)
+	var scene := current_scene as Node3D
+	var saved_zone := scene.get_node("Map/Props/CameraJumpSide") as Area3D
+	var before: Dictionary = saved_zone.tuning()
+	var tuning := before.duplicate()
+	tuning.merge({"view_angle": 31.0, "view_height": 12.0, "view_distance": 66.0, "transition_seconds": 0.8}, true)
+	check(actions.apply_camera_tuning(scene, scene.get_path_to(saved_zone), tuning), "camera editor rejected valid tuning")
+	history.undo()
+	check(saved_zone.tuning() == before, "camera tuning Undo lost the previous framing")
+	history.redo()
+	check(saved_zone.tuning() == tuning, "camera tuning Redo lost the edited framing")
+	var invalid := tuning.duplicate()
+	invalid["view_height"] = INF
+	check(not actions.apply_camera_tuning(scene, scene.get_path_to(saved_zone), invalid), "camera editor accepted an invalid height")
+	var points := PackedVector3Array([Vector3(106, 8, 224), Vector3(142, 21, 232), Vector3(168, 8, 260)])
+	var route := actions.place_traversal_path(scene, "route_ice", points)
+	if not check(route != null and route.get_node("RoutePath").curve.point_count == 3, "construction did not create the authored trace"): return
+	history.undo()
+	check(route.get_parent() == null, "construction Undo did not remove the route")
+	history.redo()
+	var zone := actions.place_mechanism_detail(scene, Vector3(110, 7.4, 224), "camera_zone") as Area3D
+	if not check(zone != null, "could not place a camera zone"): return
+	var shape := zone.get_node("Shape") as CollisionShape3D
+	zone.view_mode = EmberFollowCamera.View.SIDE
+	zone.transition_seconds = 0.2
+	zone.view_priority = 48
+	zone.view_distance = 73.0
+	zone.view_fov = 53.0
+	shape.shape.size = Vector3(30, 35, 40)
+	history.undo()
+	check(zone.get_parent() == null, "camera zone Undo did not detach it")
+	history.redo()
+	check(zone.owner == scene and shape.owner == scene, "camera zone Redo lost ownership")
+	var path := output.path_join("camera-authoring.tscn")
+	var packed := PackedScene.new()
+	if not check(packed.pack(scene) == OK and ResourceSaver.save(packed, path) == OK,
+			"could not save camera zone in the copied scene"): return
+	var reopened := (ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
+	var reopened_zone := reopened.get_node("Map/Props/CameraJumpSide") as Area3D
+	check(reopened_zone.tuning() == tuning, "saved tuning did not survive reopening")
+	var reopened_route := reopened.get_node_or_null("Map/Props/IceDescent")
+	check(reopened_route != null and reopened_route.get_node("RoutePath").curve.get_point_position(1).is_equal_approx(Vector3(36, 13.15, 8)),
+		"construction curve did not survive reopening")
+	var restored := reopened.get_node_or_null("Map/Props/CameraZone") as Area3D
+	check(restored != null and restored.view_mode == EmberFollowCamera.View.SIDE
+		and is_equal_approx(restored.transition_seconds, 0.2) and restored.view_priority == 48
+		and restored.view_distance == 73.0 and restored.view_fov == 53.0
+		and restored.get_node("Shape").shape.size == Vector3(30, 35, 40),
+		"camera zone settings did not survive reopening")
+	reopened.free()
+	history.undo()
+	history.clear_history()
+	if is_instance_valid(zone):
+		zone.free()
+	var original := (load("res://scenes/traversal_cable_park.tscn") as PackedScene).instantiate()
+	check(original.get_node_or_null("Map/Props/CameraZone") == null, "verification edited the base scene")
+	original.free()
+	if errors.is_empty():
+		print("COURSE CAMERA PASS: side / rear / iso; manual override and auto; placement / undo / redo / reopen")
+
+
+func test_long_descent(player: EmberPlayer) -> void:
+	var route = current_scene.get_node("Map/Props/IceDescent")
+	var entry: Vector3 = route.route_point(0.035) + Vector3.UP
+	player.global_position = entry
+	player.velocity = Vector3.ZERO
+	player._ice_momentum = Vector3.ZERO
+	await physics_ticks(100)
+	var fast := player._ice_momentum.length()
+	check(player._sliding_on_ice and fast > 48.0 and player.global_position.x > entry.x + 42.0,
+		"long descent did not accelerate from rest: %.2f at %s" % [fast, player.global_position])
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(output.path_join("long-descent.png"))
+	route.speed = 30.0
+	player.global_position = entry
+	player.velocity = Vector3.ZERO
+	player._ice_momentum = Vector3.ZERO
+	await physics_ticks(100)
+	check(player._sliding_on_ice and is_equal_approx(player._ice_momentum.length(), 30.0),
+		"ice did not honor its speed cap: %s" % player._ice_momentum)
+
+
+func test_park_tube(player: EmberPlayer) -> void:
+	var route = current_scene.get_node("Map/Props/PipeRun")
+	player.global_position = route.route_point(0.0) + Vector3(-6, 0.5, 0)
+	player.velocity = Vector3.ZERO
+	await physics_ticks(5)
+	if not check(player.activate_interact(route) and player.zipline == route, "could not mount the park tube"): return
+	Input.action_press("move_west")
+	await physics_ticks(37)
+	Input.action_release("move_west")
+	check(player.zipline == route and player.global_position.y > route.route_point(0.18).y + 2.0,
+		"could not steer up the wall of the park tube")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(output.path_join("park-tube.png"))
+	await physics_ticks(240)
+	check(player.zipline == null and player.is_on_floor() and player.global_position.distance_to(route.route_point(1.0)) < 2.0,
+		"park tube did not return control at the exit: %s" % player.global_position)
 
 
 func test_ice_sled(player: EmberPlayer) -> void:
@@ -635,70 +1076,167 @@ func test_ice_sled(player: EmberPlayer) -> void:
 
 
 func test_team_gate() -> void:
+	state.set_active_hero_ids(["protagonist", "mira"], false)
+	state.restore_enabled = true
 	if not await goto_map("chapter1_tide_cave"): return
-	var gate = current_scene.get_node("Map/Props/TideTeamGate")
+	var gate_path := NodePath("Map/Props/TideTeamGate")
+	var bridge_path := NodePath("Map/Props/TideTeamBridge")
+	if not await test_companion_passage(gate_path, "door", "protagonist", "mira"): return
+	if not await test_companion_passage(bridge_path, "bridge", "mira", "protagonist"): return
 	var player := current_scene.get_node("Player") as EmberPlayer
+	check(await cave_walk_to(player, Vector3(224, 8, 177)), "could not walk towards the grotto")
+	if errors.is_empty():
+		await RenderingServer.frame_post_draw
+		var image := output.path_join("tide-team-grotto.png")
+		root.get_texture().get_image().save_png(image)
+		print("CAVE CAPTURE ", ProjectSettings.globalize_path(image))
+	if not check(await cave_walk_to(player, Vector3(224, 8, 412)), "fixed passages blocked the return journey"): return
+	# The input crosses the authored exit area before the final destination.
+	Input.action_press("move_south")
+	for frame in 150:
+		if not is_instance_valid(player): break
+		await physics_frame
+	Input.action_release("move_south")
+	check(await wait_map("chapter1_coast"), "could not leave cave by the normal shore transition")
+
+
+func test_companion_passage(path: NodePath, action: String, actor: String, companion: String) -> bool:
+	var circuit = current_scene.get_node(path)
+	var player := current_scene.get_node("Player") as EmberPlayer
+	if not check(circuit.diagnostics.is_empty(), str(circuit.diagnostics)): return false
+	var near := circuit.get_node("OutsideLever") as Node3D
+	var far := circuit.get_node("InsideLever") as Node3D
+	var near_position := near.global_position + Vector3(0, 0, 10)
+	var far_position := far.global_position + Vector3(0, 0, 5)
+	var fixed_key: String = circuit.latch_flag_key("secured")
+	print("CAVE PASSAGE ", path, " / ", actor, " + ", companion)
+	if not await cave_walk_to(player, near_position): return false
+	if player.controlled_hero_id != actor:
+		cave_key(KEY_TAB, &"")
+		await physics_ticks(8)
+		if not await cave_walk_to(player, near_position): return false
+	if not check(player.controlled_hero_id == actor, "wrong controlled hero at " + str(path)): return false
+	await physics_ticks(12)
+	if not check(await cave_open(player, near, action, circuit, companion), "companion did not open " + str(path)): return false
+	if action == "door":
+		cave_key(KEY_F, &"interact")
+		await physics_ticks(70)
+		var followers := player.party_followers as EmberPartyFollowers
+		if not check(not followers.assigned_to(near) and circuit.component(action).openness < 0.01,
+			"recall near the lever did not close the passage"): return false
+		if not check(await cave_open(player, near, action, circuit, companion), "could not reassign Mira"): return false
+	await RenderingServer.frame_post_draw
+	var image := output.path_join("tide-team-" + action + ".png")
+	root.get_texture().get_image().save_png(image)
+	print("CAVE CAPTURE ", ProjectSettings.globalize_path(image))
+	if not await cave_walk_to(player, far_position): return false
 	var followers := player.party_followers as EmberPartyFollowers
-	var outside := gate.get_node("OutsideLever/MechanismLeverInput") as EmberInteract
-	var inside := gate.get_node("InsideLever/MechanismLeverInput") as EmberInteract
-	var anchor := outside.get_parent() as Node3D
-	var completion := "mechanism_latch_tide_team_secured"
-	if not check(gate.diagnostics.is_empty(), str(gate.diagnostics)): return
-	await physics_ticks(60)
-	check(gate.openness < 0.01, "gate should start closed")
-	player.global_position = anchor.global_position + Vector3(0, 0.5, 13)
-	followers.reset_to_leader()
-	check(player.activate_interact(outside) and followers.assigned_to(anchor), "could not assign Mira")
-	check(not gate.values.get("outside", false), "lever fired before Mira arrived")
-	await physics_ticks(100)
-	check(followers.holding_at(anchor) and gate.openness > 0.99, "Mira did not hold gate open")
-	check(not state.flags.has("mechanism_tide_team_outside"), "temporary lever was saved")
-	check(player.activate_interact(outside) and not followers.assigned_to(anchor), "recall did not release Mira")
-	await physics_ticks(60)
-	check(gate.openness < 0.01, "recall left gate open")
-	check(player.activate_interact(outside), "could not reassign Mira")
-	state.set_exploration_leader("mira")
-	check(not followers.assigned_to(anchor), "switching leader kept the assignment")
-	state.set_exploration_leader("protagonist")
-	player.global_position = anchor.global_position + Vector3(0, 0.5, 13)
-	followers.reset_to_leader()
-	check(player.activate_interact(outside), "could not assign before reload")
-	await physics_ticks(95)
+	check(followers.holding_at(near) and not state.flags.get(fixed_key, false), "crossed before fixator but hold was lost")
+	cave_key(KEY_TAB, &"")
+	await physics_ticks(4)
+	check(player.controlled_hero_id == actor and followers.holding_at(near), "Tab stranded the player beyond an unfinished passage")
 	state.persistence_enabled = true
-	check(state.save_slot(1), "could not save unfinished room")
-	check(state.load_slot(1), "could not load unfinished room")
-	if not await goto_map("chapter1_tide_cave"): return
-	gate = current_scene.get_node("Map/Props/TideTeamGate")
-	player = current_scene.get_node("Player")
+	check(state.save_slot(1), "save from the far side failed")
+	if not await cave_pause_load(player, 1): return false
+	circuit = current_scene.get_node(path)
+	player = current_scene.get_node("Player") as EmberPlayer
 	followers = player.party_followers
-	outside = gate.get_node("OutsideLever/MechanismLeverInput")
-	inside = gate.get_node("InsideLever/MechanismLeverInput")
-	anchor = outside.get_parent()
-	await physics_ticks(60)
-	check(gate.openness < 0.01 and not followers.assigned_to(anchor), "unfinished hold survived scene reload")
-	player.global_position = anchor.global_position + Vector3(0, 0.5, 13)
-	followers.reset_to_leader()
-	check(player.activate_interact(outside), "could not solve after reload")
-	await physics_ticks(100)
-	check(gate.openness > 0.99, "gate did not reopen")
-	var query := PhysicsRayQueryParameters3D.create(gate.global_position + Vector3(0, 16, 25), gate.global_position + Vector3(0, 16, -25), 1)
-	check(player.get_world_3d().direct_space_state.intersect_ray(query).is_empty(), "open gate still blocks the passage")
-	player.global_position = inside.global_position + Vector3(0, 0.5, -8)
-	check(player.activate_interact(inside), "inside lever not usable")
-	await physics_ticks(60)
-	check(state.flags.get(completion, false) and gate.openness > 0.99, "inside lever did not secure gate")
-	check(not followers.assigned_to(anchor), "completion did not release Mira")
-	check(state.save_slot(1), "could not save completed room")
-	var cold := EmberExploreState.new()
-	cold.storage_root = state.storage_root
-	cold.restore_enabled = false
-	check(cold.load_slot(1) and cold.flags.get(completion, false), "saved latch did not restore")
-	cold.free()
-	check(state.load_slot(1), "could not load completed room")
-	if not await goto_map("chapter1_tide_cave"): return
-	gate = current_scene.get_node("Map/Props/TideTeamGate")
-	await physics_ticks(60)
-	check(gate.openness > 0.99, "completed gate closed on reload")
+	near = circuit.get_node("OutsideLever")
+	far = circuit.get_node("InsideLever")
+	var start := circuit.get_node("SafeStart") as Marker3D
+	check(cave_horizontal_gap(player.global_position, start.global_position) < 2.0, "unfinished load did not restore near bank: " + str(player.global_position))
+	check(not state.flags.get(fixed_key, false) and not followers.assigned_to(near), "unfinished load kept temporary progress")
+	var restarted := followers.combat_world_actors()
+	check(restarted.size() == 1 and (restarted.values()[0] as Node3D).global_position.z > circuit.global_position.z,
+		"unfinished load split the party")
+	if action == "bridge": check(state.flags.get("mechanism_latch_tide_team_secured", false), "bridge recovery lost the earlier fixator")
+	if not await cave_walk_to(player, near_position): return false
+	if player.controlled_hero_id != actor:
+		cave_key(KEY_TAB, &"")
+		await physics_ticks(8)
+		if not await cave_walk_to(player, near_position): return false
+	await physics_ticks(10)
+	if not check(await cave_open(player, near, action, circuit, companion), "could not retry the passage after load"): return false
+	if not await cave_walk_to(player, far_position): return false
+	if not check(player._nearest() == far.get_node("MechanismLeverInput"), "far fixator is not targetable by F"): return false
+	cave_key(KEY_F, &"interact")
+	await physics_ticks(32)
+	check(bool(state.flags.get(fixed_key, false)) and not followers.assigned_to(near), "far control did not secure the passage and release the companion")
+	var joined: Node3D = followers.combat_world_actors().get(companion)
+	for i in 180:
+		if joined != null and joined.global_position.z < circuit.global_position.z - 10: break
+		await physics_frame
+	check(joined != null and joined.global_position.z < circuit.global_position.z - 10, "companion did not rejoin on the far bank: %s / leader %s" % [joined.global_position if joined != null else null, player.global_position])
+	var saved_position := player.global_position
+	check(state.save_slot(1), "save after securing the passage failed")
+	if not await cave_pause_load(player, 1): return false
+	circuit = current_scene.get_node(path)
+	player = current_scene.get_node("Player") as EmberPlayer
+	await physics_ticks(80)
+	check(cave_horizontal_gap(player.global_position, saved_position) < 2.0, "fixed passage load did not keep the far side")
+	check(bool(state.flags.get(fixed_key, false)) and circuit.component(action).openness > 0.99, "fixed passage was lost on load")
+	followers = player.party_followers
+	var loaded := followers.combat_world_actors()
+	check(loaded.size() == 1 and (loaded.values()[0] as Node3D).global_position.z < circuit.global_position.z - 10,
+		"fixed load split the party: %s / leader %s / circuit %s" % [followers.view_state(), player.global_position, circuit.global_position])
+	return errors.is_empty()
+
+
+func cave_horizontal_gap(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
+
+
+func cave_walk_to(player: EmberPlayer, destination: Vector3, expect_transition := false) -> bool:
+	var camera := player.camera_rig as EmberFollowCamera
+	camera.yaw = 0.0
+	for i in 1600:
+		if not is_instance_valid(player) or current_scene == null: return expect_transition
+		var delta := destination - player.global_position
+		if cave_horizontal_gap(destination, player.global_position) < 1.5: return true
+		for axis in [[&"move_east", &"move_west", delta.x], [&"move_south", &"move_north", delta.z]]:
+			var positive: float = clampf(axis[2] * 0.22, 0.0, 1.0)
+			var negative: float = clampf(-axis[2] * 0.22, 0.0, 1.0)
+			if positive > 0: Input.action_press(axis[0], positive)
+			if negative > 0: Input.action_press(axis[1], negative)
+		await physics_frame
+		for action in [&"move_east", &"move_west", &"move_south", &"move_north"]: Input.action_release(action)
+	var blockers: Array[String] = []
+	for index in player.get_slide_collision_count():
+		blockers.append(str(player.get_slide_collision(index).get_collider()))
+	return check(false, "walking could not reach %s from %s: %s" % [destination, player.global_position, blockers])
+
+
+func cave_key(code: Key, action: StringName) -> void:
+	if not action.is_empty(): Input.action_press(action)
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	event = event.duplicate()
+	event.pressed = false
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	if not action.is_empty(): Input.action_release(action)
+
+
+func cave_open(player: EmberPlayer, lever: Node3D, action: String, circuit: Node3D, companion: String) -> bool:
+	var followers := player.party_followers as EmberPartyFollowers
+	if not check(player._nearest() == lever.get_node("MechanismLeverInput"),
+		"near control is not targetable by F at " + str(player.global_position)): return false
+	cave_key(KEY_F, &"interact")
+	for i in 150:
+		if followers.holding_at(lever) and circuit.component(action).openness > 0.99: break
+		await physics_frame
+	var waiting: Node3D = followers.combat_world_actors().get(companion)
+	return followers.holding_at(lever) and waiting != null and waiting.global_position.distance_to(lever.global_position) < 0.3 and circuit.component(action).openness > 0.99
+
+
+func cave_pause_load(player: EmberPlayer, slot: int) -> bool:
+	var previous := current_scene
+	player.pause_ui._load_game(slot)
+	if not await wait_map("chapter1_tide_cave"): return false
+	return check(current_scene != previous, "Load did not start a new cave scene")
 
 
 func test_field_box(parent: Node3D, at: Vector3, size: Vector3) -> StaticBody3D:
@@ -943,9 +1481,8 @@ func test_pressure_battle() -> void:
 		"ignite preview did not mark the dry leaves without mutation")
 	var arena = host.battle.get_node("Arena")
 	arena.configure(fire_state, "ignite_leaves", "", kai_cell, false, ignite_plan)
-	var fire_hint := arena.get_node_or_null("CombatOverlays3D/CombatOverlay_1_1") as MeshInstance3D
-	check(fire_hint != null and fire_hint.material_override.albedo_color.r > 0.9
-		and fire_hint.material_override.albedo_color.b < 0.2, "ignite preview did not show an orange footprint")
+	var fire_hint := pressure_grid_color(arena, leaves_cell)
+	check(fire_hint.a > 0.0 and fire_hint.r > 0.9 and fire_hint.b < 0.2, "ignite preview did not show an orange footprint")
 	var burning := Combat.commit(fire_state, ignite)
 	check("burning_leaves" in Terrain.cell_definition(burning, leaves_cell).tags, "leaves did not ignite")
 	hud._state = burning
@@ -965,9 +1502,8 @@ func test_pressure_battle() -> void:
 		and "burning_leaves" in Terrain.cell_definition(burning, leaves_cell).tags,
 		"quench preview did not mark the fire without mutation")
 	arena.configure(burning, "quench_leaves", "", mira_cell, false, quench_plan)
-	var water_hint := arena.get_node_or_null("CombatOverlays3D/CombatOverlay_1_1") as MeshInstance3D
-	check(water_hint != null and water_hint.material_override.albedo_color.b > 0.9
-		and water_hint.material_override.albedo_color.r < 0.3, "quench preview did not show a blue footprint")
+	var water_hint := pressure_grid_color(arena, leaves_cell)
+	check(water_hint.a > 0.0 and water_hint.b > 0.9 and water_hint.r < 0.3, "quench preview did not show a blue footprint")
 	var quenched := Combat.commit(burning, quench)
 	check("wet" in Terrain.cell_definition(quenched, leaves_cell).tags
 		and "burning_leaves" not in Terrain.cell_definition(quenched, leaves_cell).tags,
@@ -1063,6 +1599,13 @@ func test_pressure_battle() -> void:
 	check(cold.world_items.get("chapter1_tide_battle_crate", {}).get("count", 0) == 1, "save lost surviving crate")
 	cold.free()
 	await test_native_stair_battle(player)
+
+
+func pressure_grid_color(arena: Node, cell: Vector2i) -> Color:
+	var projection := arena.get_node_or_null("CombatOverlays3D/WorldCellEdges")
+	if projection == null: return Color.TRANSPARENT
+	var colors := (projection.material as ShaderMaterial).get_shader_parameter("cell_colors") as ImageTexture
+	return colors.get_image().get_pixelv(cell) if colors != null else Color.TRANSPARENT
 
 
 func finish_fishing_round(ui: EmberInteractionUi, reel: bool) -> void:
@@ -1182,6 +1725,7 @@ func test_tide_cache() -> void:
 	for use_crate in [false, true]:
 		state.persistence_enabled = false
 		state.reset_new_game()
+		state.set_active_hero_ids(["protagonist", "mira"], false)
 		if not await goto_map("chapter1_tide_cave"): return
 		var cache = current_scene.get_node("Map/Props/TideCache")
 		var player := current_scene.get_node("Player") as EmberPlayer
@@ -1366,6 +1910,455 @@ func test_day1() -> void:
 	check(EmberQuestCatalog.projection(quest, cold.flags).status == "done", "completion lost on load")
 	check(not cold.inventory.has("chapter1_day1_gift"), "gift restored after handover")
 	cold.free()
+
+func test_day2() -> void:
+	const quest_id := "chapter1_day2"
+	const gate := "mechanism_latch_tide_team_secured"
+	const bridge := "mechanism_latch_tide_bridge_secured"
+	var quest := EmberQuestCatalog.definition(quest_id)
+	if not check(not quest.is_empty(), "Day 2 definition did not load"): return
+	var quest_store := preload("res://addons/ember_import/ember_quest_store.gd")
+	check(quest_store.validation_errors(quest).is_empty(), "Day 2 quest failed authoring validation")
+	var action_store := preload("res://addons/ember_import/ember_action_script_store.gd")
+	for suffix in ["rest", "meet", "shore", "cave", "grotto", "evening"]:
+		var issues := action_store.validation_errors(action_store.document(quest_id + "_" + suffix))
+		if not check(issues.is_empty(), suffix + ": " + str(issues)): return
+	var test_flags := {gate: true, bridge: true}
+	var early := EmberQuestCatalog.projection(quest, test_flags)
+	check(early.status == "available" and early.completed == 0, "mechanisms started the quest before the morning")
+	check(not EmberQuestCatalog.authored_flag_transition("chapter1_day2_met", true, {}).allowed,
+		"an explicit-start objective could complete early")
+	await test_day1()
+	if not errors.is_empty(): return
+	state.restore_enabled = true
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var rest := current_scene.get_node("AuthoredTriggers/Day2Morning") as EmberInteract
+	if not check(rest.runtime_available(), "Day 1 completion did not unlock the morning"): return
+	if not await day2_press(rest): return
+	player.interaction_ui.close()
+	check(not state.flags.has("chapter1_day2_status"), "cancelled invitation changed the day")
+	if not await day2_press(rest): return
+	finish_day1_talk(player.interaction_ui)
+	if not check(state.active_hero_ids == ["protagonist"] and not rest.runtime_available(), "morning did not dismiss Mira or remained repeatable: %s / %s / %s" % [state.active_hero_ids, state.flags, player.interaction_ui.view_state().mode]): return
+	check(day2_goal(quest) == "meet", "journal did not start with the meeting")
+	if not await day1_travel("Map/Props/ExitDoor/DoorInteraction", "residential"): return
+	player = current_scene.get_node("Player")
+	var meet := current_scene.get_node("AuthoredTriggers/Day2MeetMira") as EmberInteract
+	check(state.active_hero_ids == ["protagonist"] and meet.visible, "Mira joined before the morning conversation")
+	if not await day2_press(meet): return
+	finish_day1_talk(player.interaction_ui)
+	check(not meet.visible and state.active_hero_ids == ["protagonist", "mira"], "Mira did not join exactly once")
+	check(day2_goal(quest) == "shore", "journal did not point to the coast")
+	if not await day2_walk_exit("ToCentre", "exit_from_centre", "chapter1_centre"): return
+	if chapter_with_errands:
+		await test_day2_side_quests(true)
+		if not errors.is_empty(): return
+	if not await day2_walk_exit("ToWoodland", "exit_from_woodland", "chapter1_woodland"): return
+	if not await day2_walk_exit("ToCoast", "exit_from_coast", "chapter1_coast"): return
+	var shore := current_scene.get_node("AuthoredTriggers/Day2Shore") as EmberInteract
+	if not await day2_press(shore): return
+	finish_day1_talk((current_scene.get_node("Player") as EmberPlayer).interaction_ui)
+	if not check(day2_goal(quest) == "cave", "journal did not point to the cave"): return
+	if not await day2_walk_exit("ToCave", "exit_from_tide_cave", "chapter1_tide_cave"): return
+	await physics_ticks(12)
+	if not check(day2_goal(quest) == "flow", "walking into the cave did not record arrival"): return
+	if not await test_companion_passage(NodePath("Map/Props/TideTeamGate"), "door", "protagonist", "mira"): return
+	if not check(day2_goal(quest) == "bridge", "journal did not follow the first latch"): return
+	if not await test_companion_passage(NodePath("Map/Props/TideTeamBridge"), "bridge", "mira", "protagonist"): return
+	if not check(day2_goal(quest) == "grotto", "journal did not follow the second latch"): return
+	player = current_scene.get_node("Player")
+	var grotto := current_scene.get_node("AuthoredTriggers/Day2Grotto") as EmberInteract
+	var skipped_arrival := state.flags.duplicate()
+	skipped_arrival.erase("chapter1_day2_cave")
+	check(not grotto.runtime_available(skipped_arrival), "grotto could start ahead of cave arrival")
+	var stage := current_scene.get_node("Map/Props/GrottoShift")
+	var presenter = stage.get_node("Presentation")
+	var camera := root.get_camera_3d()
+	if not await cave_walk_to(player, Vector3(224, 8, 178)): return
+	if not await day2_press(grotto): return
+	if not check(presenter.active and root.get_camera_3d() != camera, "grotto camera did not start"): return
+	presenter.restore()
+	check(not state.flags.get("chapter1_day2_grotto", false) and root.get_camera_3d() == camera, "cancelled anomaly advanced the quest or held camera")
+	if not await day2_press(grotto): return
+	var reached_talk := false
+	var saw_shift := false
+	var deadline := Time.get_ticks_msec() + 7500
+	while Time.get_ticks_msec() < deadline:
+		if presenter._waiting_dialogue:
+			reached_talk = true
+			presenter.advance_dialogue()
+		if stage.get_node("Shifted").visible and not saw_shift:
+			saw_shift = true
+			await RenderingServer.frame_post_draw
+			var image := output.path_join("chapter1-grotto-shift.png")
+			root.get_texture().get_image().save_png(image)
+			print("GROTTO CAPTURE ", ProjectSettings.globalize_path(image))
+		if not presenter.active: break
+		await process_frame
+	if not check(reached_talk and saw_shift and not presenter.active, "grotto timeline or dialogue did not finish: %s %s %s %s" % [reached_talk, saw_shift, presenter.active, presenter.status]): return
+	check(root.get_camera_3d() == camera and not stage.get_node("Shifted").visible, "anomaly did not restore original form and camera")
+	finish_day1_talk(player.interaction_ui)
+	check(day2_goal(quest) == "home" and not grotto.runtime_available(), "grotto event did not complete exactly once")
+	check(state.save_slot(1), "save from grotto failed")
+	if not await cave_pause_load(player, 1): return
+	check(day2_goal(quest) == "home" and state.flags.get(gate, false) and state.flags.get(bridge, false), "grotto load lost quest stage or latches")
+	check(not (current_scene.get_node("AuthoredTriggers/Day2Grotto") as EmberInteract).runtime_available(), "loaded grotto replayed its event")
+	player = current_scene.get_node("Player")
+	if not await cave_walk_to(player, Vector3(224, 8, 177)): return
+	if not await cave_walk_to(player, Vector3(224, 8, 412)): return
+	if not await day2_walk_exit("ToCoast", "exit_from_coast", "chapter1_coast"): return
+	if not await day2_walk_exit("ToWoodland", "exit_from_woodland", "chapter1_woodland"): return
+	if not await day2_walk_exit("ToCentre", "exit_from_centre", "chapter1_centre"): return
+	for id in ["fish", "flowers", "cargo"]:
+		var expected := "done" if chapter_with_errands else "available"
+		check(fair_quest("chapter1_fair_" + id).status == expected, "return to centre changed optional quest " + id)
+	if not await fair_check_worker(true): return
+	if not await day2_walk_exit("ToResidential", "exit_from_residential", "chapter1_residential"): return
+	player = current_scene.get_node("Player")
+	var evening := current_scene.get_node("AuthoredTriggers/Day2Evening") as EmberInteract
+	if not await cave_walk_to(player, Vector3(147, 8, 160)): return
+	if not await day2_press(evening): return
+	finish_day1_talk(player.interaction_ui)
+	check(EmberQuestCatalog.projection(quest, state.flags).status == "done" and not evening.runtime_available(), "evening did not finish the day once")
+	check(state.save_slot(1), "save at evening failed")
+	player.pause_ui._load_game(1)
+	if not await wait_map("chapter1_residential"): return
+	check(state.active_hero_ids == ["protagonist"] and EmberQuestCatalog.projection(quest, state.flags).status == "done",
+		"shared roster or day completion did not survive normal Load")
+	check(not (current_scene.get_node("AuthoredTriggers/Day2Evening") as EmberInteract).runtime_available(),
+		"evening could replay after load")
+	print("CHAPTER1 FINAL SAVE ", ProjectSettings.globalize_path(state.save_path(1)))
+	for id in ["fish", "flowers", "cargo"]:
+		var expected := "done" if chapter_with_errands else "available"
+		check(fair_quest("chapter1_fair_" + id).status == expected, "final game load changed optional quest " + id)
+	for id in ["fish_dish", "flowers_decor", "cargo_stock"]:
+		check(bool(state.flags.get("chapter1_fair_" + id, false)) == chapter_with_errands, "final game load changed fair outcome " + id)
+	if chapter_with_errands:
+		for id in ["road", "bypass", "gate"]:
+			check(state.world_items.get("chapter1_fair_crate_" + id, {}).get("count", -1) == 0, "final game load lost delivered crate " + id)
+
+
+
+
+func fair_quest(id: String) -> Dictionary:
+	return EmberQuestCatalog.projection(EmberQuestCatalog.definition(id), state.flags, state.inventory)
+
+
+func fair_press_at(target: EmberInteract, at: Vector3) -> bool:
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var map := current_scene.get_node("Map") as EmberMapLoader
+	for tick in 300:
+		if map.prepare_physics_destination(at): break
+		await physics_frame
+	player.velocity = Vector3.ZERO
+	player.global_position = at
+	await physics_ticks(3)
+	if not check(player._nearest() == target, "wrong F target for %s at %s, got %s" % [target.get_path(), player.global_position, player._nearest()]): return false
+	await fair_press_f()
+	return true
+
+
+func fair_press_f() -> void:
+	await physics_frame
+	Input.action_press(&"interact")
+	await physics_frame
+	Input.action_release(&"interact")
+	await process_frame
+
+
+func fair_talk(name: String, finish := true) -> EmberInteractionUi:
+	var area := current_scene.get_node("Map/Props/Fair" + name + "/Talk") as EmberInteract
+	if not await fair_press_at(area, area.global_position + Vector3(0, 0.3, -8)): return null
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var ui := player.interaction_ui
+	if not check(ui.is_open(), "fair interaction did not open: %s / %s / %s / %s" % [
+		name, area.routed_script_id(), player._action_message, ui.view_state()]): return null
+	if finish:
+		for step in 8:
+			if not ui.is_open() or ui.view_state().mode == "shop": break
+			ui.advance()
+	return ui
+
+
+func fair_world_item(pickup_id: String) -> RigidBody3D:
+	for body in get_nodes_in_group("ember_world_item_bodies"):
+		if current_scene.is_ancestor_of(body) and not body.is_queued_for_deletion() and str(body.get("pickup_id")) == pickup_id:
+			return body as RigidBody3D
+	return null
+
+
+func fair_take(pickup_id: String, offset := Vector3(0, 0.1, -9)) -> bool:
+	var body := fair_world_item(pickup_id)
+	if not check(body != null, "missing pickup: " + pickup_id): return false
+	if not await fair_press_at(body.get_node("Pickup") as EmberInteract, body.global_position + offset): return false
+	var player := current_scene.get_node("Player") as EmberPlayer
+	for tick in 60:
+		if body.is_carried(): return true
+		await physics_frame
+	return check(false, "crate could not be picked up: %s at %s / %s / %s" % [
+		pickup_id, body.global_position, player.global_position, player._action_message])
+
+
+func fair_reload(slot: int) -> bool:
+	var previous := current_scene
+	var map := str(current_scene.get("map_id"))
+	var player := current_scene.get_node("Player") as EmberPlayer
+	if not check(state.save_slot(slot), "fair save failed"): return false
+	player.pause_ui._load_game(slot)
+	if not await wait_map(map): return false
+	return check(current_scene != previous, "fair load kept the old scene")
+
+
+func fair_deliver(key: String) -> bool:
+	const CARGO := "chapter1_fair_cargo"
+	var id := "chapter1_fair_crate_" + key
+	var crate := fair_world_item(id)
+	if not check(crate != null and crate.is_carried(), "cross-map travel lost " + key): return false
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var mat := current_scene.get_node("Map/Props/FairCargoDrop") as Node3D
+	var map := current_scene.get_node("Map") as EmberMapLoader
+	for tick in 300:
+		if map.prepare_physics_destination(mat.global_position): break
+		await physics_frame
+	(player.camera_rig as EmberFollowCamera).yaw = 0.0
+	player.velocity = Vector3.ZERO
+	player.global_position = mat.global_position + Vector3(0, 0.2, -32)
+	await physics_ticks(3)
+	Input.action_press(&"move_south")
+	await physics_ticks(6)
+	Input.action_release(&"move_south")
+	await physics_ticks(3)
+	if not check(player._nearest() == crate.get_node("Pickup"), "could not place crate near the mat"): return false
+	await fair_press_f()
+	for tick in 150:
+		if state.flags.get(CARGO + "_" + key, false): break
+		await physics_frame
+	if not check(state.flags.get(CARGO + "_" + key, false), "mat did not accept " + key + ": " + str(state.world_items.get(id))): return false
+	await physics_ticks(2)
+	return check(fair_world_item(id) == null and state.world_items[id].count == 0, "delivered crate is still available")
+
+
+func fair_check_worker(evening: bool) -> bool:
+	var props := current_scene.get_node("Map/Props")
+	var worker := props.get_node("FairWorker") as CharacterBody3D
+	var target := props.get_node("FairEveningWork" if evening else "FairMorningWork") as Marker3D
+	for tick in 300:
+		if cave_horizontal_gap(worker.global_position, target.global_position) < 0.25 and worker.get("_resting"): break
+		await physics_frame
+	var expected := "развешивает фонари" if evening else "готовит прилавок"
+	var label := worker.get_node("Activity") as Label3D
+	var talk := worker.get_node("Talk") as EmberInteract
+	var route := "chapter1_fair_worker_evening" if evening else "chapter1_fair_worker_morning"
+	return check(cave_horizontal_gap(worker.global_position, target.global_position) < 0.25 and expected in label.text and talk.routed_script_id() == route,
+		"fair worker did not use the correct place and line: " + str(worker.global_position))
+
+
+func test_day2_side_quests(in_story := false) -> void:
+	const FISH := "chapter1_fair_fish"
+	const FLOWERS := "chapter1_fair_flowers"
+	const CARGO := "chapter1_fair_cargo"
+	const PERCH := "chapter1_perch"
+	const RAW := "chapter1_raw_fish"
+	const FLOWER := "chapter1_fair_flower"
+	var quest_store := preload("res://addons/ember_import/ember_quest_store.gd")
+	var action_store := preload("res://addons/ember_import/ember_action_script_store.gd")
+	for quest in [FISH, FLOWERS, CARGO]:
+		if not check(quest_store.validation_errors(EmberQuestCatalog.definition(quest)).is_empty(), "fair quest validation: " + quest): return
+		for id in [quest + "_accept", quest + "_done"]:
+			var issues := action_store.validation_errors(action_store.document(id))
+			if not check(issues.is_empty(), id + ": " + str(issues)): return
+	for id in [FISH + "_deliver", FLOWERS + "_deliver", CARGO + "_wait", CARGO + "_reward"]:
+		var issues := action_store.validation_errors(action_store.document(id))
+		if not check(issues.is_empty(), id + ": " + str(issues)): return
+	if not in_story and not await goto_map("chapter1_centre"): return
+	if not await fair_check_worker(false): return
+	if not in_story:
+		var cook := current_scene.get_node("Map/Props/FairCook/Talk") as EmberInteract
+		check(not cook.runtime_available() and not cook.visible, "optional cooks appeared before the morning meeting")
+		state.set_flags_batch({"chapter1_day2_status": "active", "chapter1_day2_met": true}, false)
+		state.set_active_hero_ids(["protagonist", "mira"], false)
+	state.persistence_enabled = true
+	state.restore_enabled = true
+	var ui := await fair_talk("Cook", false)
+	if ui == null: return
+	ui.close()
+	check(fair_quest(FISH).status == "available", "cancelled request was accepted")
+	if await fair_talk("Cook") == null: return
+	var worker := current_scene.get_node("Map/Props/FairWorker") as CharacterBody3D
+	var player := current_scene.get_node("Player") as EmberPlayer
+	if not in_story:
+		var worker_talk := worker.get_node("Talk") as EmberInteract
+		if not await fair_press_at(worker_talk, worker.global_position - Vector3(0, 0, 8)): return
+		var work_origin := worker.global_position
+		state.set_flag("chapter1_day2_grotto", true, false)
+		await physics_ticks(12)
+		check(worker.global_position.is_equal_approx(work_origin) and player.interaction_ui.is_open(),
+			"worker changed activity during conversation")
+		finish_day1_talk(player.interaction_ui)
+		if not await fair_check_worker(true): return
+		state.clear_flags(["chapter1_day2_grotto"], false)
+	if await fair_talk("Merchant") == null: return
+	check(fair_quest(FISH).status == "active" and fair_quest(CARGO).status == "active" and fair_quest(FLOWERS).status == "available",
+		"the offers started each other")
+	state.grant_item(RAW, 3, false)
+	if await fair_talk("Cook") == null: return
+	check(state.inventory.get(RAW, 0) == 3 and not state.flags.get("chapter1_fair_fish_dish", false),
+		"wrong fish paid out the cook quest")
+	if not await day1_travel("Map/Props/ToWoodland/exit_from_woodland", "woodland"): return
+	for i in range(1, 4):
+		var flower := current_scene.get_node("Map/Props/FairFlower" + str(i)) as EmberInteract
+		if not await fair_press_at(flower, flower.global_position + Vector3(0, 0.5, -5)): return
+	check(state.inventory.get(FLOWER, 0) == 3 and fair_quest(FLOWERS).status == "available",
+		"flowers cannot be collected before taking the quest")
+	if not await day1_travel("Map/Props/ToCoast/exit_from_coast", "coast"): return
+	var fishing := current_scene.get_node("Map/Props/FishingStop/Fishing") as EmberInteract
+	player = current_scene.get_node("Player") as EmberPlayer
+	var profiles: Array[Dictionary] = fishing.get("catches")
+	var perch_only: Array[Dictionary] = [profiles[1]]
+	fishing.set("catches", perch_only)
+	for caught in range(1, 5):
+		if not await fair_press_at(fishing, fishing.global_position + Vector3(-5, 0.2, 0)): return
+		ui = player.interaction_ui
+		if ui.view_state().mode == "dialogue": ui.advance()
+		if not check(ui.view_state().mode == "fishing", "perch cast could not start"): return
+		finish_fishing_round(ui, true)
+		if not check(state.inventory.get(PERCH, 0) == caught, "a perch was not caught"): return
+		ui.close()
+	if not await day1_travel("Map/Props/ToWoodland/exit_from_woodland", "woodland"): return
+	if not await fair_take("chapter1_fair_crate_road"): return
+	if not await day1_travel("Map/Props/ToCentre/exit_from_centre", "centre"): return
+	if not await fair_deliver("road"): return
+	check(fair_quest(CARGO).completed == 1 and not state.flags.get("chapter1_fair_cargo_stock", false), "first crate opened the full shop")
+	state.grant_item("coin", 4, false)
+	ui = await fair_talk("Merchant")
+	if ui == null: return
+	check(ui.view_state().mode == "shop" and ui._active_shop_rows().size() == 1, "partial cargo should leave one item for sale")
+	check(not state.buy("chapter1_fair_merchant", "shore_shell").ok, "can buy locked stock without the quest")
+	ui.advance()
+	check(state.inventory.get("meat_bun", 0) == 1 and int(ui._active_shop_rows()[0].stock) == 3, "base sale did not reduce the shared stock")
+	ui.close()
+	if not await fair_reload(1): return
+	check(fair_quest(CARGO).completed == 1 and fair_world_item("chapter1_fair_crate_road") == null, "partial delivery did not survive reopening")
+	var menu := current_scene.get_node("Map/Props/FairStall9/PreparedMenu") as EmberInteract
+	var decor := current_scene.get_node("Map/Props/FairStall22/PreparedFlowers") as EmberInteract
+	check(not menu.visible and not decor.visible, "undelivered fair outcomes were visible")
+	var coins := int(state.inventory.get("coin", 0))
+	if await fair_talk("Cook") == null: return
+	check(fair_quest(FISH).status == "done" and menu.visible and not decor.visible, "fish handover affected other outcomes")
+	check(state.inventory.get(PERCH, 0) == 1 and state.inventory.get(RAW, 0) == 3 and state.inventory.get("coin", 0) == coins + 3,
+		"fish handover consumed the wrong quantity or paid incorrectly")
+	ui = await fair_talk("Cook")
+	if ui == null: return
+	check(ui.view_state().mode == "shop", "cook's completed quest did not open the menu")
+	ui.close()
+	if await fair_talk("Decorator") == null: return
+	if await fair_talk("Decorator") == null: return
+	check(fair_quest(FLOWERS).status == "done" and decor.visible and state.inventory.get(FLOWER, 0) == 0,
+		"pre-collected flowers did not produce visible garland")
+	if not await day1_travel("Map/Props/ToWoodland/exit_from_woodland", "woodland"): return
+	if not await fair_take("chapter1_fair_crate_bypass"): return
+	if not await day1_travel("Map/Props/ToCentre/exit_from_centre", "centre"): return
+	if not await fair_deliver("bypass"): return
+	check(fair_quest(CARGO).completed == 2, "bypass crate changed the wrong goal")
+	if not await day1_travel("Map/Props/ToWoodland/exit_from_woodland", "woodland"): return
+	var shed := current_scene.get_node("Map/Props/FairCargoShed")
+	var gate_body := shed.get_node("Gate") as AnimatableBody3D
+	var lever := shed.get_node("Lever/MechanismLeverInput") as EmberInteract
+	player = current_scene.get_node("Player") as EmberPlayer
+	var approach: Vector3 = shed.global_position + Vector3(0, 0.5, -21)
+	player.global_position = approach
+	await physics_ticks(8)
+	check(shed.diagnostics.is_empty() and shed.component("gate").openness < 0.01, "cargo shed starts invalid or open")
+	check(player.test_move(player.global_transform, Vector3(0, 0, 38)), "closed gate has no physical blocker")
+	if not await fair_press_at(lever, lever.global_position + Vector3(0, 0.2, -9)): return
+	await physics_ticks(65)
+	if not check(shed.component("gate").openness > 0.99 and gate_body.position.y > 35.0, "cargo gate did not open from F"): return
+	if not await fair_reload(1): return
+	shed = current_scene.get_node("Map/Props/FairCargoShed")
+	await physics_ticks(65)
+	if not check(shed.component("gate").openness > 0.99, "opened shed gate did not survive reload: " + str(shed.snapshot())): return
+	player = current_scene.get_node("Player") as EmberPlayer
+	player.velocity = Vector3.ZERO
+	player.global_position = approach
+	await physics_ticks(4)
+	var carried_clearance := Vector3(0, 0, 38)
+	if not check(not player.test_move(player.global_transform, carried_clearance), "opened gate still has a physical blocker"): return
+	if not await cave_walk_to(player, approach + carried_clearance): return
+	if not await fair_take("chapter1_fair_crate_gate"): return
+	# Back out through the gate before the long walk to the centre.
+	if not await cave_walk_to(player, approach): return
+	if not await day1_travel("Map/Props/ToCentre/exit_from_centre", "centre"): return
+	if not await fair_deliver("gate"): return
+	check(day2_goal(EmberQuestCatalog.definition(CARGO)) == "reward", "all crates should unlock the merchant reward")
+	ui = await fair_talk("Merchant")
+	if ui == null: return
+	check(ui.view_state().mode == "shop" and fair_quest(CARGO).status == "done" and state.flags.get("chapter1_fair_cargo_stock", false),
+		"merchant did not open his full stock")
+	var rows: Array = ui._active_shop_rows()
+	check(rows.size() == 3 and int(rows[0].stock) == 3 and state.inventory.get("coin", 0) == coins + 11,
+		"expanded assortment reset old stock or changed the reward")
+	ui.close()
+	if not await fair_reload(1): return
+	for quest in [FISH, FLOWERS, CARGO]: check(fair_quest(quest).status == "done", "cold scene lost " + quest)
+	var pendant := EmberItemCatalog.definition("chapter1_fair_pendant")
+	check(not pendant.is_empty() and EmberEquipment.slot_for_item(pendant) == "accessory1", "unlocked accessory has no equipment slot")
+	worker = current_scene.get_node("Map/Props/FairWorker")
+	player = current_scene.get_node("Player") as EmberPlayer
+	if not await cave_walk_to(player, worker.global_position + Vector3(0, 0, -6)): return
+	await RenderingServer.frame_post_draw
+	var image := output.path_join("day2-fair-completed.png")
+	root.get_texture().get_image().save_png(image)
+	print("FAIR CAPTURE ", ProjectSettings.globalize_path(image))
+	for key in ["road", "bypass", "gate"]: check(fair_world_item("chapter1_fair_crate_" + key) == null, "load duplicated " + key)
+	check((current_scene.get_node("Map/Props/FairStall22/PreparedFlowers") as EmberInteract).visible, "loaded city lost the garland")
+	ui = await fair_talk("Merchant")
+	if ui != null: ui.close()
+	check(state.inventory.get("coin", 0) == coins + 11, "repeated merchant dialogue granted a second reward")
+	check(day2_goal(EmberQuestCatalog.definition("chapter1_day2")) == "shore", "side quests advanced the main story")
+
+func day2_goal(quest: Dictionary) -> String:
+	var projected := EmberQuestCatalog.projection(quest, state.flags)
+	if projected.status != "active": return ""
+	for objective in projected.objectives:
+		if objective.available: return objective.id
+	return ""
+
+
+func day2_press(area: EmberInteract) -> bool:
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var at := area.global_position
+	var offset := Vector3(0, 0, 10)
+	if area.name == "Day2Morning": offset = Vector3(-10, 0, 0)
+	if area.name == "Day2Grotto": offset = Vector3(-12, 0, 5)
+	if not await cave_walk_to(player, at + offset): return false
+	if not check(player._nearest() == area, "wrong F target near " + str(area.name) + " / " + str(player.global_position)): return false
+	var event := InputEventAction.new()
+	event.action = &"interact"
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	await physics_ticks(2)
+	var opened := player.interaction_ui.is_open() or not area.runtime_available()
+	event = event.duplicate()
+	event.pressed = false
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	await process_frame
+	return check(opened, "F did not activate Day 2 interaction " + str(area.name))
+
+
+func day2_walk_exit(prop_name: String, region_name: String, target_map: String) -> bool:
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var region := current_scene.get_node("Map/Props/" + prop_name + "/" + region_name) as EmberRegion
+	var before := current_scene
+	if prop_name == "ToWoodland" and before.get("map_id") == "chapter1_centre":
+		if not await cave_walk_to(player, region.global_position + Vector3(0, 0, -20)): return false
+	if await cave_walk_to(player, region.global_position, true):
+		if current_scene == before and is_instance_valid(player):
+			await physics_ticks(6)
+		return await wait_map(target_map)
+	return false
+
 
 func test_day1_clip() -> bool:
 	if not check(FileAccess.file_exists("res://.interaction-test-sandbox") and not DirAccess.dir_exists_absolute("res://.git"), "clip fixture must be disposable"):

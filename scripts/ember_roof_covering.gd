@@ -6,6 +6,9 @@ const RIDGE_RADIUS_M := 0.10
 const RIDGE_RISE_M := 0.075
 const RIDGE_DROP_M := 0.025
 const RIDGE_SEGMENTS := 6
+const VALLEY_HALF_WIDTH_M := 0.13
+const VALLEY_SURFACE_LIFT_M := 0.004
+const DETAIL_NODES := {"ridge": "RidgeOrnament", "hip": "HipOrnament", "eave": "EaveOrnament"}
 
 static func cap_outset(a: Vector3, b: Vector3) -> Vector2:
 	var outward := (a+b).normalized()
@@ -63,7 +66,6 @@ static func rows(surface: SurfaceTool, faces: PackedVector3Array, edges: Diction
 		if normal.y<0: normal = -normal
 		if normal.y<0.01: continue
 		var frame: Dictionary = layouts[plane_key(faces[index],normal)]
-		var a := faces[index]
 		var origin: Vector3 = frame.origin
 		var triangle := PackedVector2Array()
 		var internal: Array[PackedVector2Array] = []
@@ -154,7 +156,7 @@ static func emit(surface: SurfaceTool, vertices: Array[Vector3], tex: Array[Vect
 		surface.add_vertex(vertices[index])
 
 static func prism(surface: SurfaceTool, polygon: PackedVector2Array, origin: Vector3,
-		along: Vector3, down: Vector3, normal: Vector3, depth: float, bottom: float) -> void:
+		along: Vector3, down: Vector3, normal: Vector3, depth: float, _bottom: float) -> void:
 	var indices := Geometry2D.triangulate_polygon(polygon)
 	var top: Array[Vector3] = []
 	var back: Array[Vector3] = []
@@ -182,7 +184,10 @@ static func key(point: Vector3) -> String:
 
 ## A dormer cut can subdivide only one side of a ridge. Match its subsegments,
 ## then join adjacent crease segments so the cap keeps one continuous UV layout.
-static func seam_edges(source: Dictionary) -> Array[Dictionary]:
+static func seam_edges(source: Dictionary, eave_y := INF) -> Array[Dictionary]:
+	var include_eaves := is_finite(eave_y)
+	# Clipping can leave tiny triangles whose normals differ slightly along one trim run.
+	var alignment := 0.9998 if include_eaves else 0.99999
 	var points := {}
 	for edge: Dictionary in source.values():
 		points[key(edge.a)] = edge.a; points[key(edge.b)] = edge.b
@@ -208,20 +213,30 @@ static func seam_edges(source: Dictionary) -> Array[Dictionary]:
 				if segments[id].normal.dot(edge.normal)<0.99:
 					segments[id].crease=true; segments[id].other=edge.normal
 	var result: Array[Dictionary] = []
-	var lines := {}
+	var lines: Array[Array] = []
 	for edge: Dictionary in segments.values():
-		if not edge.crease:
+		if not edge.crease and not _is_eave(edge, eave_y):
 			result.append(edge); continue
 		var along: Vector3 = (edge.b-edge.a).normalized()
-		if along.dot(Vector3(1,2,3))<0: along=-along
-		var a := key(edge.normal); var b := key(edge.other)
-		var id := (a+"/"+b if a<b else b+"/"+a)+key(along)+key(edge.a-along*edge.a.dot(along))
-		if not lines.has(id): lines[id]=[]
+		var joined: Array = []
+		for line: Array in lines:
+			var first: Dictionary = line[0]
+			var tangent: Vector3 = first.along
+			if absf(along.dot(tangent)) < alignment: continue
+			var distance := tangent.cross(edge.a - first.a).length()
+			if include_eaves: distance = minf(distance, tangent.cross(edge.b - first.a).length())
+			if distance >= 0.001: continue
+			if first.crease != edge.crease or not _same_crease_planes(first, edge, alignment) or is_valley(first) != is_valley(edge): continue
+			joined = line
+			along = tangent
+			break
 		var copy := edge.duplicate()
 		if copy.a.dot(along)>copy.b.dot(along):
 			var swap: Vector3=copy.a; copy.a=copy.b; copy.b=swap
-		copy.along=along; lines[id].append(copy)
-	for line: Array in lines.values():
+		copy.along = along
+		if joined.is_empty(): lines.append([copy])
+		else: joined.append(copy)
+	for line: Array in lines:
 		line.sort_custom(func(a: Dictionary,b: Dictionary):return a.a.dot(a.along)<b.a.dot(b.along))
 		var current: Dictionary = line[0]
 		for i in range(1,line.size()):
@@ -230,10 +245,208 @@ static func seam_edges(source: Dictionary) -> Array[Dictionary]:
 		result.append(current)
 	return result
 
-static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: String, unit: float, solid := false) -> void:
+
+static func _is_eave(edge: Dictionary, height: float) -> bool:
+	return edge.count == 1 and absf(edge.a.y - height) < 0.001 and absf(edge.b.y - height) < 0.001
+
+
+static func _same_crease_planes(a: Dictionary, b: Dictionary, alignment: float) -> bool:
+	var first: Vector3 = a.normal
+	var second: Vector3 = a.other
+	return (first.dot(b.normal) > alignment and second.dot(b.other) > alignment) \
+		or (first.dot(b.other) > alignment and second.dot(b.normal) > alignment)
+
+static func is_valley(edge: Dictionary) -> bool:
+	if not edge.crease or not edge.has("inside"): return false
+	var other: Vector3 = edge.other
+	# The current face lies above the extension of its neighbour at an inside fold.
+	var along := Vector3(edge.a).direction_to(edge.b)
+	var toward: Vector3 = edge.inside - edge.a
+	return other.dot((toward - along * toward.dot(along)).normalized()) > 0.0001
+
+
+static func _add_valley(surface: SurfaceTool, edge: Dictionary, unit: float) -> void:
+	var a: Vector3 = edge.a
+	var b: Vector3 = edge.b
+	var along := a.direction_to(b)
+	var first: Vector3 = edge.normal
+	var second: Vector3 = edge.other
+	var across := along.cross(first).normalized()
+	if across.dot(edge.inside - a) < 0.0: across = -across
+	var opposite := -along.cross(second).normalized() * signf(along.cross(first).dot(across))
+	var length := a.distance_to(b)
+	var width := minf(VALLEY_HALF_WIDTH_M * unit, length * 0.4)
+	var taper := minf(width * 1.5, length * 0.25)
+	var stations := PackedFloat32Array([0.0, taper, length - taper, length])
+	var widths := PackedFloat32Array([0.0, width, width, 0.0])
+	# Taper both ends so the lining meets a three-way junction or stops at the eave.
+	var lift := Vector3.UP * VALLEY_SURFACE_LIFT_M * unit
+	for side in [[across, first], [opposite, second]]:
+		for i in stations.size() - 1:
+			var start := a + along * stations[i] + lift
+			var end := a + along * stations[i + 1] + lift
+			var start_bank: Vector3 = start + side[0] * widths[i]
+			var end_bank: Vector3 = end + side[0] * widths[i + 1]
+			var uv_a := Vector2(0, stations[i])
+			var uv_b := Vector2(0, stations[i + 1])
+			if widths[i + 1] > 0.0:
+				emit(surface, [start, end, end_bank], [uv_a, uv_b, uv_b + Vector2(widths[i + 1], 0)], side[1])
+			if widths[i] > 0.0:
+				emit(surface, [start, end_bank, start_bank], [uv_a, uv_b + Vector2(widths[i + 1], 0),
+					uv_a + Vector2(widths[i], 0)], side[1])
+
+
+static func _record_edge(edges: Dictionary, a: Vector3, b: Vector3, normal: Vector3,
+		inside: Vector3, frame := {}) -> void:
+	var ka := key(a)
+	var kb := key(b)
+	var id := ka + "/" + kb if ka < kb else kb + "/" + ka
+	if not edges.has(id):
+		edges[id] = {"a": a, "b": b, "normal": normal, "other": normal, "count": 1,
+			"crease": false, "inside": inside, "frame": frame}
+		return
+	var edge: Dictionary = edges[id]
+	edge.count += 1
+	if edge.normal.dot(normal) < 0.99:
+		edge.crease = true
+		edge.other = normal
+
+
+static func _weld_trim_vertices(faces: PackedVector3Array) -> PackedVector3Array:
+	# Neighbouring slopes can reach the same seam with slightly different coordinates.
+	const tolerance := 0.0002
+	var buckets := {}
+	var matches := {}
+	var welded := PackedVector3Array()
+	for point in faces:
+		if not matches.has(point):
+			var cell := Vector3i((point / tolerance).floor())
+			var nearest := point
+			var distance := tolerance * tolerance
+			for x in range(-1, 2):
+				for y in range(-1, 2):
+					for z in range(-1, 2):
+						for other: Vector3 in buckets.get(cell + Vector3i(x, y, z), []):
+							var squared := point.distance_squared_to(other)
+							if squared < distance:
+								distance = squared
+								nearest = other
+			if nearest == point:
+				if not buckets.has(cell): buckets[cell] = []
+				buckets[cell].append(point)
+			matches[point] = nearest
+		welded.append(matches[point])
+	return welded
+
+
+static func roof_detail_paths(faces: PackedVector3Array) -> Dictionary:
+	faces = _weld_trim_vertices(faces)
+	var edges := {}
+	var base := INF
+	for point in faces: base = minf(base, point.y)
+	for i in range(0, faces.size(), 3):
+		var normal := (faces[i + 1] - faces[i]).cross(faces[i + 2] - faces[i]).normalized()
+		if normal.y < 0.0: normal = -normal
+		# Vertical gables and horizontal plateau faces are not pitched slopes.
+		if normal.y < 0.01 or normal.y > 0.9999: continue
+		for j in 3:
+			_record_edge(edges, faces[i+j], faces[i+(j+1)%3], normal, faces[i+(j+2)%3])
+	var paths := {"ridge": [], "hip": [], "eave": []}
+	for edge in seam_edges(edges, base):
+		if _is_eave(edge, base):
+			paths.eave.append(edge)
+		elif edge.crease and edge.count == 2 and not is_valley(edge):
+			var kind := "ridge" if absf(edge.a.y - edge.b.y) < 0.001 else "hip"
+			paths[kind].append(edge)
+	return paths
+
+
+static func apply_roof_details(slopes: MeshInstance3D, details: Dictionary, cap_lift: float) -> void:
+	if details.is_empty(): return
+	var paths := roof_detail_paths(slopes.mesh.get_faces())
+	var joints := {}
+	for kind in details:
+		for edge: Dictionary in paths[kind]:
+			var a: Vector3 = edge.a
+			var b: Vector3 = edge.b
+			var direction := a.direction_to(b)
+			var junction_prefix := "eave:" if kind == "eave" else "crest:"
+			for end in [0, 1]:
+				var id := junction_prefix + key(a if end == 0 else b)
+				if not joints.has(id): joints[id] = []
+				joints[id].append({"direction": direction if end == 0 else -direction,
+					"width": details[kind].profile.width})
+	for kind: String in details:
+		var detail: Dictionary = details[kind]
+		var placements: Array[Transform3D] = []
+		var pitch: float = detail.profile.pitch
+		var width: float = detail.profile.width
+		var offset: float = detail.profile.start
+		var junction_prefix := "eave:" if kind == "eave" else "crest:"
+		for edge: Dictionary in paths[kind]:
+			var start: Vector3 = edge.a
+			var end: Vector3 = edge.b
+			# Raised hip profiles face uphill. Eave profiles face the outside of the house.
+			var direction := start.direction_to(end)
+			var reverse := direction.y < 0.0 if kind == "hip" else \
+				kind == "eave" and direction.cross(Vector3.UP).dot(edge.inside - start) > 0.0
+			if reverse:
+				start = edge.b
+				end = edge.a
+				direction = -direction
+			var run := start.distance_to(end)
+			var front := _detail_joint_margin(joints[junction_prefix + key(start)], direction, width)
+			var back := _detail_joint_margin(joints[junction_prefix + key(end)], -direction, width)
+			var length := run - front - back
+			if length < pitch * 0.65: continue
+			var up: Vector3 = Vector3.UP if kind == "eave" else (edge.normal + Vector3(edge.other)).normalized()
+			var across := direction.cross(up).normalized()
+			up = across.cross(direction).normalized()
+			var count := maxi(1, roundi(length / pitch))
+			var step := length / count
+			var frame := Basis(direction * (step / pitch), up, across)
+			var lift := 0.0 if kind == "eave" else cap_lift
+			for i in count:
+				var at := start + direction * (front + i * step) + up * lift - frame.x * offset
+				placements.append(slopes.transform * Transform3D(frame, at) * detail.pose)
+		if not placements.is_empty():
+			_add_detail_batch(slopes, detail.mesh, DETAIL_NODES[kind], placements)
+
+
+static func _detail_joint_margin(ends: Array, direction: Vector3, width: float) -> float:
+	var margin := 0.0
+	for edge: Dictionary in ends:
+		var angle := direction.dot(edge.direction)
+		if absf(angle) >= 0.999: continue
+		# Leave the original roof covering visible through the joint between decorative runs.
+		var miter := sqrt((1.0 + angle) / (1.0 - angle))
+		margin = maxf(margin, maxf(width, edge.width) * 0.5 * miter)
+	return margin
+
+
+static func _add_detail_batch(slopes: MeshInstance3D, mesh: Mesh, name: String,
+		placements: Array[Transform3D]) -> void:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = placements.size()
+	var box := mesh.get_aabb()
+	var bounds := placements[0] * box
+	for i in placements.size():
+		batch.set_instance_transform(i, placements[i])
+		bounds = bounds.merge(placements[i] * box)
+	batch.custom_aabb = bounds.grow(0.25)
+	var ornament := MultiMeshInstance3D.new()
+	ornament.name = name
+	ornament.multimesh = batch
+	slopes.get_parent().add_child(ornament)
+
+
+static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: String, unit: float,
+		solid := false, include_ridge := true, valley_material: Material = null) -> void:
 	var parent := part.get_parent()
 	var title := str(part.name)+"Covering"
-	for suffix in ["Covering","CoveringShape","Tiles","TilesShape"]:
+	for suffix in ["Covering", "CoveringShape", "Tiles", "TilesShape", "Valleys"]:
 		var old := parent.get_node_or_null(NodePath(str(part.name)+suffix))
 		if old != null:
 			parent.remove_child(old)
@@ -261,13 +474,7 @@ static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: Stri
 			mapped.set_normal(normal)
 			mapped.set_uv(fitted_uv(a,frame))
 			mapped.add_vertex(a)
-			var ka := key(a); var kb := key(b)
-			var id := ka+"/"+kb if ka < kb else kb+"/"+ka
-			if edges.has(id):
-				edges[id].count += 1
-				edges[id].crease = edges[id].normal.dot(normal) < 0.99
-				edges[id].other = normal
-			else: edges[id] = {"a":a,"b":b,"normal":normal,"other":normal,"count":1,"crease":false,"frame":frame}
+			_record_edge(edges, a, b, normal, faces[index+(corner+2)%3], frame)
 	part.mesh = mapped.commit()
 	material.uv1_triplanar = false
 	material.uv1_world_triplanar = false
@@ -282,6 +489,11 @@ static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: Stri
 	var caps := SurfaceTool.new()
 	caps.begin(Mesh.PRIMITIVE_TRIANGLES)
 	caps.set_material(material)
+	var valleys := SurfaceTool.new()
+	var has_valleys := false
+	if valley_material != null:
+		valleys.begin(Mesh.PRIMITIVE_TRIANGLES)
+		valleys.set_material(valley_material)
 	var depth := unit * 0.025
 	for edge in seam_edges(edges):
 		var a: Vector3 = edge.a; var b: Vector3 = edge.b; var normal: Vector3 = edge.normal
@@ -310,7 +522,10 @@ static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: Stri
 			var ta := fitted_uv(a,edge.frame); var tb := fitted_uv(b,edge.frame)
 			emit(caps,[vertices[0],vertices[2],vertices[1]],[ta,ta,tb],side)
 			emit(caps,[vertices[1],vertices[2],vertices[3]],[tb,ta,tb],side)
-		elif edge.crease and Vector2(normal.x,normal.z).normalized().dot(Vector2(edge.other.x,edge.other.z).normalized()) < 0.99:
+		elif valley_material != null and is_valley(edge):
+			_add_valley(valleys, edge, unit)
+			has_valleys = true
+		elif include_ridge and edge.crease and Vector2(normal.x,normal.z).normalized().dot(Vector2(edge.other.x,edge.other.z).normalized()) < 0.99:
 			var along := (b-a).normalized()
 			var outward := (normal + Vector3(edge.other)).normalized()
 			var across := along.cross(outward).normalized()
@@ -334,6 +549,13 @@ static func apply(part: MeshInstance3D, material: StandardMaterial3D, kind: Stri
 	if caps_mesh != null:
 		surface.append_from(caps_mesh,0,Transform3D.IDENTITY)
 		detailed.append_from(caps_mesh,0,Transform3D.IDENTITY)
+	if has_valleys:
+		valleys.index()
+		var lining := MeshInstance3D.new()
+		lining.name = str(part.name) + "Valleys"
+		lining.mesh = valleys.commit()
+		parent.add_child(lining)
+		lining.owner = part.owner
 	surface.index()
 	detailed.index()
 	var mesh := surface.commit()

@@ -1,5 +1,130 @@
 # Ember editor UX audit
 
+## Сервис — срез UI08.11
+
+Scoped A, folds редких операций, перенос команд и читаемый status реализованы
+в прежнем owner. Native подробности раздувались1120×4169 из-за первого wrap до
+получения ширины; bounded labels исправляют это до1120×680. Regression FAIL→PASS;
+штатные fixture layout/diagnostics и native filter/JSON/close PASS. Удалены ложные
+подсказки о миграции; schema/callbacks прежние. Монолитная остановка≈36с исправлена:
+scan236записей занимает≈32с в фоне, progress/Stop и прошлый отчёт остаются доступны.
+Фоновое чтение и CPU preparation используют штатные API, catalogues идут порциями;
+кэш живых Resources не перезаписывается. cancellation/freshness/удаление Node проверены.
+Ручная проба и full headless async cleanup остаются открыты.
+Подробности — Test Plan → «Сервис и диагностика — UI08.11».
+
+## Inspector и механизм — срез UI08.11
+
+Нативно выявлена дополнительная причина узкого Inspector: общая строка3D-команд
+требовала1612px и вытесняла dock за окно1600px (x1918). Исправлен общий host с
+переносом и компактные собственные main-screen buttons; logical names сохранены.
+Сводка объекта/действия/карточки и параметры механизма используют scoped A theme.
+A09/механизм реализован в пределах workspace: pending ввод сохраняется отдельно
+по компонентам при выборе/refresh, Apply использует прежний Undo, доступны сброс
+и возврат к черновикам. Собственные Save требуют сначала Apply/сброс. Regression
+selection/refresh FAIL→PASS; targeted и native save/reopen проверены. Глобальный
+Save теперь сохраняет форму через native per-scene editor state без Apply.
+Предупреждение закрытия, Save/Cancel, вкладки и восстановление после перезапуска
+проверены; физический Ctrl+S/мышь и остальные владельцы сохранений остаются OPEN.
+Черновики локальны в `.godot`. Unknown dock при reopen исправлен: native dock
+регистрируется на lifetime plugin как transient; меняется только сценовая форма.
+Before/after на одном native маршруте FAIL→PASS; mode/selection и три цикла
+закрытия/возврата с освобождением старых форм PASS. Общий shutdown gate OPEN.
+Проверки и ограничения — Test Plan → «Inspector и механизм — UI08.11».
+
+Самостоятельная зона: компактная форма размеров A, явный Apply вместо ложного
+Save и локальный сброс. До правки узкий layout и ввод до Enter/invalid давали
+FAIL; targeted form + прежний standalone authoring PASS. Native форма252px в
+Inspector299px при125%: Apply/Undo/Redo/save/reopen/invalid/reset PASS, exit0.
+InspectorPlugin теперь хранит черновик каждой живой зоны вне пересоздаваемой
+панели. Native baseline selection loss FAIL→PASS; поля переживают refresh/вкладки
+и Save/close/restart через editor metadata. Apply/сброс очищают запись, untouched
+оси не затирают свежую shape; tested failed Apply сохраняет ввод. Совместная
+metadata с механизмом проверена. Ручные клавиши/мышь и общий охват OPEN.
+
+## Текущий UI/UX-аудит — 8 ноября 2026
+
+Аудит проведён координатором и двумя read-only помощниками на исходной точке
+`d0dd433`, ветка `codex/runtime-water-region-activity`, с сохранением чужого dirty
+state. После аудита Серёжа выбрал A — Графит Ember; срезы анимаций,
+панель мира и оболочка истории/данных реализованы координатором без новых помощников. План — [UI Rework](EMBER_EDITOR_UI_REWORK_PLAN.md#актуальный-план-uiux--8-ноября-2026).
+Подробные шаги, source lines, кадры и карта неполного охвата —
+[отчёт](<C:/Users/novos/Documents/Мастерская/Проекты/Ember/Ember — UI-UX аудит редактора — 2026-11-08.md>).
+
+Нативно воспроизведены два дефекта `addons/animation_workshop/catalog.gd`:
+**A01/P1** — поля не входят в dirty и теряются при смене клипа (`193,199–240`);
+**A02/P1** — «Сохранить и перейти» снимает dirty и продолжает после failed Save
+(`169–173,249–254`, исходные строки до исправления). A01/A02 теперь исправлены:
+регрессионный тест сначала дал оба FAIL, затем PASS, включая настоящий отказ
+ResourceSaver и успешный Save-and-switch с перечитыванием файла. Form dirty,
+Apply/Discard/Stay, сохранение pending SpinBox, Undo/Redo и reopen покрыты.
+**A03/P2 исправлен** — контекстные graph-команды/Save показываются только для
+action/dialogue/quest; библиотеки используют свои действия. Закрываются чужие
+popup при переходе, восстанавливаются graph-команды при возврате. Owner —
+`ember_graph_workspace.gd`; исходные строки2003–2115,2388–2414 до исправления.
+Нативно до исправления подтверждены Save «Сохранить диалог», event/more в combat.
+Новый context test сначала FAIL, затем PASS; lifecycle/данные/native save cycle
+описаны в Test Plan → «История и данные — UI A08.11». Compact catalog/card для
+боя и лута сохраняет прежние controls/Resources; полная ручная приёмка OPEN.
+**A04 снят:** первоначальный вывод пропустил `new_sections_count > 0` в
+`open_for`: обычная генерация скрывает возврат, для новых участков callback
+`begin_section_selection(true)` правилен. UI-тест и нативный ordinary route
+подтверждают условие; новый маршрут не добавлялся.
+**A05/P2 исправлен** — четыре читаемые строки в `ember_compact_section_selection.gd`,
+предел карты берётся из действующего Sections, не из устаревшего числа.
+**A06/P2** — animation adapter не участвовал в unsaved/save lifecycle; теперь
+штатные callbacks подключены и проверены нативным API. Реальное закрытие окна,
+особенно failed Save при выходе, остаётся на отдельной ручной приёмке;
+**A07/P2 исправлен для профилей мастерской** — выбранный Resource/клип передаются
+через portable catalog и прежний guard; несколько профилей выбираются явно.
+Встроенный/несохранённый источник, read-only оригинал и личный Save проверены;
+обычный плеер без профиля получает объяснение, другая библиотека не открывается.
+**A08/P3 исправлен** — стрелки обеих полок обновляются, shared disclosure нейтрален.
+Нативно исходный маршрут давал expected=mana/actual=hoshi; после исправления
+source/guard/chooser/save/reopen PASS. Подробности и ручной gate — Test Plan A07.
+
+Панель мира: обычные кисти выше редкого создания, «Кисть / План», свёрнутый
+«Вид карты». Компактный host собирает прежние controls слева; широкий возвращает
+правый dock. Native1600×900/125%,1280×750/125%,2560×1400/100% exit0;
+UI и panel-host tests PASS, реальный draft/history/Save World/reopen/discard в
+изолированном editor PASS. Ручные ввод/ощущение и полный план/прочие routes OPEN.
+Baseline общего world-editor теста уже FAIL; новый UI gate не объявляет его PASS.
+Подробные ограничения — UI Rework и Test Plan.
+
+Первый нативный A-срез использует scoped-тему через Ember adapter без зависимости
+portable catalog от Ember. Три панели переиспользуются при wide/compact switch;
+их form state не копируется. Внутренняя VBox ограничена видимым rect: Godot может
+выделять main screen шире окна. Поля прокручиваются, Apply/Reset остаются вне scroll.
+Подробности gate/ручные действия — UI Rework и раздел анимаций Test Plan.
+
+Визуально подтверждены clipping панелей при1600×900/125% и анимаций при фактических
+1280×750/125% (запрошенные720 не достигнуты). Большие кадры2560×1400 при100%/125%
+не закрывают compact gate. Осмотрены основные Graph kinds, мир/план/генерация,
+Canvas, библиотека объектов, Game Systems и несколько форм, object/resource
+inspectors, mechanism dock, animation catalog, форма сценки. Все подрежимы,
+диалоги и реальные3D-провода визуально не закрыты; перечень в отчёте.
+
+Изолированный `test_surface_canvas_workflow.gd` — exit0/PASS: точка/линия/fill tint,
+Undo/Redo, save/reopen, navigation/close guards, сохранение вида. Фактический user://
+повторного прогона — `AppData/Roaming/ember-tests/ui-audit-20261108/`.
+Ранний прогон из-за неверного QA-ключа `custom_user_dir` использовал обычную папку
+Ember для фиксированных test-файлов; исправлен только config копии на
+`custom_user_dir_name`, MCPRuntime удалён из копии. Это не clean-isolation PASS
+раннего прогона и не миграция пользовательских данных.
+
+Native AV `0xC0000005` наблюдался при маршруте уменьшения окна после большого вида;
+причина/owner не установлены. Последний запуск100% завершился exit0 после quit,
+но дал modal/teardown errors, поэтому clean lifecycle не объявлен. Ошибки
+exclusive windows в скриптовом маршруте со старым guard пока не классифицированы
+как воспроизводимый мышью дефект продукта. Mouse/Tab/shortcuts/hover/focus/DPI,
+полный save-cycle всех owners и художественный выбор остаются у автора.
+
+Нативная проба A/B/C и этапы — в Rework; рекомендация — scoped «Графит Ember» на
+существующем `ember_voxel_workshop_theme.gd`. Штатные тема/доки Godot остаются
+своими владельцами. Сам аудит код/карты не менял; последующая реализация меняет
+только catalog, animation adapter/plugin, targeted test и документы. Авторские
+карты, библиотеки, схемы и чужой `ember_world_editor.gd` сохранены.
+
 ## Update 2026-09-05 · v2.52 guarded sandbox migration
 
 The dashboard now separates non-mutating filtering from an explicit two-step

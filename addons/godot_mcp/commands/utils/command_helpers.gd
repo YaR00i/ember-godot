@@ -433,12 +433,7 @@ static func escape_regex(text: String) -> String:
 ## JSON null arrives as TYPE_STRING "null" (JSON parser) or "None" (Python serialization
 ## in some MCP bridge implementations), not TYPE_NIL, due to bridge serialization.
 static func is_null(value: Variant) -> bool:
-	if value == null:
-		return true
-	if value is String:
-		var s: String = (value as String).to_lower()
-		return s == "null" or s == "none"
-	return false
+	return MCPVariantCodec.is_null(value)
 
 
 ## Validate a value against a property's hint constraints (enum ranges, numeric ranges).

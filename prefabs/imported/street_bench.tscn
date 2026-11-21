@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/street_bench.tscn" id="1_ee8mi"]
+
+[node name="street_bench" type="Node3D" unique_id=1795017701]
+metadata/ember_import_source = "res://prefabs/construction_parts/street_bench.tscn"
+
+[node name="Source" parent="." unique_id=329108115 instance=ExtResource("1_ee8mi")]
+
+[editable path="Source"]

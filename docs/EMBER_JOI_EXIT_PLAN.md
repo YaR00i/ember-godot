@@ -5,7 +5,8 @@
 Решение автора 2026-10-10: старые города и карты больше не являются актуальным
 контентом; новые системы не подгоняются под них. `fan_town` с четырьмя интерьерами
 и обе `agent_sandbox` сцены — первая партия для вывода из активного проекта.
-Старт F5 выбран и переключён на `scenes/landscape_compact.tscn`.
+Текущий старт F5 и основная карта — [Островная деревня](directions/world-map.md#общий-стандарт-редактора-terrain3d).
+`landscape_compact` и её отдельный интерьер — предыдущий этап.
 
 Контентный архив `~/Documents/EmberArchives/legacy-ember-2026-10-10/` содержит
 старые сцены, найденные Resource/prefab зависимости, frozen JOI pack, снимок
@@ -216,8 +217,8 @@ engine/import cache не включены. SHA-256 ZIP:
    нет; единственный consumer — Graph lifecycle test — переведён на guarded
    neutral fixture с теми же frame retirement/focus/orphan assertions.
    Остальные 691 data files и 93 voxel sources/prefabs/materials неизменны.
-   Actual native catalog gate подтверждает 2 retained combat actions, empty
-   shop/quest catalogs, current battle queue и shared Pier models. Old save
+   Тест действующего каталога проверяет отсутствие выведенных ID, текущую цепочку
+   боя у переправы и общие модели причала. Новые квесты, лавки и действия допустимы. Old save
    quest flags, shop stock и unknown items проходят exact round-trip без
    definitions и без перезаписи source save. Story/shop/PCK/restore/menu/battle
    regressions PASS; Resource resurrection/incoming shop negative controls PASS.

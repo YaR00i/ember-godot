@@ -7,7 +7,9 @@ func _initialize() -> void: run.call_deferred()
 func check(ok: bool, label: String) -> void:
 	if not ok: errors.append(label); printerr("DEPTH_DISTANCE_FAIL ", label)
 func distances(material: ShaderMaterial, near_m: float, far_m: float, unit: float) -> bool:
-	return is_equal_approx(float(material.get_shader_parameter("material_depth_fade_near_m")), near_m*unit) and is_equal_approx(float(material.get_shader_parameter("material_depth_fade_far_m")), far_m*unit)
+	var near_value: Variant = material.get_shader_parameter("material_depth_fade_near_m")
+	var far_value: Variant = material.get_shader_parameter("material_depth_fade_far_m")
+	return (near_value is float or near_value is int) and (far_value is float or far_value is int) and is_equal_approx(float(near_value), near_m*unit) and is_equal_approx(float(far_value), far_m*unit)
 func run() -> void:
 	var source := EmberVoxelModelResource.new()
 	source.model_id="depth_distance_fixture";source.size_blocks=Vector3i.ONE;source.height_voxels=4
@@ -35,7 +37,7 @@ func run() -> void:
 	var ground := ShaderMaterial.new();ground.shader=Materials.compact_terrain_bank_depth_shader()
 	ground.set_meta("ember_depth_keys",["fixture"])
 	projection._bind_depth_material(ground)
-	check(distances(ground,6,14,map.imported_tile_size),"ground uses same metres")
+	check(ground.shader.get_meta("ember_terrain_cheap",false) and is_equal_approx(float(ground.get_shader_parameter("ember_texture_world_unit")),map.imported_tile_size),"ground retains accepted no-depth shader and metre scale")
 	var sphere = load("res://scripts/ember_world_anomaly_3d.gd").new()
 	sphere.enabled=false;map.add_child(sphere);sphere.set_process(false)
 	var copied := material.duplicate() as ShaderMaterial
@@ -63,7 +65,7 @@ func run() -> void:
 	prop.block_world_size=32;prop._sync_solid_unit();sphere.refresh_material_bindings()
 	check(distances(visual.get_active_material(0),6,28,32) and distances(copied,6,28,32),"alternate world units are independent of light-cell units")
 	projection._bind_depth_material(ground)
-	check(distances(ground,6,28,map.imported_tile_size),"ground refresh agrees after editor change")
+	check(ground.shader.get_meta("ember_terrain_cheap",false) and is_equal_approx(float(ground.get_shader_parameter("ember_texture_world_unit")),map.imported_tile_size),"ground refresh retains no-depth shader and metre scale")
 	var packed := PackedScene.new();check(packed.pack(stage)==OK,"pack map parameters")
 	var path := "user://depth-distance-check.tscn"
 	check(ResourceSaver.save(packed,path)==OK,"save")

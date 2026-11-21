@@ -1,10 +1,14 @@
 extends Node3D
 ## Shared play controller for authored exploration scenes; no scene owns a second runtime.
 
+const MechanismCircuit := preload("res://scripts/ember_mechanism_circuit.gd")
 const PartyFollowers := preload("res://scripts/ember_party_followers.gd")
 const WorldItem := preload("res://scripts/ember_world_item_3d.gd")
 
 @export var map_id := EmberMapTransition.DEFAULT_MAP_ID
+@export var starting_controlled_hero := ""
+@export var authored_follow_camera: Camera3D
+@export var camera_test_keys := true
 @export var player_debug_damage := 0.0
 @export var recovery_floor_y := -256.0
 
@@ -23,6 +27,7 @@ var _last_shadow_at := Vector3(INF, INF, INF)
 var _arrival_guard_region := ""
 var _world_item_records: Dictionary = {}
 var _world_item_placements: Dictionary = {}
+var _reloading_mechanisms := false
 
 
 func _ready() -> void:
@@ -32,14 +37,27 @@ func _ready() -> void:
 	if progress:
 		var restore_scene := progress.start_scene_path_for(scene_file_path)
 		if not restore_scene.is_empty():
-			if get_tree().change_scene_to_file(restore_scene) == OK:
-				return
+			_resume_saved_scene.call_deferred(restore_scene)
+			return
+	_prepare_world()
+
+
+func _resume_saved_scene(path: String) -> void:
+	if get_tree().change_scene_to_file(path) != OK:
+		_prepare_world()
+
+
+func _prepare_world() -> void:
+	var progress := _progress()
 	var ts := _map.imported_tile_size if _map.imported_tile_size > 0.0 else 16.0
 	_map.refresh_region_runtime()
+	_map.apply_world_light(EmberMapTransition.test_world_light if EmberMapTransition.test_mode(progress) else EmberLights.MAP_LIGHT)
 	_add_interaction_ui()
 	_add_inventory_ui()
 	_add_quest_journal_ui()
 	_add_pause_ui()
+	if progress and not starting_controlled_hero.is_empty():
+		progress.set_exploration_leader(starting_controlled_hero)
 	_spawn_player(ts)
 	if map_id == "coastal_house_interior" and "--mira-motion-trial" in OS.get_cmdline_user_args():
 		_install_mira_trial_visual()
@@ -51,6 +69,11 @@ func _ready() -> void:
 	_add_party_followers(ts)
 	if progress: progress.exploration_leader_changed.connect(_rebind_carried_world_items)
 	_restore_carried_world_items()
+	var basement_view := preload("res://scripts/ember_basement_view.gd")
+	var basement := _map.get_node_or_null(basement_view.BRANCH_PATH) as Node3D
+	if basement != null and basement.has_meta(basement_view.FLOOR_META):
+		var floor_y: float = basement.get_meta(basement_view.FLOOR_META)
+		recovery_floor_y = minf(recovery_floor_y, basement.to_global(Vector3.UP * floor_y).y - ts)
 	var recovery := preload("res://scripts/ember_world_recovery.gd").new()
 	recovery.name = "WorldRecovery"
 	recovery.floor_y = recovery_floor_y
@@ -66,6 +89,7 @@ func _ready() -> void:
 	tracker.progress_state = progress
 	$CanvasLayer.add_child(tracker)
 	_player.quest_tracker_ui = tracker
+	_interaction_ui.combat_reward_granted.connect(tracker.show_combat_reward)
 	var journal := _player.quest_journal_ui
 	journal.visibility_changed.connect(func(): tracker.visible = not journal.is_open())
 	_resume_combat_return_action()
@@ -128,6 +152,7 @@ func _spawn_player(ts: float) -> void:
 	player.progress_state = progress
 	player.debug_damage_amount = maxf(0.0, player_debug_damage)
 	player.respawn_requested.connect(_respawn_player)
+	var spawn_lift := Vector3.UP * 6.0 * ts / 16.0
 	var target_region := EmberMapTransition.consume_spawn_region(map_id)
 	var saved_spawn: Variant = (
 		progress.consume_saved_spawn(map_id, ts)
@@ -135,16 +160,16 @@ func _spawn_player(ts: float) -> void:
 		else null
 	)
 	if not target_region.is_empty():
-		player.position = _map.region_world(target_region) + Vector3(0.0, 6.0, 0.0)
+		player.position = _map.region_world(target_region) + spawn_lift
 		_arrival_guard_region = target_region
 	elif saved_spawn is Vector3:
-		player.position = saved_spawn
+		player.position = _recover_companion_spawn(saved_spawn, progress.flags)
 		var occupied := _map.occupying_region_id(player.position, ["trigger", "teleport"])
 		if not occupied.is_empty():
 			EmberMapTransition.guard_arrival(occupied)
 			_arrival_guard_region = occupied
 	else:
-		player.position = _map.spawn_world() + Vector3(0.0, 6.0, 0.0)
+		player.position = _map.spawn_world() + spawn_lift
 	player.position = _map.safe_spawn_world(player.position)
 	add_child(player)
 	_player = player
@@ -155,14 +180,40 @@ func _spawn_player(ts: float) -> void:
 	_last_shadow_at = player.global_position
 	var cam := EmberFollowCamera.new()
 	cam.name = "FollowCamera"
+	cam.camera_test_keys = camera_test_keys
 	cam.target = player
-	cam.apply_exploration_framing(_map.camera_fov, _map.camera_distance, _map.camera_polar, _map.imported_tile_size)
+	cam.occlusion_map = _map
+	cam.close_polar_angle = _map.camera_close_polar
+	cam.apply_exploration_framing(_map.camera_fov, _map.camera_distance, _map.camera_polar, _map.imported_tile_size, _map.camera_min_zoom)
 	cam.yaw = _map.camera_yaw
 	cam.look_height = _map.camera_look_height
 	cam.cam_near = _map.camera_near
 	cam.cam_far = _map.play_camera_far()
+	cam.authored_camera = authored_follow_camera
+	if is_instance_valid(authored_follow_camera):
+		cam.authored_anchor = _map.spawn_world() + spawn_lift
 	add_child(cam)
 	player.camera_rig = cam
+	_map.bind_authored_terrain_actor(player, cam.view_camera())
+
+
+func _recover_companion_spawn(point: Vector3, flags: Dictionary) -> Vector3:
+	var circuits := get_tree().get_nodes_in_group(MechanismCircuit.COMPANION_RECOVERY_GROUP)
+	var visited: Array[Vector3] = [point]
+	for pass_index in range(circuits.size() + 1):
+		var recovered := point
+		for circuit in circuits:
+			if is_ancestor_of(circuit):
+				recovered = circuit.companion_recovery_position(point, flags)
+				if recovered != point:
+					break
+		if recovered == point:
+			return point
+		if recovered in visited:
+			return _map.spawn_world()
+		visited.append(recovered)
+		point = recovered
+	return _map.spawn_world()
 
 
 func _respawn_player() -> void:
@@ -174,7 +225,7 @@ func _respawn_player() -> void:
 		_inventory_ui.close()
 	if is_instance_valid(_quest_journal_ui):
 		_quest_journal_ui.close()
-	_player.global_position = _map.spawn_world() + Vector3(0.0, 6.0, 0.0)
+	_player.global_position = _map.spawn_world() + Vector3.UP * 6.0 * _map.imported_tile_size / 16.0
 	_player.velocity = Vector3.ZERO
 	var occupied := _map.occupying_region_id(_player.global_position, ["trigger", "teleport"])
 	if not occupied.is_empty():
@@ -194,7 +245,7 @@ func _recover_fallen_character(body: CharacterBody3D) -> void:
 	if body.has_meta("ember_carried_item"):
 		var held: WeakRef = body.get_meta("ember_carried_item")
 		if is_instance_valid(held.get_ref()): held.get_ref().recover_from_void()
-	body.global_position = _map.spawn_world() + Vector3(0, 6, 0)
+	body.global_position = _map.spawn_world() + Vector3.UP * 6.0 * _map.imported_tile_size / 16.0
 	body.velocity = Vector3.ZERO
 	if body == _player:
 		_player._cancel_step()
@@ -210,9 +261,11 @@ func _add_interaction_ui() -> void:
 
 func _resume_combat_return_action() -> void:
 	var action_id := EmberCombatTransition.consume_return_action()
-	var loot_steps := EmberCombatTransition.consume_return_steps()
-	if _interaction_ui != null and (not action_id.is_empty() or not loot_steps.is_empty()):
-		_interaction_ui.call_deferred("activate_script_with_steps", action_id, loot_steps)
+	var loot := EmberCombatTransition.consume_return_rewards()
+	if not loot.is_empty():
+		_player.quest_tracker_ui.show_combat_rewards(loot)
+	if not action_id.is_empty():
+		_interaction_ui.call_deferred("activate_script", action_id, true)
 
 
 func _add_inventory_ui() -> void:
@@ -331,10 +384,67 @@ func _add_pause_ui() -> void:
 	ui.name = "ExplorePauseUI"
 	ui.progress_state = _progress()
 	ui.map_display_name = map_id
+	ui.map_loader = _map
 	ui.blockers = [_interaction_ui, _inventory_ui, _quest_journal_ui]
+	if not _resettable_mechanisms().is_empty():
+		ui.reset_mechanisms = _reset_mechanisms
 	$CanvasLayer.add_child(ui)
 	_pause_ui = ui
-	ui.map_loader = _map
+
+
+func _resettable_mechanisms() -> Array[Node]:
+	var circuits: Array[Node] = []
+	for circuit in get_tree().get_nodes_in_group(MechanismCircuit.RESET_GROUP):
+		if is_ancestor_of(circuit):
+			circuits.append(circuit)
+	return circuits
+
+
+func _reset_mechanisms() -> Error:
+	var state := _progress()
+	var tree := get_tree()
+	if state == null or state.combat_party_locked or tree.current_scene != self:
+		return ERR_UNAVAILABLE
+	var circuits := _resettable_mechanisms()
+	if circuits.is_empty():
+		return ERR_UNAVAILABLE
+	var scene := load(scene_file_path) as PackedScene
+	if scene == null or not scene.can_instantiate():
+		return ERR_CANT_CREATE
+	var flag_keys := PackedStringArray()
+	var pickup_ids := PackedStringArray()
+	var returned_items := {}
+	for circuit in circuits:
+		for component in circuit.components():
+			if component.kind != "socket": continue
+			var item_id := str(state.flags.get(circuit.socket_flag_key(component.component_id), ""))
+			if not item_id.is_empty(): returned_items[item_id] = int(returned_items.get(item_id, 0)) + 1
+		flag_keys.append_array(circuit.reset_flag_keys())
+		pickup_ids.append_array(circuit.reset_pickup_ids)
+
+	var inventory_after: Dictionary = {}
+	if not returned_items.is_empty():
+		var exchange := state.preview_exchange({}, returned_items)
+		if not exchange.ok: return ERR_CANT_ACQUIRE_RESOURCE
+		inventory_after = exchange.inventory
+
+	# Keep other live pickups. The old scene exits synchronously and the new
+	# one binds its mechanisms later, so only clear records after acceptance.
+	state.capture_world_items()
+	_reloading_mechanisms = true
+	var result := tree.change_scene_to_packed(scene)
+	if result != OK:
+		_reloading_mechanisms = false
+		return result
+	if not returned_items.is_empty():
+		state.inventory = inventory_after
+	for key in flag_keys:
+		state.flags.erase(key)
+	for id in pickup_ids:
+		state.world_items.erase(id)
+	tree.scene_changed.connect(state.save_autosave, CONNECT_ONE_SHOT)
+	tree.paused = false
+	return OK
 
 
 func _add_party_followers(ts: float) -> void:
@@ -384,7 +494,7 @@ func _play_text() -> String:
 
 
 func _exit_tree() -> void:
-	if Engine.is_editor_hint() or _player == null:
+	if Engine.is_editor_hint() or _player == null or _reloading_mechanisms:
 		return
 	var progress := _progress()
 	if progress and not progress.has_pending_spawn_restore():

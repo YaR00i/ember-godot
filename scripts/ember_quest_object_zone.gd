@@ -4,6 +4,8 @@ extends Area3D
 @export var quest_id := ""
 @export var objective_id := ""
 @export var target_pickup_id := ""
+## Transfer the settled object permanently when this goal is a delivery.
+@export var consume_on_completion := false
 @export_range(0.0, 5.0, 0.05) var settle_seconds := 0.35
 var progress_state: EmberExploreState
 var _settled := 0.0
@@ -43,4 +45,7 @@ func _physics_process(delta: float) -> void:
 	_settled = _settled + delta if inside else 0.0
 	if inside and _settled >= settle_seconds:
 		_settled = 0.0
-		progress_state.apply_authored_flag(flag, true)
+		if consume_on_completion:
+			progress_state.deliver_quest_world_item(target_pickup_id, flag)
+		else:
+			progress_state.apply_authored_flag(flag, true)

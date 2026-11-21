@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="EmberShopResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_shop_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+shop_id = "chapter1_fair_merchant"
+definition = {
+  "id": "chapter1_fair_merchant",
+  "nameRu": "Лавка приезжего торговца",
+  "listings": [
+    {
+      "itemId": "meat_bun",
+      "buyPrice": 4,
+      "sellPrice": 2,
+      "stock": 4
+    },
+    {
+      "itemId": "shore_shell",
+      "requiredFlagId": "chapter1_fair_cargo_stock",
+      "buyPrice": 3,
+      "sellPrice": 1,
+      "stock": 5
+    },
+    {
+      "itemId": "chapter1_fair_pendant",
+      "requiredFlagId": "chapter1_fair_cargo_stock",
+      "buyPrice": 10,
+      "sellPrice": 5,
+      "stock": 2
+    }
+  ]
+}

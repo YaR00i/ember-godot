@@ -85,3 +85,18 @@ static func place_world(
 	# non-uniform scale and shear instead of decomposing/rebuilding the transform.
 	var basis := rotation_delta(rotation_degrees)*initial_world.basis
 	return Transform3D(basis,desired_world_pivot-basis*pivot_local)
+
+
+static func mesh_surface_hit(visual: MeshInstance3D, first: Vector3, last: Vector3) -> Dictionary:
+	if visual.mesh == null or is_zero_approx(visual.global_basis.determinant()): return {}
+	var inverse := visual.global_transform.affine_inverse()
+	var local_first := inverse * first
+	var local_last := inverse * last
+	if visual.get_aabb().grow(0.001).intersects_segment(local_first, local_last) == null: return {}
+	var triangles := visual.mesh.generate_triangle_mesh()
+	if triangles == null: return {}
+	var hit := triangles.intersect_segment(local_first, local_last)
+	if hit.is_empty(): return {}
+	var normal := (inverse.basis.transposed() * Vector3(hit.normal)).normalized()
+	if normal.dot(last - first) > 0.0: normal = -normal
+	return {"position": visual.to_global(hit.position), "normal": normal, "target": visual}

@@ -1,0 +1,76 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "chapter1_day2"
+definition = {
+  "id": "chapter1_day2",
+  "titleRu": "За городской чертой",
+  "statusFlagId": "chapter1_day2_status",
+  "summaryRu": "Кай и Мира отправляются к приливной пещере перед открытием ярмарки.",
+  "startExplicitly": true,
+  "objectives": [
+    {
+      "id": "meet",
+      "flagId": "chapter1_day2_met",
+      "textRu": "Встретиться с Мирой",
+      "directionRu": "Мира ждёт у дороги из жилого района в центр.",
+      "requiresObjectiveIds": []
+    },
+    {
+      "id": "shore",
+      "flagId": "chapter1_day2_shore",
+      "textRu": "Дойти до берега",
+      "directionRu": "На площади найди выход к опушке. Держись тропы через склоны до дальнего берега.",
+      "requiresObjectiveIds": [
+        "meet"
+      ]
+    },
+    {
+      "id": "cave",
+      "flagId": "chapter1_day2_cave",
+      "textRu": "Войти в приливную пещеру",
+      "directionRu": "Ищи проход под скалами у дальнего края берега.",
+      "requiresObjectiveIds": [
+        "shore"
+      ]
+    },
+    {
+      "id": "flow",
+      "flagId": "mechanism_latch_tide_team_secured",
+      "textRu": "Вдвоём открыть проход через поток",
+      "directionRu": "Веди Кая. Попроси Миру удержать поток клавишей F, перейди и закрепи заслонку.",
+      "requiresObjectiveIds": [
+        "cave"
+      ]
+    },
+    {
+      "id": "bridge",
+      "flagId": "mechanism_latch_tide_bridge_secured",
+      "textRu": "Опустить мост и помочь Мире пройти",
+      "directionRu": "Переключись на Миру клавишей Tab. Пусть Кай держит мост. Закрепи его с дальней стороны.",
+      "requiresObjectiveIds": [
+        "flow"
+      ]
+    },
+    {
+      "id": "grotto",
+      "flagId": "chapter1_day2_grotto",
+      "textRu": "Осмотреть кристаллы в гроте",
+      "directionRu": "За мостом подойди к светящимся кристаллам. Осмотри их клавишей F.",
+      "requiresObjectiveIds": [
+        "bridge"
+      ]
+    },
+    {
+      "id": "home",
+      "flagId": "chapter1_day2_finished",
+      "textRu": "Вернуться в город и договориться о ярмарке",
+      "directionRu": "Вернись тем же путём через берег, опушку и центр. В жилом районе перейди канал по ближнему мосту к дому Кая.",
+      "requiresObjectiveIds": [
+        "grotto"
+      ]
+    }
+  ]
+}

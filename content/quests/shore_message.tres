@@ -18,7 +18,7 @@ definition = {
 "id": "meet_sender",
 "progressMode": "flag",
 "requiresObjectiveIds": ["read_letter"],
-"textRu": "Найти отправителя за прибрежным домом"
+"textRu": "Найти Хранителя у спуска к воде на Дальнем берегу"
 }, {
 "flagId": "shore_shells_delivered",
 "id": "deliver_shells",
@@ -40,6 +40,6 @@ definition = {
 }],
 "showWhenAvailable": false,
 "statusFlagId": "shore_message_status",
-"summaryRu": "Найти отправителя письма за прибрежным домом.",
+"summaryRu": "Найти отправителя письма на Дальнем берегу.",
 "titleRu": "Послание на берегу"
 }

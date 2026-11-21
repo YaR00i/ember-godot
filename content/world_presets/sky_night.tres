@@ -1,0 +1,12 @@
+[gd_resource type="Sky" format=3 uid="uid://hkkyf7c52s27"]
+
+[sub_resource type="ProceduralSkyMaterial" id="night_material"]
+sky_top_color = Color(0.031, 0.039, 0.11, 1)
+sky_horizon_color = Color(0.071, 0.086, 0.188, 1)
+ground_bottom_color = Color(0.019, 0.025, 0.047, 1)
+ground_horizon_color = Color(0.053, 0.062, 0.114, 1)
+sun_angle_max = 1.2
+
+[resource]
+resource_name = "Ночное небо"
+sky_material = SubResource("night_material")

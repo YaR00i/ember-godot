@@ -1,0 +1,77 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Zinc"]
+albedo_color = Color(0.407843, 0.470588, 0.490196, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Dark"]
+albedo_color = Color(0.294118, 0.341176, 0.368627, 1)
+roughness = 0.76
+
+[sub_resource type="BoxMesh" id="PipeZinc"]
+material = SubResource("Zinc")
+size = Vector3(0.092, 1.87, 0.079)
+
+[sub_resource type="BoxMesh" id="InletZinc"]
+material = SubResource("Zinc")
+size = Vector3(0.092, 0.24, 0.079)
+
+[sub_resource type="BoxMesh" id="UpperBendZinc"]
+material = SubResource("Zinc")
+size = Vector3(0.092, 0.23, 0.079)
+
+[sub_resource type="BoxMesh" id="OutletDark"]
+material = SubResource("Dark")
+size = Vector3(0.097, 0.225, 0.085)
+
+[sub_resource type="BoxMesh" id="CollarDark"]
+material = SubResource("Dark")
+size = Vector3(0.116, 0.046, 0.106)
+
+[sub_resource type="BoxMesh" id="BracketDark"]
+material = SubResource("Dark")
+size = Vector3(0.067, 0.046, 0.064)
+
+[node name="SquareZincDownspout" type="Node3D"]
+
+[node name="Pipe" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.125, 0.091)
+mesh = SubResource("PipeZinc")
+
+[node name="Inlet" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.055, 0.048)
+mesh = SubResource("InletZinc")
+
+[node name="UpperBend" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.847, 0.071)
+rotation = Vector3(-0.19, 0, 0)
+mesh = SubResource("UpperBendZinc")
+
+[node name="Outlet" type="MeshInstance3D" parent="."]
+position = Vector3(0, -1.077, 0.151)
+rotation = Vector3(-0.95, 0, 0)
+mesh = SubResource("OutletDark")
+
+[node name="Collar" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.71, 0.079)
+mesh = SubResource("CollarDark")
+
+[node name="Bracket" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.71, 0.032)
+mesh = SubResource("BracketDark")
+
+[node name="Collar2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.18, 0.079)
+mesh = SubResource("CollarDark")
+
+[node name="Bracket2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.18, 0.032)
+mesh = SubResource("BracketDark")
+
+[node name="Collar3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.69, 0.079)
+mesh = SubResource("CollarDark")
+
+[node name="Bracket3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.69, 0.032)
+mesh = SubResource("BracketDark")

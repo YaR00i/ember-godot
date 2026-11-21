@@ -39,6 +39,9 @@ static func entries(module: String) -> Array[Dictionary]:
 			if module == "equipment" and Equipment.slot_for_item(data).is_empty():
 				continue
 			result.append({"id": id, "name": data.get("nameRu", id), "description": data.get("notesRu", ""), "path": Items.native_path(id), "data": data, "resource": null})
+	elif module == "civilian":
+		for resource in EmberCivilianCard.library():
+			result.append(_record(resource, "civilian_id"))
 	elif module == "start":
 		var resource := preload("res://scripts/ember_game_start_resource.gd").saved()
 		if resource != null: result.append(_record(resource, "start_id"))
@@ -101,6 +104,10 @@ static func relations(module: String, record: Dictionary) -> Array[Dictionary]:
 			for id in resource.get(key): _link(result, "unit", id, "Участник")
 		var field := resource.get("battlefield") as Resource
 		if field != null: _link(result, "field", str(field.get("field_id")), "Поле")
+		for key in ["charge_action", "passage_action"]:
+			var action := resource.get(key) as Resource
+			if action != null and not action.is_built_in():
+				_link(result, "action", str(action.get("action_id")), "Приём встречи")
 	elif module == "loot" and resource != null:
 		for entry in resource.get("entries"):
 			if entry != null: _link(result, "item", str(entry.get("item_id")), "Предмет")

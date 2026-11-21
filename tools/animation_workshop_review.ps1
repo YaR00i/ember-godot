@@ -42,13 +42,13 @@ foreach ($entry in $archive.Entries) {
  try { $entryInput.CopyTo($entryOutput) } finally { $entryOutput.Dispose();$entryInput.Dispose() }
 }
 $archive.Dispose();$buffer.Dispose()
-foreach ($name in @('ember_player.gd','ember_hoshi_visual.gd','ember_animation_action.gd','ember_animation_profile.gd','ember_animation_runtime.gd')) {
+foreach ($name in @('ember_player.gd','ember_hoshi_visual.gd','ember_world_item_3d.gd','ember_animation_action.gd','ember_animation_profile.gd','ember_animation_runtime.gd')) {
  Copy-Item -LiteralPath (Join-Path $source ('scripts/'+$name)) -Destination (Join-Path $scriptPath $name) -Force
 }
 $config=Get-Content -LiteralPath (Join-Path $source 'project.godot') -Raw
 $config=$config.Replace('[application]', "[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"AnimationWorkshopReview`"")
 [IO.File]::WriteAllText((Join-Path $review 'project.godot'),$config)
 if ($PrepareOnly) { Write-Output $review; exit }
-$godot=Join-Path $source 'tools/godot/Godot_v4.7.2-stable_win64.exe'
+$godot=Join-Path $source 'tools/godot/Godot_v4.8-beta2_win64.exe'
 $argsList=@('--path', ('"'+$review+'"'),'--script','res://tools/animation_workshop.gd','--','--game',('"'+$Library+'"'),'--review-world-head')
 Start-Process -FilePath $godot -ArgumentList $argsList -WindowStyle Hidden

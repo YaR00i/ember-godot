@@ -299,8 +299,8 @@ func _refresh_equipment() -> void:
 		var raw_id: Variant = eq.get(slot, null)
 		var item_id := str(raw_id) if raw_id != null else ""
 		var item: Dictionary = items.get(item_id, {})
-		var name := str(item.get("nameRu", item_id)) if not item_id.is_empty() else "—"
-		lines.append("%s %-10s  %s" % [marker, EmberEquipment.SLOT_LABELS[slot], name])
+		var local_name := str(item.get("nameRu", item_id)) if not item_id.is_empty() else "—"
+		lines.append("%s %-10s  %s" % [marker, EmberEquipment.SLOT_LABELS[slot], local_name])
 	_equipment.text = "ЭКИПИРОВКА%s\n\n%s" % [
 		"  [выбрано]" if _mode == MODE_EQUIPMENT else "",
 		"\n".join(lines),

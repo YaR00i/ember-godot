@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberBattlefieldResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_battlefield_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+field_id = "lake_beetle_pass"
+display_name = "Проход панцирного жука"
+preview_intro = "Жук отмечает полосу толчка. Вдоль укрытия можно уйти вбок."
+width = 8
+height = 6
+terrain_kinds = PackedByteArray(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+elevations = PackedInt32Array(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+groups = PackedStringArray("","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","")
+blocked = PackedByteArray(0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0)
+party_deployment_cells = Array[Vector2i]([Vector2i(2,2),Vector2i(2,3),Vector2i(1,2),Vector2i(1,3)])
+enemy_deployment_cells = Array[Vector2i]([Vector2i(5,2),Vector2i(6,1)])

@@ -1,0 +1,18 @@
+[gd_scene format=4]
+
+[ext_resource type="Material" path="res://world_look/grass_material.tres" id="1_syce6"]
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_ga87j"]
+custom_aabb = AABB(-0.77566892, 0, -0.7669226, 1.6999998, 0.24, 1.6257546)
+_surfaces = [{
+"aabb": AABB(-0.38783446, 0, -0.3834613, 0.8499999, 0.24, 0.8128773),
+"format": 34359738375,
+"material": ExtResource("1_syce6"),
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 45,
+"vertex_data": PackedByteArray("7cMbPQAAAAD9L4e8jbWJPlJJHT6lk/y8zDsHPQAAAABHXc08zDsHPQAAAABHXc08jbWJPlJJHT6lk/y8YLCBPlJJHT5z6co9jbWJPlJJHT6lk/y89KDsPuZd9T2CG8M9YLCBPlJJHT5z6co9EWvdPAAAAACvvgA9KBTXPWDlUD67oWY+1QRovAAAAACflR891QRovAAAAACflR89KBTXPWDlUD67oWY+fiXCvGDlUD6muX4+KBTXPWDlUD67oWY+ng4ePVrwIj5p3Ns+fiXCvGDlUD6muX4+zXvCvAAAAABnMgs9JRQ6vuxROD73gRw+uvwovQAAAABLroS7uvwovQAAAABLroS7JRQ6vuxROD73gRw+OiFyvuxROD5FNgs9JRQ6vuxROD73gRw+PZLGvgXFDz73pQo+OiFyvuxROD5FNgs9KPkkvQAAAAC9xiC8u3J/vuLpFT5Pdh2+eho3vAAAAAAvgyO9eho3vAAAAAAvgyO9u3J/vuLpFT5Pdh2+P1MivuLpFT76zX2+u3J/vuLpFT5Pdh2+TzOuvn/d6T0KVcS+P1MivuLpFT76zX2+NgVtugAAAAA9wim97xsuPY/CdT45kVK+Ei4SPQAAAAB+x6y8Ei4SPQAAAAB+x6y87xsuPY/CdT45kVK+qZ8gPo/CdT5nbxG+7xsuPY/CdT45kVK+fDlVPluxPz6qUpa+qZ8gPo/CdT5nbxG+GkkBz7c/Xas8WzHfIycvsBpJAc+3P12rGkkBz7c/Xas8WzHfIycvsONmlumgGMW0PFsx3yMnL7CPkVDs8hWMyONmlumgGMW0Qztf9bgsC5dEUcb4ihYnpEM7X/W4LAuXQztf9bgsC5dEUcb4ihYnpFZgGvuOC8qtRFHG+IoWJ6RIhEfkLxlkv1ZgGvuOC8qtv8aNz0NNRtoysU/euyWM07/Gjc9DTUbav8aNz0NNRtoysU/euyWM0wyirujkF5/OMrFP3rsljNMxbBHj9SDotQyirujkF5/Oc50Txmc1Icg+lC3YrCapx3OdE8ZnNSHIc50Txmc1Icg+lC3YrCapxxyOPeRyGwfGPpQt2Kwmqcdxagn16wtXtRyOPeRyGwfGlWHnqg19gJyzamrE000HrZVh56oNfYCclWHnqg19gJyzamrE000Hra9x89fIL4q1s2pqxNNNB60XqKrxngf30K9x89fIL4q1")
+}]
+
+[node name="GrassLOD0" type="MeshInstance3D" unique_id=62222809]
+mesh = SubResource("ArrayMesh_ga87j")

@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/street_wheelbarrow.tscn" id="1_e8grh"]
+
+[node name="street_wheelbarrow" type="Node3D" unique_id=384191935]
+metadata/ember_import_source = "res://prefabs/construction_parts/street_wheelbarrow.tscn"
+metadata/ember_warehouse_provenance = {
+"credit": "wheelbarrow-13f422 by Polyfork, CC BY 4.0. Scaled, centered and given a collision shape in Ember.",
+"file": "wheelbarrow-13f422.glb",
+"key": "street_wheelbarrow",
+"license": "CC BY 4.0",
+"pack": "Polyfork Medieval Village",
+"source": "https://polyfork.dev/asset/wheelbarrow-13f422"
+}
+
+[node name="Source" parent="." unique_id=2098775170 instance=ExtResource("1_e8grh")]
+
+[editable path="Source"]

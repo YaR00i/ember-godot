@@ -2,6 +2,8 @@ extends CharacterBody3D
 ## Presentation and ambient behaviour for animals. Encounters can drive the
 ## same presentation from their own gameplay controller.
 
+const ActorAnimations = preload("res://scripts/ember_actor_animations.gd")
+const Appearance = preload("res://addons/ember_animation/act_preview_bridge.gd")
 const AnimalProfile = preload("res://scripts/ember_animal_profile.gd")
 enum State { ROAM, ALERT, RETREAT, WAIT, RETURN }
 
@@ -9,6 +11,7 @@ enum State { ROAM, ALERT, RETREAT, WAIT, RETURN }
 var roam_shape: CollisionShape3D
 
 var _gait: AnimationPlayer
+var _gait_slots: Dictionary = {}
 var _origin: Vector3
 var _destination: Vector3
 var _state := State.ROAM
@@ -16,6 +19,11 @@ var _remaining := 1.0
 var _patrol_leg := 0
 
 @onready var _visual: Node3D = $Visual
+
+func _enter_tree() -> void:
+	if not Engine.is_editor_hint():
+		add_to_group(EmberMapLoader.WORLD_NPC_GROUP)
+
 
 func _ready() -> void:
 	if profile == null or profile.model == null:
@@ -39,8 +47,14 @@ func _setup_presentation() -> void:
 	model.scale *= profile.model_scale
 	model.rotation.y += profile.model_yaw
 	model.position.y += profile.ground_offset
-	_gait = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	_bind_gait(model)
 	_animate_gait(0.0)
+
+
+func _bind_gait(model: Node) -> void:
+	if model is Node3D: Appearance.apply_native(model)
+	_gait = ActorAnimations.player_in(model)
+	_gait_slots = ActorAnimations.apply_animal(_gait, model, profile) if profile != null else {}
 
 func _physics_process(dt: float) -> void:
 	if profile == null or profile.model == null:
@@ -122,7 +136,7 @@ func _animate_gait(speed: float) -> void:
 	if _gait == null or profile == null:
 		return
 	var moving := speed > 0.4
-	var clip := profile.move_clip if moving else profile.idle_clip
+	var clip := StringName(_gait_slots.get("walk", profile.move_clip) if moving else _gait_slots.get("idle", profile.idle_clip))
 	if _gait.current_animation != clip and _gait.has_animation(clip):
 		_gait.play(clip, 0.12)
 	_gait.speed_scale = clampf(speed / maxf(0.1, profile.walk_speed), 0.25, 3.5) if moving else 1.0

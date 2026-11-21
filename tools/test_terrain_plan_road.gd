@@ -1,5 +1,6 @@
 extends "res://tools/test_terrain_plan_mountain.gd"
 const StreetPlot = preload("res://addons/ember_import/ember_plot_construction.gd")
+const RoadFinish = preload("res://scripts/ember_native_road_finish.gd")
 
 func road_plan() -> Resource:
 	var plan := mountain_plan()
@@ -181,6 +182,13 @@ func _check_surface_road_profile() -> void:
 		and dry_result.profile.kinds.has(StreetPlot.RoadSupport.LEDGE), "smooth road profile reaches its ledge without proposing a bridge")
 	if dry_result.has("node"):
 		dry_result.node.free()
+	var plain_ground := func(point: Vector2) -> Dictionary:
+		return {"solid":true, "position":Vector3(point.x, point.x * 0.2, point.y)}
+	var regular_street := StreetPlot.make_surface_road(region, plain_ground, 1.0, Callable(), false)
+	check(regular_street.has("node"), "street on dry Terrain3D does not need a ledge")
+	if regular_street.has("node"): regular_street.node.free()
+	check(StreetPlot.make_surface_road(region, plain_ground, 1.0).has("error"),
+		"the ledge tool still requires the selected support")
 	for mode in ["void", "water", "cut", "open"]:
 		var floor_sample := func(point: Vector2) -> Dictionary:
 			if point.x < 5.0 or (mode != "open" and point.x > 8.0):
@@ -391,7 +399,122 @@ func _check_road_junction(source: Resource) -> void:
 	input.regions[0].enabled = false
 	check(not input.validation_errors(extent).is_empty(),"active branch cannot lose its host")
 
+func _check_native_finish() -> void:
+	var props := Node3D.new()
+	root.add_child(props)
+	var regions: Array[Dictionary] = [
+		{"id":"main", "kind":"road", "points_m":PackedVector2Array([Vector2(0,0),Vector2(12,0)]),
+			"parameters":{"width_m":3.0,"surface":"paving"}},
+		{"id":"branch", "kind":"road", "points_m":PackedVector2Array([Vector2(6,0),Vector2(6,5)]),
+			"parameters":{"width_m":3.0,"surface":"paving"}, "road_join":{"host":"main","fraction":0.5}},
+	]
+	var sample := func(point: Vector2) -> Dictionary: return {"solid":true,"position":Vector3(point.x,0,point.y)}
+	for region in regions:
+		var piece: MeshInstance3D = StreetPlot.make_surface_road(region, sample, 1.0, Callable(), false).node
+		piece.set_meta(RoadFinish.ROAD,region.id)
+		props.add_child(piece)
+	var house := Node3D.new()
+	props.add_child(house)
+	var approach := Node3D.new()
+	approach.name = "Подход"
+	house.add_child(approach)
+	var recipe := {"id":"approach","points_m":PackedVector2Array([Vector2(9,0.6),Vector2(9,4.5)]),
+		"parameters":{"width_m":1.2,"surface":"paving"}}
+	var path: MeshInstance3D = StreetPlot.make_surface_road(recipe,sample,1.0,Callable(),false).node
+	path.name = "Дорожка"
+	approach.add_child(path)
+	var path_faces := path.mesh.get_faces()
+	var road := props.get_child(0) as MeshInstance3D
+	var geometry := road.mesh.get_faces()
+	RoadFinish.rebuild(props,regions)
+	check(path.has_node(NodePath(RoadFinish.CURBS)) and path.has_node(NodePath(RoadFinish.SEAMS))
+		and path.mesh.get_faces() == path_faces and not path.get_active_material(0).uv1_triplanar,
+		"house approach has fitted edging and stone threshold with original collision")
+	var material := road.get_active_material(0) as StandardMaterial3D
+	var uv: PackedVector2Array = road.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	check(road.mesh.get_faces() == geometry and not material.uv1_triplanar, "native UV finish preserves the road surface")
+	check(uv[0].x == -1.5 and uv[12].x == 1.5 and uv[0].y == uv[12].y
+		and is_equal_approx(uv[-1].y,12.0), "UVs run across and along the road in metres")
+	var curb := road.get_node_or_null(NodePath(RoadFinish.CURBS)) as MeshInstance3D
+	check(curb != null and curb.owner == null and curb.get_child_count() == 0, "curbs are derived and carry no collision")
+	if curb != null:
+		var lip := INF
+		var blocked := false
+		for local in curb.mesh.get_faces():
+			var at := road.to_global(local)
+			if at.x <= 4.51 and is_equal_approx(at.z,1.5): lip = minf(lip,4.5-at.x)
+			blocked = blocked or ((absf(at.x - 6.0) < 1.2 or absf(at.x - 9.0) < 0.43) and at.z > 1.0)
+		check(absf(lip) <= 0.025 and not blocked, "last curb stone fits the exact junction opening: %s / %s" % [lip,blocked])
+	var branch := props.get_child(1) as MeshInstance3D
+	var band := branch.get_node_or_null(NodePath(RoadFinish.SEAMS)) as MeshInstance3D
+	check(band != null and band.owner == null and band.get_child_count() == 0
+		and absf(band.mesh.get_aabb().end.y-0.0745) < 0.001, "the junction gets a nearly flush stone seam without physics")
+	props.get_child(1).free()
+	RoadFinish.rebuild(props,[regions[0]])
+	curb = road.get_node_or_null(NodePath(RoadFinish.CURBS)) as MeshInstance3D
+	check(curb != null and Array(curb.mesh.get_faces()).any(func(p: Vector3): return absf(road.to_global(p).x - 6.0) < 0.4 and road.to_global(p).z > 1.0),
+		"removing the branch restores the curb")
+	props.free()
+
+
+func _check_sharp_road_finish() -> void:
+	var props := Node3D.new()
+	root.add_child(props)
+	var sample := func(at: Vector2) -> Dictionary: return {"solid":true,"position":Vector3(at.x,0,at.y)}
+	for angle in [60.0, 90.0, 120.0, -90.0]:
+		var outgoing := Vector2.RIGHT.rotated(deg_to_rad(angle))
+		var road := {"id":"corner", "kind":"road", "parameters":{"width_m":3.0,"surface":"paving"},
+			"points_m":PackedVector2Array([Vector2(-8,0),Vector2.ZERO,outgoing*8]),
+			"corner_radii_m":PackedFloat32Array([-1,0,-1])}
+		var piece: MeshInstance3D = StreetPlot.make_surface_road(road,sample,1.0,Callable(),false).node
+		piece.set_meta(RoadFinish.ROAD,road.id)
+		props.add_child(piece)
+		var geometry := piece.mesh.get_faces()
+		RoadFinish.rebuild(props,[road])
+		check(piece.mesh.get_faces() == geometry, "sharp %s keeps identical road triangles" % angle)
+		var arrays := piece.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var stretch := 0.0
+		for i in range(0,indices.size(),3):
+			for edge in 3:
+				var a := indices[i+edge]
+				var b := indices[i+(edge+1)%3]
+				var distance := vertices[a].distance_to(vertices[b])
+				if distance > 0.0001: stretch = maxf(stretch,uv[a].distance_to(uv[b])/distance)
+		check(stretch < 1.02, "sharp %s keeps stone proportions, ratio %s" % [angle,stretch])
+		var first_mesh := piece.mesh
+		var first_curb := (piece.get_node(NodePath(RoadFinish.CURBS)) as MeshInstance3D).mesh.get_faces()
+		RoadFinish.rebuild(props,[road])
+		check(piece.mesh == first_mesh and (piece.get_node(NodePath(RoadFinish.CURBS)) as MeshInstance3D).mesh.get_faces() == first_curb,
+			"sharp %s rebuilds a deterministic curb on split mesh" % angle)
+		if angle == 90.0:
+			piece.owner = props
+			var packed := PackedScene.new()
+			var path := "user://native-road-corner.tscn"
+			check(packed.pack(props) == OK and ResourceSaver.save(packed,path) == OK, "sharp corner saves")
+			var reopened := (ResourceLoader.load(path,"PackedScene",ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate() as Node3D
+			root.add_child(reopened)
+			RoadFinish.rebuild(reopened,[road])
+			var restored := reopened.get_child(0) as MeshInstance3D
+			var curb := restored.get_node_or_null(NodePath(RoadFinish.CURBS)) as MeshInstance3D
+			var seam := restored.get_node_or_null(NodePath(RoadFinish.SEAMS)) as MeshInstance3D
+			check(restored.mesh.get_faces() == geometry and restored.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV] == uv
+				and curb != null and curb.mesh.get_faces() == first_curb and seam != null and seam.owner == null,
+				"saved diagonal, curbs and stone seam reopen")
+			reopened.free()
+		piece.free()
+	props.free()
+
+
 func _run() -> void:
+	_check_native_finish()
+	_check_sharp_road_finish()
+	if "--native-finish-only" in OS.get_cmdline_user_args():
+		print("NATIVE_ROAD_FINISH ", "PASS" if errors.is_empty() else errors)
+		quit(0 if errors.is_empty() else 1)
+		return
 	_check_street_frontage()
 	_check_rotated_plot_grid()
 	_check_street_block()
@@ -491,6 +614,13 @@ func _run() -> void:
 	var unpaved: Resource = paved.output_plan.working_copy()
 	unpaved.regions[1].parameters.erase("surface")
 	check(compose(paved.candidate, unpaved).candidate.column_value("top_materials", index) == soil, "switch paving back to soil")
+	var stone_plan: Resource = plan.working_copy()
+	stone_plan.regions[1].parameters.surface = "stone"
+	var stone := compose(source, stone_plan)
+	if stone.candidate == null: quit(1); return
+	var stone_slot: int = stone.candidate.palette_material_ids.find("stone")
+	check(stone_slot > 0 and stone.candidate.column_value("top_materials", index) == stone_slot,
+		"stone road profile uses the stone material, including in the compact planner")
 	paved_plan.regions[1].parameters.surface = "unknown"
 	check(not paved_plan.validation_errors().is_empty(), "unknown road surface rejected")
 	var missing_soil: Resource = source.working_copy(); missing_soil.palette_surface_roles[soil] = ""; missing_soil.palette_material_ids[soil] = ""

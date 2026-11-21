@@ -149,15 +149,22 @@ func tide_cave() -> Node3D:
 	for data in [[Vector3(8, 45, 390), Vector3(2 * 16, 22.5, 16 * 16)], [Vector3(8, 45, 390), Vector3(26 * 16, 22.5, 16 * 16)], [Vector3(384, 45, 8), Vector3(14 * 16, 22.5, 2 * 16)]]:
 		G.box(G.props(scene), "CaveWall%d" % G.props(scene).get_child_count(), data[0], data[1], Color("727b78"))
 	G.paint_path(scene, [Vector2(14, 29), Vector2(11, 22), Vector2(17, 16), Vector2(14, 8)], 3, 2)
-	G.label(G.props(scene), "Камера совместной задачи · место", Vector3(14 * 16, 30, 19 * 16))
+	G.label(G.props(scene), "Камера совместной задачи · место", Vector3(14 * 16, 30, 393))
 	for x in [7.0, 21.0]:
 		var crystal := G.group(G.props(scene), "Crystal%d" % int(x), Vector2(x, 7))
 		G.box(crystal, "CrystalBlock", Vector3(16, 40, 18), Vector3(0, 20, 0), Color("86a9ad"))
 	G.label(G.props(scene), "Кристальный грот · место сцены", Vector3(14 * 16, 40, 8 * 16))
 	var team_gate := preload("res://prefabs/items/chapter1_team_gate.tscn").instantiate() as Node3D
-	team_gate.position = Vector3(224, 8, 240)
+	team_gate.position = Vector3(224, 8, 343)
 	G.props(scene).add_child(team_gate)
 	team_gate.owner = scene
+	team_gate.scene_file_path = ""
+	var team_bridge := preload("res://prefabs/items/chapter1_team_bridge.tscn").instantiate() as Node3D
+	team_bridge.position = Vector3(224, 8, 258)
+	G.props(scene).add_child(team_bridge)
+	team_bridge.owner = scene
+	team_bridge.scene_file_path = ""
+	G.tide_bridge_channel(scene)
 	var tide_cache := preload("res://prefabs/items/chapter1_tide_cache.tscn").instantiate() as Node3D
 	tide_cache.position = Vector3(224, 8, 128)
 	G.props(scene).add_child(tide_cache)

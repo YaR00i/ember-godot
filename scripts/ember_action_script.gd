@@ -75,6 +75,10 @@ static func _normalize_step(step: Dictionary) -> Dictionary:
 			if flag_id.is_empty() or not _is_flag_value(value):
 				return {}
 			return {"type": "set_flag", "flag": flag_id, "value": value}
+		"set_active_party":
+			var hero_ids: Variant = step.get("heroIds", [])
+			# Keep malformed author data in the queue so playback fails visibly.
+			return {"type": "set_active_party", "heroIds": hero_ids}
 		"handover_quest_items":
 			return {"type": "handover_quest_items", "questId": str(step.get("questId", "")), "objectiveId": str(step.get("objectiveId", "")), "rewards": step.get("rewards", {}).duplicate()}
 		"exchange_items":

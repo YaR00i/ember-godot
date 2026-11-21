@@ -216,7 +216,7 @@ func foam_footprint_shape(water_y: float) -> Dictionary:
 		var visual := child as MeshInstance3D
 		if visual == null or visual.mesh == null:
 			continue
-		var scale := visual.global_transform.basis.get_scale()
+		var mesh_scale := visual.global_transform.basis.get_scale()
 		var center := visual.global_position
 		if visual.mesh is ArrayMesh:
 			if _section_mesh != visual.mesh:
@@ -245,7 +245,7 @@ func foam_footprint_shape(water_y: float) -> Dictionary:
 			return result
 		if visual.mesh is BoxMesh:
 			var box := visual.mesh as BoxMesh
-			var half := box.size * scale * 0.5
+			var half := box.size * mesh_scale * 0.5
 			if water_y < center.y - half.y - 0.1 or water_y > center.y + half.y + 0.1:
 				continue
 			var axis := visual.global_transform.basis.x
@@ -254,11 +254,11 @@ func foam_footprint_shape(water_y: float) -> Dictionary:
 				"angle": atan2(axis.z, axis.x)}
 		if visual.mesh is CylinderMesh:
 			var cylinder := visual.mesh as CylinderMesh
-			var half_height := cylinder.height * scale.y * 0.5
+			var half_height := cylinder.height * mesh_scale.y * 0.5
 			if water_y < center.y - half_height - 0.1 or water_y > center.y + half_height + 0.1:
 				continue
 			return {"kind": "circle", "center": Vector2(center.x, center.z),
-				"radius": cylinder.bottom_radius * maxf(scale.x, scale.z)}
+				"radius": cylinder.bottom_radius * maxf(mesh_scale.x, mesh_scale.z)}
 	return {}
 
 
@@ -285,8 +285,8 @@ func water_interaction_shape(water_y: float) -> Dictionary:
 
 
 func _rig_interaction_shape(visual: Node3D) -> Dictionary:
-	var position := _target.global_position
-	var origin := Vector2(position.x, position.z)
+	var world_position := _target.global_position
+	var origin := Vector2(world_position.x, world_position.z)
 	var now := Time.get_ticks_msec()
 	if visual != _rig_section_visual or now >= _rig_section_due_ms:
 		var segments: Array[Vector4] = visual.waterline_rig_segments()

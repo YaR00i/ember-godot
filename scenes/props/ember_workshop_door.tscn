@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_interact.gd" id="door"]
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_color = Color(0.34, 0.22, 0.13, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="post"]
+material = SubResource("wood")
+size = Vector3(0.18, 2.3, 0.18)
+
+[sub_resource type="BoxMesh" id="lintel"]
+material = SubResource("wood")
+size = Vector3(1.65, 0.2, 0.2)
+
+[sub_resource type="BoxShape3D" id="reach"]
+size = Vector3(1.6, 2.1, 0.5)
+
+[node name="Door" type="Area3D"]
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+script = ExtResource("door")
+kind = "door"
+
+[node name="LeftPost" type="MeshInstance3D" parent="."]
+position = Vector3(-0.73, 1.1, 0)
+mesh = SubResource("post")
+
+[node name="RightPost" type="MeshInstance3D" parent="."]
+position = Vector3(0.73, 1.1, 0)
+mesh = SubResource("post")
+
+[node name="Lintel" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.2, 0)
+mesh = SubResource("lintel")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+position = Vector3(0, 1, 0)
+shape = SubResource("reach")

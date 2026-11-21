@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_day2_morning"
+document = {
+  "id": "chapter1_day2_morning",
+  "nameRu": "Встреча с Мирой",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "Я уже начала думать, что ты проспал отлив.",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Кай",
+      "textRu": "Я успел. Через площадь и опушку на дальний берег?",
+      "next": "line_2"
+    },
+    {
+      "id": "line_2",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "Да. На площади уже готовят ярмарку. Если задержимся у прилавков, смотри, чтоб снова не забыть, куда шёл.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

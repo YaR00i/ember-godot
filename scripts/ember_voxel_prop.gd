@@ -6,11 +6,12 @@ signal surface_materials_changed
 ## Instance of a voxel PackedScene on an authored map.
 
 const WaterContact := preload("res://scripts/ember_water_contact_3d.gd")
-const RuntimeShadowLod := preload("res://scripts/ember_runtime_shadow_lod.gd")
 const ObjectMoss := preload("res://scripts/ember_object_moss.gd")
 
 @export var model_id := ""
 @export var placement_id := ""
+## Scene-owned light choice for a solid prop. The default follows the map.
+@export_storage var solid_light_mode_override := -1
 @export_storage var voxels_per_block := 16
 @export_storage var block_world_size := 16.0
 @export_storage var moss_mask := PackedByteArray():
@@ -78,6 +79,7 @@ var _published_material: Material
 ## Not exported: an editor draft never becomes embedded gameplay state.
 var _external_meshes: Dictionary={}
 var _external_active:=false
+var _hedge_visual: MeshInstance3D
 var authoring_source: EmberVoxelModelResource
 var authoring_preview: WeakRef
 static var _solid_sources:Dictionary={}
@@ -125,17 +127,19 @@ var packed_detail_path := ""
 var packed_detail_mesh: ArrayMesh
 var packed_detail_wanted := false
 var _runtime_physics_state:Array=[] # Derived body processing state; never a new collider.
-var _runtime_shadow: RefCounted
+const PresentationEvents = preload("res://scripts/ember_world_diagnostic_events.gd")
+var _detail_consumer:WeakRef # Transient carrier lease, never authored/exported.
 
-func update_runtime_shadow_lod(state:Dictionary)->bool:
-	if _runtime_shadow==null:_runtime_shadow=RuntimeShadowLod.new()
-	return _runtime_shadow.update(self,state)
+func hold_detail_source(consumer:Node)->void:
+	_detail_consumer=weakref(consumer) if consumer!=null else null
+	if consumer!=null:restore_object_detail(0)
+	else:
+		_distance_ready=false
+		var map:=_owning_map()
+		if map!=null:map._object_detail_poll=0.0
 
-func recheck_runtime_shadow_receivers(state:Dictionary)->bool:
-	return _runtime_shadow!=null and _runtime_shadow.recheck_receivers(state)
-
-func restore_runtime_shadow_lod()->void:
-	if _runtime_shadow!=null:_runtime_shadow.restore()
+func detail_source_held()->bool:
+	return _detail_consumer!=null and is_instance_valid(_detail_consumer.get_ref())
 
 func runtime_physics_safe()->bool:
 	if Engine.is_editor_hint() or authoring_source!=null or (authoring_preview!=null and is_instance_valid(authoring_preview.get_ref())):return false
@@ -179,6 +183,7 @@ func object_detail_base()->ArrayMesh:
 	return visual.mesh as ArrayMesh if visual!=null else null
 
 func object_detail_safe()->bool:
+	if detail_source_held():return false
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
 	if visual==null or not visual.mesh is ArrayMesh:return false
 	# A direct authored replacement must never be mistaken for our old carrier.
@@ -207,7 +212,6 @@ func object_far_preparation_mesh() -> ArrayMesh:
 
 
 func apply_object_detail(resident:bool)->void:
-	restore_runtime_shadow_lod()
 	_distance_managed=true;_distance_resident=resident
 	for look in _tree_meshes.keys():
 		if look!=0:_tree_meshes.erase(look)
@@ -218,12 +222,12 @@ func apply_object_detail(resident:bool)->void:
 	_distance_ready=true
 
 func restore_object_detail(look:int)->void:
-	restore_runtime_shadow_lod()
 	_distance_managed=false;_distance_resident=true;_distance_ready=false
 	_distance_mesh=null;_distance_source=null;_distance_flat_mesh=null
 	set_world_look(look)
 
 func object_lod_allowed()->bool:
+	if detail_source_held():return false
 	if not _distance_managed:return false
 	if not _distance_resident:return true
 	# Preparation residency follows the player. Render LOD follows the camera:
@@ -237,10 +241,13 @@ func object_lod_allowed()->bool:
 
 func install_object_lod(source:ArrayMesh,mesh:ArrayMesh)->void:
 	if not object_lod_allowed() or object_detail_base()!=source or not object_detail_safe():return
-	restore_runtime_shadow_lod()
 	_distance_source=source;_distance_mesh=mesh
-	get_node("Mesh").mesh=mesh
+	var visual := get_node("Mesh") as MeshInstance3D
+	visual.mesh=mesh
 	_bind_map_lighting()
+	if PresentationEvents.active:
+		PresentationEvents.record(self,"static","published",{"local_id":"index_lod","reason":"NATIVE_INDEX_LOD_ATTACHED",
+			"representation":"native_index_lod","bounds":object_detail_bounds(),"asset":model_id,"render_node":str(visual.get_path())})
 
 func _set_far_object_detail(visual:MeshInstance3D)->void:
 	if visual.mesh.surface_get_name(0)=="tree_bark":
@@ -260,7 +267,7 @@ func _set_far_object_detail(visual:MeshInstance3D)->void:
 			if source!=null and not source.solid_surface.is_empty():
 				# Preserve the accepted face IDs, pigment/weathering and UV layout.
 				# Only fine form drift is omitted. The flat carrier is shared by hull.
-				_distance_flat_mesh=load("res://scripts/ember_solid_material_layers.gd").prepared_mesh(_hull_mesh,func():return EmberVoxelPrefab.model_of(source.to_definition()))
+				_distance_flat_mesh=load("res://scripts/ember_solid_material_layers.gd").prepared_mesh(_hull_mesh,func():return EmberVoxelPrefab.model_of(source.to_definition(true)))
 		visual.mesh=_distance_flat_mesh
 		_solid_look=SOLID_LOOK_DETAILED
 		refresh_solid_material()
@@ -288,7 +295,6 @@ func _remember_tree_overrides(visual:MeshInstance3D,capture_reset:=false)->void:
 
 
 func apply_voxel_light_settings(map: EmberMapLoader) -> void:
-	restore_runtime_shadow_lod()
 	var visual := get_node_or_null("Mesh") as MeshInstance3D
 	if visual == null or visual.mesh == null or visual.mesh.get_surface_count() == 0: return
 	# Named presentation surfaces belong to ArrayMesh, not primitive placeholders.
@@ -333,7 +339,6 @@ func _bind_map_lighting() -> void:
 
 
 func set_world_look(look: int) -> void:
-	restore_runtime_shadow_lod()
 	var visual := get_node_or_null("Mesh") as MeshInstance3D
 	if visual == null or not visual.mesh is ArrayMesh or visual.mesh.get_surface_count() == 0: return
 	if visual.mesh.surface_get_name(0)=="tree_bark":_remember_tree_overrides(visual)
@@ -406,12 +411,29 @@ func _ready() -> void:
 	if get_meta("ember_solid_source",false) or (mesh != null and mesh.mesh is ArrayMesh and mesh.mesh.get_surface_count()>0 and mesh.mesh.surface_get_name(0)=="solid_surface"):
 		_apply_voxel_scale()
 		if not queued:refresh_solid_material()
-		if has_node("Collision/Shape"):add_to_group(&"ember_solid_surface")
+		if has_node("Collision/Shape"):
+			add_to_group(&"ember_solid_surface")
+			if map!=null:map._update_solid_floor_prop(self)
 	if not queued and _world_look<0 and get_meta("ember_external_source",false):
 		var source:=_solid_source()
 		if source!=null and not source.external_surface.is_empty():set_world_look(0)
 	if not queued and not moss_mask.is_empty() and _has_bark(mesh): _apply_tree_moss(mesh)
 	_sync_water_contact()
+	if mesh != null and mesh.mesh != null and str(mesh.mesh.get_meta("tree_surface_contract", "")).ends_with(":foliage-volume-v1"):
+		# Inherited mesh transforms reopen at prefab scale. The instance owns the map scale.
+		_apply_voxel_scale()
+		var snap := load("res://addons/ember_import/ember_hedge_snap.gd")
+		if snap.profile(self) != Vector4.ZERO:
+			_hedge_visual = mesh
+			mesh.visibility_changed.connect(_queue_hedge_crown)
+			surface_materials_changed.connect(_queue_hedge_crown)
+			_queue_hedge_crown()
+
+
+func _queue_hedge_crown() -> void:
+	var map := _owning_map()
+	if is_instance_valid(map):
+		map.queue_hedge_crowns()
 
 
 func _sync_water_contact() -> void:
@@ -429,19 +451,18 @@ func _sync_water_contact() -> void:
 
 
 func apply_solid_light(mode: int,gray: bool) -> void:
-	restore_runtime_shadow_lod()
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
 	if visual==null or not visual.mesh is ArrayMesh or visual.mesh.get_surface_count()==0 or visual.mesh.surface_get_name(0)!="solid_surface":return
 	var material:=visual.get_active_material(0) as ShaderMaterial
 	if material==null:return
-	if material.get_shader_parameter("material_light_mode")==mode and material.get_shader_parameter("material_gray_preview")==gray:return
+	var light_mode := solid_light_mode_override if solid_light_mode_override in [0, 1, 2] else mode
+	if material.get_shader_parameter("material_light_mode")==light_mode and material.get_shader_parameter("material_gray_preview")==gray:return
 	material=material.duplicate() as ShaderMaterial
-	material.set_shader_parameter("material_light_mode",mode);material.set_shader_parameter("material_gray_preview",gray)
+	material.set_shader_parameter("material_light_mode",light_mode);material.set_shader_parameter("material_gray_preview",gray)
 	visual.material_override=material
 
 
 func refresh_solid_material() -> void:
-	restore_runtime_shadow_lod()
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
 	if visual==null or not visual.mesh is ArrayMesh:return
 	if not visual.mesh.has_meta("solid_surface_material_ids"):
@@ -475,7 +496,6 @@ var _volume_shapes: Dictionary = {}
 var _published_volume_shape: Shape3D
 
 func install_prepared_looks(meshes:Array[ArrayMesh])->void:
-	restore_runtime_shadow_lod()
 	_living_mesh=meshes[0];_hull_mesh=meshes[1];_voxel_mesh=meshes[2]
 	get_node("Mesh").mesh=_hull_mesh
 
@@ -502,7 +522,6 @@ func authoring_visual_state() -> Dictionary:
 
 ## A Canvas Save/Undo installs a new published mesh before restoring its look.
 func refresh_authoring_projection() -> void:
-	restore_runtime_shadow_lod()
 	_distance_mesh=null;_distance_source=null;_distance_flat_mesh=null;_distance_ready=false
 	var visual := get_node_or_null("Mesh") as MeshInstance3D
 	var solid: bool = _hull_mesh != null or (visual != null and visual.mesh != null and visual.mesh.get_surface_count()>0 and visual.mesh.surface_get_name(0)=="solid_surface")
@@ -521,7 +540,6 @@ func refresh_authoring_projection() -> void:
 
 ## Display only: collision, floor and Source stay on the hull.
 func set_solid_look(look: int) -> bool:
-	restore_runtime_shadow_lod()
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
 	if visual==null or not visual.mesh is ArrayMesh or look not in [SOLID_LOOK_LOW_POLY,SOLID_LOOK_VOXEL,SOLID_LOOK_DETAILED]:return false
 	if _hull_mesh==null:
@@ -646,15 +664,17 @@ func _sync_living(pattern: EmberCompactTerrainPattern,id: String) -> void:
 		var have:=current[slot] if slot<current.size() else 0.0
 		if not is_equal_approx(have,wanted):same=false
 	if same:return
-	restore_runtime_shadow_lod()
 	_living_mesh=_living_for(pattern,id)
 	visual.mesh=_living_mesh if _living_mesh!=null else _hull_mesh
 	refresh_solid_material()
 
 
 func _notification(what: int) -> void:
+	if what==NOTIFICATION_ENTER_TREE and is_in_group(&"ember_solid_surface"):
+		_notify_surface_change.call_deferred()
+	if what == NOTIFICATION_ENTER_TREE and is_instance_valid(_hedge_visual):
+		_queue_hedge_crown.call_deferred()
 	if what==NOTIFICATION_TRANSFORM_CHANGED:
-		restore_runtime_shadow_lod()
 		set_runtime_physics_active(true)
 		var map:=_owning_map()
 		if map!=null:map.invalidate_physics_activity()
@@ -663,9 +683,10 @@ func _notification(what: int) -> void:
 		if is_node_ready():
 			_floor_grid.clear()
 			_notify_surface_change()
+			if is_instance_valid(_hedge_visual) and map != null:
+				map.queue_hedge_crowns()
 	# Save the published prefab, not a generated presentation override in the map.
 	if what == NOTIFICATION_EDITOR_PRE_SAVE:
-		restore_runtime_shadow_lod()
 		set_runtime_physics_active(true)
 	if what == NOTIFICATION_EDITOR_PRE_SAVE and (_world_look >= 0 or _tree_moss_material != null):
 		var visual := get_node_or_null("Mesh") as MeshInstance3D
@@ -905,7 +926,6 @@ func preview_solid_material_light(pattern: EmberCompactTerrainPattern,id: String
 
 
 func _invalidate_floor_faces() -> void:
-	restore_runtime_shadow_lod()
 	set_runtime_physics_active(true)
 	var map:=_owning_map()
 	if map!=null:map.invalidate_physics_activity()
@@ -917,24 +937,25 @@ func _invalidate_floor_faces() -> void:
 	_notify_surface_change()
 
 func _exit_tree()->void:
+	if is_instance_valid(_hedge_visual):
+		_queue_hedge_crown()
 	packed_detail_path = ""
 	packed_detail_mesh = null
 	packed_detail_wanted = false
-	restore_runtime_shadow_lod()
 	set_runtime_physics_active(true)
-	_notify_surface_change()
+	_notify_surface_change(false)
 
-func _notify_surface_change()->void:
+func _notify_surface_change(active:=true)->void:
 	if not is_inside_tree():return
+	var map:=_owning_map()
+	if map!=null and is_in_group(&"ember_solid_surface"):map._update_solid_floor_prop(self,active)
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
 	if visual==null or visual.mesh==null:return
 	# Children may already have left the tree during the parent's exit.
 	var bounds:AABB=visual.global_transform*(_hull_mesh if _hull_mesh!=null else visual.mesh).get_aabb() if visual.is_inside_tree() else _surface_change_bounds
 	var changed:=bounds.merge(_surface_change_bounds) if _surface_change_bounds.has_volume() else bounds
 	_surface_change_bounds=bounds
-	var ancestor:=get_parent()
-	while ancestor!=null and not ancestor is EmberMapLoader:ancestor=ancestor.get_parent()
-	if ancestor is EmberMapLoader:ancestor.surface_object_changed.emit(changed)
+	if map!=null:map.surface_object_changed.emit(changed)
 
 ## Local physical data also supplies the stable scatter signature. Computing
 ## that signature must not eagerly build a world-space query index per prop.
@@ -948,7 +969,7 @@ func _prepare_floor_data(physical:Mesh,shape:Shape3D)->void:
 	if _floor_data_ready:return
 	var canonical:=physical.get_faces()
 	_floor_faces=shape.get_faces() if _hull_mesh!=null and _hull_mesh.get_meta("solid_volume_boundary",false) and shape is ConcavePolygonShape3D else canonical
-	_floor_slots=PackedByteArray();_floor_slots.resize(_floor_faces.size()/3)
+	_floor_slots=PackedByteArray();_floor_slots.resize(int(float(_floor_faces.size())/3))
 	_floor_roles=physical.get_meta("solid_surface_roles",PackedStringArray())
 	if _floor_faces==canonical and physical.get_surface_count()==1:
 		var arrays:=physical.surface_get_arrays(0)
@@ -976,15 +997,15 @@ func _floor_bin(key:Vector2i,cell_size:float)->PackedInt32Array:
 	# the same inclusive triangle bounds and triangle order as the full index.
 	if _floor_bin_bounds.is_empty():
 		var frame:=_floor_world_transform
-		_floor_bin_bounds.resize((_floor_faces.size()/3)*4)
+		_floor_bin_bounds.resize((int(float(_floor_faces.size())/3))*4)
 		for i in range(0,_floor_faces.size(),3):
 			var a:Vector3=frame*_floor_faces[i];var b:Vector3=frame*_floor_faces[i+1];var c:Vector3=frame*_floor_faces[i+2]
 			var low:=a.min(b).min(c)/cell_size;var high:=a.max(b).max(c)/cell_size
-			var at:int=(i/3)*4
+			var at:int=(int(float(i)/3))*4
 			_floor_bin_bounds[at]=floori(low.x);_floor_bin_bounds[at+1]=floori(low.z)
 			_floor_bin_bounds[at+2]=floori(high.x);_floor_bin_bounds[at+3]=floori(high.z)
 	for at in range(0,_floor_bin_bounds.size(),4):
-		if key.x>=_floor_bin_bounds[at] and key.x<=_floor_bin_bounds[at+2] and key.y>=_floor_bin_bounds[at+1] and key.y<=_floor_bin_bounds[at+3]:candidates.append((at/4)*3)
+		if key.x>=_floor_bin_bounds[at] and key.x<=_floor_bin_bounds[at+2] and key.y>=_floor_bin_bounds[at+1] and key.y<=_floor_bin_bounds[at+3]:candidates.append((int(float(at)/4))*3)
 	_floor_grid[key]=candidates
 	return candidates
 
@@ -999,7 +1020,7 @@ func detail_surface_signature()->Array:
 
 func surface_floor_bounds() -> AABB:
 	var visual:=get_node_or_null("Mesh") as MeshInstance3D
-	if visual==null or visual.mesh==null:return AABB()
+	if visual==null or visual.mesh==null or not visual.is_inside_tree():return AABB()
 	var physical:Mesh=_hull_mesh if _hull_mesh!=null else _tree_meshes[0] if not _tree_meshes.is_empty() else visual.mesh
 	return visual.global_transform*physical.get_aabb()
 
@@ -1029,7 +1050,7 @@ func surface_floor_sample(point: Vector3) -> Dictionary:
 		var world := visual.to_global(hit)
 		if world.y>best:
 			best=world.y
-			best_slot=_floor_slots[i/3]
+			best_slot=_floor_slots[int(float(i)/3)]
 			normal=visual.global_basis.inverse().transposed()*((faces[i+2]-faces[i]).cross(faces[i+1]-faces[i])).normalized()
 	if best==-INF:return {"solid":false}
 	var role:String=_floor_roles[best_slot] if best_slot<_floor_roles.size() and not _floor_roles[best_slot].is_empty() else "stone"
@@ -1043,7 +1064,6 @@ func configure_voxel_scale(density: int, world_size: float) -> void:
 
 
 func _apply_voxel_scale() -> void:
-	restore_runtime_shadow_lod()
 	for child_name in ["Mesh", "ShadowBody"]:
 		var visual := get_node_or_null(child_name) as MeshInstance3D
 		if visual:

@@ -14,19 +14,28 @@ var _samples:Array=[]
 var _viewports:Array[Viewport]=[]
 var _exit_seconds:=0.0
 var _spikes:=0
+var _pipeline_monitors:Dictionary={}
 
 static func enabled()->bool:
 	return "--ember-profile" in OS.get_cmdline_user_args()
 
 static func start()->void:
 	if not enabled():return
+	stages.clear()
+	Storage.reset_diagnostics()
 	active=true;started_us=Time.get_ticks_usec();Storage.diagnostics_enabled=true
 
 static func stage(label:String)->void:
 	if active:stages.append({"event":"stage","at_ms":(Time.get_ticks_usec()-started_us)/1000.0,"label":label})
 
+static func span(label:String,begin_us:int,details:Dictionary={})->void:
+	if not active:return
+	stages.append({"event":"span","at_ms":(Time.get_ticks_usec()-started_us)/1000.0,"label":label,"duration_ms":(Time.get_ticks_usec()-begin_us)/1000.0,"details":details})
+
 func _ready()->void:
 	_world=get_parent()
+	for local_name:String in ClassDB.class_get_integer_constant_list("Performance"):
+		if "PIPELINE_COMPILATIONS" in local_name:_pipeline_monitors[local_name]=ClassDB.class_get_integer_constant("Performance",local_name)
 	if "--ember-profile-sphere" in OS.get_cmdline_user_args():
 		var anomaly=_world.get_node_or_null("Map/WorldAnomaly")
 		if anomaly!=null:anomaly.enabled=true;stage("sphere_enabled_by_probe")
@@ -48,6 +57,7 @@ func _collect_viewports(node:Node)->void:
 
 func _emit(entry:Dictionary)->void:
 	entry["at_ms"] = entry.get("at_ms",(Time.get_ticks_usec()-started_us)/1000.0)
+	entry["process_uptime_ms"] = started_us / 1000.0 + float(entry.at_ms)
 	if _file!=null:_file.store_line(JSON.stringify(entry))
 
 func _state()->Dictionary:
@@ -55,11 +65,22 @@ func _state()->Dictionary:
 	if map==null:return {}
 	var projection=map._visual_surface_projection
 	var result:={"look":map.world_look,"play_ready":_world._startup_complete,"foliage_pending":0,"instances":0}
+	result.pipelines={}
+	for local_name:String in _pipeline_monitors:result.pipelines[local_name]=Performance.get_monitor(_pipeline_monitors[local_name])
 	if is_instance_valid(projection):
 		result["terrain_pending"]=projection.pending_tile_count()
 		result["physics_pending"]=projection.pending_physics_chunk_count()
 		result["lod_pending"]=projection.pending_runtime_lod_count()
 		result["look_pending"]=projection._look_pending.size()
+		var provider:RefCounted=projection.height_source
+		if provider!=null:
+			result.native_input={"cache_hits":provider.water_input_hits,"sampled_cells":provider.water_sampled_cells}
+			# Legacy projection's counter includes water tile publication. Native
+			# collision was committed synchronously before the provider handoff.
+			result.legacy_physics_counter=result.physics_pending
+			result.physics_pending=0;result.native_collision_ready=true
+			result.water_geometry_pending=projection.pending_tile_count()
+		result.objects=map.object_detail_profile()
 	for patch in get_tree().get_nodes_in_group("ember_grass_patches"):
 		if not map.is_ancestor_of(patch):continue
 		if patch.detail_preparation_pending():result.foliage_pending+=1
@@ -103,7 +124,9 @@ func _process(_delta:float)->void:
 	if now-started_us>600000000:finish("timeout",1)
 	elif _ready_us>0 and _exit_seconds>0 and now-_ready_us>=_exit_seconds*1000000:finish("complete",0)
 
-func finish(reason:String,code:int)->void:
+func finish(reason:String,code:int,exit_tree:=true)->void:
+	for event in stages:_emit(event)
+	stages.clear()
 	var map=_world.get_node_or_null("Map")
 	var projection=map._visual_surface_projection if map!=null else null
 	_emit({"event":"end","reason":reason,"state":_state(),"terrain_profile":projection.profile_snapshot() if is_instance_valid(projection) else {},"caches":Storage.diagnostics_snapshot(),"cache_records":Storage.diagnostic_records()})
@@ -112,4 +135,5 @@ func finish(reason:String,code:int)->void:
 		var image_path:=_file.get_path().trim_suffix(".jsonl")+".png" if _file!=null else ""
 		if not image_path.is_empty():get_viewport().get_texture().get_image().save_png(image_path)
 	if _file!=null:_file.flush();_file.close();_file=null
-	get_tree().quit(code)
+	active=false;Storage.diagnostics_enabled=false
+	if exit_tree:get_tree().quit(code)

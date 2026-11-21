@@ -178,7 +178,7 @@ static func decay(raw: Variant) -> Dictionary:
 		var values: Array[int] = []
 		for value in durations(timers):
 			if value > 1: values.append(value - 1)
-		if not values.is_empty(): result[str(raw_id)] = values if timers is Array else values[0]
+		if not values.is_empty(): result[str(raw_id)] = (values as Variant) if timers is Array else values[0]
 	return result
 
 

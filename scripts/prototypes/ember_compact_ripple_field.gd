@@ -34,12 +34,12 @@ static func build_image() -> Image:
 			for dz in range(-2, 3):
 				for dx in range(-2, 3):
 					var neighbour := cell + Vector2i(dx, dz)
-					var seed := seeds[posmod(neighbour.x, PERIOD) + posmod(neighbour.y, PERIOD) * PERIOD]
-					var delta := point - Vector2(seed.x + neighbour.x - posmod(neighbour.x, PERIOD), seed.y + neighbour.y - posmod(neighbour.y, PERIOD))
+					var random_seed := seeds[posmod(neighbour.x, PERIOD) + posmod(neighbour.y, PERIOD) * PERIOD]
+					var delta := point - Vector2(random_seed.x + neighbour.x - posmod(neighbour.x, PERIOD), random_seed.y + neighbour.y - posmod(neighbour.y, PERIOD))
 					var distance := delta.length_squared()
 					if distance >= 1.44: continue
 					var support := maxf(1.0 - distance / 1.44, 0.0)
-					var contribution := exp(-(distance + seed.z) * 5.0) * support * support * support
+					var contribution := exp(-(distance + random_seed.z) * 5.0) * support * support * support
 					gradient += delta * contribution
 					weight += contribution
 			gradient /= maxf(weight, 0.00001)

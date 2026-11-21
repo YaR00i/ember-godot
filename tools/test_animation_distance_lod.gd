@@ -85,6 +85,10 @@ func make_fixture() -> void:
 	visual.unit = 1.0
 	visual.loaded = true
 	visual.current_motion = "idle"
+	# The real visual updates its avatar's crate/bracing offset before sampling.
+	# This synthetic rig still needs that container even without an imported mesh.
+	visual.avatar = Node3D.new()
+	visual.add_child(visual.avatar)
 	rig = Skeleton3D.new()
 	rig.name = "Rig"
 	rig.add_bone("Root")
@@ -137,14 +141,14 @@ func reset_motion() -> void:
 
 
 func sample(label: String, distance: float, shown := true, protected := false,
-		has_camera := true, behind := false, frames := 120) -> Lod:
+		has_camera := true, behind := false, frames := 120, crowd_pixels := INF) -> Lod:
 	reset_motion()
 	var scheduler := Lod.new(17)
 	camera.position = Vector3(0, 0.74, -distance if behind else distance)
 	camera.rotation = Vector3.ZERO
 	for frame in frames:
 		scheduler.advance(player, 1.0 / 120.0, camera if has_camera else null,
-			Vector3(0, 0.74, 0), 1.48, 1.0, protected, shown)
+			Vector3(0, 0.74, 0), 1.48, 1.0, protected, shown, crowd_pixels)
 	counts[label] = evaluations
 	return scheduler
 
@@ -203,6 +207,18 @@ func run() -> void:
 		scheduler.advance(player, 1.0 / 120.0, camera, Vector3(0, 0.74, 0), 1.48, 1.0, false, true)
 	counts.hysteresis = evaluations
 	check(evaluations >= 29 and evaluations <= 31, "boundary oscillation keeps 30Hz tier")
+	sample("crowd_medium", 12.0, true, false, true, false, 120, 108.0)
+	check(evaluations >= 29 and evaluations <= 31, "ordinary medium-size character samples at 30Hz")
+	scheduler = sample("crowd_small", 12.0, true, false, true, false, 120, 62.0)
+	check(evaluations >= 19 and evaluations <= 21, "small ordinary character samples at 20Hz")
+	var before_zoom := evaluations
+	scheduler.advance(player, 1.0 / 120.0, camera, Vector3(0, 0.74, 0), 1.48, 1.0, false, true, 225.0)
+	check(evaluations == before_zoom + 1, "zoom refreshes the pose immediately")
+	check(absf(player.current_animation_position - 121.0 / 120.0) < 0.001, "zoom retains elapsed clip phase")
+	sample("crowd_close", 6.0, true, false, true, false, 120, 62.0)
+	check(evaluations == 120, "nearby character remains smooth even at low resolution")
+	sample("crowd_protected", 25.0, true, true, true, false, 120, 62.0)
+	check(evaluations == 120, "party and important characters retain full rate")
 	# Playback speed is integrated at the original tick, not applied retroactively.
 	reset_motion()
 	scheduler = Lod.new(9)
@@ -261,6 +277,7 @@ func run() -> void:
 		native_visual.set_process(false)
 		check(native_visual.setup(native_leader, 16.0), "native Hoshi setup succeeds")
 		check(native_visual._animation_full_rate, "native setup protects the actual leader")
+		check(not native_visual._hair_controller.camera_visibility_enabled, "party lighting remains full rate")
 		check(native_visual.motion.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL, "native setup disables automatic double advancement")
 		native_info.bones = native_visual.skeleton.get_bone_count()
 		native_info.modifiers = native_visual.skeleton.find_children("*", "SkeletonModifier3D", true, false).size()
@@ -288,6 +305,25 @@ func run() -> void:
 		body.add_child(native_npc)
 		native_npc.set_process(false)
 		check(native_npc.setup(body, 1.0), "native nonparty Hoshi setup succeeds")
+		native_npc.crowd_pose_lod = true
+		native_npc._update_animation_importance()
+		var hair = native_npc._hair_controller
+		check(hair.camera_visibility_enabled, "civilian lighting uses camera visibility")
+		var saved_camera := camera.transform
+		var center: Vector3 = native_npc.avatar.to_global(hair._camera_bounds.get_center())
+		camera.position = center + Vector3(0, 0, 10)
+		camera.look_at(center + Vector3(0, 0, 20))
+		await process_frame
+		hair._last_frame.clear()
+		hair._process(0.0)
+		check(hair._last_frame.is_empty(), "offscreen civilian skips lighting writes")
+		camera.look_at(center)
+		await process_frame
+		hair._process(0.0)
+		check(not hair._last_frame.is_empty(), "camera return refreshes native lighting")
+		camera.transform = saved_camera
+		native_npc.crowd_pose_lod = false
+		native_npc._update_animation_importance()
 		native_npc.motion.advance(0.0)
 		var springs := native_npc.skeleton.find_children("*", "SpringBoneSimulator3D", true, false)
 		check(not springs.is_empty(), "native avatar has actual spring chains")
@@ -312,7 +348,9 @@ func run() -> void:
 			check(evaluations >= 14 and evaluations <= 16 if distance > 40.0 else evaluations == 120, label + " retains body sampling")
 			check(probe.changed_samples == 0, label + " has zero actual spring bone changes")
 		# Hub hero is important independently of the active-party owner or count.
+		native_npc.crowd_pose_lod = true
 		native_npc.important_character = true
+		check(not hair.camera_visibility_enabled, "important hub hero keeps lighting offscreen")
 		check(native_npc._animation_full_rate and not Lod.is_party_visual(body), "explicit hub importance is independent of party")
 		for spring: SpringBoneSimulator3D in springs:
 			check(spring.active, "hub hero restores authored active springs")

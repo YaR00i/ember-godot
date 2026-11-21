@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "clear_barrier_cell"
+display_name = "Открыть проход"
+description = "Убирает боевую преграду с клетки."
+operation = 3
+block_mode = 1

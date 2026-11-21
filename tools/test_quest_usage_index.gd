@@ -77,6 +77,12 @@ func _init() -> void:
 			or (backlink.get("eventIds", []) as Array).size() != 2
 		):
 			errors.append("scene backlink lost authoring owner, NodePath, or matching event writers")
+	interact.script_id = "unrelated_primary"
+	interact.fallback_script_id = "demo_action"
+	scene_entries = UsageIndex.scene_entries(scene_root, quest, entries)
+	if scene_entries.size() != 1 or scene_entries[0].get("scriptId") != "demo_action" \
+			or (scene_entries[0].get("eventIds", []) as Array).size() != 2:
+		errors.append("the scene backlink should identify the fallback chain and its quest writers")
 	scene_root.free()
 	if not errors.is_empty():
 		printerr("FAIL quest usage index")

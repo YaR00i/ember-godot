@@ -125,6 +125,8 @@ varying flat vec3 smooth_slots;
 #ifndef EMBER_GRASS_COVER
 #include "res://shaders/ember_object_moss.gdshaderinc"
 #include "res://shaders/ember_object_snow.gdshaderinc"
+#else
+#include "res://world_look/plant_motion.gdshaderinc"
 #endif
 #ifdef EMBER_SOLID_MATERIAL_LAYERS
 #include "res://shaders/ember_solid_material_layers.gdshaderinc"
@@ -141,6 +143,9 @@ void vertex() {
 	}
 #ifdef EMBER_PAINTERLY_STUDY
 	painterly_blade_height = clamp(VERTEX.y / 0.14, 0.0, 1.0);
+#endif
+#ifdef EMBER_GRASS_COVER
+	VERTEX = ember_plant_bend(VERTEX, MODEL_MATRIX, clamp(VERTEX.y / 0.14, 0.0, 1.0));
 #endif
 	terrain_position = VERTEX;
 	ember_anomaly_vertex(VERTEX, NORMAL, MODEL_MATRIX, VERTEX_ID);

@@ -9,6 +9,7 @@ var player: EmberPlayer
 var map_loader: EmberMapLoader
 var map_display_name := "Локация"
 var blockers: Array[Control] = []
+var reset_mechanisms: Callable
 
 var _overlay: ColorRect
 var _resume_button: Button
@@ -56,6 +57,8 @@ func open_menu() -> void:
 	_overlay.visible = true
 	_feedback.text = ""
 	_test_panel.visible = EmberMapTransition.test_mode(_progress())
+	if _test_panel.visible and _test_destinations.item_count == 1:
+		_fill_test_destinations()
 	if is_instance_valid(player):
 		_mira_model.select(0 if player.mira_outfit_selected() and player.mira_outfit_available() else 1)
 		_mira_model.set_item_disabled(0, not player.mira_outfit_available())
@@ -133,6 +136,14 @@ func _load_game(slot: int) -> void:
 	previous.free()
 	tree.paused = false
 	_overlay.visible = false
+
+
+func _reset_scene_mechanisms() -> void:
+	var result: Error = reset_mechanisms.call()
+	if result == ERR_CANT_ACQUIRE_RESOURCE:
+		_feedback.text = "Освободи место в рюкзаке для предметов из гнёзд."
+	elif result != OK:
+		_feedback.text = "Не удалось сбросить механизмы."
 
 
 func _request_delete_slot(slot: int) -> void:
@@ -302,10 +313,10 @@ func _build_overlay() -> void:
 	var appearance := HBoxContainer.new()
 	content.add_child(appearance)
 	var appearance_label := Label.new()
-	appearance_label.text = "Модель Миры"
+	appearance_label.text = "Облик Миры на этой карте"
 	appearance.add_child(appearance_label)
 	_mira_model = OptionButton.new()
-	_mira_model.add_item("Камира · текущий костюм")
+	_mira_model.add_item("Мира · основной костюм")
 	_mira_model.add_item("Хоши · пробный облик")
 	_mira_model.item_selected.connect(func(index: int) -> void:
 		if is_instance_valid(player):
@@ -317,12 +328,24 @@ func _build_overlay() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(spacer)
 
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	content.add_child(actions)
 	_resume_button = Button.new()
+	_resume_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_resume_button.name = "ExplorePauseResume"
 	_resume_button.text = "Продолжить"
 	_resume_button.custom_minimum_size = Vector2(0, 50)
 	_resume_button.pressed.connect(close_menu)
-	content.add_child(_resume_button)
+	actions.add_child(_resume_button)
+	if reset_mechanisms.is_valid():
+		var reset_button := Button.new()
+		reset_button.name = "ExploreResetMechanisms"
+		reset_button.text = "Сбросить механизмы"
+		reset_button.tooltip_text = "Вернуть механизмы в исходное состояние и начать от входа на карту."
+		reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		reset_button.pressed.connect(_reset_scene_mechanisms)
+		actions.add_child(reset_button)
 	_quit_button = Button.new()
 	_quit_button.name = "ExplorePauseQuit"
 	_quit_button.custom_minimum_size = Vector2(0, 50)
@@ -342,7 +365,10 @@ func _build_location_test(content: VBoxContainer) -> void:
 	_test_panel = VBoxContainer.new()
 	_test_panel.visible = false
 	content.add_child(_test_panel)
-	toggle.pressed.connect(func() -> void: _test_panel.visible = not _test_panel.visible)
+	toggle.pressed.connect(func() -> void:
+		if not _test_panel.visible and _test_destinations.item_count == 1:
+			_fill_test_destinations()
+		_test_panel.visible = not _test_panel.visible)
 	var note := Label.new()
 	note.text = "После перехода сохранения отключены до выхода из игры."
 	note.add_theme_color_override("font_color", Color("a9b8d0"))
@@ -354,19 +380,11 @@ func _build_location_test(content: VBoxContainer) -> void:
 	_test_destinations.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_test_destinations)
 	_test_destinations.add_item("Выбери локацию")
-	for category: String in EmberMapTransition.TEST_DESTINATIONS:
-		_test_destinations.add_separator(category)
-		var locations: Dictionary = EmberMapTransition.TEST_DESTINATIONS[category]
-		for map_id: String in locations:
-			_test_destinations.add_item(locations[map_id])
-			var index := _test_destinations.item_count - 1
-			_test_destinations.set_item_metadata(index, map_id)
-			_test_destinations.set_item_disabled(index, not ResourceLoader.exists(EmberMapTransition.scene_path(map_id)))
 	var visit := Button.new()
 	visit.name = "ExploreVisitTestLocation"
 	visit.text = "Перейти"
 	visit.disabled = true
-	_test_destinations.item_selected.connect(func(index: int) -> void: visit.disabled = index == 0)
+	_test_destinations.item_selected.connect(func(index: int) -> void: visit.disabled = index <= 0 or _test_destinations.is_item_disabled(index))
 	visit.pressed.connect(_visit_test_location)
 	row.add_child(visit)
 	var compare := CheckButton.new()
@@ -377,6 +395,27 @@ func _build_location_test(content: VBoxContainer) -> void:
 		if is_instance_valid(player) and is_instance_valid(player.camera_rig) and is_instance_valid(map_loader):
 			player.camera_rig.apply_exploration_framing(map_loader.camera_fov, map_loader.camera_distance, map_loader.camera_polar, map_loader.imported_tile_size))
 	_test_panel.add_child(compare)
+	if is_instance_valid(map_loader) and map_loader.supports_world_light():
+		var light_row := HBoxContainer.new()
+		_test_panel.add_child(light_row)
+		var label := Label.new()
+		label.text = "Освещение"
+		light_row.add_child(label)
+		var light := OptionButton.new()
+		light.name = "ExploreTestWorldLight"
+		light.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		light_row.add_child(light)
+		light.add_item("Свет карты")
+		light.set_item_metadata(0, EmberLights.MAP_LIGHT)
+		for preset: int in EmberLights.WORLD_LIGHT_ORDER:
+			var index := light.item_count
+			light.add_item(EmberLights.MATERIAL_LIGHT_PRESETS[preset].name)
+			light.set_item_metadata(index, preset)
+			if preset == EmberMapTransition.test_world_light:
+				light.select(index)
+		light.item_selected.connect(func(index: int) -> void:
+			EmberMapTransition.test_world_light = light.get_item_metadata(index)
+			map_loader.apply_world_light(EmberMapTransition.test_world_light))
 	var reset := Button.new()
 	reset.name = "ExploreResetNotSave"
 	reset.text = "Reset · начать заново без сохранения"
@@ -388,6 +427,18 @@ func _build_location_test(content: VBoxContainer) -> void:
 	add_child(confirmation)
 	reset.pressed.connect(func() -> void: confirmation.popup_centered())
 	confirmation.confirmed.connect(_restart_test_session)
+
+func _fill_test_destinations() -> void:
+	var groups := EmberMapTransition.test_destinations()
+	for category: String in groups:
+		_test_destinations.add_separator(category)
+		var locations: Dictionary = groups[category]
+		for map_id: String in locations:
+			_test_destinations.add_item(locations[map_id])
+			var index := _test_destinations.item_count - 1
+			_test_destinations.set_item_metadata(index, map_id)
+			_test_destinations.set_item_disabled(index, not ResourceLoader.exists(EmberMapTransition.scene_path(map_id)))
+
 
 func _visit_test_location() -> void:
 	var index := _test_destinations.selected

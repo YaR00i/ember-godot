@@ -1,0 +1,61 @@
+[gd_resource type="Resource" format=3 uid="uid://b1o87ws7be8wc"]
+
+[ext_resource type="Script" uid="uid://cp6ugk61aennn" path="res://addons/ember_import/ember_mechanism_template.gd" id="1_gijsp"]
+
+[resource]
+script = ExtResource("1_gijsp")
+title = "Подъёмник"
+document = {
+"links": Array[Dictionary]([{
+"from": "lever",
+"port": 0,
+"to": "boarding_time"
+}, {
+"from": "boarding_time",
+"port": 0,
+"to": "lift"
+}]),
+"nodes": Array[Dictionary]([{
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "lever",
+"kind": "lever",
+"label": "Рычаг подъёмника",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(30, 40),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": ""
+}, {
+"character_weight": 1.0,
+"hold_seconds": 2.5,
+"id": "boarding_time",
+"kind": "delay",
+"label": "Время на посадку",
+"offset": Vector3(0, 40, 0),
+"position": Vector2(340, 40),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "lift",
+"kind": "drive",
+"label": "Поднять платформу",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(650, 40),
+"required_weight": 0.0,
+"return_on_off": true,
+"seconds": 3.4,
+"settle": 0.35,
+"target": "",
+"template_requirements": {
+"stop": 1
+}
+}])
+}
+allow_reset = true

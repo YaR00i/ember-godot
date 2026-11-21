@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/street_barrel/source.glb" id="1_y60ly"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ds1ha"]
+size = Vector3(0.40809998, 0.521866, 0.40809998)
+
+[node name="StreetBarrel" type="Node3D" unique_id=414786914]
+
+[node name="Model" type="Node3D" parent="." unique_id=1349566622 instance=ExtResource("1_y60ly")]
+transform = Transform3D(0.59710073, 0, 0, 0, 0.59710073, 0, 0, 0, 0.59710073, 0, 0, 0)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=137793964]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=844840971]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.260933, 0)
+shape = SubResource("BoxShape3D_ds1ha")

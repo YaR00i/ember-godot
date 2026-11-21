@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/street_wheelbarrow/source.glb" id="1_vuw3u"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_y4b0c"]
+size = Vector3(0.4403264, 0.6152302, 1.0626)
+
+[node name="StreetWheelbarrow" type="Node3D" unique_id=2098775170]
+
+[node name="Model" type="Node3D" parent="." unique_id=864934804 instance=ExtResource("1_vuw3u")]
+transform = Transform3D(0.8263764, 0, 0, 0, 0.8263764, 0, 0, 0, 0.8263764, 0, 2.4627933e-09, 0.13637635)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=395427101]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=1505743209]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3076151, 0)
+shape = SubResource("BoxShape3D_y4b0c")

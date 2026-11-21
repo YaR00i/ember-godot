@@ -67,6 +67,19 @@ var map: EmberMapLoader
 var toolbar: HBoxContainer
 var sidebar: PanelContainer
 var inspector_panel: PanelContainer
+var _inspector_view: Control
+var _inspector_content: VBoxContainer
+var _inspector_layout_queued := false
+var _world_scope: Label
+var _look_toggle: Button
+var _creation_toggle: Button
+var _creation_controls: VBoxContainer
+var _world_save_button: Button
+var _sidebar_body: VBoxContainer
+var _sidebar_scroll: ScrollContainer
+var _brush_settings: VBoxContainer
+var _compact_navigation_toggle: Button
+var _category_grid: GridContainer
 var inspector_title: Label
 var inspector_hint: Label
 var inspector_icon: TextureRect
@@ -178,6 +191,12 @@ var _compact_trace := TerrainDiagnostics.new()
 var _trace_button: Button
 var _terrain_diagnostics_button: Button
 var _terrain_diagnostics_summary: Label
+var _world_diagnostic_choice:OptionButton
+var _world_diagnostic_session:Node
+var _world_diagnostic_summary:Label
+var _world_diagnostic_viewport:Viewport
+var _world_diagnostic_previous_draw:=Viewport.DEBUG_DRAW_DISABLED
+var _world_diagnostic_refresh:=0.
 var _job_queued_usec := 0
 var _compact_brush := CompactBrush.new()
 var _compact_grid_view_key := ""
@@ -276,6 +295,7 @@ var _object_brush_workspace: VBoxContainer
 var _detail_brush_workspace: VBoxContainer
 var _object_brush_body: VBoxContainer
 var _object_brush_title: Label
+var _object_brush_help: Label
 var _object_brush_scroll: ScrollContainer
 var _object_brush_stop: Button
 var _object_brush_mode: bool:
@@ -369,9 +389,11 @@ func _parameter_toolbars() -> Array:
 
 func _present_parameter_panel(route: Dictionary) -> void:
 	_tools_workspace.hide(); _terrain_workspace.hide(); _workspace_tabs.hide(); sidebar.hide()
+	_queue_inspector_layout()
 	route.page.show(); inspector_panel.show()
 	if plugin != null:
-		plugin._set_world_editor_dock_active(active); plugin._world_editor_dock.make_visible()
+		plugin._set_world_editor_dock_active(active)
+		if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 		if route.has("preview"):
 			route.button.show(); plugin.make_bottom_panel_item_visible(route.preview)
 
@@ -430,9 +452,13 @@ func _on_material_variant_opened(id: String, role: String) -> void:
 
 func _sync_object_brush_controls() -> void:
 	if plugin == null or not is_instance_valid(plugin._object_brush): return
+	var brush: Node = plugin._object_brush
+	var module: bool = brush.is_hedge_module()
 	for property in _object_brush_controls:
-		_object_brush_controls[property].set_value_no_signal(plugin._object_brush.get(property))
-	_object_brush_title.text = "Кисть объектов · %s" % plugin._object_brush.model_id
+		_object_brush_controls[property].set_value_no_signal(brush.get(property))
+	_object_brush_controls.spacing_blocks.get_parent().visible = not module
+	_object_brush_title.text = ("Изгородь · " if module else "Кисть объектов · ") + brush.model_id
+	_object_brush_help.text = "Подведите к свободному стыку. Жёлтая точка — привязка. R поворачивает деталь. ЛКМ ставит, Esc завершает." if module else "ЛКМ ставит объект, ведение ЛКМ рисует мазок. Ctrl+Z отменяет мазок. Esc выключает кисть."
 
 
 func show_object_brush_panel() -> void:
@@ -441,7 +467,7 @@ func show_object_brush_panel() -> void:
 	if active:
 		_show_workspace(false); _category_changed(3,false)
 	else: _panel_host.open("objects")
-	plugin._world_editor_dock.make_visible()
+	if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 
 func close_object_brush_panel() -> void:
 	_panel_host.close("objects")
@@ -457,6 +483,7 @@ func close_map_creation_panel() -> void:
 func _show_workspace(terrain: bool) -> void:
 	if not can_leave_panel(): return
 	if not is_instance_valid(_terrain_workspace): return
+	_queue_inspector_layout()
 	if is_instance_valid(sidebar): sidebar.visible = active and not terrain
 	_tools_workspace.visible = not terrain
 	_terrain_workspace.visible = terrain
@@ -471,7 +498,7 @@ func _show_workspace(terrain: bool) -> void:
 		clear_terrain_generation_preview()
 		if is_instance_valid(_generation_panel): _generation_panel.hide()
 	if plugin != null and is_instance_valid(plugin._world_editor_dock):
-		plugin._world_editor_dock.make_visible()
+		if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 
 func _close_generation_panel() -> void:
 	clear_terrain_generation_preview()
@@ -2604,12 +2631,7 @@ func _preview_road_branch(plan: Resource, branch: Dictionary, original: Resource
 
 
 func _branch_direction_error(host: Dictionary, fraction: float, points: PackedVector2Array) -> String:
-	var axis := TerrainPlan.Influence.path_curve(host.points_m)
-	var station := axis.get_baked_length() * fraction
-	var tangent := axis.sample_baked(station - 0.25).direction_to(axis.sample_baked(station + 0.25))
-	if absf(tangent.dot(points[0].direction_to(points[1]))) > 0.75 or points[-1].distance_to(axis.get_closest_point(points[-1])) <= float(host.parameters.width_m) * 0.5 + 0.5:
-		return "Выведите ответвление в сторону от главной дороги."
-	return ""
+	return TerrainPlan.Influence.road_branch_error(host, fraction, points)
 
 
 func _stage_branch_points(points: PackedVector2Array) -> String:
@@ -3396,9 +3418,11 @@ func build_toolbar() -> Control:
 	enabled.toggled.connect(_toggle)
 	toolbar.add_child(enabled)
 	var save_button := Button.new()
+	_world_save_button = save_button
+	save_button.theme_type_variation = &"WorkshopPrimaryButton"
 	save_button.text = "Сохранить мир"
 	save_button.icon = _editor_icon(&"Save")
-	save_button.tooltip_text = "Сохранить сцену и все черновики мира · Ctrl+S"
+	save_button.tooltip_text = "Сохранить сцену и все черновики мира · Ctrl+S. Предпросмотр генерации применяется отдельно кнопкой «Применить рельеф»."
 	save_button.pressed.connect(save_all)
 	save_button.hide()
 	toolbar.add_child(save_button)
@@ -3633,6 +3657,8 @@ func _editor_icon(name: StringName) -> Texture2D:
 func _button(parent: Node, text: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
+	button.clip_text = true
+	button.tooltip_text = text
 	if parent == object_parameters:
 		button.clip_text = true
 		button.tooltip_text = text
@@ -3732,6 +3758,9 @@ func _use_paint_material(item: int) -> void:
 
 func _choice(parent: Node, items: Array[String]) -> OptionButton:
 	var choice := OptionButton.new()
+	choice.clip_text = true
+	choice.fit_to_longest_item = false
+	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for item in items: choice.add_item(item)
 	parent.add_child(choice)
 	return choice
@@ -3809,20 +3838,37 @@ func build_sidebar() -> Control:
 	sidebar.add_theme_stylebox_override("panel",WorkshopTheme._box(WorkshopTheme.SURFACE_LOW,WorkshopTheme.BORDER,5))
 	inspector_panel.add_theme_stylebox_override("panel",WorkshopTheme._box(WorkshopTheme.SURFACE_LOW,WorkshopTheme.BORDER,5))
 	var scroll := ScrollContainer.new()
+	_sidebar_scroll = scroll
+	sidebar.visibility_changed.connect(_queue_inspector_layout)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sidebar.add_child(scroll)
 	var box := VBoxContainer.new()
+	_sidebar_body = box
 	box.custom_minimum_size.x = 220
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
+	var native_button:=_button(box,"Рельеф · Terrain3D",_open_native_terrain)
+	native_button.tooltip_text="Открыть штатные кисти Terrain3D. При первом открытии сохранённая компактная карта импортируется; исходный Resource остаётся снимком."
 	var inspector_layout := VBoxContainer.new()
+	_inspector_view = Control.new()
+	inspector_panel.add_child(_inspector_view)
 	var workspace := VBoxContainer.new()
-	inspector_panel.add_child(workspace)
+	_inspector_content = workspace
+	_inspector_view.add_child(workspace)
+	workspace.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_inspector_view.resized.connect(_queue_inspector_layout)
+	inspector_panel.visibility_changed.connect(_queue_inspector_layout)
+	if is_inside_tree(): get_viewport().size_changed.connect(_queue_inspector_layout)
+	_world_scope = Label.new(); _world_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_world_scope.add_theme_color_override("font_color", WorkshopTheme.MUTED)
+	workspace.add_child(_world_scope)
 	var workspace_tabs := HBoxContainer.new(); _workspace_tabs = workspace_tabs; workspace.add_child(workspace_tabs)
-	_workspace_tools_button = Button.new(); _workspace_tools_button.text = "Инструменты"
-	_workspace_terrain_button = Button.new(); _workspace_terrain_button.text = "Рельеф"
+	_workspace_tools_button = Button.new(); _workspace_tools_button.text = "Кисть"
+	_workspace_tools_button.tooltip_text = "Текущая цель, инструмент и параметры кисти."
+	_workspace_terrain_button = Button.new(); _workspace_terrain_button.text = "План"
+	_workspace_terrain_button.tooltip_text = "План областей: рельеф, дороги, рощи и строительство."
 	for tab in [_workspace_tools_button, _workspace_terrain_button]:
-		tab.toggle_mode = true; tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL; workspace_tabs.add_child(tab)
+		tab.theme_type_variation = &"WorkshopSegmentButton"; tab.toggle_mode = true; tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL; workspace_tabs.add_child(tab)
 	_workspace_tools_button.button_pressed = true
 	_workspace_tools_button.pressed.connect(func(): _show_workspace(false))
 	_workspace_terrain_button.pressed.connect(_open_terrain_plan)
@@ -3830,7 +3876,11 @@ func build_sidebar() -> Control:
 	_tools_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.add_child(inspector_layout)
 	_terrain_workspace = VBoxContainer.new(); _terrain_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	workspace.add_child(_terrain_workspace); _terrain_workspace.hide()
+	var terrain_scroll := ScrollContainer.new(); terrain_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	terrain_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; workspace.add_child(terrain_scroll)
+	_terrain_workspace.size_flags_horizontal = Control.SIZE_EXPAND_FILL; terrain_scroll.add_child(_terrain_workspace)
+	_terrain_workspace.visibility_changed.connect(func(): terrain_scroll.visible = _terrain_workspace.visible)
+	_terrain_workspace.hide(); terrain_scroll.hide()
 	_map_creation_workspace = VBoxContainer.new(); _map_creation_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.add_child(_map_creation_workspace); _map_creation_workspace.hide()
 	_material_workspace = VBoxContainer.new(); _material_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3863,9 +3913,9 @@ func build_sidebar() -> Control:
 	_object_brush_scroll.add_child(_object_brush_body)
 	_object_brush_title = Label.new(); _object_brush_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_object_brush_body.add_child(_object_brush_title)
-	var object_brush_help := Label.new(); object_brush_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	object_brush_help.text = "ЛКМ — объект; протянуть ЛКМ — мазок. Ctrl+Z отменяет весь мазок. Esc в 3D выключает кисть.\nПКМ / СКМ / Alt — камера. До 256 объектов за мазок, только на физической поверхности."
-	_object_brush_body.add_child(object_brush_help)
+	_object_brush_help = Label.new()
+	_object_brush_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_object_brush_body.add_child(_object_brush_help)
 	_object_brush_stop = Button.new(); _object_brush_stop.text = "Выключить кисть"
 	_object_brush_stop.pressed.connect(func(): if plugin != null: plugin._stop_scene_object_brush())
 	_object_brush_workspace.add_child(_object_brush_stop)
@@ -3874,9 +3924,12 @@ func build_sidebar() -> Control:
 	inspector_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	inspector_layout.add_child(inspector_scroll)
 	var settings := VBoxContainer.new()
-	settings.custom_minimum_size.x = 286
+	_brush_settings = settings
+	settings.custom_minimum_size.x = 0
 	settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector_scroll.add_child(settings)
+	_compact_navigation_toggle = _disclosure(settings, "Инструмент и цель", _sidebar_body, false)
+	_compact_navigation_toggle.hide()
 	var inspector_header := HBoxContainer.new()
 	settings.add_child(inspector_header)
 	inspector_icon = TextureRect.new()
@@ -3892,15 +3945,19 @@ func build_sidebar() -> Control:
 	inspector_hint.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	settings.add_child(inspector_hint)
 	var look_toggle := Button.new()
-	look_toggle.text = "Вид мира ▾"
+	_look_toggle = look_toggle
+	look_toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	look_toggle.text = "Вид карты ▸"
+	look_toggle.tooltip_text = "Свет, атмосфера, вода и материалы."
 	look_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	look_toggle.toggle_mode = true
-	look_toggle.button_pressed = true
+	look_toggle.button_pressed = false
 	settings.add_child(look_toggle)
 	look_panel = WorldLookPanel.new()
 	settings.add_child(look_panel)
+	look_panel.hide()
 	look_panel.terrain_materials_requested.connect(_open_material_pattern)
-	look_toggle.toggled.connect(func(open: bool): look_panel.visible = open; look_toggle.text = "Вид мира ▾" if open else "Вид мира ▸")
+	look_toggle.toggled.connect(func(open: bool): look_panel.visible = open; look_toggle.text = "Вид карты ▾" if open else "Вид карты ▸")
 	var title := Label.new()
 	title.text = "EMBER · МИР"
 	box.add_child(title)
@@ -3910,7 +3967,7 @@ func build_sidebar() -> Control:
 	target_choice.item_selected.connect(_target_changed)
 	var target_caption:=Label.new();target_caption.text="ЦЕЛЬ РЕДАКТИРОВАНИЯ";box.add_child(target_caption)
 	box.move_child(target_caption,target_choice.get_index())
-	pick_target_button = _button(box,"Выбрать цель · Alt+Q",func():picking_object=not picking_object;_refresh_context_label())
+	pick_target_button = _button(box,"Выбрать цель",func():picking_object=not picking_object;_refresh_context_label())
 	pick_target_button.toggle_mode=true
 	pick_target_button.icon = _editor_icon(&"ToolSelect")
 	pick_target_button.tooltip_text="Выберите землю или объект следующим щелчком. Alt+Q сразу выбирает цель под курсором; черновики сохраняются."
@@ -3943,6 +4000,7 @@ func build_sidebar() -> Control:
 	section_title.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	box.add_child(section_title)
 	var category_grid := GridContainer.new()
+	_category_grid = category_grid
 	category_grid.columns = 2
 	box.add_child(category_grid)
 	for i in 4:
@@ -3964,6 +4022,12 @@ func build_sidebar() -> Control:
 	tools.item_selected.connect(func(_index): cancel_stroke(); _tool_changed())
 	tool_list = VBoxContainer.new()
 	box.add_child(tool_list)
+	# Creation/Canvas are navigation; the daily brush remains above these actions.
+	box.move_child(_plan_button, tool_list.get_index()+1)
+	_creation_controls = VBoxContainer.new(); box.add_child(_creation_controls)
+	_creation_toggle = _disclosure(box, "Создание и Canvas", _creation_controls, false)
+	box.move_child(_creation_toggle, _creation_controls.get_index())
+	for control in [open_canvas_button, create_ground_button, _generation_button]: control.reparent(_creation_controls)
 	_build_paint_picker(settings)
 	material_title = Label.new()
 	material_title.text = "ЦВЕТ ПОВЕРХНОСТИ"
@@ -4059,14 +4123,15 @@ func build_sidebar() -> Control:
 		parameter.value_changed.connect(func(_value): cancel_stroke())
 	shore_direction.item_selected.connect(func(_index): cancel_stroke())
 	var view_toggle := Button.new()
-	view_toggle.text = "Область и вид ▸"
+	view_toggle.text = "Рабочая область и вид ▸"
+	view_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	view_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	view_toggle.toggle_mode = true
 	settings.add_child(view_toggle)
 	var view_settings := VBoxContainer.new()
 	settings.add_child(view_settings)
 	view_settings.hide()
-	view_toggle.toggled.connect(func(open: bool): view_settings.visible = open; view_toggle.text = "Область и вид ▾" if open else "Область и вид ▸")
+	view_toggle.toggled.connect(func(open: bool): view_settings.visible = open; view_toggle.text = "Рабочая область и вид ▾" if open else "Рабочая область и вид ▸")
 	scope_label = Label.new()
 	scope_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	view_settings.add_child(scope_label)
@@ -4108,31 +4173,33 @@ func build_sidebar() -> Control:
 	_object_parameters_parent = settings; _object_parameters_index = object_parameters.get_index()
 	object_shelf_toggle = Button.new()
 	object_shelf_toggle.text = "Избранное / последние ▾"
+	object_shelf_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	object_shelf_toggle.toggle_mode = true
 	object_shelf_toggle.button_pressed = true
 	settings.add_child(object_shelf_toggle)
 	favorites_box = VBoxContainer.new()
 	settings.add_child(favorites_box)
-	object_shelf_toggle.toggled.connect(func(value): favorites_box.visible = value)
+	object_shelf_toggle.toggled.connect(func(value): favorites_box.visible = value; object_shelf_toggle.text = "Избранное / последние ▾" if value else "Избранное / последние ▸")
 	if plugin != null and is_instance_valid(plugin._object_library):
 		library_favorites_panel = VBoxContainer.new()
 		plugin._object_library.add_child(library_favorites_panel)
 		plugin._object_library.move_child(library_favorites_panel,1)
-		var fold := _button(library_favorites_panel,"Мир · избранное и последние ▾",func(): library_favorites.visible = not library_favorites.visible)
-		fold.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		library_favorites = HFlowContainer.new()
 		library_favorites_panel.add_child(library_favorites)
+		var fold := _disclosure(library_favorites_panel,"Мир · избранное и последние",library_favorites,true)
+		library_favorites_panel.move_child(fold,0)
 		library_favorites_panel.hide()
 	_refresh_favorites()
 	var extra := VBoxContainer.new()
 	settings.add_child(extra)
 	var extra_toggle := Button.new()
-	extra_toggle.text = "Дополнительно ▸"
+	extra_toggle.text = "Сервис и диагностика ▸"
+	extra_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	extra_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	extra_toggle.toggle_mode = true
 	settings.add_child(extra_toggle)
 	settings.move_child(extra_toggle,extra.get_index())
-	extra_toggle.toggled.connect(func(open: bool): extra.visible = open; extra_toggle.text = "Дополнительно ▾" if open else "Дополнительно ▸")
+	extra_toggle.toggled.connect(func(open: bool): extra.visible = open; extra_toggle.text = "Сервис и диагностика ▾" if open else "Сервис и диагностика ▸")
 	extra.hide()
 	_button(extra,"Восстановить аварийные черновики",func():
 		if scene != null: _status("Восстановлено: %d. %s" % [sessions.restore_recovery(scene),sessions.error])
@@ -4141,6 +4208,17 @@ func build_sidebar() -> Control:
 	_trace_button.tooltip_text = "Записывает наведение без нажатия, мазки и кадры основной 3D-вкладки. JSON сохраняется в user://."
 	_terrain_diagnostics_button = _button(extra,"Измерить производительность карты",_capture_terrain_diagnostics)
 	_terrain_diagnostics_button.tooltip_text = "90 кадров в 3D и накопленные этапы сборки земли. Отчёт только в user://; карта не меняется."
+	_world_diagnostic_choice=OptionButton.new()
+	for diagnostic_title in ["Диагностика: обычный вид","Цвета фактического LOD","Загрузка и очереди","Стоимость и ошибки"]:_world_diagnostic_choice.add_item(diagnostic_title)
+	_world_diagnostic_choice.tooltip_text="Общий просмотр всех объектов. Цвет LOD выбирает renderer; красный каркас означает проблему. Исходные материалы и карта не сохраняют диагностику."
+	extra.add_child(_world_diagnostic_choice)
+	_world_diagnostic_choice.item_selected.connect(_set_world_diagnostic_view)
+	_button(extra,"Открыть журналы диагностики",func():
+		var directory=ProjectSettings.globalize_path("user://ember-diagnostics")
+		DirAccess.make_dir_recursive_absolute(directory);OS.shell_open(directory)
+	)
+	_world_diagnostic_summary=Label.new();_world_diagnostic_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	extra.add_child(_world_diagnostic_summary)
 	_button(extra,"Открыть папку записей",_open_trace_folder)
 	_terrain_diagnostics_summary = Label.new()
 	_terrain_diagnostics_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4148,7 +4226,7 @@ func build_sidebar() -> Control:
 	extra.add_child(_terrain_diagnostics_summary)
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size.x = 286
+	status.custom_minimum_size.x = 0
 	inspector_layout.add_child(status)
 	var parameters := VBoxContainer.new()
 	settings.add_child(parameters)
@@ -4206,9 +4284,80 @@ func build_sidebar() -> Control:
 	close_dialog.canceled.connect(func(): enabled.set_pressed_no_signal(true))
 	add_child(close_dialog)
 	_category_changed(0)
+	# Keep map-wide look controls after all parameters of the active brush.
+	settings.move_child(look_toggle, settings.get_child_count()-1)
+	settings.move_child(look_panel, settings.get_child_count()-1)
+	_object_parameters_index = object_parameters.get_index()
+	_queue_inspector_layout()
 	sidebar.hide()
 	inspector_panel.hide()
 	return sidebar
+
+func _disclosure(parent: Node, title: String, body: Control, opened: bool) -> Button:
+	var toggle := Button.new(); toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT; toggle.clip_text = true
+	toggle.toggle_mode = true; toggle.button_pressed = opened; body.visible = opened
+	toggle.text = title + (" ▾" if opened else " ▸"); toggle.tooltip_text = title
+	toggle.toggled.connect(func(value): body.visible = value; toggle.text = title + (" ▾" if value else " ▸"))
+	parent.add_child(toggle); return toggle
+
+func _queue_inspector_layout() -> void:
+	if _inspector_layout_queued: return
+	_inspector_layout_queued = true; _fit_inspector_layout.call_deferred()
+
+func _constrain_dock_controls(node: Node, width: float) -> void:
+	if node is OptionButton: node.fit_to_longest_item = false
+	if node is Control and node.get_parent() is GridContainer:
+		node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if node is Control and node.custom_minimum_size.x > width:
+		node.custom_minimum_size.x = width
+	if node is Button:
+		node.clip_text = true
+		if node.get_parent() is HBoxContainer and not node.text.is_empty() and not (node.size_flags_horizontal & Control.SIZE_EXPAND):
+			var text_width: float = node.get_theme_font("font").get_string_size(node.text, HORIZONTAL_ALIGNMENT_LEFT, -1, node.get_theme_font_size("font_size")).x
+			node.custom_minimum_size.x = minf(width * 0.4, text_width + 24)
+		if node.tooltip_text.is_empty(): node.tooltip_text = node.text
+	elif node is Label:
+		if node.get_parent() is HBoxContainer:
+			node.clip_text = true; node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if node.tooltip_text.is_empty(): node.tooltip_text = node.text
+		else: node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if node is Viewport: return
+	for child in node.get_children(): _constrain_dock_controls(child, width)
+
+func _uses_compact_workspace() -> bool:
+	return is_instance_valid(sidebar) and sidebar.is_inside_tree() and sidebar.get_viewport_rect().size.x < 1800
+
+func _fit_inspector_layout() -> void:
+	_inspector_layout_queued = false
+	if not is_instance_valid(_inspector_view) or not is_instance_valid(sidebar) or not sidebar.is_inside_tree(): return
+	# Keep the complete workspace beside the viewport in a small editor window.
+	# Godot's native dock may lie beyond the visible rect when its menu is wider.
+	var compact_window := _uses_compact_workspace()
+	var workspace_host: Control = sidebar if compact_window else inspector_panel
+	if _inspector_view.get_parent() != workspace_host: _inspector_view.reparent(workspace_host)
+	_sidebar_scroll.visible = not compact_window
+	if plugin != null:
+		plugin._set_world_editor_dock_active(inspector_panel.visible)
+	if compact_window and _sidebar_body.get_parent() != _brush_settings:
+		_sidebar_body.reparent(_brush_settings)
+		_brush_settings.move_child(_sidebar_body, 1)
+	elif not compact_window and _sidebar_body.get_parent() != _sidebar_scroll:
+		_sidebar_body.reparent(_sidebar_scroll)
+	_sidebar_body.visible = _compact_navigation_toggle.button_pressed if compact_window else true
+	_compact_navigation_toggle.visible = compact_window
+	sidebar.visible = inspector_panel.visible if compact_window else active and _tools_workspace.visible
+	sidebar.custom_minimum_size.x = 320 if compact_window else 232
+	_sidebar_body.custom_minimum_size.x = 0 if compact_window else 220
+	_category_grid.columns = 2
+	for control in category_buttons: control.custom_minimum_size.x = 0 if compact_window else 106
+	if object_parameters.get_parent() == _object_parameters_parent: _object_parameters_index = object_parameters.get_index()
+	if not _inspector_view.is_inside_tree(): return
+	var width := maxf(0, minf(_inspector_view.size.x, _inspector_view.get_viewport_rect().end.x - _inspector_view.global_position.x))
+	if width < 80: return
+	_constrain_dock_controls(_inspector_content, width)
+	_inspector_content.size = Vector2(width, _inspector_view.size.y)
+	if is_instance_valid(_plan_panel): _plan_panel.set_compact(width < 420)
 
 func _status(message: String) -> void:
 	if is_instance_valid(status): status.text = message
@@ -4316,6 +4465,33 @@ func _stop_trace() -> void:
 	file.close()
 	_status("Запись %d мазков сохранена: %s%s" % [report.strokes.size(),ProjectSettings.globalize_path(path)," · отображение ещё в очереди" if not report.pending_visual_at_stop.is_empty() or not report.pending_physics_at_stop.is_empty() else ""])
 
+func _set_world_diagnostic_view(index:int)->void:
+	_close_world_diagnostic_view()
+	if index==0:return
+	if not is_instance_valid(map):
+		if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		_status("Сначала откройте карту.");return
+	var viewport:Viewport=EditorInterface.get_editor_viewport_3d(0) if Engine.is_editor_hint() else get_viewport()
+	if viewport==null or viewport.get_camera_3d()==null:
+		if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		_status("3D-камера недоступна.");return
+	_world_diagnostic_viewport=viewport;_world_diagnostic_previous_draw=viewport.debug_draw
+	viewport.debug_draw=Viewport.DEBUG_DRAW_DISABLED
+	_world_diagnostic_session=preload("res://scripts/ember_world_diagnostic_view.gd").new()
+	_world_diagnostic_session.mode=index+2
+	_world_diagnostic_session.camera_override=viewport.get_camera_3d()
+	_world_diagnostic_session.viewport_override=viewport
+	map.add_child(_world_diagnostic_session)
+	_world_diagnostic_session.start(map)
+	_status("Диагностика включена. Цвета готовит отдельный observer; FPS этого вида не игровой.")
+
+func _close_world_diagnostic_view()->void:
+	if is_instance_valid(_world_diagnostic_session):_world_diagnostic_session.close();_world_diagnostic_session.queue_free()
+	_world_diagnostic_session=null
+	if is_instance_valid(_world_diagnostic_viewport):_world_diagnostic_viewport.debug_draw=_world_diagnostic_previous_draw
+	_world_diagnostic_viewport=null
+	if is_instance_valid(_world_diagnostic_summary):_world_diagnostic_summary.text=""
+
 func _capture_terrain_diagnostics() -> void:
 	if _compact_trace.recording:
 		_status("Сначала остановите запись мазков, затем измерьте 90 кадров отдельно.")
@@ -4416,7 +4592,7 @@ func _deactivate() -> void:
 	hover.clear()
 	if plugin != null:
 		plugin._stop_scene_object_brush()
-		plugin._voxel_object_toolbar.show()
+		plugin._refresh_location_toolbar(scene)
 		plugin._world_surface_selector.refresh_context()
 		plugin._battlefield_painter.refresh_context()
 	for current in sessions.entries.values():
@@ -4458,7 +4634,11 @@ func scene_changed(root: Node) -> void:
 		brush_shape.select(0)
 	entry = {}
 	edit_region = Rect2i()
-	if active: _target_changed(target_choice.selected)
+	if active:
+		if is_instance_valid(map) and is_instance_valid(map.authored_terrain3d):
+			_deactivate()
+		else:
+			_target_changed(target_choice.selected)
 	if _material_mode: _show_material_workspace()
 
 func _target_changed(index: int) -> void:
@@ -4545,6 +4725,9 @@ func _refresh_context_label()->void:
 	target_choice.select(1 if object is EmberVoxelProp else 0)
 	target_choice.tooltip_text="Цель: "+str(scene.get_path_to(object)) if is_instance_valid(object) and is_instance_valid(scene) else "Выберите землю или объект"
 	if is_instance_valid(pick_target_button):pick_target_button.set_pressed_no_signal(picking_object)
+	if is_instance_valid(_world_scope):
+		_world_scope.text = "Цель: " + (str(object.name) if is_instance_valid(object) else "выберите землю или объект")
+		_world_scope.tooltip_text = target_choice.tooltip_text
 
 func _sync_context_selection(target:Node)->void:
 	if not Engine.is_editor_hint() or not is_instance_valid(target) or not target.is_inside_tree():return
@@ -4639,7 +4822,8 @@ func _tool_changed() -> void:
 	var coarse_profile := _compact_active() and terrain_edit_scale.selected != 2
 	var active_parameters := BrushParameters.active_for(_mode(),_compact_active(),coarse_profile,compact_level_from_point.button_pressed,compact_detail_pattern.selected==1,_volume_smooth_target(),_surface_plane_active())
 	if _mode()=="level" and _volume_smooth_target():active_parameters.append("surface_plane_mode")
-	if is_instance_valid(inspector_title): inspector_title.text = ("Земля · высоты" if _compact_active() else "Объект · объём" if target_choice.selected==1 else "Земля · объём")+" · "+tools.get_item_text(tools.selected) if tools.selected>=0 else "Параметры кисти"
+	if is_instance_valid(inspector_title): inspector_title.text = tools.get_item_text(tools.selected) if tools.selected>=0 else "Параметры кисти"
+	if is_instance_valid(inspector_title): inspector_title.tooltip_text = inspector_title.text
 	if is_instance_valid(inspector_hint): inspector_hint.text = "Ступени по %s блока. Ячейки %s выравниваются." % ["¼" if terrain_height_step.selected == 0 else "½", "8×8 вокселей" if terrain_edit_scale.selected == 0 else "2×2 вокселя"] if coarse_profile and category.selected == 0 else TOOL_HINTS.get(_mode(),"")
 	if _compact_active() and _mode()=="generator" and compact_detail_pattern.selected==1:
 		inspector_hint.text="Выступы камня, гребни песка и неровности грунта. Сохраняет выбранные покрытия."
@@ -5018,6 +5202,33 @@ func _return_from_canvas(target:Node3D)->void:
 	_restore_context_radius(float(workspace._radius.get_selected_metadata())/workspace._resource.normalized_density())
 	EditorInterface.set_main_screen_editor("3D")
 
+func _open_native_terrain()->void:
+	if not is_instance_valid(map) or (map.compact_terrain==null and map.native_terrain_node()==null):
+		_status("Откройте карту с компактной землёй.");return
+	if dragging or job!=null or sessions.dirty_count(scene)>0:
+		_status("Сначала завершите мазок и сохраните изменения карты.");return
+	if scene.scene_file_path.is_empty():_status("Сначала сохраните сцену карты.");return
+	var node:Node3D=map.native_terrain_node()
+	if map.native_terrain!=null and node==null:
+		_status("Подключаю Terrain3D…")
+		await map._ensure_native_terrain()
+		while is_instance_valid(map) and map._native_terrain_loading:await get_tree().process_frame
+		if not is_instance_valid(map):return
+		node=map.native_terrain_node()
+	if node==null:
+		var id:="%s-%s"%[scene.scene_file_path.sha256_text().substr(0,12),str(scene.get_path_to(map)).sha256_text().substr(0,8)]
+		var directory:="res://content/world_terrains/native/"+id
+		_status("Подготовка карты для Terrain3D…")
+		if not await map.convert_to_native_terrain(directory,scene,func(stage:String):_status("Terrain3D · "+stage)):
+			_status("Terrain3D: "+map.native_terrain_error);return
+		node=map.native_terrain_node()
+		EditorInterface.mark_scene_as_unsaved()
+	_deactivate()
+	plugin._stop_scene_object_brush()
+	if is_instance_valid(plugin._detail_brush):plugin._detail_brush.deactivate()
+	EditorInterface.get_selection().clear();EditorInterface.get_selection().add_node(node)
+	EditorInterface.edit_node(node);EditorInterface.set_main_screen_editor("3D")
+
 func _save_native_scene() -> int:
 	return EditorInterface.save_scene() if Engine.is_editor_hint() else OK
 
@@ -5040,6 +5251,9 @@ func save_all(defer_scene_save := false) -> bool:
 		_status("Завершите мазок или отмените его Esc перед сохранением.")
 		return false
 	if scene == null: return false
+	for target:Node in scene.find_children("*","Node3D",true,false):
+		if target is EmberMapLoader and not target.save_native_terrain():
+			_status("Terrain3D: "+target.native_terrain_error);return false
 	# A west/north candidate compensates Map/group transforms only for display.
 	# Restore those before sessions takes its scene snapshot, even when the
 	# native editor's _apply_changes hook has not run yet (toolbar Save).
@@ -5053,6 +5267,7 @@ func save_all(defer_scene_save := false) -> bool:
 	if saved and defer_scene_save: saved = _finish_native_scene_save()
 	if workspace != null and not workspace._world_entry.is_empty(): workspace._set_status("Карта и изменённые объекты сохранены." if saved else sessions.error,not saved)
 	if not saved and Engine.is_editor_hint(): EditorInterface.mark_scene_as_unsaved()
+	if saved and plugin != null: plugin._prepare_saved_map(scene.scene_file_path)
 	return saved
 
 func _finish_native_scene_save() -> bool:
@@ -5227,6 +5442,12 @@ func forward_input(next_camera: Camera3D, event: InputEvent) -> int:
 	if _panel_host.blocks_viewport_tools():
 		return _panel_host.forward_input(event,get_viewport().gui_get_focus_owner())
 	if not active: return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if is_instance_valid(map) and map.native_terrain!=null and _compact_active():
+		if event is InputEventKey and event.pressed and event.is_command_or_control_pressed() and event.keycode==KEY_S:
+			save_all();return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			_status("Эта карта редактируется штатными кистями. Нажмите «Рельеф · Terrain3D».");return EditorPlugin.AFTER_GUI_INPUT_STOP
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	var received_usec := Time.get_ticks_usec() if _trace.recording and event is InputEventMouse else 0
 	var scheduled_usec := int(event.get_meta("ember_scheduled_usec",0)) if received_usec > 0 else 0
 	camera = next_camera
@@ -5726,6 +5947,14 @@ func _apply_batch(changes: Dictionary, notify_projection := true, inherited:Dict
 		if _trace.recording: _trace.stage("notify_and_queue_projection",Time.get_ticks_usec()-notify_started)
 
 func _process(_elapsed: float) -> void:
+	if is_instance_valid(_world_diagnostic_session):
+		if _world_diagnostic_session.map!=map:
+			_close_world_diagnostic_view()
+			if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		else:
+			_world_diagnostic_refresh-=_elapsed
+			if _world_diagnostic_refresh<=0 and is_instance_valid(_world_diagnostic_summary):
+				_world_diagnostic_refresh=.5;_world_diagnostic_summary.text=_world_diagnostic_session.summary()
 	_sync_plan_surface()
 	for retired in _smooth_retired.duplicate():
 		if WorkerThreadPool.is_task_completed(retired.task_id):
@@ -5975,14 +6204,7 @@ func _road_branch_anchor(point: Vector2) -> Dictionary:
 	if index < 0 or point.x < 0.0:
 		return {}
 	var host: Dictionary = plan.regions[index]
-	var axis := TerrainPlan.Influence.path_curve(host.points_m)
-	var station := axis.get_closest_offset(point)
-	var anchor := axis.sample_baked(station)
-	var length := axis.get_baked_length()
-	var margin := maxf(1.0, float(host.parameters.width_m) * 0.5)
-	if anchor.distance_to(point) > margin + 0.3 or station < margin or station > length - margin:
-		return {}
-	return {"point": anchor, "host": host.id, "fraction": station / length}
+	return TerrainPlan.Influence.road_branch_anchor(host, point)
 
 
 func _forward_plan_path(event: InputEvent) -> int:
@@ -7009,6 +7231,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: cancel_stroke()
 
 func _exit_tree() -> void:
+	_close_world_diagnostic_view()
 	if is_instance_valid(_plan_surface_overlay): _plan_surface_overlay.clear()
 	_panel_host.release()
 	clear_terrain_generation_preview()

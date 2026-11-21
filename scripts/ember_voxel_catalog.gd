@@ -26,9 +26,9 @@ static func definitions(metadata_only := false) -> Dictionary:
 			var resource := ResourceLoader.load(path) as EmberVoxelModelResource
 			if resource == null or resource.model_id.strip_edges().is_empty():
 				continue
-			var definition := resource.to_definition()
-			definition["_owner"] = "godot"
-			result[resource.model_id] = definition
+			var entry_definition := resource.to_definition()
+			entry_definition["_owner"] = "godot"
+			result[resource.model_id] = entry_definition
 	return result
 
 

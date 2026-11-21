@@ -35,7 +35,7 @@ static func normalized_physical(raw: Variant) -> Dictionary:
 		var value: Variant = raw.get(key)
 		if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)) or float(value) < bounds[key][0] or float(value) > bounds[key][1]: return {}
 		if key == "throwDamage" and float(value) != floor(float(value)): return {}
-		result[key] = int(value) if key == "throwDamage" else float(value)
+		result[key] = (int(value) as Variant) if key == "throwDamage" else float(value)
 	for key in ["availableFlagId", "startQuestId", "breakEffect"]:
 		if not raw.get(key, "") is String or str(raw.get(key, "")).length() > 256: return {}
 		result[key] = str(raw.get(key, ""))

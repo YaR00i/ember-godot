@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/push_medium.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "beetle_shove"
+display_name = "Толчок рогом"
+menu_group = 1
+power = 4
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])
+hint = "Отмечает полосу перед наскоком. Попадание отбрасывает на одну свободную клетку."
+requirements_text = "Уйдите с полосы либо сдвиньте или обездвижьте жука."

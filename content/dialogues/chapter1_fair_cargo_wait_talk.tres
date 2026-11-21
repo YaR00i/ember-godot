@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_fair_cargo_wait_talk"
+document = {
+  "id": "chapter1_fair_cargo_wait_talk",
+  "nameRu": "Груз торговца · напоминание",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Торговец",
+      "textRu": "Поставьте груз на настил и подождите, пока ящик перестанет качаться. Пока могу предложить булочки.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

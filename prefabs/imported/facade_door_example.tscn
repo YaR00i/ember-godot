@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://4wqaoyjomir4"]
+
+[ext_resource type="PackedScene" uid="uid://bj1aixt4hmc1u" path="res://content/mesh_models/facade_door_example/source.glb" id="1_v0fka"]
+
+[node name="facade_door_example" type="Node3D" unique_id=722268077]
+metadata/ember_import_source = "res://content/mesh_models/facade_door_example/source.glb"
+metadata/ember_facade_slot = "door"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_door_example/authoring/detail.blend",
+&"hinge": Vector3(0.5535, 0, -0.034),
+"origin": Vector2(0, 0),
+"outline": PackedVector2Array(-0.5625, 0, 0.5625, 0, 0.5625, 2.375, -0.5625, 2.375),
+"size": Vector2(1.125, 2.375),
+&"title": "Деревянная дверь · пример"
+}
+
+[node name="Source" parent="." unique_id=932403097 instance=ExtResource("1_v0fka")]
+
+[editable path="Source"]

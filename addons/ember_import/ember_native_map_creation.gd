@@ -1,0 +1,155 @@
+@tool
+extends RefCounted
+## Writes the starting Terrain3D regions for the existing map creation dialog.
+
+const Exploration := preload("res://scripts/ember_explore_scene.gd")
+const Region := preload("res://scripts/ember_region.gd")
+const ConnectedWater := preload("res://world_look/ember_connected_water.gd")
+const GrassBinding := preload("res://world_look/terrain3d_grass_colors.gd")
+const Meadow := preload("res://world_look/meadow/terrain_assets.tres")
+const MeadowShader := preload("res://world_look/meadow/grass_zones.gdshader")
+const Daylight := preload("res://world_look/daylight.tscn")
+const WaterShader := preload("res://world_look/water.gdshader")
+const REGION_SIZE := 256
+const CONTROL_HOLE := 4
+
+
+static func create(source: EmberTerrainPilotResource, id: String, path: String, directory: String) -> Error:
+	if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(directory): return ERR_ALREADY_EXISTS
+	if DirAccess.make_dir_recursive_absolute(directory) != OK: return ERR_CANT_CREATE
+	var tree := Engine.get_main_loop() as SceneTree
+	var terrain := Terrain3D.new()
+	terrain.name = "Terrain3D"
+	terrain.vertex_spacing = 1.0
+	terrain.region_size = REGION_SIZE
+	terrain.free_editor_textures = false
+	terrain.top_level = true
+	terrain.material = Terrain3DMaterial.new()
+	terrain.material.world_background = 0
+	terrain.assets = Meadow.duplicate(true) as Terrain3DAssets
+	terrain.set_script(GrassBinding)
+	terrain.set("grass_color_shader", MeadowShader)
+	tree.root.add_child(terrain)
+	var water_height := 0
+	for level: int in source.water_levels: water_height = maxi(water_height, level)
+	var count := await _fill_regions(terrain, source, tree)
+	terrain.data.save_directory(directory)
+	if count != _saved_regions(directory):
+		terrain.free()
+		_remove_created_regions(directory)
+		return ERR_CANT_CREATE
+	tree.root.remove_child(terrain)
+	terrain.data_directory = directory
+	var ocean := ShaderMaterial.new()
+	ocean.shader = WaterShader
+	ocean.set_shader_parameter("terrain_clipmap", true)
+	ocean.set_shader_parameter("sea_level", float(water_height))
+	var half := Vector2(source.width, source.depth) * 0.5
+	ocean.set_shader_parameter("_water_center", half)
+	ocean.set_shader_parameter("_water_half_size", half)
+	terrain.ocean_material = ocean
+	terrain.ocean_enabled = water_height > 0
+	terrain.ocean_mesh_lods = 6
+
+	var root := _scene(id, source, terrain)
+	var packed := PackedScene.new()
+	var result := packed.pack(root)
+	root.free()
+	if result == OK and FileAccess.file_exists(path): result = ERR_ALREADY_EXISTS
+	if result == OK: result = ResourceSaver.save(packed, path)
+	if result != OK: _remove_created_regions(directory)
+	return result
+
+
+static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource, tree: SceneTree) -> int:
+	var regions := Vector2i(ceili(float(source.width) / REGION_SIZE), ceili(float(source.depth) / REGION_SIZE))
+	var heights_source := source.heights
+	var materials := source.top_materials
+	for rz in regions.y:
+		for rx in regions.x:
+			var height_data := PackedByteArray()
+			height_data.resize(REGION_SIZE * REGION_SIZE * 4)
+			var control_data := height_data.duplicate()
+			var begin := Vector2i(rx, rz) * REGION_SIZE
+			for z in REGION_SIZE:
+				for x in REGION_SIZE:
+					var world := begin + Vector2i(x, z)
+					var data_index := (x + z * REGION_SIZE) * 4
+					if world.x >= source.width or world.y >= source.depth:
+						control_data.encode_u32(data_index, CONTROL_HOLE)
+						continue
+					var index := world.x + world.y * source.width
+					height_data.encode_float(data_index, heights_source[index])
+					var texture := 1 if materials[index] == 3 else 0
+					control_data.encode_u32(data_index, texture << 27)
+			var maps: Array[Image] = [
+				Image.create_from_data(REGION_SIZE, REGION_SIZE, false, Image.FORMAT_RF, height_data),
+				Image.create_from_data(REGION_SIZE, REGION_SIZE, false, Image.FORMAT_RF, control_data), null]
+			terrain.data.import_images(maps, Vector3(begin.x, 0.0, begin.y))
+			await tree.process_frame
+	return regions.x * regions.y
+
+
+static func _scene(id: String, source: EmberTerrainPilotResource, terrain: Terrain3D) -> Node3D:
+	var root := Node3D.new()
+	root.name = "EmberLocation"
+	root.set_script(Exploration)
+	root.set("map_id", id)
+	root.set("starting_controlled_hero", "mira")
+	var map := EmberMapLoader.new()
+	map.name = "Map"
+	map.map_id = id
+	map.imported_tile_size = 1.0
+	map.hydrate_legacy_regions = false
+	map.camera_look_height = 0.75
+	_owned(root, map, root)
+	var props := Node3D.new()
+	props.name = "Props"
+	_owned(map, props, root)
+	_owned(map, terrain, root)
+	map.authored_terrain3d = terrain
+	var regions := Node3D.new()
+	regions.name = "Regions"
+	_owned(map, regions, root)
+	var marker := Area3D.new()
+	marker.name = "Spawn"
+	marker.set_script(Region)
+	marker.set("region_id", id + "_start")
+	marker.set("map_id", id)
+	marker.set("kind", "player_start")
+	var center := Vector2i(source.width / 2, source.depth / 2)
+	marker.position = Vector3(center.x, source.heights[center.x + center.y * source.width] + 0.2, center.y)
+	_owned(regions, marker, root)
+	var lighting := Daylight.instantiate()
+	_owned(root, lighting, root)
+	terrain.light_target = lighting.get_node("Sun")
+	var water := ConnectedWater.new()
+	water.name = "ConnectedWater"
+	water.map = map
+	water.sea_wave_wrap_coast = terrain.ocean_enabled
+	water.prepared_water_path = terrain.data_directory.path_join("prepared_water.res")
+	_owned(root, water, root)
+	var canvas := CanvasLayer.new()
+	canvas.name = "CanvasLayer"
+	_owned(root, canvas, root)
+	var hud := Label.new()
+	hud.name = "Gate"
+	hud.position = Vector2(14, 14)
+	_owned(canvas, hud, root)
+	return root
+
+
+static func _owned(parent: Node, child: Node, root: Node) -> void:
+	parent.add_child(child)
+	child.owner = root
+
+
+static func _saved_regions(directory: String) -> int:
+	return Array(DirAccess.get_files_at(directory)).filter(func(name: String): return name.begins_with("terrain3d_") and name.ends_with(".res")).size()
+
+
+static func _remove_created_regions(directory: String) -> void:
+	for name: String in DirAccess.get_files_at(directory):
+		if name.begins_with("terrain3d_") and name.ends_with(".res"):
+			DirAccess.remove_absolute(directory.path_join(name))
+	DirAccess.remove_absolute(directory)

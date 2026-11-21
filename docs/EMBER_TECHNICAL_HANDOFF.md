@@ -14,6 +14,154 @@ editor/performance и art-черновики не являются принят�
 инструментов и закрытые исправления не являются обязательным контекстом.
 Их source of truth — Git history, targeted tests и специализированные документы.
 
+## Сервис и диагностика — UI08.11
+
+`ember_tools_dock.gd` остаётся owner команд, отчёта и JSON в user://; Resources,
+пересборка/scene refresh и signals прежние. Общая scoped WorkshopTheme, disclosure,
+HFlow действий и4строчный status с полным tooltip. Редкие разделы свёрнуты.
+`ember_content_migration_dashboard.gd` — прежняя read-only projection. Hint/details
+имеют bounded initial wrap: до получения final width не раздувают popup до4169px.
+Фильтры и report schema не менялись. Popup1120×680/native save/close и targeted
+fixtures PASS. Большая QA-копия не подходит для теста «ровно один attention»:
+использовать `run_native_editor_tests.prepare_project`, без авторской библиотеки.
+`ember_content_migration_report.gd` владеет sync `build()` для CLI и одноразовым
+`new().start(tree, progress)` для UI. completed signal сообщает только целый snapshot;
+панель не держит ожидающую coroutine при удалении Node. cancel не публикует частичный
+результат; dispose joins текущую CPU-задачу и drains уже завершённый engine load.
+`_read` использует ResourceLoader.threaded request/CACHE_MODE_IGNORE, get только после
+LOADED. Script dependencies заранее разрешены на main thread; приватная Source
+validation/definition/signature и file hashes/reference scan — WorkerThreadPool.
+Node instantiate/validation остаются на main thread по одному объекту; каталоги
+Action/Dialogue/Item/Shop — прежними owners по записям с≈2мс CPU slice. VN bulk metadata
+сохраняет прежний main owner (26entries≈13мс), без загрузки текстур/импорта.
+Сигнатура/validation в `ember_voxel_prefab.gd` принимают transient definition и
+prepared signature от той же Source: общий расчёт один, обычные callers прежние.
+Fingerprint guard проверяет все прочитанные voxel Sources и prefab перед публикацией;
+это не транзакционный snapshot всех редактируемых проектных документов.
+Scoped buffers/resources живут на один model; весь job после прохода освобождается.
+Все236entries/domains совпадают с baseline; полный проход≈32с. Это UI responsiveness,
+не acceptance120FPS игрового мира. Полный async headless corpus имеет дополнительные
+cleanup warnings (105RefCounted в probe); этот режим не принят, штатный CLI sync и
+малые guarded async fixtures PASS. Native Forward+ завершается с прежними4ObjectDB.
+API/reference: [ResourceLoader](https://docs.godotengine.org/en/stable/classes/class_resourceloader.html),
+[thread safety](https://docs.godotengine.org/en/stable/tutorials/performance/thread_safe_apis.html).
+Более глубокая диагностика headless cleanup — здесь же; смена renderer не требуется.
+Gates — Test Plan → «Сервис и диагностика — UI08.11».
+
+## Inspector и механизм — UI08.11
+
+`plugin.gd::_add_spatial_toolbar/_remove_spatial_toolbar` регистрирует один
+HFlowContainer, содержащий прежние пять toolbar; прямые имена дочерних команд
+сохранены. Native parent flags восстанавливаются на exit. `_fit_editor_chrome`
+при viewport<1800 сужает собственные три main-screen Button через clip/trim:
+**text остаётся полным**, поскольку Godot использует его для select_by_name.
+Guarded lookup `EditorMainScreenButtons` проверен на4.7.2; при отсутствии узла
+оптимизация необязательна. Wide/exit восстанавливают clip/overrun/tooltip.
+`ember_object_inspector_panel.gd` владеет scoped A theme, HFlow действий и
+вертикальными summary rows при width<350. Механизм Inspector/Workspace используют
+ту же тему и прежнюю общую форму/Actions/history. Apply меняет сцену, Save пишет
+уже применённую сцену. Workspace хранит UI-only drafts по weak circuit instance/id:
+baseline + введённые поля, rebase остальных полей из свежего snapshot. Raw SpinBox
+ввод хранится как text_changed string независимо от нормализованного LineEdit;
+focus exit/submit восстанавливает его после native normalization. Изменение Range
+value снимает raw override, Apply проверяет текст и применяет число один раз;
+programmatic value не затирается. Невалидный ввод не меняет сцену. Собственные Save Inspector/Window
+проходят `_save_scene`: pending блокирует callback, Error не выдаётся за успех.
+Сброс текущего/всех не меняет сцену/Undo; общий сброс и его ConfirmationDialog
+остаются вне hideable полей Inspector для удалённого компонента. Schema прежняя.
+`export_form_state/import_form_state` сериализуют только UI data (relative circuit
+NodePath/id/base/values/raw), не WeakRef/Node. Import ограничен текущим scene root;
+новый Workspace восстанавливает форму из native `_get_state/_set_state`. Godot
+пишет per-scene editstate в editor metadata; plugin weak-root cache нужен только
+живым вкладкам и фильтру `_get_unsaved_status(for_scene)`, dead roots удаляются.
+`_apply_changes` поясняет, что Save пишет применённую сцену + UI-черновик, без
+неявного Apply/мутации истории; общий статус складывается с прежним world owner.
+Cleanup не экспортирует controls: native state запрашивается до teardown.
+Editor cache не является переносимыми игровыми данными/резервной копией.
+Основание: [EditorPlugin API](https://docs.godotengine.org/en/stable/classes/class_editorplugin.html#class-editorplugin-private-method-get-state).
+`_register_mechanism_dock` создаёт один зарегистрированный EditorDock в enter_tree:
+прежний title/layout key, non-global + transient. Godot layout больше не
+ссылается на отсутствующий dock при scene reopen. `_clear_mechanism_inspector`
+закрывает dock, release_view возвращает wires picker владельцу, затем удаляются
+Inspector и Workspace. Mode off только close(), повторный on не сбрасывает slot.
+Unregister/free dock — только plugin exit. `_mechanism_dock_added` означает
+регистрацию; selection refresh дополнительно требует wires.is_editing(), чтобы
+выделение не возвращало закрытый режим. Draft owner/scene metadata прежние.
+Основание: [EditorDock transient/lifecycle](https://docs.godotengine.org/en/stable/classes/class_editordock.html#class-editordock-property-transient).
+Native before unknown-dock FAIL → after PASS, close/reopen×3 без ERROR, exit0.
+Общая стабильность exit не принята; ручной Ctrl+S/мышь — отдельный gate.
+Gates — Test Plan → «Inspector и механизм — UI08.11». Сервис — нижеописанный
+owner; native responsiveness проверена, large headless async cleanup OPEN.
+
+### Размер самостоятельной зоны
+
+`ember_object_inspector_panel.gd::_make_standalone_bounds_editor` — вертикальные
+оси в прежнем Inspector, scoped A и primary Apply. Button/signal имена сохранены.
+`pending_bounds_input` — только metadata control, не Resource/scene; raw строка
+от text_changed переживает native normalization. Range value_changed снимает raw
+override; editing_toggled/text_submitted ставят deferred restore после штатного
+форматирования SpinBox ([source](https://github.com/godotengine/godot/blob/master/scene/gui/spin_box.cpp)).
+Apply проверяет все оси до изменения, отвергает parse/non-number/nonfinite, затем
+использует прежний Range clamp/step1/1–512 и один bounds signal. Scene mutation,
+BoxShape3D/gizmo/history — прежний `Actions.save_standalone_bounds`. Reset читает
+актуальную shape и не меняет сцену. Panel.bounds_form_changed сообщает только
+UI `{base:Vector3, values:Vector3, raw:Dictionary}`. InspectorPlugin владеет
+`_bounds_drafts` по instance id и weak zone/scene; `_bounds_panels` хранит weak
+последнюю панель и отсекает запоздалые сигналы старой. Native ready/editing_toggled
+не заменяют raw строки; при restore изменённые оси накладываются на свежую shape.
+Apply повторно берёт untouched оси из live shape, все числа проверяются до signal.
+После synchronous callback сравнивается реальный размер: успех очищает черновик,
+отказ восстанавливает форму. Reset не затрагивает другие зоны.
+`export_bounds_forms/import_bounds_forms` сериализуют relative NodePath и UI data
+без Object; import ограничен текущей сценой, живой standalone BoxShape3D и finite
+Vector3. Удалённая/перенесённая из сцены зона удаляется из этого UI-cache.
+Прежние plugin `_get_state/_set_state` добавляют `standalone_bounds_forms`,
+`_get_unsaved_status` объединяет bounds/world/mechanisms. Save пишет применённую
+сцену и UI-черновики отдельно; механизмы сохраняют прежний owner/key.
+Native selection/refresh/tab/Save/restart/scene close и совместный metadata gate
+PASS. Проверки — Test Plan → «Самостоятельная зона: форма размера — UI08.11».
+Ручные клавиши/мышь остаются OPEN; metadata локальна, очистка `.godot` её удалит.
+
+## История и данные — UI08.11
+
+`ember_graph_workspace.gd` владеет scoped WorkshopTheme, видимым rect общей формы
+и контекстом команд: graph chrome только action/dialogue/quest; библиотеки имеют
+свои Save и истории. `ember_combat_content_library_workspace.gd` и
+`ember_combat_loot_library_workspace.gd` перемещают прежние panels между split
+и compact tabs; выбор записи, refresh, Resources и инспекторы прежние. Общие
+graph navigation guards и stores не менялись. A03 исправлен; A07 — в разделе анимаций ниже.
+Gates/исходный FAIL по3/4таблицам — Test Plan → «История и данные — UI A08.11».
+
+## Панель мира — UI08.11
+
+`ember_world_editor.gd` владеет «Кисть / План» и layout: на compact окне те же
+controls переезжают в боковой workspace, на широком возвращаются в Ember dock.
+`plugin.gd::_set_world_editor_dock_active` остаётся единственным владельцем
+регистрации dock; compact снимает только Ember dock, штатные доки не скрываются.
+Цель/категории/инструменты доступны через fold; панели и histories прежние.
+Общая нейтральная disclosure variation — `ember_voxel_workshop_theme.gd`.
+Сессии/сохранение/terrain renderer не менялись. A04 снят: return selection
+показывается только для новых участков; A05/A08 исправлены. Технические gates
+и baseline failures — Test Plan → «Панель мира — UI A08.11»; ручная приёмка OPEN.
+
+## Мастерская анимаций — authoring08.11
+
+Мастерская анимаций, UI A08.11: portable owner Library/profile/history —
+`addons/animation_workshop/catalog.gd`; Ember-тема и DPI —
+`addons/ember_animation/ember_animation_catalog.gd`, стандартные unsaved/save
+callbacks — `addons/ember_animation/plugin.gd`. Форма имеет неприменённые поля,
+явный Apply и guard; Save проверяет/применяет их до записи. Компактные вкладки
+и широкие панели переиспользуют одни controls. Схема `.tres` и правила runtime прежние.
+А07: plugin читает библиотеки выбранного AnimationPlayer и показывает выбор
+нескольких профилей; portable catalog принимает Resource snapshot, не только путь.
+`Profile.source_error` проверяет metadata; `Preview.prepare_source` единожды
+читает PackedScene, проверяет модель/rig и передаёт её прежнему preview при commit.
+Catalog освобождает подготовленную модель на cancel/exit. Источник плеера и сцена
+не изменяются; личное сохранение и история прежние. Player/path/chooser не попадают
+в Resource. Сырые библиотеки без профиля не импортируются этим входом.
+Gate/ограничения — Test Plan → «Анимации — безопасное назначение и UI A08.11»;
+ручной input/закрытие и прежний native AV OPEN. План — Editor UI Rework.
+
 ## Статичный внешний mesh28.10
 
 Этап7: editor cycle/fresh play/3 looks PASS; промежуточная оптимизация загрузки/полной сферы —
@@ -139,8 +287,10 @@ Ember — проект 3D-игры с исследованием мира, ди�
 боем, вместе с нативными инструментами создания контента в Godot. Технические
 инструменты и лаборатории уже работают в коде; завершённая каноническая стартовая
 глава этим не подтверждается. Игровой канон принадлежит GDD, а не реализации.
-`project.godot` запускает `scenes/landscape_compact.tscn`; старые sandbox, интерьеры,
-`combat_lab` и отдельные terrain/water study-сцены. Это разные уровни готовности.
+`project.godot` запускает `scenes/ember_village_island/ember_village_island.tscn`.
+Это основная сцена для игры и редактирования. Карты главы, мастерской и отдельные
+полигоны используются для проверки своих сценариев. `landscape_compact`
+и `coastal_house_interior` выведены из меню.
 
 ### Реализованные системы и владельцы
 
@@ -392,25 +542,23 @@ Source (воксельные данные, хозяин формы) → гене
   Только session viewport state; authored mesh/material/Source не меняются, exit восстанавливает
   исходный debug draw/threshold. Native primitive counters и FPS окна не заменяют stress gate;
   alpha/vertex caveat, main counts и evidence — Performance → «Геометрия отдельно от материалов».
-  EmberRuntimeShadowLod — производный SHADOWS_ONLY mesh с native LOD, теми же
-  материалами и явными instance overrides. Полный binding/eligibility остаётся
-  в существующем bounded object-detail poll;камера вызывает Prop.recheck_runtime_shadow_receivers
-  и helper.recheck_receivers уже готовой геометрии. Derived bounds/transform/layers обновляются
-  полным poll;изменения Source/receiver/party/local lights/low Sun возвращают full caster.
-  Решение о full caster общее для обоих путей;новой очереди/формата нет. Map profile сохраняет
-  object-only process_us и отдельно публикует shadow_context_us/total_process_us.
-  Native guards/A-B-A/render parity и пределы — Performance «Исправление CPU shadow-context04.11».
+  Тени солнца и фонарей рассчитывает Godot по мешам сцены. Параметры обводки,
+  качания дерева и аномалии записываются непосредственно на видимые объекты.
+  У светильников сохраняется авторский меш корпуса и его маска теней.
+  На картах с Terrain3D в сцене и без компактного документа загрузчик пропускает
+  создание пустой воксельной поверхности и обработку компактной очереди объектов.
+  Конвертированные карты используют мост Terrain3D к сохранённому компактному
+  документу. Он обслуживает прежний редактор, подготовку воды и детализацию
+  связанных объектов. Карты на компактной земле открываются через тот же редактор.
+  Окраску нативной травы обновляет одна привязка в terrain3d_grass_colors.gd.
+  Она передаёт материалам цветовую карту Terrain3D по maps_changed и следит
+  за сменой Terrain3DAssets. На сохранённых сценах привязка принадлежит
+  Terrain3D-узлу с этим скриптом, на остальных картах её держит MapLoader.
+  Старый скрипт луга наследует общее поведение, сохраняя путь для сцен.
+  GPU-параметры цвета остаются вне сохранённых материалов и Undo.
   Count-bounded poll128 дополнительно уступает после≈1мс с сохранением cursor;
   допускается хотя бы1шаг,explicit full refresh(max_props0) прежний. Native шаг и
   финальная сортировка могут превысить порог;это не обещание hard1мс всего callback.
-  Instance writes Map rim/FruitTree/WorldAnomaly идут через helper.forward_instance_parameter:
-  Source setter прежний, proxy получает запись через WeakRef metadata binding.
-  Stable poll не читает RS uniforms; raw внешние setter требуют helper.invalidate_instance_parameters.
-  Geometry/material/caster setters также coalesced по текущему значению: native
-  same-value surface material/cast setters всё равно ставили instance dependencies
-  на обновление. lod_bias сравнивается is_equal_approx из-за float precision.
-  Источник восстанавливается до удаления proxy. Temporal directional cache отложен
-  решением автора: остаёмся на штатном Godot.
   MapLoader physics activity использует weak registry существующего WorldRecovery:
   CharacterBody/RigidBody удерживают terrain support; безопасные дальние
   StaticBody отключаются штатным DISABLE_MODE_REMOVE без смены shape/source.
@@ -1019,6 +1167,48 @@ Source (воксельные данные, хозяин формы) → гене
 
 - `scripts/ember_voxel_model_resource.gd` — canonical palette, voxels, groups,
   water/fill и voxel schema.
+- `scripts/ember_shared_texture_storage.gd` — publication-time external ImageTexture
+  storage. `EmberVoxelPrefab._save_with_stable_uid` и ModelStore prepared/derived
+  transactions используют его до сериализации. Runtime — штатный ResourceLoader.
+  Immutable samplers задаются данными владельца (`Bark.STATIC_SAMPLERS`) или явной
+  metadata `ember_static_texture`; все bindings одного texture должны разрешать sharing.
+  Ключ содержит format/size/mips/pixels/metadata; editable/local-to-scene payloads
+  от64KiB получают отдельный owner+binding key. Маленькие таблицы остаются embedded.
+  Generated content files versioned, прежние payloads не удаляются Undo; это сохраняет
+  snapshots и другие references. Canonical Source/PNG/Recipes не меняются.
+  `tools/prepare_shared_textures.gd` — явная audit/apply existing prefab migration,
+  backup + semantic/roundtrip gate + stable UID; повторный apply без изменений пишет0assets.
+  Результат/время/ограничения — World Performance → «Общее хранение текстур…08.11».
+- Object preflight09.11: `EmberMapLoader._prepare_object_materials` использует прежние
+  slots для near/far, packed Source snapshot и Source/residency guards. `SolidSurface`
+  разделяет CPU `prepare_living_data` и main-thread `publish_living_preparation`;
+  `SolidMaterialLayers.PreparationJob` затем готовит грани из реальных packed mesh
+  channels. Готовый host имеет приоритет; stale result обоих CPU-шагов не публикуется.
+  GPU cache/scene mutations остаются в main thread, volume/packed/tree/external owners
+  прежние. `WorldCanvas` ждёт первичной классификации/required near objects до reveal.
+  `test_object_material_preflight` + return stable/beta PASS,30real object contracts
+  exact. `WorldCanvas` ждёт `RenderingServer.frame_post_draw` первого camera view
+  и финального состояния до reveal; headless сохраняет process-frame fallback.
+  `profile_world_startup frame-trace` разделяет process/physics/pre/post draw;
+  `render-budget-ms=1500` включает аппаратный performance gate (иначе только замер).
+  TAA:39draw-time pipelines/≈4.7с render, затем physics0.22мс; main gate пока RED.
+  Ранние camera/empty viewport/feature mesh и strip_debug не ускорили полный startup,
+  QA-пробы сняты. Подготовка до чтения карты сократила первый render до 130–154 мс
+  без подтверждённого выигрыша полного старта. `process_uptime_ms` отсчитывается
+  от запуска процесса и включает работу до входа в сцену. Нативная трасса
+  локализовала 3.53–3.56 с в re-spirv на основном потоке 4.7.2. Создание
+  Vulkan graphics pipelines заняло 0.26–0.29 с суммарно по потокам.
+  4.8 beta 2 готовит варианты из кэша в рабочих потоках. Повторный запуск
+  Terrain3D 22.72 → 16.49 с, авторской карты 19.39 → 12.91 с. На игровом
+  маршруте вход 24.3 → 17.6 с. Первый проход beta 2 дал 14 кадров дольше
+  100 мс, повтор дал один. Windows release работает после развязки editor API,
+  каталогов и исправления пресета. Route с Terrain3D и моделями обоих героев
+  прошёл из чистого профиля и при повторе. Открытое окно релиза 113.8/113.2
+  FPS на 4.7.2 и beta 2. Прежний запуск скрывал окно. На первом проходе
+  3/10 кадров дольше 100 мс. Рабочий движок 4.7.2. Диагностика в
+  Performance → «Оконный контроль и рывки первого прохода».
+  Startup/input/camera/water/native floor stable/beta PASS; ручной вид OPEN.
+  Owners/пары/ограничения — Performance → «Подготовка объектов и публикация мира09.11».
 - `EmberVoxelCatalog` — native-only runtime/полка: content/voxel_models .tres/.res
   и export remaps; metadata enumeration не раскрывает geometry channels.
   `EmberVoxelPrefab` source/mesh/body/grid paths больше не читают JOI JSON/VOX;
@@ -2778,7 +2968,7 @@ generation, placement, publication и scene-authoring пути.
 
 Save v2:
 - `EmberMapTransition.saved_destination` владеет маршрутом retired/missing saves
-  к landscape_compact. `_saved_spawn_at_entry` — только session flag существующего
+  ко входу на `ember_village_island`. `_saved_spawn_at_entry` — только session flag существующего
   ExploreState; consume возвращает null, и ExploreScene использует native вход.
   Старые XYZ не переносятся, native saved XYZ сохраняются. V1 сначала конвертируется
   с исходной локацией, затем разрешается в памяти; source/backup не переписываются.

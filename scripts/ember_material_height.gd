@@ -91,12 +91,12 @@ static func bake(texture: Image, softness := 2.5, sharpness := 0.1) -> Image:
 			strength[x + width * y] = g; sorted.append(g)
 	sorted.sort()
 	var percentile := clampf(0.995 - 0.10 * sharpness, 0.5, 0.999)
-	var reference := maxf(sorted[mini(int(count * percentile), count - 1)], 1.0e-6)
+	var stored_reference := maxf(sorted[mini(int(count * percentile), count - 1)], 1.0e-6)
 	var result := Image.create(width, height, true, Image.FORMAT_R8)
 	for y in height:
 		for x in width:
 			var i := x + width * y
-			var edge := clampf(strength[i] / reference, 0.0, 1.0)
+			var edge := clampf(strength[i] / stored_reference, 0.0, 1.0)
 			var k := 0.8 + 6.0 * edge
 			var d := (soft[i] - local_mean[i]) * 1.2
 			result.set_pixel(x, y, Color(clampf(0.5 + 0.5 * tanh(k * d), 0.0, 1.0), 0.0, 0.0))

@@ -1,0 +1,89 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_color = Color(0.32, 0.18, 0.10, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="bronze"]
+albedo_color = Color(0.63, 0.37, 0.14, 1)
+metallic = 0.45
+roughness = 0.57
+
+[sub_resource type="StandardMaterial3D" id="inside"]
+albedo_color = Color(0.09, 0.12, 0.13, 1)
+roughness = 0.81
+
+[sub_resource type="BoxMesh" id="stand"]
+material = SubResource("wood")
+size = Vector3(0.44, 1.22, 0.16)
+
+[sub_resource type="BoxMesh" id="foot"]
+material = SubResource("wood")
+size = Vector3(0.62, 0.14, 0.44)
+
+[sub_resource type="CylinderMesh" id="cavity"]
+material = SubResource("inside")
+top_radius = 0.155
+bottom_radius = 0.155
+height = 0.018
+radial_segments = 16
+
+[sub_resource type="BoxMesh" id="rim"]
+material = SubResource("bronze")
+size = Vector3(0.148, 0.072, 0.12)
+
+[node name="LakeSocket" type="Node3D"]
+
+[node name="Stand" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.62, -0.04)
+mesh = SubResource("stand")
+
+[node name="Foot" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.07, -0.04)
+mesh = SubResource("foot")
+
+[node name="Cavity" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.05, 0.050)
+rotation = Vector3(1.57079633, 0, 0)
+mesh = SubResource("cavity")
+
+[node name="Rim1" type="MeshInstance3D" parent="."]
+position = Vector3(0.00000, 1.22100, 0.10)
+rotation = Vector3(0, 0, -0.000000)
+mesh = SubResource("rim")
+
+[node name="Rim2" type="MeshInstance3D" parent="."]
+position = Vector3(0.12092, 1.17092, 0.10)
+rotation = Vector3(0, 0, -0.785398)
+mesh = SubResource("rim")
+
+[node name="Rim3" type="MeshInstance3D" parent="."]
+position = Vector3(0.17100, 1.05000, 0.10)
+rotation = Vector3(0, 0, -1.570796)
+mesh = SubResource("rim")
+
+[node name="Rim4" type="MeshInstance3D" parent="."]
+position = Vector3(0.12092, 0.92908, 0.10)
+rotation = Vector3(0, 0, -2.356194)
+mesh = SubResource("rim")
+
+[node name="Rim5" type="MeshInstance3D" parent="."]
+position = Vector3(0.00000, 0.87900, 0.10)
+rotation = Vector3(0, 0, -3.141593)
+mesh = SubResource("rim")
+
+[node name="Rim6" type="MeshInstance3D" parent="."]
+position = Vector3(-0.12092, 0.92908, 0.10)
+rotation = Vector3(0, 0, -3.926991)
+mesh = SubResource("rim")
+
+[node name="Rim7" type="MeshInstance3D" parent="."]
+position = Vector3(-0.17100, 1.05000, 0.10)
+rotation = Vector3(0, 0, -4.712389)
+mesh = SubResource("rim")
+
+[node name="Rim8" type="MeshInstance3D" parent="."]
+position = Vector3(-0.12092, 1.17092, 0.10)
+rotation = Vector3(0, 0, -5.497787)
+mesh = SubResource("rim")
+

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="EmberBattlefieldResource" format=3]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_battlefield_resource.gd" id="1"]
+[resource]
+script = ExtResource("1")
+field_id = "lake_tactics"
+display_name = "Мокрая просека"
+preview_intro = "Стрелок ищет линию выстрела. Грозовой огонёк может пустить разряд по мокрому участку."
+width = 8
+height = 6
+terrain_kinds = PackedByteArray(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+elevations = PackedInt32Array(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+blocked = PackedByteArray(0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+groups = PackedStringArray("","","","","","","","","","","","","","","","","","","pool","pool","pool","","","","","","pool","pool","pool","","","","","","","","","","","","","","","","","","","")
+party_deployment_cells = Array[Vector2i]([Vector2i(2,1),Vector2i(2,2),Vector2i(1,3),Vector2i(1,4)])
+enemy_deployment_cells = Array[Vector2i]([Vector2i(5,1),Vector2i(5,3)])

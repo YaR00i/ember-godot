@@ -1,0 +1,63 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Sage"]
+albedo_color = Color(0.31, 0.42, 0.38, 1)
+roughness = 0.83
+
+[sub_resource type="StandardMaterial3D" id="Edge"]
+albedo_color = Color(0.42, 0.53, 0.45, 1)
+roughness = 0.83
+
+[sub_resource type="StandardMaterial3D" id="Oak"]
+albedo_color = Color(0.57, 0.41, 0.25, 1)
+roughness = 0.83
+
+[sub_resource type="BoxMesh" id="Side"]
+material = SubResource("Sage")
+size = Vector3(0.053, 0.47, 0.17)
+
+[sub_resource type="BoxMesh" id="Plank"]
+material = SubResource("Oak")
+size = Vector3(0.96, 0.052, 0.212)
+
+[sub_resource type="BoxMesh" id="Nosing"]
+material = SubResource("Edge")
+size = Vector3(0.96, 0.037, 0.025)
+
+[sub_resource type="BoxMesh" id="Cleat"]
+material = SubResource("Sage")
+size = Vector3(0.88, 0.069, 0.03)
+
+[node name="SageDoubleShelf" type="Node3D"]
+
+[node name="Side" type="MeshInstance3D" parent="."]
+position = Vector3(-0.455, 0, 0.085)
+mesh = SubResource("Side")
+
+[node name="Side2" type="MeshInstance3D" parent="."]
+position = Vector3(0.455, 0, 0.085)
+mesh = SubResource("Side")
+
+[node name="Plank" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.171, 0.106)
+mesh = SubResource("Plank")
+
+[node name="Plank2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.147, 0.106)
+mesh = SubResource("Plank")
+
+[node name="Nosing" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.17, 0.21)
+mesh = SubResource("Nosing")
+
+[node name="Nosing2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.148, 0.21)
+mesh = SubResource("Nosing")
+
+[node name="Cleat" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.117, 0.015)
+mesh = SubResource("Cleat")
+
+[node name="Cleat2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.198, 0.015)
+mesh = SubResource("Cleat")

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3 uid="uid://dypmcrmkqkp7y"]
+
+[ext_resource type="Script" uid="uid://sctw08epm1a3" path="res://scripts/ember_action_resource.gd" id="1_2u4xg"]
+
+[resource]
+script = ExtResource("1_2u4xg")
+action_id = "workshop_lake_shore_walk_reach_stone_reach_actions"
+document = {
+"id": "workshop_lake_shore_walk_reach_stone_reach_actions",
+"nameRu": "Место · Дойти до камня у воды",
+"steps": [{
+"flag": "workshop_lake_shore_walk_stone",
+"type": "set_flag",
+"value": true
+}]
+}

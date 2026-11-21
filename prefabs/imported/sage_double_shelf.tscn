@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/sage_double_shelf.tscn" id="1_sbuir"]
+
+[node name="sage_double_shelf" type="Node3D" unique_id=27518161]
+metadata/ember_import_source = "res://prefabs/construction_parts/sage_double_shelf.tscn"
+metadata/ember_facade_slot = "room_decor"
+
+[node name="Source" parent="." unique_id=1888565020 instance=ExtResource("1_sbuir")]
+
+[node name="Side" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.455, 0, 0.085)
+
+[node name="Side2" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.455, 0, 0.085)
+
+[node name="Plank" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.171, 0.106)
+
+[node name="Plank2" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.147, 0.106)
+
+[node name="Nosing" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.17, 0.21)
+
+[node name="Nosing2" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.148, 0.21)
+
+[node name="Cleat" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.117, 0.015)
+
+[node name="Cleat2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.198, 0.015)
+
+[editable path="Source"]

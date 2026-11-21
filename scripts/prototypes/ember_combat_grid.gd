@@ -231,6 +231,8 @@ static func _navigation_field(
 	state: Dictionary,
 	unit_id: String,
 	max_distance: int = -1,
+	incoming: Dictionary = {},
+	collect_edges := false,
 ) -> Dictionary:
 	var unit := Combat.unit_definition(state, unit_id)
 	if unit.is_empty() or not unit.has("cell"):
@@ -240,7 +242,6 @@ static func _navigation_field(
 	var previous := {}
 	var queue: Array[Vector2i] = [start]
 	var head := 0
-	var visited := {cell_key(start): true}
 	var jump_height := maxi(0, int(unit.get("jumpHeight", Terrain.MAX_STEP_HEIGHT)))
 	# This field is also used for long approach routes on 16x12 arenas. Resolve
 	# dense cell/occupancy lookups once instead of duplicating Resources and unit
@@ -277,7 +278,7 @@ static func _navigation_field(
 		for neighbor in _neighbors(cell):
 			var key := cell_key(neighbor)
 			if (
-				visited.has(key)
+				(not collect_edges and result.has(neighbor))
 				or neighbor.x < 0
 				or neighbor.y < 0
 				or neighbor.x >= width
@@ -285,7 +286,6 @@ static func _navigation_field(
 				or (not physical_edges.is_empty() and physical_edges.has(Terrain.world_edge_key(cell, neighbor)))
 			):
 				continue
-			visited[key] = true
 			var definition := cells.get(key, {}) as Dictionary
 			if (
 				(not gate_open if neighbor == gate_cell else bool(definition.get("blocked", true)))
@@ -296,9 +296,13 @@ static func _navigation_field(
 				or occupied.has(key)
 			):
 				continue
-			result[neighbor] = distance + 1
-			previous[neighbor] = cell
-			queue.append(neighbor)
+			if collect_edges:
+				if not incoming.has(neighbor): incoming[neighbor] = []
+				incoming[neighbor].append(cell)
+			if not result.has(neighbor):
+				result[neighbor] = distance + 1
+				previous[neighbor] = cell
+				queue.append(neighbor)
 	return {"costs": result, "previous": previous}
 
 
@@ -330,21 +334,158 @@ static func _path_from_field(
 	return reversed
 
 
-static func enemy_command(state: Dictionary) -> Dictionary:
+static func _pursuit_routes(state: Dictionary, actor_id: String) -> Dictionary:
+	var incoming := {}
+	var reachable: Dictionary = _navigation_field(state, actor_id, -1, incoming, true).costs
+	var result := {}
+	for unit: Dictionary in state.get("units", {}).values():
+		if unit.get("team") != "hero" or int(unit.get("hp", 0)) <= 0 or not unit.has("cell"): continue
+		var target: Vector2i = unit.cell
+		var distance := {}
+		var queue: Array[Vector2i] = []
+		for cell in _neighbors(target):
+			if not reachable.has(cell) or Terrain.world_edge_blocked(state, cell, target): continue
+			distance[cell] = 0
+			queue.append(cell)
+		var head := 0
+		while head < queue.size():
+			var cell := queue[head]
+			head += 1
+			for predecessor: Vector2i in incoming.get(cell, []):
+				if distance.has(predecessor): continue
+				distance[predecessor] = int(distance[cell]) + 1
+				queue.append(predecessor)
+		result[str(unit.id)] = distance
+	return result
+
+
+static func _barrier_detour(
+	state: Dictionary, protected_cell: Vector2i, changes: Dictionary, cache: Dictionary,
+) -> int:
+	# Look for longer routes to any legal melee approach, using the same
+	# directed edges, occupancy, gates and jump limits as actual movement.
+	var defender_id := Combat.current_unit_id(state)
+	var destination: Vector2i = state.units[defender_id].cell
+	if not cache.has(destination):
+		var routes := {}
+		for unit: Dictionary in state.units.values():
+			if unit.team != "hero" or int(unit.get("hp", 0)) <= 0 or not unit.has("cell") or Combat.is_held(state, unit.id):
+				continue
+			var field := _navigation_field(state, unit.id)
+			var end := _nearest_approach(state, protected_cell, field.costs)
+			if end.is_empty():
+				continue
+			routes[unit.id] = {
+				"distance": end.distance,
+				"path": _path_from_field(unit.cell, end.cell, field),
+			}
+		cache[destination] = routes
+	var affected: Array[String] = []
+	for id: String in cache[destination]:
+		var route: Dictionary = cache[destination][id]
+		for cell: Vector2i in route.path:
+			if changes.get(cell_key(cell), {}).get("blocked", false):
+				affected.append(id)
+				break
+	if affected.is_empty():
+		return 0
+	var fenced := Terrain.apply_cell_changes(state, changes)
+	var benefit := 0
+	for id in affected:
+		var after := _nearest_approach(fenced, protected_cell, _navigation_field(fenced, id).costs)
+		if after.is_empty():
+			return 0
+		benefit += maxi(0, int(after.distance) - int(cache[destination][id].distance))
+	return benefit
+
+
+static func _nearest_approach(state: Dictionary, target: Vector2i, costs: Dictionary) -> Dictionary:
+	var result := {}
+	var best := 1000000
+	for cell in _neighbors(target):
+		var cost := int(costs.get(cell, 1000000))
+		if cost < best and not Terrain.world_edge_blocked(state, cell, target):
+			best = cost
+			result = {"cell": cell, "distance": cost}
+	return result
+
+
+static func _choose_passage_pair(state: Dictionary, pairs: Array[Dictionary]) -> Dictionary:
+	var controller: Dictionary = state.units[Combat.current_unit_id(state)]
+	var heroes: Array = []
+	var allies: Array = []
+	for unit: Dictionary in state.units.values():
+		if not unit.has("cell") or int(unit.hp) <= 0 or Combat.is_held(state, unit.id):
+			continue
+		if unit.team == "hero":
+			heroes.append(unit)
+		elif unit.team == controller.team and unit.id != controller.id:
+			allies.append(unit)
+	if heroes.is_empty():
+		return {}
+	var guarded: Array = allies if not allies.is_empty() else [controller]
+	var base := _passage_routes(state, heroes, guarded, allies)
+	var best := {}
+	var best_score := 0
+	for pair in pairs:
+		var swapped := Terrain.apply_cell_changes(state, {
+			cell_key(pair.closeCell): {"blocked": true},
+			cell_key(pair.openCell): {"blocked": false},
+		})
+		var next := _passage_routes(swapped, heroes, guarded, allies)
+		var hero_delay := 0
+		var ally_gain := 0
+		var sealed := false
+		for id in base:
+			if base[id] < 0:
+				if next[id] >= 0:
+					if state.units[id].team == "hero": hero_delay -= 3
+					else: ally_gain += 3
+				continue
+			if next[id] < 0:
+				sealed = true
+				break
+			if state.units[id].team == "hero":
+				hero_delay += int(next[id]) - int(base[id])
+			else:
+				ally_gain += int(base[id]) - int(next[id])
+		if sealed:
+			continue
+		var score := hero_delay * 2 + ally_gain
+		if score > best_score:
+			best_score = score
+			best = pair.merged({"heroDelay": hero_delay, "allyGain": ally_gain})
+	return best
+
+
+static func _passage_routes(state: Dictionary, heroes: Array, guarded: Array, allies: Array) -> Dictionary:
+	var result := {}
+	for unit: Dictionary in heroes + allies:
+		var destinations := guarded if unit.team == "hero" else heroes
+		var costs: Dictionary = _navigation_field(state, unit.id).costs
+		var distance := 1000000
+		for target: Dictionary in destinations:
+			var approach := _nearest_approach(state, target.cell, costs)
+			distance = mini(distance, int(approach.get("distance", 1000000)))
+		result[unit.id] = -1 if distance == 1000000 else distance
+	return result
+
+
+static func enemy_command(state: Dictionary, explain := false) -> Dictionary:
 	var actor_id := Combat.current_unit_id(state)
 	var actor := Combat.unit_definition(state, actor_id)
 	if str(actor.get("team", "")) != "enemy" or not actor.has("cell"):
-		return Combat.enemy_command(state)
+		return Combat.enemy_command(state, [], Callable(), explain)
 	var options: Array[Dictionary] = []
-	var costs := reachable_cell_costs(state, actor_id)
+	var field := movement_field(state, actor_id)
+	var costs: Dictionary = field.costs
+	var origin: Vector2i = actor.cell
 	for raw_cell in costs:
 		if not raw_cell is Vector2i:
 			continue
 		var cell := raw_cell as Vector2i
-		var staged := stage_move(state, cell)
-		if staged.is_empty():
-			continue
-		var path := movement_path(state, actor_id, cell)
+		var staged := _state_at_destination(state, actor_id, cell)
+		var path := _path_from_field(origin, cell, field)
 		options.append({
 			"state": staged,
 			"destination": cell,
@@ -352,7 +493,8 @@ static func enemy_command(state: Dictionary) -> Dictionary:
 			"movementPath": path,
 			"fallDamage": Terrain.path_fall_damage(state, path),
 		})
-	var resolved := Combat.enemy_command(state, options)
+	var barrier_cache := {}
+	var resolved := Combat.enemy_command(state, options, _pursuit_routes.bind(state, actor_id), explain, _barrier_detour.bind(barrier_cache), _choose_passage_pair)
 	if bool(resolved.get("ok", false)):
 		resolved["stateHash"] = hash(state)
 		var action_id := str(resolved.get("actionId", ""))
@@ -373,6 +515,7 @@ static func enemy_command(state: Dictionary) -> Dictionary:
 			if not bool(unified.get("ok", false)):
 				return {"ok": false, "error": plan.get("reason", "")}
 			unified["aiProfileId"] = resolved.get("aiProfileId", "")
+			if resolved.has("aiDecision"): unified["aiDecision"] = resolved.aiDecision
 			if bool(resolved.get("approachFallbackDefend", false)):
 				for key in ["approachTargetId", "approachDestination", "approachPath", "approachWillExecute", "approachFallbackDefend", "summary"]:
 					unified[key] = resolved.get(key)
@@ -384,6 +527,10 @@ static func stage_move(state: Dictionary, destination: Vector2i) -> Dictionary:
 	var actor_id := Combat.current_unit_id(state)
 	if destination not in reachable_cells(state, actor_id):
 		return {}
+	return _state_at_destination(state, actor_id, destination)
+
+
+static func _state_at_destination(state: Dictionary, actor_id: String, destination: Vector2i) -> Dictionary:
 	var result := state.duplicate(true)
 	var units: Dictionary = result.get("units", {})
 	var actor: Dictionary = units.get(actor_id, {})

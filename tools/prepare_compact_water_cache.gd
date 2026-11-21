@@ -27,23 +27,27 @@ func _run() -> void:
 	var started := Time.get_ticks_msec()
 	var resource := ResourceLoader.load(source_path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	var document: Terrain
+	var native:Resource
 	if resource is Terrain:
 		document = resource
 	elif resource is PackedScene:
 		# Never enter the scene tree: no gameplay, remesh, physics or GPU uploads.
 		var scene: Node = resource.instantiate()
 		var maps := _maps(scene)
-		if maps.size() == 1: document = maps[0].compact_terrain
+		if maps.size() == 1:
+			document = maps[0].compact_terrain;native=maps[0].native_terrain
 		scene.free()
 	if document == null:
 		printerr("Source must contain exactly one compact terrain map."); quit(1); return
 	var errors := document.validation_errors()
 	if not errors.is_empty():
 		printerr("Invalid source terrain: ", errors); quit(1); return
+	var water_input:Terrain=await preload("res://scripts/prototypes/ember_water_terrain_snapshot.gd").load_native(document,native,self)
+	if water_input==null:printerr("Cannot read saved native water floor.");quit(1);return
 	var fields := Regions.new()
 	fields.cache_directory = cache_path
 	# The same worker and serializer as editor/runtime; only publication is omitted.
-	var error := fields._thread.start(fields._build.bind(document.working_copy(), {}), Thread.PRIORITY_LOW)
+	var error := fields._thread.start(fields._build.bind(water_input.working_copy(), {}), Thread.PRIORITY_LOW)
 	if error != OK:
 		printerr("Cannot start water preparation: ", error); quit(1); return
 	print("WATER_PREPARE_STARTED source=", source_path, " cache=", ProjectSettings.globalize_path(cache_path))

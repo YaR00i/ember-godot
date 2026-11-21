@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/creatures/gobkit/forest_fox.glb" id="1"]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_clip_visual.gd" id="2"]
+
+[node name="ForestFox" type="Node3D"]
+script = ExtResource("2")
+
+[node name="Model" parent="." instance=ExtResource("1")]
+transform = Transform3D(0.128, 0, 0, 0, 0.128, 0, 0, 0, 0.128, 0, 0.008, 0.026)

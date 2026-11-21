@@ -134,11 +134,30 @@ func physics_activity_anchors(world:World3D)->Array[Vector3]:
 		if body.is_inside_tree() and not body.is_queued_for_deletion() and body.get_world_3d()==world:anchors.append(body.global_position)
 	return anchors
 
+func _hold_characters_at_streaming_edge() -> void:
+	var map := get_parent().get_node_or_null("Map") as EmberMapLoader
+	if map == null: return
+	var ground := map._visual_surface_projection as EmberTerrainPilotProjection
+	if not is_instance_valid(ground) or not ground.streams_runtime_floor(): return
+	var world := get_world_3d()
+	var clearance := map.imported_tile_size * 0.5
+	for id in _origins:
+		if _pending_support.has(id) or _dormant_characters.has(id): continue
+		var body := _origins[id].body.get_ref() as CharacterBody3D
+		if not is_instance_valid(body) or not body.is_inside_tree() or body.is_queued_for_deletion(): continue
+		if not body.is_physics_processing() or body.get_world_3d() != world: continue
+		if body.has_method("recover_from_void"): continue # The player owns traversal.
+		if ground.runtime_character_floor_ready(body.global_position, clearance): continue
+		ground.prepare_runtime_body_support(body.global_position)
+		_hold_for_support(body)
+
+
 func _physics_process(delta: float) -> void:
 	_update_simulation_characters()
 	if not _pending_support.is_empty():_resume_supported_bodies()
 	var scene := get_parent()
 	if scene.has_method("_startup_status") and not scene.get("_startup_complete"): return
+	_hold_characters_at_streaming_edge()
 	_elapsed += delta
 	if _elapsed < 0.2: return
 	_elapsed = 0.0

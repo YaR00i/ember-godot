@@ -1,0 +1,12 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/animation_workshop/preview_models.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+entries = Dictionary[String, String]({
+"Кай · авторский облик": "res://assets/local_characters/kai/avatar.scn",
+"Хоши · оригинал": "res://assets/local_characters/hoshi/avatar.scn",
+"Хоши · ведьмочка": "res://assets/local_characters/hoshi/mira_witch_avatar.scn",
+"Мира · авторский костюм": "res://assets/local_characters/hoshi/mira_avatar.scn"
+})

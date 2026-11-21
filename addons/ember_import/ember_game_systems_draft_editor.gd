@@ -4,6 +4,7 @@ extends VBoxContainer
 const Catalog = preload("res://addons/ember_import/ember_game_systems_catalog.gd")
 const Store = preload("res://addons/ember_import/ember_game_systems_store.gd")
 const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
+const FieldHost = preload("res://scripts/ember_field_encounter.gd")
 signal save_requested
 signal discard_requested
 var _session
@@ -25,8 +26,9 @@ var _value_condition_refresh: Callable
 var _equipment_condition_refresh: Callable
 var _effect_query := ""
 var _effect_selected_path := ""
+var _encounter_hosts: Array[Node3D] = []
 const RESISTANCE_LABELS := {"fire_resistance": "Огонь, %", "water_resistance": "Вода, %", "cold_resistance": "Холод, %", "lightning_resistance": "Молния, %", "air_resistance": "Воздух, %", "earth_resistance": "Земля, %", "wet_resistance": "Мокрый: сократить на ходы", "frozen_resistance": "Замёрзший: сократить на ходы", "burning_resistance": "Горение: сократить на ходы"}
-const CONTENT_LABELS := {"combat_level": "Уровень", "creature_type": "Тип существа", "weight_class": "Класс веса", "push_resistance": "Стойкость к отбрасыванию", "combat_tags": "Боевые теги (ID)", "battle_color": "Цвет бойца", "portrait": "Портрет", "prototype_roster_order": "Порядок в лаборатории", "prototype_zone": "Лабораторная зона", "prototype_next_at": "Начальная отметка очереди", "target_priority": "Приоритет цели", "action_priority": "Приоритет приёма", "prefer_elemental_reactions": "Предпочитать стихийные реакции", "positioning_behavior": "Выбор позиции", "low_hp_threshold_percent": "Порог здоровья, %", "low_hp_behavior": "Действие при низком здоровье", "accent_color": "Цвет карточки", "intro_text": "Вступительный текст", "party_unit_ids": "Разрешённые герои (порядок расстановки)", "enemy_unit_ids": "Враги (порядок расстановки)", "victory_rule": "Условие победы", "defeat_rule": "Условие поражения", "victory_flag_id": "Флаг победы (ID)", "defeat_flag_id": "Флаг поражения (ID)", "victory_action_script_id": "Цепочка после победы", "defeat_action_script_id": "Цепочка после поражения", "victory_xp": "XP каждому активному герою", "repeatable": "Разрешить повторный бой"}
+const CONTENT_LABELS := {"combat_level": "Уровень", "creature_type": "Тип существа", "weight_class": "Класс веса", "push_resistance": "Стойкость к отбрасыванию", "combat_tags": "Боевые теги (ID)", "battle_color": "Цвет бойца", "portrait": "Портрет", "prototype_roster_order": "Порядок в лаборатории", "prototype_zone": "Лабораторная зона", "prototype_next_at": "Начальная отметка очереди", "tactical_role": "Тактическая роль", "target_priority": "Приоритет цели", "action_priority": "Приоритет приёма", "prefer_elemental_reactions": "Предпочитать стихийные реакции", "avoid_ally_chains": "Освобождать место для цепных разрядов союзников", "positioning_behavior": "Выбор позиции", "low_hp_threshold_percent": "Порог здоровья, %", "low_hp_behavior": "Действие при низком здоровье", "accent_color": "Цвет карточки", "intro_text": "Вступительный текст", "party_unit_ids": "Разрешённые герои (порядок расстановки)", "enemy_unit_ids": "Враги (порядок расстановки)", "charge_unit_id": "Враг с объявляемым рывком (ID шаблона)", "charge_action": "Удар для объявляемого рывка", "passage_unit_id": "Враг, который меняет проходы", "passage_open_cell": "Изначально открытая клетка", "passage_closed_cell": "Изначально закрытая клетка", "passage_action": "Приём перестройки проходов", "passage_candidates": "Проходы для выбора ИИ", "victory_rule": "Условие победы", "defeat_rule": "Условие поражения", "victory_flag_id": "Флаг победы (ID)", "defeat_flag_id": "Флаг поражения (ID)", "victory_action_script_id": "Цепочка после победы", "defeat_action_script_id": "Цепочка после поражения", "victory_xp": "XP каждому активному герою", "repeatable": "Разрешить повторный бой"}
 const ACTION_LABELS := {"menu_group": "Раздел боевого меню", "element": "Стихия", "target": "Тип цели", "effect": "Базовое действие", "power": "Сила прямого урона", "accuracy_modifier": "Поправка к точности", "scaling": "Атакующая характеристика", "throw_range_cells": "Дальность броска", "max_lift_weight": "Допустимый вес цели", "force": "Сила отбрасывания", "partner_range_cells": "Радиус партнёра", "partner_mp_cost": "Стоимость MP партнёра", "partner_delay": "Задержка партнёра", "requirements_text": "Подсказка об условиях (текст)"}
 const RULE_LABELS := {"max_stacks": "Предел независимых доз (1 — прежний одиночный статус)","turn_end_hp_change": "HP в конце своего хода (+ лечение / − урон, 0 — выключено)", "target_required_status_ids": "У цели есть все выбранные статусы", "target_forbidden_status_ids": "У цели нет ни одного выбранного статуса", "operation": "Операция", "status_duration": "Длительность (0 — из статуса)", "remove_status_ids": "Снять статусы", "force": "Сила толчка", "elevation_delta": "Изменение высоты", "block_mode": "Преграда", "add_cell_tags": "Добавить теги клетки", "remove_cell_tags": "Убрать теги клетки", "spread_radius": "Радиус распространения", "spread_status_ids": "Перенести статусы", "spread_cell_tags": "Перенести теги", "spread_status_duration": "Длительность из клетки", "spread_to_units": "Переносить на бойцов", "spread_to_cells": "Переносить на клетки", "restore_hp_amount": "Восстановить HP", "move_max_height_delta": "Допустимый перепад высоты", "default_duration": "Ходов по умолчанию", "reapply": "Повторное наложение", "max_duration": "Предел накопленных ходов", "power_bonus": "Прибавка к силе приёма", "outgoing_damage_percent": "Исходящий прямой урон, %", "incoming_damage_percent": "Входящий урон, %", "remove_on_damage": "Снимать при получении урона"}
 const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration"], "remove_status": ["remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["move_max_height_delta"], "activate_focus": []}
@@ -59,6 +61,12 @@ func setup(session: RefCounted) -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fields.add_theme_constant_override("separation", 7)
 	add_child(_fields)
+	if _session.module == "encounter" and Engine.is_editor_hint():
+		var root := EditorInterface.get_edited_scene_root()
+		if root != null:
+			for node in root.find_children("*", "Node3D", true, false):
+				if node.get_script() == FieldHost:
+					_encounter_hosts.append(node)
 	_session.changed.connect(update_status)
 	_build_fields()
 	update_status()
@@ -71,10 +79,24 @@ func update_status() -> void:
 	_save.disabled = not errors.is_empty() or not _session.has_changes()
 	_status.text = ("Не сохранено" if _session.has_changes() else "Сохранено") + ("\n" + _session.last_error if not _session.last_error.is_empty() else "")
 	if not errors.is_empty(): _status.text += "\n• " + "\n• ".join(errors)
+	if _session.module == "encounter":
+		var map_errors := _encounter_map_warnings(_draft as EmberEncounterResource)
+		if not map_errors.is_empty(): _status.text += "\nКарта · " + "\n• ".join(map_errors)
 	_status.modulate = Color("e6bb78") if _session.has_changes() else Color("79d99a")
 	_rules_summary.visible = _session.module in ["start", "status", "effect", "action", "unit", "ai", "loot", "encounter"]
 	if _rules_summary.visible: _rules_summary.text = str(_session.draft.call("behavior_summary"))
 	_update_rule_fields()
+
+func _encounter_map_warnings(encounter: EmberEncounterResource) -> Array[String]:
+	var warnings: Array[String] = []
+	for host in _encounter_hosts:
+		if not is_instance_valid(host) or not host.is_inside_tree() or host.encounter_id != encounter.encounter_id:
+			continue
+		warnings.append_array(FieldHost.authored_roster_errors(host, encounter))
+		var corner: Vector3 = host.to_global(host.field_corner) if host.field_corner_local else host.field_corner
+		if not host.pressure_circuit_path.is_empty() and FieldHost.pressure_spec_for(host, encounter, corner).is_empty():
+			warnings.append("%s: плита или проход больше не подходят выбранному полю." % host.name)
+	return warnings
 
 func _build_fields() -> void:
 	_condition_refresh = Callable()
@@ -175,7 +197,14 @@ func _field(property: Dictionary, value: Variant) -> Control:
 	if _session.module == "unit" and key == "loot_table": return _catalog_picker(key, "loot", value, true)
 	if _session.module == "encounter":
 		if key in ["party_unit_ids", "enemy_unit_ids"]: return _action_list(value, key, "unit", "hero" if key == "party_unit_ids" else "enemy")
-		if key == "battlefield": return _catalog_picker(key, "field", value, true)
+		if key == "battlefield":
+			var choice := _catalog_picker(key, "field", value, true)
+			choice.item_selected.connect(func(_index: int) -> void: _build_fields())
+			return choice
+		if key in ["charge_unit_id", "passage_unit_id"]: return _encounter_enemy_picker(key, value)
+		if key in ["charge_action", "passage_action"]: return _encounter_action_picker(key, value)
+		if key in ["passage_open_cell", "passage_closed_cell"]: return _encounter_cell_picker(key, value)
+		if key == "passage_candidates": return _passage_candidates(value)
 		if key == "arena_scene": return _arena_picker(value)
 		if key in ["victory_action_script_id", "defeat_action_script_id"]: return _continuation_picker(key, str(value))
 		if key in ["victory_rule", "defeat_rule"]:
@@ -264,6 +293,109 @@ func _field(property: Dictionary, value: Variant) -> Control:
 	label.text = "Значение сохраняется без изменения; подробная настройка — в редакторе этого раздела."
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return label
+
+func _encounter_enemy_picker(key: String, current: String) -> OptionButton:
+	var options: Array[Dictionary] = []
+	var other_key := "passage_unit_id" if key == "charge_unit_id" else "charge_unit_id"
+	for record in Catalog.entries("unit"):
+		if record.id in _draft.enemy_unit_ids and record.id != _draft.get(other_key):
+			options.append({"label": record.name, "value": record.id})
+	var choice := _encounter_picker(key, options, current, "", current)
+	choice.item_selected.connect(func(_index: int) -> void: _build_fields())
+	return choice
+
+func _encounter_action_picker(key: String, current: EmberCombatActionResource) -> OptionButton:
+	var options: Array[Dictionary] = []
+	for record in Catalog.entries("action"):
+		var action := record.resource as EmberCombatActionResource
+		var compatible := EmberEncounterResource.supports_charge_action(action) if key == "charge_action" else EmberEncounterResource.supports_passage_action(action)
+		if compatible:
+			options.append({"label": record.name, "value": action})
+	var caption := current.display_name if current != null else ""
+	var compatible_current := EmberEncounterResource.supports_charge_action(current) if key == "charge_action" else EmberEncounterResource.supports_passage_action(current)
+	if compatible_current and current.is_built_in():
+		options.append({"label": caption + " · встроенный приём", "value": current})
+	return _encounter_picker(key, options, current, null, caption)
+
+func _passage_candidates(current: Array[Vector2i]) -> MenuButton:
+	var button := MenuButton.new()
+	button.text = "Выбрать проходы · %d" % current.size()
+	button.tooltip_text = "ИИ выбирает среди отмеченных клеток. Пустой список использует фиксированную пару."
+	var encounter := _draft as EmberEncounterResource
+	var field := encounter.battlefield
+	button.disabled = field == null
+	if field == null:
+		return button
+	var popup := button.get_popup()
+	popup.max_size = Vector2i(480, 360)
+	popup.hide_on_checkable_item_selection = false
+	var selected := current.duplicate()
+	for y in field.height:
+		for x in field.width:
+			var cell := Vector2i(x, y)
+			var closed: bool = field.cell_definition(cell).get("blocked", false)
+			if not encounter.supports_passage_cell(cell, closed):
+				continue
+			popup.add_check_item("%s · %s" % [EmberBattlefieldResource.cell_label(cell), "закрыт" if closed else "открыт"])
+			var index := popup.item_count - 1
+			popup.set_item_metadata(index, cell)
+			popup.set_item_checked(index, cell in selected)
+	for cell in selected:
+		if encounter.supports_passage_cell(cell, true) or encounter.supports_passage_cell(cell, false):
+			continue
+		popup.add_check_item("%s · вне поля или недоступна" % str(cell))
+		var index := popup.item_count - 1
+		popup.set_item_metadata(index, cell)
+		popup.set_item_checked(index, true)
+	popup.index_pressed.connect(func(index: int) -> void:
+		var cell: Vector2i = popup.get_item_metadata(index)
+		var enabled := not popup.is_item_checked(index)
+		if enabled:
+			selected.append(cell)
+		else:
+			selected.erase(cell)
+		popup.set_item_checked(index, enabled)
+		_set_value("passage_candidates", selected.duplicate())
+		button.text = "Выбрать проходы · %d" % selected.size()
+	)
+	return button
+
+
+func _encounter_cell_picker(key: String, current: Vector2i) -> OptionButton:
+	var options: Array[Dictionary] = []
+	var field := _draft.get("battlefield") as EmberBattlefieldResource
+	var encounter := _draft as EmberEncounterResource
+	var closed := key == "passage_closed_cell"
+	if field != null:
+		for y in field.height:
+			for x in field.width:
+				var cell := Vector2i(x, y)
+				if encounter.supports_passage_cell(cell, closed):
+					options.append({"label": EmberBattlefieldResource.cell_label(cell), "value": cell})
+	var label := EmberBattlefieldResource.cell_label(current) if current.x >= 0 and current.x < 26 and current.y >= 0 else str(current)
+	return _encounter_picker(key, options, current, Vector2i(-1, -1), label)
+
+func _encounter_picker(key: String, options: Array[Dictionary], current: Variant, empty: Variant, caption: String) -> OptionButton:
+	var choice := OptionButton.new()
+	choice.fit_to_longest_item = false
+	choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	choice.get_popup().max_size = Vector2i(650, 420)
+	choice.add_item("— не назначено —")
+	choice.set_item_metadata(0, empty)
+	for option in options:
+		var value: Variant = option.value
+		choice.add_item(option.label)
+		var index := choice.item_count - 1
+		choice.set_item_metadata(index, value)
+		choice.set_item_tooltip(index, option.label)
+		if value == current or (value is Resource and current is Resource and not value.resource_path.is_empty() and value.resource_path == current.resource_path):
+			choice.select(index)
+	if choice.selected == 0 and current != empty:
+		choice.add_item("Недоступно: " + caption)
+		choice.set_item_metadata(choice.item_count - 1, current)
+		choice.select(choice.item_count - 1)
+	choice.item_selected.connect(func(index: int) -> void: _set_value(key, choice.get_item_metadata(index)))
+	return choice
 
 func _catalog_picker(key: String, module: String, current: Variant, shared: bool) -> OptionButton:
 	var choice := OptionButton.new()

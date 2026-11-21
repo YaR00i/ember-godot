@@ -288,10 +288,10 @@ static func quest_npc_position(root: Node, anchor: Node3D = null) -> Dictionary:
 		return {"ok": false, "error": "Выберите объект на карте рядом с местом для NPC."}
 	var tile_size := map.imported_tile_size if map.imported_tile_size > 0.0 else 16.0
 	var position := anchor.global_position + Vector3(tile_size, 0.0, 0.0)
-	var floor := map.surface_floor_sample(position)
-	if not bool(floor.get("solid", false)) or bool(floor.get("submerged", false)):
+	var local_floor := map.surface_floor_sample(position)
+	if not bool(local_floor.get("solid", false)) or bool(local_floor.get("submerged", false)):
 		return {"ok": false, "error": "Рядом нет сухой поверхности для NPC. Выберите другое место."}
-	position.y = (floor.get("position", position) as Vector3).y
+	position.y = (local_floor.get("position", position) as Vector3).y
 	return {"ok": true, "position": position}
 
 

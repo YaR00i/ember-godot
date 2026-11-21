@@ -1,0 +1,431 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
+[ext_resource type="Terrain3DMeshAsset" path="res://world_look/plant_narrow_grass.tres" id="ember_shared_plant_narrow_grass"]
+[ext_resource type="Terrain3DMeshAsset" path="res://world_look/plant_flowers.tres" id="ember_shared_plant_flowers"]
+[ext_resource type="Terrain3DMeshAsset" path="res://world_look/plant_open_grass.tres" id="ember_shared_plant_open_grass"]
+[ext_resource type="Script" path="res://scripts/ember_explore_scene.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/ember_map_loader.gd" id="map"]
+[ext_resource type="Script" path="res://scripts/ember_region.gd" id="region"]
+[ext_resource type="Script" path="res://scripts/ember_interact.gd" id="sign_interact"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/workshop_signpost.tscn" id="sign_asset"]
+[ext_resource type="PackedScene" path="res://scenes/props/ember_workshop_door.tscn" id="door"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="terrain_rock"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="terrain_soil"]
+[ext_resource type="Shader" path="res://world_look/water.gdshader" id="6_038le"]
+[ext_resource type="PackedScene" path="res://world_look/daylight.tscn" id="7_mqc8q"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/rock.tscn" id="10_rock"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/coastal_rock.tscn" id="coastal_rock"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/earth_ledge.tscn" id="11_ledge"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/grassy_platform.tscn" id="12_platform"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/earthen_ledge.tscn" id="earthen_ledge"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/turf_platform.tscn" id="turf_platform"]
+[ext_resource type="PackedScene" path="res://prefabs/workshop/asset_draft_box.tscn" id="asset_draft_box"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/detailed_oak_study.tscn" id="detailed_oak"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/detailed_oak_side_study.tscn" id="detailed_oak_side"]
+[ext_resource type="PackedScene" path="res://prefabs/imported/detailed_berry_bush_study.tscn" id="detailed_bush"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_leafy_berry_shrub.tscn" id="leafy_bush"]
+[ext_resource type="Script" path="res://scripts/ember_berry_bush.gd" id="berry_harvest"]
+[ext_resource type="PackedScene" path="res://prefabs/items/forest_berry.scn" id="forest_berry"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_oak_foliage_shrub.tscn" id="oak_foliage_shrub"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_oak_foliage_hedge.tscn" id="oak_foliage_hedge"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_oak_hedge_straight.tscn" id="oak_hedge_straight"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_oak_hedge_corner.tscn" id="oak_hedge_corner"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_oak_hedge_cap.tscn" id="oak_hedge_cap"]
+
+[sub_resource type="BoxShape3D" id="oak_shrub_harvest"]
+size = Vector3(31, 18, 29)
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_7ims0"]
+_shader_parameters = {
+&"auto_base_texture": 2,
+&"auto_height_reduction": 0.0,
+&"auto_overlay_texture": 0,
+&"auto_slope": 0.95
+}
+auto_shader_enabled = true
+projection_enabled = true
+world_background = 0
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_s5uwd"]
+mesh_list = Array[Terrain3DMeshAsset]([ExtResource("ember_shared_plant_open_grass"), ExtResource("ember_shared_plant_flowers"), ExtResource("ember_shared_plant_narrow_grass")])
+texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("terrain_rock"), ExtResource("terrain_soil")])
+resource_name = "Quarry Plants and Ground"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_67m7v"]
+resource_local_to_scene = true
+resource_name = "Quarry Water"
+render_priority = 0
+shader = ExtResource("6_038le")
+shader_parameter/sea_level = 3.25
+shader_parameter/_water_center = Vector2(61.5, 62.5)
+shader_parameter/_water_half_size = Vector2(29.5, 23.5)
+shader_parameter/_mesh_size = null
+shader_parameter/_subdiv = 1.0
+shader_parameter/_vertex_spacing = 1.0
+shader_parameter/_target_pos = null
+
+[sub_resource type="BoxShape3D" id="sign_reach"]
+size = Vector3(0.9, 1.5, 0.65)
+
+[node name="ember_workshop_quarry" type="Node3D" node_paths=PackedStringArray("authored_follow_camera")]
+script = ExtResource("1")
+map_id = "ember_workshop_quarry"
+starting_controlled_hero = "mira"
+authored_follow_camera = NodePath("LocationCamera")
+recovery_floor_y = -18.0
+
+[node name="Map" type="Node3D" parent="." node_paths=PackedStringArray("authored_terrain3d")]
+script = ExtResource("map")
+map_id = "ember_workshop_quarry"
+camera_look_height = 0.75
+imported_tile_size = 1.0
+authored_terrain3d = NodePath("Terrain3D")
+
+[node name="Terrain3D" type="Terrain3D" parent="Map" unique_id=2026330510 node_paths=PackedStringArray("light_target")]
+data_directory = "res://maps/quarry_ground"
+material = SubResource("Terrain3DMaterial_7ims0")
+assets = SubResource("Terrain3DAssets_s5uwd")
+light_target = NodePath("../../Lighting/Sun")
+vertex_spacing = 0.25
+displacement_sharpness = 0.5
+ocean_enabled = true
+ocean_mesh_lods = 6
+ocean_vertex_spacing = 1.0
+ocean_cull_margin = 6.0
+ocean_material = SubResource("ShaderMaterial_67m7v")
+free_editor_textures = false
+
+[node name="LocationCamera" type="Camera3D" parent="."]
+transform = Transform3D(0.7071068, -0.4082483, 0.5773503, 0, 0.8164966, 0.5773503, -0.7071068, -0.4082483, 0.5773503, 59, 30, 64)
+projection = 1
+current = true
+size = 19.0
+far = 80.0
+
+[node name="Lighting" parent="." unique_id=1034927612 instance=ExtResource("7_mqc8q")]
+
+[node name="Props" type="Node3D" parent="Map"]
+
+[node name="Скала" parent="Map/Props" instance=ExtResource("10_rock")]
+position = Vector3(40, 5.45, 33)
+
+[node name="ПрибрежныйКамень" parent="Map/Props" instance=ExtResource("coastal_rock")]
+position = Vector3(33, 5.65, 31.5)
+
+[node name="ЗемлянойУступ" parent="Map/Props" instance=ExtResource("11_ledge")]
+position = Vector3(27, 5.65, 39.5)
+scale = Vector3(0.9, 0.9, 0.9)
+
+[node name="ТравянаяПлощадка" parent="Map/Props" instance=ExtResource("12_platform")]
+position = Vector3(35, 3.85, 48)
+
+[node name="НовыйЗемлянойУступ" parent="Map/Props" instance=ExtResource("earthen_ledge")]
+position = Vector3(23, 6.39, 44.5)
+
+[node name="НоваяТравянаяПлощадка" parent="Map/Props" instance=ExtResource("turf_platform")]
+position = Vector3(41, 5.4, 43)
+
+[node name="НабросокМоста" type="Node3D" parent="Map/Props"]
+position = Vector3(29, 6.04, 35.5)
+metadata/ember_asset_draft = true
+
+[node name="Visual" parent="Map/Props/НабросокМоста" instance=ExtResource("asset_draft_box")]
+size = Vector3(3, 1.32, 1.06)
+
+[node name="НабросокЛестницы" type="Node3D" parent="Map/Props"]
+position = Vector3(45, 5.6, 41)
+scale = Vector3(0.6, 0.6, 0.6)
+metadata/ember_asset_draft = true
+
+[node name="Visual" parent="Map/Props/НабросокЛестницы" instance=ExtResource("asset_draft_box")]
+size = Vector3(5, 5.1, 4)
+
+[node name="ПробаРастительности" type="Node3D" parent="Map/Props"]
+
+[node name="Дуб" parent="Map/Props/ПробаРастительности" instance=ExtResource("detailed_oak")]
+position = Vector3(39.5, 5.37, 46)
+
+[node name="ДубСБоковойЛиствой" parent="Map/Props/ПробаРастительности" instance=ExtResource("detailed_oak_side")]
+position = Vector3(46.5, 5.33, 43.7)
+
+[node name="ЯгодныйКуст" parent="Map/Props/ПробаРастительности" instance=ExtResource("detailed_bush")]
+position = Vector3(44, 5.34, 44.5)
+
+[node name="ЯгодныйКустНовый" parent="Map/Props/ПробаРастительности" instance=ExtResource("leafy_bush")]
+position = Vector3(42.6, 5.1, 46.7)
+scale = Vector3(0.075, 0.075, 0.075)
+
+[node name="КустДубоваяЛиства" parent="Map/Props/ПробаРастительности" instance=ExtResource("oak_foliage_shrub")]
+position = Vector3(39.6, 4.40952, 52.3)
+scale = Vector3(0.075, 0.075, 0.075)
+
+[node name="Harvest" type="Area3D" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства"]
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+script = ExtResource("berry_harvest")
+kind = "custom"
+completion_flag_id = "quarry_oak_shrub_berries_harvested"
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest"]
+position = Vector3(0, 8.6, 0)
+shape = SubResource("oak_shrub_harvest")
+
+[node name="Berries" type="Node3D" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest"]
+
+[node name="Berry1_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-8, 10.032, 12.5)
+rotation = Vector3(0, 0.000, 0)
+scale = Vector3(8.9, 8.9, 8.9)
+
+[node name="Berry1_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-6.1, 8.840, 13.5)
+rotation = Vector3(0, 2.220, 0)
+scale = Vector3(8, 8, 8)
+
+[node name="Berry1_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-9.9, 8.488, 12.1)
+rotation = Vector3(0, 4.440, 0)
+scale = Vector3(7.6, 7.6, 7.6)
+
+[node name="Berry2_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(4.2, 11.032, 13.4)
+rotation = Vector3(0, 0.780, 0)
+scale = Vector3(8.9, 8.9, 8.9)
+
+[node name="Berry2_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(6.1, 9.740, 13.3)
+rotation = Vector3(0, 3.000, 0)
+scale = Vector3(8, 8, 8)
+
+[node name="Berry2_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(2.4, 9.488, 14.1)
+rotation = Vector3(0, 5.220, 0)
+scale = Vector3(7.6, 7.6, 7.6)
+
+[node name="Berry3_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(13, 12.632, 6.5)
+rotation = Vector3(0, 1.560, 0)
+scale = Vector3(8.9, 8.9, 8.9)
+
+[node name="Berry3_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(14.5, 10.440, 7.1)
+rotation = Vector3(0, 3.780, 0)
+scale = Vector3(8, 8, 8)
+
+[node name="Berry3_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(15.7, 11.988, 5.4)
+rotation = Vector3(0, 0.000, 0)
+scale = Vector3(7.6, 7.6, 7.6)
+
+[node name="Berry4_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-2.1, 14.732, -6.6)
+rotation = Vector3(0, 2.340, 0)
+scale = Vector3(8.9, 8.9, 8.9)
+
+[node name="Berry4_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(0, 13.940, -7.8)
+rotation = Vector3(0, 4.560, 0)
+scale = Vector3(8, 8, 8)
+
+[node name="Berry4_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-3.9, 13.888, -7.7)
+rotation = Vector3(0, 0.780, 0)
+scale = Vector3(7.6, 7.6, 7.6)
+
+[node name="Berry5_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-13.5, 10.432, -3.1)
+rotation = Vector3(0, 3.120, 0)
+scale = Vector3(8.9, 8.9, 8.9)
+
+[node name="Berry5_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-15.1, 9.440, -2)
+rotation = Vector3(0, 5.340, 0)
+scale = Vector3(8, 8, 8)
+
+[node name="Berry5_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-15.3, 10.688, -4.8)
+rotation = Vector3(0, 1.560, 0)
+scale = Vector3(7.6, 7.6, 7.6)
+
+[node name="Berry6_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(12, 12.740, -7)
+rotation = Vector3(0, 4.680, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry6_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(14, 12.746, -8)
+rotation = Vector3(0, 0.900, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry6_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(11, 13.692, -9)
+rotation = Vector3(0, 3.120, 0)
+scale = Vector3(7.4, 7.4, 7.4)
+
+[node name="Berry7_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(4, 12.540, -16)
+rotation = Vector3(0, 5.460, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry7_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(2, 12.556, -15)
+rotation = Vector3(0, 1.680, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry8_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-9, 8.220, -14)
+rotation = Vector3(0, 0.240, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry8_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-11, 7.366, -12)
+rotation = Vector3(0, 2.460, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry8_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-7, 10.542, -15)
+rotation = Vector3(0, 4.680, 0)
+scale = Vector3(7.4, 7.4, 7.4)
+
+[node name="Berry9_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-14, 12.090, 6)
+rotation = Vector3(0, 1.020, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry9_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-15.5, 10.896, 7.5)
+rotation = Vector3(0, 3.240, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry9_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-14.5, 12.762, 4.5)
+rotation = Vector3(0, 5.460, 0)
+scale = Vector3(7.4, 7.4, 7.4)
+
+[node name="Berry10_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(-2, 19.290, 4)
+rotation = Vector3(0, 1.800, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry10_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(0.1, 19.696, 5.7)
+rotation = Vector3(0, 4.020, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry11_1" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(6, 18.890, -2)
+rotation = Vector3(0, 2.580, 0)
+scale = Vector3(8.5, 8.5, 8.5)
+
+[node name="Berry11_2" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(7.8, 17.466, -2.7)
+rotation = Vector3(0, 4.800, 0)
+scale = Vector3(7.7, 7.7, 7.7)
+
+[node name="Berry11_3" parent="Map/Props/ПробаРастительности/КустДубоваяЛиства/Harvest/Berries" instance=ExtResource("forest_berry")]
+position = Vector3(6, 19.262, -4)
+rotation = Vector3(0, 1.020, 0)
+scale = Vector3(7.4, 7.4, 7.4)
+
+[node name="ИзгородьДубоваяЛиства" parent="Map/Props/ПробаРастительности" instance=ExtResource("oak_foliage_hedge")]
+position = Vector3(44.5, 4.301165, 49.4)
+rotation = Vector3(0, 0.8028515, 0)
+scale = Vector3(0.075, 0.075, 0.075)
+
+[node name="СадовыйУголок" type="Node3D" parent="Map/Props"]
+position = Vector3(44.2, 5.51, 26.2)
+rotation = Vector3(0, 1.5707964, 0)
+
+[node name="Угол" parent="Map/Props/СадовыйУголок" instance=ExtResource("oak_hedge_corner")]
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="ПрямаяСекцияА" parent="Map/Props/СадовыйУголок" instance=ExtResource("oak_hedge_straight")]
+position = Vector3(-3, 0, 0)
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="ПрямаяСекцияБ" parent="Map/Props/СадовыйУголок" instance=ExtResource("oak_hedge_straight")]
+position = Vector3(0, 0, 3)
+rotation = Vector3(0, -1.5707964, 0)
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="ТорецА" parent="Map/Props/СадовыйУголок" instance=ExtResource("oak_hedge_cap")]
+position = Vector3(-6, 0, 0)
+rotation = Vector3(0, 3.1415927, 0)
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="ТорецБ" parent="Map/Props/СадовыйУголок" instance=ExtResource("oak_hedge_cap")]
+position = Vector3(0, 0, 6)
+rotation = Vector3(0, -1.5707964, 0)
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="Door" parent="Map/Props" instance=ExtResource("door")]
+position = Vector3(37, 5.9, 37)
+target_map_id = "ember_workshop_lake"
+target_region_id = "door_arrival"
+
+[node name="Sign" type="Label3D" parent="Map/Props/Door"]
+position = Vector3(0, 2.55, 0)
+billboard = 1
+pixel_size = 0.008
+text = "К берегу"
+
+[node name="WorkshopSignpost" type="Node3D" parent="Map/Props"]
+position = Vector3(33, 5.87, 36.5)
+
+[node name="Visual" parent="Map/Props/WorkshopSignpost" instance=ExtResource("sign_asset")]
+scale = Vector3(0.0625, 0.0625, 0.0625)
+
+[node name="Interact" type="Area3D" parent="Map/Props/WorkshopSignpost"]
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+script = ExtResource("sign_interact")
+kind = "custom"
+script_id = "workshop_read_quarry_sign"
+one_shot = true
+completion_flag_id = "workshop_quarry_sign_read"
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/WorkshopSignpost/Interact"]
+position = Vector3(0, 0.75, 0)
+shape = SubResource("sign_reach")
+
+[node name="Label" type="Label3D" parent="Map/Props/WorkshopSignpost"]
+position = Vector3(0, 2.0, 0)
+billboard = 1
+pixel_size = 0.007
+text = "1. Указатель карьера"
+
+[node name="Regions" type="Node3D" parent="Map"]
+
+[node name="Entry" type="Area3D" parent="Map/Regions"]
+position = Vector3(34, 6.05, 40)
+script = ExtResource("region")
+region_id = "entry"
+map_id = "ember_workshop_quarry"
+kind = "player_start"
+
+[node name="DoorArrival" type="Area3D" parent="Map/Regions"]
+position = Vector3(36, 6.1, 38)
+script = ExtResource("region")
+region_id = "door_arrival"
+map_id = "ember_workshop_quarry"
+kind = "player_start"
+
+[node name="CanvasLayer" type="CanvasLayer" parent="."]
+
+[node name="Gate" type="Label" parent="CanvasLayer"]
+offset_left = 14.0
+offset_top = 14.0
+
+[node name="ConnectedWater" type="Node" parent="." node_paths=PackedStringArray("map")]
+script = ExtResource("ember_connected_world_water")
+map = NodePath("../Map")
+prepared_water_path = "res://maps/quarry_ground/prepared_water.res"
+
+[editable path="Lighting"]

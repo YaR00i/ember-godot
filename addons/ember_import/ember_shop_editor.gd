@@ -189,6 +189,16 @@ func _add_listing(raw: Dictionary = {}, editable: bool = true) -> void:
 	stock_row.add_child(stock)
 	finite.toggled.connect(func(enabled: bool) -> void: stock.editable = editable and enabled)
 	body.add_child(stock_row)
+	var condition_row := _field_row("Условие")
+	var condition := LineEdit.new()
+	condition.name = "ShopRequiredFlag"
+	condition.text = str(listing.get("requiredFlagId", ""))
+	condition.placeholder_text = "Флаг квеста или события"
+	condition.tooltip_text = "Товар появится, когда этот флаг станет истинным. Пустое поле — товар виден всегда."
+	condition.editable = editable
+	condition.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	condition_row.add_child(condition)
+	body.add_child(condition_row)
 	_listings.add_child(panel)
 	_reindex()
 
@@ -344,10 +354,12 @@ func _document() -> Dictionary:
 		var sell := panel.find_child("ShopSellPrice", true, false) as SpinBox
 		var finite := panel.find_child("ShopFiniteStock", true, false) as CheckBox
 		var stock := panel.find_child("ShopStock", true, false) as SpinBox
+		var condition := panel.find_child("ShopRequiredFlag", true, false) as LineEdit
 		var listing := {
 			"itemId": "" if item.selected < 0 else str(item.get_item_metadata(item.selected)),
 			"buyPrice": roundi(buy.value),
 			"sellPrice": roundi(sell.value),
+			"requiredFlagId": condition.text,
 		}
 		if finite.button_pressed:
 			listing["stock"] = roundi(stock.value)

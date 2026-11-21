@@ -9,8 +9,11 @@ func _init() -> void:
 
 func _run() -> void:
 	var errors: Array[String] = []
-	if EmberActionCatalog.ids() != ["colored_crossing_start", "colored_crossing_victory"]: errors.append("active action catalog contains archived city chains")
-	if not EmberShopCatalog.ids().is_empty() or not EmberQuestCatalog.ids().is_empty(): errors.append("archived shop/quest still appears in catalog")
+	for id in EmberActionCatalog.ids():
+		if id.begins_with("sbx_") or id == "sandbox_chain":
+			errors.append("archived action still appears in catalog: " + id)
+	if "village_kiosk" in EmberShopCatalog.ids(): errors.append("archived shop still appears in catalog: village_kiosk")
+	if "sandbox_notice_quest" in EmberQuestCatalog.ids(): errors.append("archived quest still appears in catalog: sandbox_notice_quest")
 	var intro := EmberDialogueCatalog.document("colored_crossing_intro")
 	if intro.is_empty() or EmberDialogueCatalog.document("hu_tao_clear_demo").is_empty(): errors.append("retirement deleted preserved dialogue")
 	if not EmberDialogueCatalog.document("sandbox_notice_talk").is_empty(): errors.append("retired sandbox dialogue still resolves")
@@ -27,8 +30,11 @@ func _run() -> void:
 	if not session.is_finished() or session.flags() != {"new_flag": true}: errors.append("battle introduction changed existing completion flag/end")
 	for id in ["vox_fan_anvil", "vox_fan_barrel", "vox_fan_crate_stack", "vox_fan_door", "vox_vil_bush"]:
 		if EmberVoxelCatalog.native_resource(id) != null: errors.append("retired import still resolves " + id)
-	if EmberMapTransition.saved_destination("test_pier") != {"map_id": "landscape_compact", "at_entry": true}:
-		errors.append("retired pier save does not return to the main map entry")
+	for id in ["test_pier", "landscape_compact", "coastal_house_interior"]:
+		if EmberMapTransition.saved_destination(id) != {"map_id": "ember_village_island", "at_entry": true}:
+			errors.append("retired save does not return to the island entry: " + id)
+		for group: Dictionary in EmberMapTransition.test_destinations().values():
+			if group.has(id): errors.append("retired map still available in location menu: " + id)
 	for id in ["fan_town", "agent_sandbox"]:
 		if ResourceLoader.exists(EmberVoxelModelResource.world_surface_path(id)): errors.append("retired city Surface survived")
 	var map_source := Maps.save_map(EmberMapTransition.DEFAULT_MAP_ID, _directory)

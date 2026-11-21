@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_fan_signpost.tscn" id="1_6e6hx"]
+
+[node name="workshop_signpost" type="Node3D" unique_id=1251893912]
+metadata/ember_import_source = "res://prefabs/voxels/vox_fan_signpost.tscn"
+
+[node name="Source" parent="." unique_id=1671483446 instance=ExtResource("1_6e6hx")]
+moss_mask = PackedByteArray()
+
+[editable path="Source"]

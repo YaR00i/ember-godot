@@ -16,6 +16,37 @@ const VALUES := {
 	"contrast": ["Контраст", "adjustment_contrast", 0.5, 1.5, 0.01],
 	"saturation": ["Насыщенность", "adjustment_saturation", 0.0, 2.0, 0.01],
 }
+const ATMOSPHERE_VALUES := {
+	"sky_cloud_cover": ["Облачность", "sky_cloud_cover", 0.1, 0.95, 0.01],
+	"sky_cloud_speed_m": ["Скорость облаков, м/с", "sky_cloud_speed_m", 0.0, 16.0, 0.25],
+	"sky_cloud_shadow_strength": ["Сила тени от облаков", "sky_cloud_shadow_strength", 0.0, 0.65, 0.01],
+	"fog_strength": ["Сила дымки вдали", "fog_strength", 0.0, 1.0, 0.01],
+	"fog_depth_begin": ["Начало дымки, м", "fog_depth_begin", 0.0, 240.0, 1.0],
+	"fog_depth_end": ["Полная дымка с, м", "fog_depth_end", 1.0, 800.0, 1.0],
+	"volumetric_fog_density_m": ["Плотность объёмного тумана на улице", "volumetric_fog_density_m", 0.0, 0.04, 0.0005],
+	"volumetric_fog_range_m": ["Дальность объёмного тумана, м", "volumetric_fog_range_m", 12.0, 240.0, 1.0],
+	"sun_volume_energy": ["Сила солнца в тумане", "light_volumetric_fog_energy", 0.0, 8.0, 0.05],
+	"volumetric_sky_affect": ["Видимость объёмного света на небе", "volumetric_sky_affect", 0.0, 1.0, 0.01],
+	"sky_sunbeam_strength": ["Яркость лучей в воздухе", "sky_sunbeam_strength", 0.0, 2.0, 0.05],
+	"exterior_view_distance_m": ["Дальность вида из проёмов, м", "exterior_view_distance_m", 2.0, 14.0, 0.25],
+	"exterior_blur_percent": ["Размытие улицы из дома, %", "exterior_blur_percent", 0.0, 100.0, 1.0],
+	"exterior_darkness_percent": ["Затемнение улицы из дома, %", "exterior_darkness_percent", 0.0, 100.0, 1.0],
+	"interior_door_fill_percent": ["Мягкий свет из открытой двери, %", "interior_door_fill_percent", 0.0, 100.0, 1.0],
+	"interior_bounce_strength": ["Сила отражённого света в комнате, %", "interior_bounce_strength", 0.0, 100.0, 1.0],
+}
+const ATMOSPHERE_SWITCHES := {
+	"sky_clouds_enabled": "Облака",
+	"fog_enabled": "Дальняя дымка",
+	"volumetric_fog_enabled": "Объёмный туман и лучи · Forward+",
+	"interior_bounce_shadows": "Тени от отражённого света в комнате",
+}
+const ATMOSPHERE_COLORS := ["fog_light_color", "volumetric_fog_albedo", "sky_cloud_highlight", "sky_cloud_shade",
+	"interior_bounce_color"]
+const INTERIOR_VIEW_FIELDS := ["exterior_blur_percent", "exterior_darkness_percent", "exterior_view_distance_m",
+	"interior_door_fill_percent", "interior_bounce_strength", "interior_bounce_color", "interior_bounce_shadows"]
+const WEATHER_FIELDS := ["fog_enabled", "fog_strength", "fog_depth_begin", "fog_depth_end", "fog_light_color"]
+const NATIVE_WATER_REFLECTION := "shadow_reflection_percent"
+
 # UI metadata only: Sun owns its shadow values; Map owns the existing atlas quality.
 const SHADOW_VALUES := {
 	"sun_shadow_distance": ["Дальность теней, м", "directional_shadow_max_distance", 1, 256, 1],
@@ -46,6 +77,11 @@ const SHADOW_HELP := {
 const COLORS := {
 	"sun_color": ["Тон солнца", "light_color"],
 	"ambient_color": ["Тон тени", "ambient_light_color"],
+	"fog_light_color": ["Цвет дальней дымки", "fog_light_color"],
+	"volumetric_fog_albedo": ["Цвет объёмного тумана", "volumetric_fog_albedo"],
+	"sky_cloud_highlight": ["Цвет облаков на свету", "sky_cloud_highlight"],
+	"sky_cloud_shade": ["Цвет теневой стороны облаков", "sky_cloud_shade"],
+	"interior_bounce_color": ["Оттенок отражённого света в комнате", "interior_bounce_color"],
 }
 const WATER_VALUES = preload("res://scripts/prototypes/ember_compact_planar_reflection_study.gd").WATER_VALUES
 const WATER_COLORS = preload("res://scripts/prototypes/ember_compact_planar_reflection_study.gd").WATER_COLORS
@@ -116,9 +152,12 @@ var _publish_water: Button
 var _water_publish_status: Label
 var _water: Node
 var _light_rows: VBoxContainer
+var _atmosphere_switches: Dictionary[String, CheckBox] = {}
+var _connected_water: Node
 var _water_rows: VBoxContainer
 var _tabs: TabContainer
 var _world_preset_choices: Dictionary = {}
+var _world_light_choice: OptionButton
 var _rim_switch: CheckBox
 var _gray_switch: CheckBox
 var _contact_switch: CheckBox
@@ -139,9 +178,10 @@ func _ready() -> void:
 	_light_rows = VBoxContainer.new()
 	_light_rows.name = "Свет и цвет"
 	_tabs.add_child(_light_rows)
+	_add_atmosphere_tab()
 	var preset_title:=Label.new();preset_title.text="Проверка материалов · свет";_light_rows.add_child(preset_title)
 	var presets:=HBoxContainer.new();_light_rows.add_child(presets)
-	for i in EmberLights.MATERIAL_LIGHT_PRESETS.size():
+	for i: int in EmberLights.WORLD_LIGHT_ORDER:
 		var button:=Button.new();button.text=EmberLights.MATERIAL_LIGHT_PRESETS[i].name;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		button.pressed.connect(apply_material_light_preset.bind(i));presets.add_child(button);_material_light_buttons.append(button)
 	_water_rows = VBoxContainer.new()
@@ -231,10 +271,11 @@ func _ready() -> void:
 		_shadow_advanced_toggle.text = "Дополнительно · солнечные тени" + (" ▾" if open else " ▸"))
 	for key in SHADOW_ADVANCED: _add_slider(key, _shadow_advanced)
 	for key in COLORS:
-		_add_color(key)
+		if key not in ATMOSPHERE_COLORS: _add_color(key)
 	_water_hint = Label.new()
 	_water_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_water_rows.add_child(_water_hint)
+	_add_slider(NATIVE_WATER_REFLECTION, _water_rows)
 	_publish_water = Button.new()
 	_publish_water.text = "Сохранить как общий пресет воды"
 	_publish_water.pressed.connect(func(): publish_common_water())
@@ -265,10 +306,58 @@ func _ready() -> void:
 	refresh()
 
 
+func _add_atmosphere_tab() -> void:
+	var rows := VBoxContainer.new()
+	rows.name = "Атмосфера"
+	_tabs.add_child(rows)
+	_add_atmosphere_controls(rows, ["fog_enabled", "fog_light_color", "fog_strength", "fog_depth_begin", "fog_depth_end"])
+	rows.add_child(HSeparator.new())
+	_add_atmosphere_controls(rows, ["volumetric_fog_enabled", "volumetric_fog_albedo", "volumetric_fog_density_m",
+		"volumetric_fog_range_m", "sun_volume_energy", "volumetric_sky_affect", "sky_sunbeam_strength"])
+	rows.add_child(HSeparator.new())
+	_add_atmosphere_controls(rows, ["sky_clouds_enabled", "sky_cloud_highlight", "sky_cloud_shade",
+		"sky_cloud_cover", "sky_cloud_speed_m", "sky_cloud_shadow_strength"])
+	rows.add_child(HSeparator.new())
+	_add_atmosphere_controls(rows, ["exterior_blur_percent", "exterior_darkness_percent", "exterior_view_distance_m"])
+	_add_atmosphere_controls(rows, ["interior_door_fill_percent",
+		"interior_bounce_strength", "interior_bounce_color", "interior_bounce_shadows"])
+
+
+func _add_atmosphere_controls(rows: VBoxContainer, keys: Array[String]) -> void:
+	for key: String in keys:
+		if ATMOSPHERE_SWITCHES.has(key):
+			var toggle := CheckBox.new()
+			toggle.text = ATMOSPHERE_SWITCHES[key]
+			toggle.toggled.connect(_atmosphere_toggled.bind(key))
+			_atmosphere_switches[key] = toggle
+			rows.add_child(toggle)
+		elif key in ATMOSPHERE_COLORS:
+			_add_color(key, rows)
+		else:
+			_add_slider(key, rows)
+
+
+func _atmosphere_toggled(value: bool, key: String) -> void:
+	if not _syncing and _target(key) != null:
+		_commit(key, _map.get(key), value, false)
+
+
 func _add_world_presets() -> void:
 	var page := VBoxContainer.new()
 	page.name = "Пресеты"
 	_tabs.add_child(page)
+	var light_label := Label.new()
+	light_label.text = "Освещение Terrain3D · проверка в игре (F6)"
+	page.add_child(light_label)
+	_world_light_choice = OptionButton.new()
+	_world_light_choice.add_item("Свет карты")
+	_world_light_choice.set_item_metadata(0, EmberLights.MAP_LIGHT)
+	for preset: int in EmberLights.WORLD_LIGHT_ORDER:
+		var index := _world_light_choice.item_count
+		_world_light_choice.add_item(EmberLights.MATERIAL_LIGHT_PRESETS[preset].name)
+		_world_light_choice.set_item_metadata(index, preset)
+	_world_light_choice.item_selected.connect(_select_world_light)
+	page.add_child(_world_light_choice)
 	var library = EmberMapLoader.WorldPresets
 	var rows := [
 		["sky_preset", "Небо", library.skies],
@@ -283,7 +372,8 @@ func _add_world_presets() -> void:
 		page.add_child(choice)
 		var key: String = row[0]
 		choice.add_item("Из общих настроек" if key == "default_npc_model" else "Настройка карты")
-		choice.set_item_disabled(0, key != "default_npc_model")
+		choice.set_item_metadata(0, null)
+		choice.set_item_disabled(0, key == "sky_preset")
 		for preset: Resource in row[2]:
 			var title := preset.resource_name
 			if title.is_empty(): title = preset.resource_path.get_file().get_basename()
@@ -291,6 +381,35 @@ func _add_world_presets() -> void:
 			choice.set_item_metadata(choice.item_count - 1, preset)
 		_world_preset_choices[key] = choice
 		choice.item_selected.connect(_select_world_preset.bind(key, choice))
+
+
+func _select_world_light(index: int) -> void:
+	if not is_instance_valid(_map) or not _map.supports_world_light() or not is_instance_valid(_history):
+		return
+	var preset: int = _world_light_choice.get_item_metadata(index)
+	if _map.world_light_profile == preset:
+		return
+	if _history is EditorUndoRedoManager:
+		_history.create_action("Выбрать освещение карты", UndoRedo.MERGE_DISABLE, _scene)
+	else:
+		_history.create_action("Выбрать освещение карты")
+	_history.add_do_property(_map, "world_light_profile", preset)
+	_history.add_undo_property(_map, "world_light_profile", _map.world_light_profile)
+	_history.commit_action()
+	_refresh_world_light_choice()
+
+
+func _refresh_world_light_choice() -> void:
+	if not is_instance_valid(_world_light_choice):
+		return
+	_world_light_choice.disabled = not is_instance_valid(_map) or not _map.supports_world_light()
+	var selected := 0
+	if not _world_light_choice.disabled:
+		for index in range(1, _world_light_choice.item_count):
+			if _world_light_choice.get_item_metadata(index) == _map.world_light_profile:
+				selected = index
+				break
+	_world_light_choice.select(selected)
 
 
 func _select_world_preset(index: int, key: String, choice: OptionButton) -> void:
@@ -309,9 +428,6 @@ func _select_world_preset(index: int, key: String, choice: OptionButton) -> void
 		if key == "sky_preset":
 			_history.add_undo_property(_environment, "sky", _environment.sky)
 			_history.add_undo_property(_environment, "background_mode", _environment.background_mode)
-		elif key == "weather_preset":
-			for property in ["fog_enabled", "fog_density", "fog_light_color"]:
-				_history.add_undo_property(_environment, property, _environment.get(property))
 	_history.commit_action()
 
 
@@ -344,14 +460,17 @@ func set_target(scene: Node, map: EmberMapLoader, history: Object) -> void:
 		_apply_editor_quality()
 	_refresh_grass_choices()
 	if is_instance_valid(_map): _map.refresh_compact_material_light()
-	_sun = map.get_node_or_null("Look/Sun") as DirectionalLight3D if is_instance_valid(map) else null
-	var world := map.get_node_or_null("Look/WorldEnvironment") as WorldEnvironment if is_instance_valid(map) else null
+	_sun = map.world_sun_node() if is_instance_valid(map) else null
+	var world := map.world_environment_node() if is_instance_valid(map) else null
 	_environment = world.environment if world != null else null
 	_history = history
 	if is_instance_valid(_history) and _history.has_signal("version_changed"):
 		_history.connect("version_changed", refresh)
 	_water = null
+	_connected_water = null
 	if is_instance_valid(scene):
+		_connected_water = scene.get_node_or_null("ConnectedWater")
+		if is_instance_valid(_connected_water) and _connected_water.get("map") != map: _connected_water = null
 		for node in scene.find_children("*", "Node", true, false):
 			if node.has_method("water_settings_map") and node.call("water_settings_map") == map:
 				_water = node
@@ -557,6 +676,14 @@ func _common_water_status(message: String, ok: bool) -> bool:
 
 func _target(key: String) -> Object:
 	if not is_instance_valid(_scene): return null
+	if key == NATIVE_WATER_REFLECTION:
+		return _connected_water if is_instance_valid(_connected_water) else null
+	if key == "sun_volume_energy":
+		return _sun if is_instance_valid(_sun) else null
+	if ATMOSPHERE_VALUES.has(key) or ATMOSPHERE_SWITCHES.has(key) or key in ATMOSPHERE_COLORS:
+		if not is_instance_valid(_map) or _environment == null: return null
+		if key in WEATHER_FIELDS and _map.weather_preset != null: return null
+		return _map
 	if ANOMALY_VALUES.has(key):
 		return _map.get_node_or_null("WorldAnomaly") if is_instance_valid(_map) else null
 	if GRASS_VALUES.has(key):
@@ -572,6 +699,8 @@ func _target(key: String) -> Object:
 
 
 func _property(key: String) -> String:
+	if ATMOSPHERE_VALUES.has(key): return ATMOSPHERE_VALUES[key][1]
+	if ATMOSPHERE_SWITCHES.has(key) or key == NATIVE_WATER_REFLECTION: return key
 	if SHADOW_VALUES.has(key): return SHADOW_VALUES[key][1]
 	if ANOMALY_VALUES.has(key): return ANOMALY_VALUES[key][1]
 	if DEPTH_VALUES.has(key) or VOXEL_LIGHT_VALUES.has(key): return key
@@ -608,6 +737,8 @@ func _value(target: Object, property: String) -> Variant:
 
 
 func _slider_spec(key: String) -> Array:
+	if ATMOSPHERE_VALUES.has(key): return ATMOSPHERE_VALUES[key]
+	if key == NATIVE_WATER_REFLECTION: return ["Блеск воды в тени, %", key, 0.0, 100.0, 1.0]
 	if SHADOW_VALUES.has(key): return SHADOW_VALUES[key]
 	if ANOMALY_VALUES.has(key): return ANOMALY_VALUES[key]
 	if DEPTH_VALUES.has(key): return DEPTH_VALUES[key]
@@ -683,13 +814,18 @@ func _add_color(key: String, parent: VBoxContainer = null) -> void:
 
 func refresh() -> void:
 	_refresh_world_preset_choices()
+	_refresh_world_light_choice()
 	if not is_node_ready(): return
 	_syncing = true
 	var available := is_instance_valid(_scene) and is_instance_valid(_sun) and _environment != null
 	_terrain_materials_button.disabled = not is_instance_valid(_map) or _map.compact_terrain == null
 	for button in _material_light_buttons:button.disabled=not available
 	_hint.text = "Настройки сохраняются в сцене карты." if available else "На карте нужны Look/Sun и Look/WorldEnvironment."
-	_water_hint.text = "Вода карты · 3D и F6. Настройки сохраняются в сцене; отражение объектов и подводный свет проверяйте в F6." if is_instance_valid(_water) else "На карте не найден контроллер воды."
+	_water_hint.text = "Вода карты · результат проверяется в F6." if is_instance_valid(_water) or is_instance_valid(_connected_water) else "На карте не найден контроллер воды."
+	for key: String in _atmosphere_switches:
+		var toggle := _atmosphere_switches[key]
+		toggle.disabled = _target(key) == null
+		if not toggle.disabled: toggle.set_pressed_no_signal(bool(_map.get(key)))
 	_publish_water.visible = is_instance_valid(_water) and _water.scene_file_path == COMMON_WATER_PATH
 	_water_publish_status.visible = _publish_water.visible
 	for key in _choices:
@@ -699,6 +835,10 @@ func refresh() -> void:
 		if key == "world_look" and is_instance_valid(_map):
 			choice.disabled = _map.compact_terrain == null or _map.compact_ground_style != 1
 			choice.tooltip_text = "Общий облик земли, камней, деревьев и травы. Требуется детальная исходная поверхность земли."
+			if _map.native_terrain!=null:
+				var bridge:Node=_map._native_terrain_bridge
+				choice.tooltip_text="Детальный Terrain3D — источник. Остальные облики вычисляются из его высот и материалов."
+				if bridge!=null and bridge.presentation!=null and bridge.presentation.busy:choice.tooltip_text=bridge.presentation.state
 		if key == "compact_ground_style" and is_instance_valid(_map):
 			var terrain := _map.compact_terrain
 			choice.disabled = _map.world_look >= 0 or terrain == null or terrain.width*terrain.depth > _map.smooth_column_limit()
@@ -716,6 +856,8 @@ func refresh() -> void:
 		var slider := _sliders[key] as HSlider
 		var target := _target(key)
 		slider.editable = is_instance_valid(_scene) and target != null
+		if key == NATIVE_WATER_REFLECTION or WATER_VALUES.has(key):
+			slider.get_parent().get_parent().visible = target != null
 		if key in ["reaction_spread_speed", "reaction_opening", "reaction_birth_seconds"]:
 			var analytic: bool = not is_instance_valid(_water) or _water.obstacle_wave_mode == 0
 			slider.editable = slider.editable and analytic
@@ -733,11 +875,17 @@ func refresh() -> void:
 	elif _shadow_hint != null: _shadow_hint.text = "На карте нужен источник Look/Sun."
 	for key in _pickers:
 		var picker := _pickers[key] as ColorPickerButton
-		picker.disabled = _target(key) == null if WATER_COLORS.has(key) else not available
-		if _target(key) != null and key != _color_editing:
-			picker.color = _target(key).get(_property(key))
+		var target := _target(key)
+		picker.disabled = target == null if WATER_COLORS.has(key) or key in ATMOSPHERE_COLORS else not available
+		if target != null and key != _color_editing:
+			picker.color = target.get(_property(key))
+		if key == "fog_light_color":
+			var preset_is_active := is_instance_valid(_map) and _map.weather_preset != null
+			picker.tooltip_text = "Выберите «Пресеты → Погода → Настройка карты», чтобы задать свой цвет." if preset_is_active else ""
+			if preset_is_active: picker.color = _map.weather_preset.fog_light_color
 	var anomaly := _target("anomaly_radius") as Node
 	_anomaly_hint.text = "На этой карте нет сферы WorldAnomaly." if anomaly == null else "Снаружи — детальный мир. " + str(anomaly.preparation_state) + (". Для сферы выберите детальный облик всей локации." if _map.world_look != 0 else "")
+	if anomaly!=null and _map.native_terrain!=null:_anomaly_hint.text="Детальный Terrain3D — источник сферы. "+str(anomaly.preparation_state)+(". Для сферы выберите детальный облик всей локации." if _map.world_look!=0 else "")
 	_syncing = false
 
 
@@ -855,6 +1003,9 @@ func _apply_value(target: Object, property: String, value: Variant,
 	elif property.begins_with("_sun_"):
 		EmberLights.apply_sun_look_value(target as DirectionalLight3D, property, float(value))
 	else: target.set(property, value)
+	if target is EmberMapLoader and (ATMOSPHERE_VALUES.has(property) or ATMOSPHERE_SWITCHES.has(property) or property in ATMOSPHERE_COLORS):
+		if property not in INTERIOR_VIEW_FIELDS:
+			target.apply_authored_atmosphere()
 	if target is EmberMapLoader and property in ["directional_shadow_size", "directional_shadow_filter"]: target.apply_quality()
 	if target is EmberMapLoader and target != _map and is_instance_valid(_map) and property in ["use_taa", "directional_shadow_size", "directional_shadow_filter"]:
 		_map.apply_quality()
@@ -884,10 +1035,13 @@ func apply_material_light_preset(index: int) -> void:
 	if not is_instance_valid(_scene) or not is_instance_valid(_sun) or _environment==null or index<0 or index>=EmberLights.MATERIAL_LIGHT_PRESETS.size():return
 	if not _dragging.is_empty():_drag_ended(true,_dragging)
 	if not _color_editing.is_empty():_color_closed(_color_editing)
-	var before: Dictionary={"sun_rotation":_sun.rotation_degrees,"sun_color":_sun.light_color,"sun_energy":_sun.light_energy,"ambient_color":_environment.ambient_light_color,"ambient_energy":_environment.ambient_light_energy,"ambient_source":_environment.ambient_light_source,"background_color":_environment.background_color}
+	var before: Dictionary={"sun_rotation":_sun.rotation_degrees,"sun_color":_sun.light_color,"sun_energy":_sun.light_energy,"ambient_color":_environment.ambient_light_color,"ambient_energy":_environment.ambient_light_energy,"ambient_source":_environment.ambient_light_source,"background_color":_environment.background_color,
+		"sky": _environment.sky, "background_mode": _environment.background_mode}
 	var p: Dictionary=EmberLights.MATERIAL_LIGHT_PRESETS[index]
 	var rotation:=_sun.rotation_degrees;rotation.x=-p.elevation
-	var after: Dictionary={"sun_rotation":rotation,"sun_color":p.sun_color,"sun_energy":p.sun_energy,"ambient_color":p.ambient_color,"ambient_energy":p.ambient_energy,"ambient_source":Environment.AMBIENT_SOURCE_COLOR,"background_color":p.background_color}
+	var preview_sky := EmberLights.world_light_sky(index) if _environment.background_mode == Environment.BG_SKY else _environment.sky
+	var after: Dictionary={"sun_rotation":rotation,"sun_color":p.sun_color,"sun_energy":p.sun_energy,"ambient_color":p.ambient_color,"ambient_energy":p.ambient_energy,"ambient_source":Environment.AMBIENT_SOURCE_COLOR,"background_color":p.background_color,
+		"sky": preview_sky, "background_mode": _environment.background_mode}
 	if before==after:return
 	var action:="Вид мира: "+str(p.name)
 	if _history is EditorUndoRedoManager:
@@ -908,6 +1062,9 @@ func _apply_material_light_values(values: Dictionary) -> void:
 	_environment.ambient_light_color=values.ambient_color;_environment.ambient_light_energy=values.ambient_energy
 	_environment.ambient_light_source=values.ambient_source
 	_environment.background_color=values.background_color
+	_environment.sky = values.sky
+	_environment.background_mode = values.background_mode
+	if is_instance_valid(_map): _map.apply_authored_atmosphere()
 	refresh()
 
 func _commit(key: String, previous: Variant, next: Variant, enabled_before: bool,
@@ -922,7 +1079,7 @@ func _commit(key: String, previous: Variant, next: Variant, enabled_before: bool
 	var enabled_after := true if property.begins_with("adjustment_") else enabled_before
 	_apply_value(target, property, previous, enabled_before, restore_sky)
 	if previous == next: return
-	var caption := "Световая кромка" if key == "compact_style_rim_enabled" else "Сглаживание зерна теней" if key == "use_taa" else "Тени от солнца" if key == "shadows" else "Сравнить материалы в сером" if key == "compact_material_gray_preview" else "Мягкое затемнение в стыках" if key == "ssao_enabled" else str(_slider_spec(key)[0]) if _sliders.has(key) or _choices.has(key) else str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
+	var caption := str(ATMOSPHERE_SWITCHES[key]) if ATMOSPHERE_SWITCHES.has(key) else "Световая кромка" if key == "compact_style_rim_enabled" else "Сглаживание зерна теней" if key == "use_taa" else "Тени от солнца" if key == "shadows" else "Сравнить материалы в сером" if key == "compact_material_gray_preview" else "Мягкое затемнение в стыках" if key == "ssao_enabled" else str(_slider_spec(key)[0]) if _sliders.has(key) or _choices.has(key) else str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
 	var action := "Вид мира: %s" % caption
 	if _history is EditorUndoRedoManager:
 		(_history as EditorUndoRedoManager).create_action(action, UndoRedo.MERGE_DISABLE, _scene)

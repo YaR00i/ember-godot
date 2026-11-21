@@ -1,0 +1,12 @@
+[gd_resource type="Sky" format=3 uid="uid://c2r0y4pk7nx5q"]
+
+[sub_resource type="ProceduralSkyMaterial" id="morning_material"]
+sky_top_color = Color(0.31, 0.53, 0.78, 1)
+sky_horizon_color = Color(0.93, 0.78, 0.69, 1)
+ground_bottom_color = Color(0.51, 0.56, 0.45, 1)
+ground_horizon_color = Color(0.78, 0.72, 0.62, 1)
+sun_angle_max = 9.0
+
+[resource]
+resource_name = "Утреннее небо"
+sky_material = SubResource("morning_material")

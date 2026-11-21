@@ -15,6 +15,16 @@ func _init() -> void:
 	_test_held_target_lifecycle(errors)
 	_test_held_ai(errors)
 	_test_movement_only_ai(errors)
+	_test_enemy_route_around_wall(errors)
+	_test_enemy_surface_preference(errors)
+	_test_lake_marksman(errors)
+	_test_lake_storm_wisp(errors)
+	_test_lake_enemy_coordination(errors)
+	_test_announced_charge(errors)
+	_test_beetle_shove(errors)
+	_test_fox_hunt(errors)
+	_test_passage_switch(errors)
+	_test_tactical_passage_choice(errors)
 	_test_grid_conduction(errors)
 	_test_focus_and_push(errors)
 	_test_height_rules(errors)
@@ -405,6 +415,356 @@ func _test_movement_only_ai(errors: Array[String]) -> void:
 		or Combat.unit_definition(committed, "warden").get("cell", origin) != destination
 	):
 		errors.append("movement-only AI pursuit was rejected and left the enemy turn stuck")
+
+
+func _test_enemy_route_around_wall(errors: Array[String]) -> void:
+	var state := Grid.initial_state()
+	_keep_alive(state, PackedStringArray(["warden", "protagonist"]))
+	_force_turn(state, "warden")
+	_set_unit_value(state, "warden", "actions", [])
+	_set_unit_value(state, "warden", "moveRange", 1)
+	_set_cell(state, "warden", Vector2i(2, 2))
+	_set_cell(state, "protagonist", Vector2i(4, 2))
+	state.grid.cells[Grid.cell_key(Vector2i(3, 0))].blocked = false
+	var blocked := {}
+	for y in range(1, int(state.grid.height)): blocked[Vector2i(3, y)] = true
+	state["fieldGeometry"] = {"blocked": blocked}
+	var command := Grid.enemy_command(state, true)
+	if not command.get("movementOnly", false) or command.get("aiDecision", {}).get("reason") != "pursuit" or command.get("moves", {}).get("warden") != Vector2i(2, 1):
+		errors.append("enemy did not begin detour: " + str(command.get("moves", {})) + str(command.get("aiDecision", {})))
+	blocked[Vector2i(3, 0)] = true
+	command = Grid.enemy_command(state, true)
+	if command.get("aiDecision", {}).get("reason") != "wait" or not command.get("moves", {}).is_empty():
+		errors.append("unreachable target did not produce a clean wait")
+	var after := Combat.commit(state, command)
+	if int(after.turn) != int(state.turn) + 1 or Combat.current_unit_id(after) == "warden":
+		errors.append("waiting enemy did not advance the turn")
+
+
+func _test_enemy_surface_preference(errors: Array[String]) -> void:
+	var state := Grid.initial_state()
+	_keep_alive(state, PackedStringArray(["wisp", "mira"]))
+	_force_turn(state, "wisp")
+	_set_unit_value(state, "wisp", "actions", ["enemy_strike", "chill"])
+	_set_unit_value(state, "wisp", "mp", 20)
+	_set_unit_value(state, "wisp", "moveRange", 0)
+	_set_cell(state, "wisp", Vector2i(3, 2))
+	_set_cell(state, "mira", Vector2i(3, 3))
+	var cells: Dictionary = state.grid.cells
+	var wet_cell := Vector2i(4, 2)
+	cells[Grid.cell_key(wet_cell)].tags = ["wet"]
+	var before := state.duplicate(true)
+	var command := Grid.enemy_command(state, true)
+	var trace: Dictionary = command.get("aiDecision", {})
+	var alternatives: Array = trace.get("alternatives", [])
+	if command.get("actionId") != "freeze_surface" or alternatives.is_empty() or not alternatives[0].reactionPreferred:
+		errors.append("elemental profile ignored a valid surface reaction: " + str(alternatives))
+	if state != before or Grid.enemy_command(state, true) != command:
+		errors.append("enemy explanation changed state or was not deterministic")
+	for candidate: Dictionary in alternatives:
+		if candidate.has("hitRoll") or candidate.has("damage") or candidate.has("resolved"):
+			errors.append("enemy explanation exposes hidden action results")
+
+
+func _lake_tactics_state() -> Dictionary:
+	var encounter := preload("res://content/combat/encounters/lake_tactics.tres")
+	assert(encounter.validation_errors().is_empty(), str(encounter.validation_errors()))
+	return encounter.initial_state()
+
+
+func _test_lake_marksman(errors: Array[String]) -> void:
+	var state := _lake_tactics_state()
+	_keep_alive(state, PackedStringArray(["lake_marksman", "mira"]))
+	_force_turn(state, "lake_marksman")
+	_set_cell(state, "lake_marksman", Vector2i(5, 1))
+	_set_cell(state, "mira", Vector2i(2, 1))
+	var command := Grid.enemy_command(state, true)
+	var destination: Vector2i = command.get("moves", {}).get("lake_marksman", Combat.INVALID_CELL)
+	if not command.get("ok", false) or command.get("actionId") != "raider_shot" or destination == Combat.INVALID_CELL 		or not Terrain.has_line_of_sight(state, destination, Vector2i(2, 1)):
+		errors.append("marksman did not move to a legal firing line: " + str(command.get("summary", "")))
+	_set_cell(state, "mira", Vector2i(5, 2))
+	command = Grid.enemy_command(state, true)
+	destination = command.get("moves", {}).get("lake_marksman", Vector2i(5, 1))
+	if command.get("actionId") != "raider_shot" or destination.distance_to(Vector2i(5, 2)) < 2.0:
+		errors.append("marksman did not create distance before shooting: " + str(command.get("summary", "")))
+	if int(Combat.commit(state, command).turn) != int(state.turn) + 1:
+		errors.append("marksman shot did not commit")
+
+
+func _test_lake_storm_wisp(errors: Array[String]) -> void:
+	var state := _lake_tactics_state()
+	_keep_alive(state, PackedStringArray(["lake_storm_wisp", "lake_marksman", "mira", "protagonist"]))
+	_force_turn(state, "lake_storm_wisp")
+	_set_unit_value(state, "lake_storm_wisp", "moveRange", 0)
+	_set_cell(state, "lake_storm_wisp", Vector2i(5, 3))
+	_set_cell(state, "mira", Vector2i(4, 3))
+	_set_cell(state, "protagonist", Vector2i(4, 2))
+	_set_cell(state, "lake_marksman", Vector2i(5, 1))
+	var safe := Grid.enemy_command(state, true)
+	if safe.get("actionId") != "spark" or not safe.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+		errors.append("storm wisp did not take a safe chain: " + str(safe.get("summary", "")))
+	_set_cell(state, "lake_marksman", Vector2i(3, 3))
+	var risk := Grid.enemy_command(state, true)
+	if risk.get("actionId") == "spark" or not risk.get("ok", false):
+		errors.append("storm wisp chose a chain through its ally: " + str(risk.get("summary", "")))
+	_set_cell(state, "lake_marksman", Vector2i(5, 1))
+	_set_cell(state, "lake_storm_wisp", Vector2i(3, 3))
+	var self_risk := Grid.enemy_command(state)
+	if self_risk.get("actionId") == "spark":
+		errors.append("storm wisp ignored itself in the chain")
+
+
+func _test_lake_enemy_coordination(errors: Array[String]) -> void:
+	var state := _lake_tactics_state()
+	_keep_alive(state, PackedStringArray(["lake_marksman", "lake_storm_wisp", "mira", "protagonist"]))
+	_force_turn(state, "lake_marksman")
+	_set_cell(state, "lake_marksman", Vector2i(3, 3))
+	_set_unit_value(state, "lake_marksman", "moveRange", 1)
+	_set_cell(state, "lake_storm_wisp", Vector2i(5, 3))
+	_set_cell(state, "mira", Vector2i(4, 3))
+	_set_cell(state, "protagonist", Vector2i(4, 2))
+	var paired := Grid.enemy_command(state, true)
+	var decision: Dictionary = paired.get("aiDecision", {})
+	var paired_cell: Vector2i = paired.get("moves", {}).get("lake_marksman", Vector2i(3, 3))
+	if paired.get("actionId") != "raider_shot" or not decision.get("allyChainAvailable", false) \
+		or "wet" in Terrain.cell_definition(state, paired_cell).get("tags", []):
+		errors.append("marksman did not clear the open chain: " + str(decision))
+	if paired != Grid.enemy_command(state, true):
+		errors.append("coordination changed with the same battle state")
+	var spent := state.duplicate(true)
+	_set_unit_value(spent, "lake_storm_wisp", "mp", 0)
+	var unpaired := Grid.enemy_command(spent, true)
+	var unpaired_cell: Vector2i = unpaired.get("moves", {}).get("lake_marksman", Vector2i(3, 3))
+	if unpaired.get("actionId") != "raider_shot" or unpaired.get("aiDecision", {}).get("allyChainAvailable", true) \
+		or "wet" not in Terrain.cell_definition(state, unpaired_cell).get("tags", []):
+		errors.append("marksman should use its ordinary shot selection when the wisp has no MP: " + str(unpaired.get("aiDecision", {})))
+	var following := Combat.commit(state, paired)
+	_force_turn(following, "lake_storm_wisp")
+	var spark := Grid.enemy_command(following, true)
+	if spark.get("actionId") != "spark" or not spark.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+		errors.append("wisp could not use the opening created by the marksman")
+
+
+func _test_announced_charge(errors: Array[String]) -> void:
+	var encounter := preload("res://content/combat/encounters/workshop_lakeside_boar.tres")
+	var state := encounter.initial_state({}, 1, ["mira"])
+	_force_turn(state, "shore_boar")
+	_set_cell(state, "shore_boar", Vector2i(4, 2))
+	_set_cell(state, "mira", Vector2i(1, 2))
+	var warning := Grid.enemy_command(state)
+	if not warning.has("prepareCharge") or not warning.damage.is_empty() or not warning.moves.is_empty():
+		errors.append("charge warning is missing or attacks before its response turn")
+		return
+	var prepared := Combat.commit(state, warning)
+	var line := {Vector2i(3, 2): true, Vector2i(2, 2): true, Vector2i(1, 2): true}
+	if Combat.current_unit_id(prepared) != "mira" or Combat.charge_cells(prepared) != line:
+		errors.append("charge did not preserve the marked line and hero response")
+	var stationary := prepared.duplicate(true)
+	_force_turn(stationary, "shore_boar")
+	for seed in range(1, 20):
+		stationary.rngSeed = seed
+		if Grid.enemy_command(stationary).damage.has("mira"): break
+	var strike := Grid.enemy_command(stationary)
+	var struck := Combat.commit(stationary, strike)
+	if not strike.get("releaseCharge", false) or struck.units.mira.hp >= stationary.units.mira.hp 		or struck.units.shore_boar.cell != Vector2i(2, 2) or not Combat.charge_cells(struck).is_empty():
+		errors.append("charge did not hit the hero on the fixed line, stop before them and clear the warning")
+	var moved := Grid.command_preview(prepared, "defend", "mira", Vector2i(1, 1))
+	var dodged := Combat.commit(prepared, moved)
+	var miss := Grid.enemy_command(dodged)
+	var after := Combat.commit(dodged, miss)
+	if not miss.get("releaseCharge", false) or not miss.damage.is_empty() 		or after.units.shore_boar.cell != Vector2i(1, 2) or not Combat.charge_cells(after).is_empty():
+		errors.append("charge retargeted or failed to run along the announced line after a dodge")
+	var blocked := stationary.duplicate(true)
+	blocked["fieldGeometry"] = {"blocked": {Vector2i(3, 2): true}}
+	var stopped := Grid.enemy_command(blocked)
+	if not stopped.get("releaseCharge", false) or not stopped.damage.is_empty() or not stopped.moves.is_empty():
+		errors.append("charge passed a newly placed obstacle")
+	var interrupt := Grid.command_preview(prepared, "defend", "mira", Vector2i(1, 2))
+	interrupt.moves["shore_boar"] = Vector2i(4, 3)
+	var interrupted := Combat.commit(prepared, interrupt)
+	if not Combat.charge_cells(interrupted).is_empty():
+		errors.append("forced movement did not cancel the announced charge")
+	var freeze := Grid.command_preview(prepared, "defend", "mira", Vector2i(1, 2))
+	freeze.setStatuses["shore_boar"] = {"frozen": 2}
+	if not Combat.charge_cells(Combat.commit(prepared, freeze)).is_empty():
+		errors.append("freezing the boar did not cancel charge preparation")
+	if not Combat.charge_cells(encounter.initial_state({}, 1, ["mira"])).is_empty():
+		errors.append("a new attempt inherited the previous charge")
+
+
+func _test_beetle_shove(errors: Array[String]) -> void:
+	var encounter := preload("res://content/combat/encounters/lake_beetle_pass.tres")
+	if not encounter.validation_errors().is_empty():
+		errors.append("beetle encounter failed validation: " + str(encounter.validation_errors()))
+		return
+	var state := encounter.initial_state({}, 1, ["mira"])
+	_force_turn(state, "lake_armored_beetle")
+	_set_cell(state, "mira", Vector2i(2, 2))
+	var warning := Grid.enemy_command(state)
+	if not warning.has("prepareCharge"):
+		errors.append("beetle did not mark its line")
+		return
+	var prepared := Combat.commit(state, warning)
+	_force_turn(prepared, "lake_armored_beetle")
+	for seed in range(1, 100):
+		prepared.rngSeed = seed
+		if Grid.enemy_command(prepared).get("damage", {}).has("mira"):
+			break
+	var clear := Grid.enemy_command(prepared)
+	if clear.get("moves", {}).get("mira") != Vector2i(1, 2):
+		errors.append("beetle did not apply the authored push effect")
+	var blocked := prepared.duplicate(true)
+	blocked["fieldGeometry"] = {"blocked": {Vector2i(1, 2): true}}
+	var stopped := Grid.enemy_command(blocked)
+	if not stopped.get("damage", {}).has("mira") or stopped.get("moves", {}).has("mira"):
+		errors.append("beetle hit either failed or pushed the hero into a blocker")
+	var braced := prepared.duplicate(true)
+	_set_unit_value(braced, "mira", "pushResistance", 2)
+	var resisted := Grid.enemy_command(braced)
+	if not resisted.get("damage", {}).has("mira") or resisted.get("moves", {}).has("mira"):
+		errors.append("beetle shove ignored the target's push resistance")
+	var firing := prepared.duplicate(true)
+	_force_turn(firing, "lake_marksman")
+	_set_cell(firing, "lake_marksman", Vector2i(4, 2))
+	_set_cell(firing, "mira", Vector2i(4, 1))
+	var paired := Grid.enemy_command(firing, true)
+	var lane := Combat.charge_cells(firing)
+	firing.erase("charges")
+	var ordinary := Grid.enemy_command(firing, true)
+	var ordinary_cell: Vector2i = ordinary.get("moves", {}).get("lake_marksman", Vector2i(4, 2))
+	var paired_cell: Vector2i = paired.get("moves", {}).get("lake_marksman", Vector2i(4, 2))
+	if paired.get("actionId") != "raider_shot" or ordinary.get("actionId") != "raider_shot" \
+		or lane.has(paired_cell) or not lane.has(ordinary_cell):
+		errors.append("announced ally charge did not change the marksman's firing position")
+	var second := encounter.initial_state({}, 1, ["mira"])
+	if not Combat.charge_cells(second).is_empty():
+		errors.append("beetle warning persisted into a fresh encounter")
+
+
+func _test_fox_hunt(errors: Array[String]) -> void:
+	var encounter := preload("res://content/combat/encounters/lake_fox_copse.tres")
+	if not encounter.validation_errors().is_empty():
+		errors.append("fox encounter failed validation: " + str(encounter.validation_errors()))
+		return
+	var state := encounter.initial_state({}, 1, ["mira", "orik", "protagonist"])
+	_force_turn(state, "lake_forest_fox")
+	_set_cell(state, "lake_forest_fox", Vector2i(5, 2))
+	_set_cell(state, "mira", Vector2i(1, 2))
+	_set_cell(state, "orik", Vector2i(1, 5))
+	_set_cell(state, "protagonist", Vector2i(2, 5))
+	var approach := Grid.enemy_command(state)
+	var route: Array = approach.get("movementPath", [])
+	if approach.get("targetId") != "mira" or route.size() < 2 or Vector2i(3, 2) in route:
+		errors.append("fox failed to start a detour toward the isolated hero: " + str(approach.get("summary", "")))
+
+	_set_cell(state, "lake_forest_fox", Vector2i(5, 3))
+	_set_cell(state, "mira", Vector2i(2, 3))
+	_set_cell(state, "orik", Vector2i(5, 5))
+	_set_cell(state, "protagonist", Vector2i(6, 5))
+	_set_unit_value(state, "mira", "nextAt", 120.0)
+	var warning := Grid.enemy_command(state)
+	var intent: Dictionary = warning.get("prepareCharge", {})
+	if intent.get("responseUnitId") != "mira" or not intent.get("cells", []).has(Vector2i(2, 3)):
+		errors.append("fox took the closer grouped hero instead of the isolated hero")
+	var prepared := Combat.commit(state, warning)
+	if float(prepared.units.lake_forest_fox.nextAt) <= float(prepared.units.mira.nextAt):
+		errors.append("fox did not leave the marked hero a response turn")
+	var regrouped := state.duplicate(true)
+	_set_cell(regrouped, "protagonist", Vector2i(2, 4))
+	if Grid.enemy_command(regrouped).get("prepareCharge", {}).get("responseUnitId") != "orik":
+		errors.append("fox did not update its target after the heroes regrouped")
+	if not Combat.charge_cells(encounter.initial_state({}, 1, ["mira"])).is_empty():
+		errors.append("fox's previous warning leaked into a fresh attempt")
+
+
+func _test_passage_switch(errors: Array[String]) -> void:
+	var encounter := preload("res://content/combat/encounters/lake_beaver_dam.tres")
+	if not encounter.validation_errors().is_empty():
+		errors.append("passage encounter validation failed: " + str(encounter.validation_errors()))
+		return
+	var beaver := "lake_bank_beaver"
+	var initial := encounter.initial_state({}, 1, ["mira", "protagonist"])
+	var north := Vector2i(3, 1)
+	var south := Vector2i(3, 4)
+	initial.passageRule.candidates.clear()
+	initial.passageRule.closeCell = north
+	initial.passageRule.openCell = south
+	_force_turn(initial, beaver)
+	var prepare := Grid.enemy_command(initial)
+	if prepare.get("prepareCharge", {}).get("openCell") != south or not prepare.get("cellChanges", {}).is_empty():
+		errors.append("passage preparation missing or changed blockers prematurely")
+		return
+	var pending := Combat.commit(initial, prepare)
+	if Combat.current_unit_id(pending) == beaver:
+		errors.append("passage warning did not leave a hero response")
+	_force_turn(pending, beaver)
+	var release := Grid.enemy_command(pending)
+	var result := Combat.commit(pending, release)
+	if release.get("cellChanges", {}).size() != 2 or not Grid.is_blocked(result, north) or Grid.is_blocked(result, south):
+		errors.append("passage switch did not atomically swap the two blockers")
+	_force_turn(result, beaver)
+	if Grid.enemy_command(result).has("prepareCharge"):
+		errors.append("beaver attempted a second completed switch")
+	var occupied := pending.duplicate(true)
+	_set_cell(occupied, "mira", north)
+	var canceled := Grid.enemy_command(occupied)
+	if not canceled.get("releaseCharge", false) or not canceled.get("cellChanges", {}).is_empty():
+		errors.append("occupied cell failed to prevent both parts of the passage switch")
+	var physically_blocked := pending.duplicate(true)
+	physically_blocked["fieldGeometry"] = {"blocked": {south: true}}
+	if not Grid.enemy_command(physically_blocked).get("cellChanges", {}).is_empty():
+		errors.append("passage switch tried to remove immutable world geometry")
+	var retry := encounter.initial_state({}, 1, ["mira"])
+	if retry.has("passageSwitched") or not Combat.charge_cells(retry).is_empty() \
+		or Grid.is_blocked(retry, north) or not Grid.is_blocked(retry, south):
+		errors.append("new beaver attempt did not restore the original passages")
+
+
+func _test_tactical_passage_choice(errors: Array[String]) -> void:
+	var encounter := preload("res://content/combat/encounters/lake_beaver_dam.tres")
+	var beaver := "lake_bank_beaver"
+	var fox := "lake_forest_fox"
+	var state := encounter.initial_state({}, 1, ["mira", "protagonist"])
+	_set_cell(state, "mira", Vector2i(2, 1))
+	_set_cell(state, "protagonist", Vector2i(1, 1))
+	_set_cell(state, fox, Vector2i(5, 1))
+	_force_turn(state, beaver)
+	var command := Grid.enemy_command(state, true)
+	var first: Dictionary = command.get("passageChoice", {})
+	if first.get("closeCell") != Vector2i(3, 1) or first.get("openCell") != Vector2i(3, 4):
+		errors.append("tactical passage did not select a useful northern closure: " + str(first))
+		return
+	var allies_moved := state.duplicate(true)
+	_set_cell(allies_moved, fox, Vector2i(5, 2))
+	var second: Dictionary = Grid.enemy_command(allies_moved, true).get("passageChoice", {})
+	if second.get("closeCell") != Vector2i(3, 3) or second.get("allyGain") != 0:
+		errors.append("moving only the ally did not change the chosen closure")
+	var heroes_moved := state.duplicate(true)
+	_set_cell(heroes_moved, "mira", Vector2i(2, 4))
+	_set_cell(heroes_moved, "protagonist", Vector2i(1, 4))
+	if Grid.enemy_command(heroes_moved).has("prepareCharge"):
+		errors.append("controller announced a swap that does not improve routes")
+	var different_opening := allies_moved.duplicate(true)
+	_set_cell(different_opening, "mira", Vector2i(2, 2))
+	_set_cell(different_opening, "protagonist", Vector2i(1, 2))
+	_set_cell(different_opening, fox, Vector2i(5, 4))
+	var third: Dictionary = Grid.enemy_command(different_opening, true).get("passageChoice", {})
+	if third.get("openCell") != Vector2i(3, 2):
+		errors.append("changing the formation did not change the chosen opening")
+
+	var announced := Combat.commit(state, command)
+	_set_cell(announced, fox, Vector2i(5, 2))
+	_force_turn(announced, beaver)
+	var release := Grid.enemy_command(announced)
+	var after := Combat.commit(announced, release)
+	if not Grid.is_blocked(after, first.closeCell) or Grid.is_blocked(after, first.openCell):
+		errors.append("controller retargeted a previously announced passage pair")
+
+	var blocked := announced.duplicate(true)
+	_set_cell(blocked, "mira", first.closeCell)
+	var denied := Grid.enemy_command(blocked)
+	if not denied.get("releaseCharge", false) or not denied.get("cellChanges", {}).is_empty():
+		errors.append("occupying the announced cell did not cancel both passage changes")
 
 
 func _test_grid_conduction(errors: Array[String]) -> void:

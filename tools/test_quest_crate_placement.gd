@@ -108,9 +108,12 @@ func _run() -> void:
 	player.call("_try_interact")
 	check(crate.is_carried() and player.has_meta("ember_carried_item"), "F route did not lift the crate")
 	check(state.inventory.get("quest_crate", 0) == 0, "carrying incorrectly granted an inventory item")
+	var held_before: Vector3 = crate.global_position
+	var carrier_before := player.global_position
 	player.position = Vector3(64, 0, 24)
 	await frames(12)
-	check(crate.global_position.distance_to(Vector3(64, 8, 4)) < 0.1, "crate did not follow its carrier")
+	var carrier_delta := player.global_position - carrier_before
+	check((crate.global_position - held_before).distance_to(carrier_delta) < 0.1, "crate did not follow its carrier")
 	check(not state.flags.get(flag, false), "crate in hands completed the target zone")
 	await capture("held")
 	# The existing F route must prefer the held crate even near other prompts.

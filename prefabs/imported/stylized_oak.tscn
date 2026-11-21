@@ -1,0 +1,27 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/stylized_oak/source.res" id="detail"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/stylized_oak/lod.res" id="far"]
+[ext_resource type="Material" path="res://world_look/foliage_study.tres" id="foliage"]
+
+[sub_resource type="CapsuleShape3D" id="trunk"]
+radius = 0.29
+height = 2.38
+
+[node name="StylizedOak" type="StaticBody3D"]
+collision_mask = 0
+metadata/ember_import_source = "res://content/mesh_models/stylized_oak/source.glb"
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="."]
+mesh = ExtResource("detail")
+material_override = ExtResource("foliage")
+visibility_range_end = 52.0
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="."]
+mesh = ExtResource("far")
+material_override = ExtResource("foliage")
+visibility_range_begin = 52.0
+
+[node name="TrunkCollision" type="CollisionShape3D" parent="."]
+position = Vector3(0, 1.19, 0)
+shape = SubResource("trunk")

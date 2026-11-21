@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://cgpjs5tfogmf3"]
+
+[ext_resource type="PackedScene" uid="uid://vg7384wkrlfy" path="res://content/mesh_models/facade_eave_example/source.glb" id="1_w7na0"]
+
+[node name="facade_eave_example" type="Node3D" unique_id=1356689212]
+metadata/ember_import_source = "res://content/mesh_models/facade_eave_example/source.glb"
+metadata/ember_facade_slot = "roof_eave"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_eave_example/authoring/detail.blend",
+"pitch": 0.52,
+"size": Vector2(0.52, 0.25185),
+"start": -0.26,
+&"title": "Дубовый карниз с медной кромкой · пример",
+"width": 0.1764
+}
+
+[node name="Source" parent="." unique_id=1855992150 instance=ExtResource("1_w7na0")]
+
+[editable path="Source"]

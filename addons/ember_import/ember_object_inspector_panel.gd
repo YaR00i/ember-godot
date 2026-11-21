@@ -1,6 +1,7 @@
 @tool
 class_name EmberObjectInspectorPanel
 extends VBoxContainer
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 ## Compact read-only Ember projection embedded in Godot's native Inspector.
 
 const InteractEditor = preload("res://addons/ember_import/ember_interact_editor.gd")
@@ -20,6 +21,7 @@ signal standalone_remove_requested(interact: EmberInteract)
 signal standalone_chain_save_requested(interact: EmberInteract, document: Dictionary)
 signal standalone_chain_remove_requested(interact: EmberInteract)
 signal standalone_bounds_save_requested(interact: EmberInteract, size: Vector3)
+signal bounds_form_changed(interact: EmberInteract, state: Dictionary)
 signal dialogue_save_requested(document: Dictionary)
 signal shop_save_requested(document: Dictionary)
 signal item_save_requested(document: Dictionary)
@@ -29,20 +31,36 @@ var _prop: EmberVoxelProp
 var _standalone: EmberInteract
 var _snapshot: Dictionary = {}
 var _components_box: VBoxContainer
+var _summary_rows: Array[BoxContainer] = []
+var _bounds_form: Control
+var _bounds_baseline := Vector3.ZERO
+var _loading_bounds := false
+
+func _ready() -> void:
+	resized.connect(_fit_summary_rows)
+	_fit_summary_rows.call_deferred()
+
+func _fit_summary_rows() -> void:
+	var compact := size.x < 350
+	for line in _summary_rows:
+		line.vertical = compact
+		line.get_child(0).custom_minimum_size.x = 0 if compact else 118
 
 
 func setup(selected: Object, snapshot: Dictionary) -> void:
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	_prop = EmberObjectInspectorModel.voxel_owner(selected)
 	_standalone = selected as EmberInteract if _prop == null and selected is EmberInteract else null
 	_snapshot = snapshot
 	name = "EmberObjectInspectorPanel"
 	_build()
+	_fit_summary_rows.call_deferred()
 
 
 func _build() -> void:
 	var title := Label.new()
 	title.name = "Header"
-	title.text = "EMBER OBJECT"
+	title.text = "ОБЪЕКТ"
 	title.add_theme_font_size_override("font_size", 16)
 	add_child(title)
 
@@ -127,11 +145,11 @@ func _build_actions() -> void:
 		more.get_popup().id_pressed.connect(func(id):canvas_action_requested.emit(_prop,actions[id]))
 		canvas_actions.add_child(more)
 		add_child(canvas_actions)
-	var actions := HBoxContainer.new()
+	var actions := HFlowContainer.new()
 	actions.name = "Actions"
 	if _prop != null and not bool(_snapshot.get("selectedIsOwner", true)):
 		var select_owner := Button.new()
-		select_owner.text = "Выбрать owner"
+		select_owner.text = "Выбрать владельца"
 		select_owner.tooltip_text = "Generated child не является authoring API. Выбирает владеющий EmberVoxelProp."
 		select_owner.pressed.connect(_select_owner)
 		actions.add_child(select_owner)
@@ -141,13 +159,13 @@ func _build_actions() -> void:
 	var source_path := vox_path if not vox_path.is_empty() else json_path
 	if not source_path.is_empty():
 		var open_source := Button.new()
-		open_source.text = "Открыть source"
+		open_source.text = "Открыть исходник"
 		open_source.tooltip_text = source_path
 		open_source.pressed.connect(_open_path.bind(source_path))
 		actions.add_child(open_source)
 	if _prop != null:
 		var rebuild := Button.new()
-		rebuild.text = "Rebuild prefab"
+		rebuild.text = "Пересобрать объект"
 		rebuild.tooltip_text = "Использует существующую безопасную targeted rebuild-команду migration dock."
 		rebuild.pressed.connect(_request_rebuild)
 		actions.add_child(rebuild)
@@ -173,7 +191,8 @@ func _component_card(component: Dictionary) -> Control:
 	body.add_child(head)
 	var toggle := Button.new()
 	toggle.name = "Toggle_%s" % component_id
-	toggle.flat = true
+	toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	toggle.clip_text = true; toggle.tooltip_text = component_title
 	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var expanded := has_error or component_id in ["light", "interact"]
@@ -205,10 +224,10 @@ func _component_card(component: Dictionary) -> Control:
 
 
 func _row(row: Dictionary) -> Control:
-	var line := HBoxContainer.new()
+	var line := BoxContainer.new(); line.vertical = true; _summary_rows.append(line)
 	var label := Label.new()
 	label.text = _display_label(str(row.get("label", "")))
-	label.custom_minimum_size.x = 118.0
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.modulate = Color(0.72, 0.72, 0.75)
 	line.add_child(label)
 	var value := Label.new()
@@ -586,18 +605,20 @@ func _toggle_standalone_bounds_editor(holder: VBoxContainer, button: Button) -> 
 func _make_standalone_bounds_editor() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "StandaloneBoundsEditor"
-	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.14, 0.16), Color(0.30, 0.70, 0.78)))
+	panel.add_theme_stylebox_override("panel", _panel_style(WorkshopTheme.SURFACE, WorkshopTheme.BORDER))
 	var column := VBoxContainer.new()
 	panel.add_child(column)
 	var hint := Label.new()
-	hint.text = "Размер BoxShape3D в мировых единицах. Голубая рамка в viewport обновится после сохранения."
+	hint.text = "Размер зоны в единицах мира. Рамка обновится после применения."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.modulate = Color(0.62, 0.82, 0.88)
+	hint.modulate = WorkshopTheme.MUTED
 	column.add_child(hint)
 	var current := EmberSceneAuthoring.standalone_box_size(_standalone)
-	var inputs := HBoxContainer.new()
+	_bounds_baseline = current
+	_bounds_form = panel
+	var inputs := VBoxContainer.new()
 	column.add_child(inputs)
-	for data in [["X", "x", current.x], ["Высота", "y", current.y], ["Z", "z", current.z]]:
+	for data in [["Ширина · X", "x", current.x], ["Высота · Y", "y", current.y], ["Глубина · Z", "z", current.z]]:
 		var label := Label.new()
 		label.text = data[0]
 		inputs.add_child(label)
@@ -609,22 +630,131 @@ func _make_standalone_bounds_editor() -> Control:
 		value.value = float(data[2])
 		value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		inputs.add_child(value)
+		value.value_changed.connect(func(_number):
+			if value.has_meta("pending_bounds_input"): value.remove_meta("pending_bounds_input")
+			_capture_bounds_input()
+		)
+		value.get_line_edit().text_changed.connect(func(text):
+			value.set_meta("pending_bounds_input", text); _capture_bounds_input()
+		)
+		value.get_line_edit().editing_toggled.connect(func(_editing): _restore_bounds_input.call_deferred(value))
+		value.get_line_edit().text_submitted.connect(func(_text): _restore_bounds_input.call_deferred(value))
+		value.ready.connect(_restore_bounds_input.bind(value), CONNECT_DEFERRED)
+	var pending := Label.new(); pending.name = "StandaloneBoundsPending"
+	pending.text = "Не применено. Сохранение сцены оставит ввод черновиком."
+	pending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; pending.modulate = WorkshopTheme.MUTED
+	pending.hide(); column.add_child(pending)
+	var validation := Label.new(); validation.name = "StandaloneBoundsValidation"
+	validation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; validation.modulate = WorkshopTheme.ERROR
+	validation.hide(); column.add_child(validation)
 	var save := Button.new()
 	save.name = "SaveStandaloneBounds"
-	save.text = "Сохранить размер"
+	save.text = "Применить размер"
+	save.theme_type_variation = &"WorkshopPrimaryButton"
+	save.tooltip_text = "Изменить размер зоны в сцене одной отменяемой командой. Затем сохрани сцену."
 	save.pressed.connect(_save_standalone_bounds.bind(panel))
 	column.add_child(save)
+	var reset := Button.new(); reset.name = "ResetStandaloneBounds"; reset.text = "Сбросить ввод"
+	reset.pressed.connect(_reset_standalone_bounds.bind(panel)); column.add_child(reset)
+	var scope := Label.new(); scope.name = "StandaloneBoundsScope"
+	scope.text = "Ctrl+Z отменяет применение. Сцену сохрани отдельно."
+	scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; scope.modulate = WorkshopTheme.MUTED; column.add_child(scope)
 	return panel
 
 
+func bounds_form_state() -> Dictionary:
+	if not is_instance_valid(_bounds_form): return {}
+	var values := Vector3.ZERO
+	var raw := {}
+	for axis in ["x", "y", "z"]:
+		var number := _bounds_form.find_child("Bounds_" + axis, true, false) as SpinBox
+		if number == null: return {}
+		values[axis] = number.value
+		if number.has_meta("pending_bounds_input"): raw[axis] = str(number.get_meta("pending_bounds_input"))
+	return {"base": _bounds_baseline, "values": values, "raw": raw}
+
+
+func _capture_bounds_input() -> void:
+	if _loading_bounds or not is_instance_valid(_standalone): return
+	var state := bounds_form_state()
+	if state.is_empty(): return
+	var pending: bool = not state.values.is_equal_approx(_bounds_baseline) or not state.raw.is_empty()
+	var hint := _bounds_form.find_child("StandaloneBoundsPending", true, false) as Label
+	if hint != null: hint.visible = pending
+	bounds_form_changed.emit(_standalone, state if pending else {})
+
+
+func restore_bounds_form(state: Dictionary) -> void:
+	if not is_instance_valid(_standalone) or state.is_empty(): return
+	if not is_instance_valid(_bounds_form):
+		var button := find_child("EditStandaloneBoundsButton", true, false) as Button
+		if button == null: return
+		button.pressed.emit()
+	_loading_bounds = true
+	_bounds_baseline = EmberSceneAuthoring.standalone_box_size(_standalone)
+	for axis in ["x", "y", "z"]:
+		var number := _bounds_form.find_child("Bounds_" + axis, true, false) as SpinBox
+		if number.has_meta("pending_bounds_input"): number.remove_meta("pending_bounds_input")
+		number.value = state.values[axis] if state.values[axis] != state.base[axis] else _bounds_baseline[axis]
+		number.get_line_edit().text = str(number.value)
+		if state.raw.has(axis):
+			number.set_meta("pending_bounds_input", str(state.raw[axis])); _restore_bounds_input(number)
+	_loading_bounds = false
+	_capture_bounds_input()
+
+
+func _restore_bounds_input(number: SpinBox) -> void:
+	if is_instance_valid(number) and number.has_meta("pending_bounds_input"):
+		number.get_line_edit().text = str(number.get_meta("pending_bounds_input"))
+
+
+func _reset_standalone_bounds(panel: Control) -> void:
+	if not is_instance_valid(_standalone): return
+	var size := EmberSceneAuthoring.standalone_box_size(_standalone)
+	_loading_bounds = true; _bounds_baseline = size
+	for axis in ["x", "y", "z"]:
+		var number := panel.find_child("Bounds_" + axis, true, false) as SpinBox
+		if number.has_meta("pending_bounds_input"): number.remove_meta("pending_bounds_input")
+		number.value = size[axis]; number.get_line_edit().text = str(number.value)
+	panel.find_child("StandaloneBoundsValidation", true, false).hide()
+	_loading_bounds = false; _capture_bounds_input()
+
+
 func _save_standalone_bounds(panel: Control) -> void:
-	if _standalone == null:
-		return
-	var x := panel.find_child("Bounds_x", true, false) as SpinBox
-	var y := panel.find_child("Bounds_y", true, false) as SpinBox
-	var z := panel.find_child("Bounds_z", true, false) as SpinBox
-	if x != null and y != null and z != null:
-		standalone_bounds_save_requested.emit(_standalone, Vector3(x.value, y.value, z.value))
+	if not is_instance_valid(_standalone): return
+	var before := bounds_form_state()
+	var live := EmberSceneAuthoring.standalone_box_size(_standalone)
+	var numbers: Array[SpinBox] = []
+	var parsed: Array[float] = []
+	var validation := panel.find_child("StandaloneBoundsValidation", true, false) as Label
+	for axis in ["x", "y", "z"]:
+		var number := panel.find_child("Bounds_" + axis, true, false) as SpinBox
+		if number == null: return
+		var value := number.value
+		if not number.has_meta("pending_bounds_input") and is_equal_approx(value, _bounds_baseline[axis]): value = live[axis]
+		if number.has_meta("pending_bounds_input"):
+			var expression := Expression.new()
+			var error := expression.parse(str(number.get_meta("pending_bounds_input")).replace(",", "."))
+			var result: Variant = expression.execute([], null, false) if error == OK else null
+			if error != OK or expression.has_execute_failed() or (not result is float and not result is int) or not is_finite(float(result)):
+				_restore_bounds_input(number)
+				validation.text = "Проверь число: " + str(axis).to_upper(); validation.show(); return
+			value = float(result)
+		numbers.append(number); parsed.append(value)
+	_loading_bounds = true
+	for index in numbers.size():
+		var number := numbers[index]
+		if number.has_meta("pending_bounds_input"): number.remove_meta("pending_bounds_input")
+		number.value = parsed[index]; number.get_line_edit().text = str(number.value)
+	validation.hide()
+	var requested := Vector3(numbers[0].value, numbers[1].value, numbers[2].value)
+	standalone_bounds_save_requested.emit(_standalone, requested)
+	_loading_bounds = false
+	if EmberSceneAuthoring.standalone_box_size(_standalone).is_equal_approx(requested):
+		_bounds_baseline = requested; _capture_bounds_input()
+	else:
+		restore_bounds_form(before)
+		validation.text = "Не удалось применить размер. Ввод сохранён."; validation.show()
 
 
 func _apply_filter(index: int) -> void:

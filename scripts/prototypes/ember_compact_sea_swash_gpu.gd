@@ -26,7 +26,7 @@ var _border_uniforms := RID()
 
 
 func initialize(size: Vector2i, records: PackedFloat32Array, initial_state: PackedByteArray, initial_foam: PackedByteArray) -> void:
-	_count = records.size() / 8
+	_count = int(float(records.size()) / 8)
 	RenderingServer.call_on_render_thread(_initialize.bind(size, records.to_byte_array(), initial_state, initial_foam))
 
 
@@ -37,7 +37,7 @@ func update(table: PackedByteArray, constants: PackedByteArray, border_only := f
 
 func configure_border(records: PackedFloat32Array) -> void:
 	if _released: return
-	_border_count = records.size() / 8
+	_border_count = int(float(records.size()) / 8)
 	if _border_count > 0:
 		RenderingServer.call_on_render_thread(_initialize_border.bind(records.to_byte_array()))
 
@@ -123,7 +123,7 @@ func _make_uniforms(record_buffer: RID) -> RID:
 
 func _texture(size: Vector2i, format: int, bytes: PackedByteArray) -> RID:
 	var spec := RDTextureFormat.new()
-	spec.format = format
+	spec.format = format as RenderingDevice.DataFormat
 	spec.texture_type = RenderingDevice.TEXTURE_TYPE_2D
 	spec.width = size.x
 	spec.height = size.y

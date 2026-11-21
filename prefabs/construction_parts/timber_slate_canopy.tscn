@@ -1,0 +1,74 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Wood"]
+albedo_color = Color(0.564706, 0.392157, 0.25098, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Slate"]
+albedo_color = Color(0.262745, 0.32549, 0.388235, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.321569, 0.317647, 0.333333, 1)
+roughness = 0.76
+
+[sub_resource type="BoxMesh" id="LedgerWood"]
+material = SubResource("Wood")
+size = Vector3(1.16, 0.085, 0.08)
+
+[sub_resource type="BoxMesh" id="RoofSlate"]
+material = SubResource("Slate")
+size = Vector3(1.22, 0.057, 0.73)
+
+[sub_resource type="BoxMesh" id="FrontTrimWood"]
+material = SubResource("Wood")
+size = Vector3(1.22, 0.085, 0.044)
+
+[sub_resource type="BoxMesh" id="FlashingIron"]
+material = SubResource("Iron")
+size = Vector3(1.2, 0.035, 0.058)
+
+[sub_resource type="BoxMesh" id="WallBracketWood"]
+material = SubResource("Wood")
+size = Vector3(0.069, 0.29, 0.062)
+
+[sub_resource type="BoxMesh" id="BraceWood"]
+material = SubResource("Wood")
+size = Vector3(0.06, 0.06, 0.54)
+
+[node name="TimberSlateCanopy" type="Node3D"]
+
+[node name="Ledger" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.137, 0.04)
+mesh = SubResource("LedgerWood")
+
+[node name="Roof" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.075, 0.364)
+rotation = Vector3(0.24, 0, 0)
+mesh = SubResource("RoofSlate")
+
+[node name="FrontTrim" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.006, 0.709)
+mesh = SubResource("FrontTrimWood")
+
+[node name="Flashing" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.162, 0.029)
+mesh = SubResource("FlashingIron")
+
+[node name="WallBracket" type="MeshInstance3D" parent="."]
+position = Vector3(-0.42, -0.037, 0.031)
+mesh = SubResource("WallBracketWood")
+
+[node name="Brace" type="MeshInstance3D" parent="."]
+position = Vector3(-0.42, -0.084, 0.282)
+rotation = Vector3(-0.32, 0, 0)
+mesh = SubResource("BraceWood")
+
+[node name="WallBracket2" type="MeshInstance3D" parent="."]
+position = Vector3(0.42, -0.037, 0.031)
+mesh = SubResource("WallBracketWood")
+
+[node name="Brace2" type="MeshInstance3D" parent="."]
+position = Vector3(0.42, -0.084, 0.282)
+rotation = Vector3(-0.32, 0, 0)
+mesh = SubResource("BraceWood")

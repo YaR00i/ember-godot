@@ -1,0 +1,25 @@
+[gd_scene format=4]
+
+[ext_resource type="Shader" path="res://world_look/meadow/reactive_plant.gdshader" id="1_reactive"]
+
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_2m6ni"]
+shader = ExtResource("1_reactive")
+shader_parameter/plant_height = 0.31
+shader_parameter/vertex_color_srgb = false
+shader_parameter/plant_roughness = 0.9
+shader_parameter/plant_backlight = Color(0.23, 0.23, 0.23, 1)
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_t7540"]
+_surfaces = [{
+"aabb": AABB(-0.12793863, 0, -0.12880242, 0.24499676, 0.31, 0.25760484),
+"attribute_data": PackedByteArray("TWYp/01mKf+NnlP/7bZF///01v//9Nb/7bZF///01v//9Nb/7bZF///01v//9Nb/7bZF///01v//9Nb/7bZF///01v//9Nb/"),
+"format": 34359738383,
+"material": SubResource("StandardMaterial3D_2m6ni"),
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 18,
+"vertex_data": PackedByteArray("KVwPvQAAAAAAAAAAKVwPPQAAAAAAAAAAAAAAAJqZmT4AAAAAAAAAAFK4nj4AAAAAK7zvPVK4nj5FnGe9K7zvPVK4nj5FnGc9AAAAAFK4nj4AAAAAcDiQvFK4nj7I5AO+MTi4PVK4nj4+N8C9AAAAAFK4nj4AAAAAWAIDvlK4nj6v5by8JsN7vVK4nj7hmeq9AAAAAFK4nj4AAAAAH8N7vVK4nj7jmeo9WAIDvlK4nj6/5bw8AAAAAFK4nj4AAAAAMzi4PVK4nj48N8A9YziQvFK4nj7I5AM+//////9/AID//////38AgP//////fwCA/3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+/")
+}]
+
+[node name="FlowersLOD0" type="MeshInstance3D" unique_id=1213272866]
+mesh = SubResource("ArrayMesh_t7540")

@@ -7,7 +7,8 @@ static func import_template(path:String)->Dictionary:
 	if document.append_from_file(path,state)!=OK:return {"error":"Не удалось открыть GLB предмета."}
 	var model:=document.generate_scene(state)
 	if not model.find_children("*","Skeleton3D",true,false).is_empty():model.free();return {"error":"Экспортируй выделенный шаблон предмета отдельно от персонажа."}
-	var point:Node3D;var kind:="OBJECT";var secondary:Variant=null
+	var point:Node3D;var kind:="OBJECT";var secondary:Variant=null;var stow:Variant=null
+	var legacy_stow:Array[Transform3D]=[];var stow_count:=0
 	var nodes:=[model];nodes.append_array(model.find_children("*","Node3D",true,false))
 	for node:Node3D in nodes:
 		# GLTFDocument retains Blender custom properties under the extras dictionary.
@@ -17,6 +18,10 @@ static func import_template(path:String)->Dictionary:
 		var clean:=String(node.name).replace(".","").replace("_","")
 		if role=="Grip.Primary" or clean.begins_with("GripPrimary"):point=node
 		if role=="Grip.Secondary" or clean.begins_with("GripSecondary"):secondary=_relative(node,model)
+		if role=="Stow.Primary" or clean.begins_with("StowPrimary"):stow=_relative(node,model);stow_count+=1
+		elif role=="Stow.Back" or clean.begins_with("StowBack"):legacy_stow.append(_relative(node,model))
+	if stow_count>1 or (stow==null and legacy_stow.size()>1):model.free();return {"error":"Несколько точек уборки: оставь одну Stow.Primary (или прежнюю Stow.Back)."}
+	if stow==null and legacy_stow.size()==1:stow=legacy_stow[0]
 	if point==null:model.free();return {"error":"В предмете нет Grip.Primary. Используй существующий Blender-шаблон типа оружия."}
 	var primary:=_relative(point,model)
 	for node in model.find_children("*","",true,false):node.owner=model
@@ -29,6 +34,7 @@ static func import_template(path:String)->Dictionary:
 	if error!=OK:return {"error":"Не удалось сохранить личную копию предмета."}
 	var item:={"title":path.get_file().get_basename(),"scene":file,"primary":primary,"template":kind}
 	if secondary!=null:item.secondary=secondary
+	if stow!=null:item.stow=stow
 	return {"error":"","id":id,"item":item}
 
 static func _relative(node:Node3D,root:Node3D)->Transform3D:

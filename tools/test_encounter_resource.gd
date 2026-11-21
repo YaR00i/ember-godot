@@ -23,6 +23,7 @@ func _run() -> int:
 		_test_visuals(encounter, errors)
 		_test_inspector(encounter, errors)
 	_test_action_step(errors)
+	_test_passage_roundtrip(errors)
 	if not errors.is_empty():
 		printerr("FAIL encounter Resource")
 		for error in errors:
@@ -78,6 +79,26 @@ func _test_resource(encounter: EmberEncounterResource, errors: Array[String]) ->
 		var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as EmberEncounterResource
 		if reopened == null or reopened.content_signature() != encounter.content_signature():
 			errors.append("encounter changed after save/reopen")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _test_passage_roundtrip(errors: Array[String]) -> void:
+	var encounter := Catalog.definition("lake_beaver_dam")
+	var path := "user://encounter_passages_roundtrip.tres"
+	if encounter == null or ResourceSaver.save(encounter, path) != OK:
+		errors.append("passage encounter could not be saved")
+		return
+	var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as EmberEncounterResource
+	if reopened == null or not reopened.validation_errors().is_empty() or reopened.content_signature() != encounter.content_signature():
+		errors.append("passage cells or their action changed after save/reopen")
+	else:
+		var state := reopened.initial_state({}, 1, ["mira"])
+		var rule: Dictionary = state.get("passageRule", {})
+		if rule.get("closeCell") != Vector2i(3, 1) or rule.get("openCell") != Vector2i(3, 4):
+			errors.append("reopened passage rules do not match the saved intention")
+		reopened.passage_closed_cell = reopened.passage_open_cell
+		if reopened.validation_errors().is_empty():
+			errors.append("same-cell passage swap passed validation")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 

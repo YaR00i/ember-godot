@@ -26,7 +26,7 @@ static func source(width := 96, depth := 96) -> EmberTerrainPilotResource:
 	result.palette_surface_roles = PackedStringArray(["", "stone", "sand", "grass"])
 	result.palette_material_ids = PackedStringArray(["", "cartoon_stone", "cartoon_sand", "cartoon_grass"])
 	for channel: String in Terrain.Sections.CHANNELS:
-		var data = PackedInt32Array() if channel in ["heights", "water_levels"] else PackedByteArray()
+		var data = (PackedInt32Array() as Variant) if channel in ["heights", "water_levels"] else PackedByteArray()
 		data.resize(width * depth); result.set(channel, data)
 	for z in depth:
 		for x in width:
@@ -52,15 +52,15 @@ static func source(width := 96, depth := 96) -> EmberTerrainPilotResource:
 			result.top_materials[i] = slot; result.base_materials[i] = slot; result.cap_depths[i] = 2
 	return result
 
-static func chiselled_rock_source(source) -> Dictionary:
+static func chiselled_rock_source(input_source) -> Dictionary:
 	# Opt-in ordinary-rock LAB. Keep the existing Source and paint ownership;
 	# subtract planes/chips from the two large masses, not a visual-only mesh.
-	var result=source.working_copy()
+	var result=input_source.working_copy()
 	var changed:=0;var max_cut:=0;var peak_before:=0;var peak_after:=0
-	for z in source.depth:
-		for x in source.width:
-			var i: int=source.column_index(x,z)
-			if int(source.column_value("top_materials",i))!=1:continue
+	for z in input_source.depth:
+		for x in input_source.width:
+			var i: int=input_source.column_index(x,z)
+			if int(input_source.column_value("top_materials",i))!=1:continue
 			var p:=Vector2(x+0.5,z+0.5)/16.0
 			var original:=0.0;var carved:=0.0
 			for spec in [
@@ -95,7 +95,7 @@ static func chiselled_rock_source(source) -> Dictionary:
 					cut-=chip*0.27
 					cut=maxf(h-0.375,maxf(0.0,cut))
 				carved=maxf(carved,cut)
-			var old: int=source.column_value("heights",i)
+			var old: int=input_source.column_value("heights",i)
 			# Preserve the source footprint and quantization. Paint stays exact.
 			var removal:=clampi(roundi((original-carved)*16.0),0,6)
 			result.heights[i]=old-removal
@@ -168,7 +168,7 @@ static func grass_card_mesh() -> ArrayMesh:
 		var base := Vector3(spec[0],0,spec[1])
 		var points := [base-across*0.085,base+across*0.085,base+across*0.085+Vector3.UP*0.17,base-across*0.085+Vector3.UP*0.17]
 		var cell: int = spec[3]
-		var origin := Vector2(cell%2,cell/2)*0.5
+		var origin := Vector2(cell % 2, int(float(cell) / 2))*0.5
 		var uv := [origin+Vector2(0,0.5),origin+Vector2(0.5,0.5),origin+Vector2(0.5,0),origin]
 		for index in [0,2,1,0,3,2]:
 			surface.set_normal((Vector3.UP+across*0.15).normalized())
@@ -182,7 +182,7 @@ static func grass_card_contour_mesh(atlas: Image) -> ArrayMesh:
 	var original := grass_card_mesh().surface_get_arrays(0)
 	var indices: PackedInt32Array = original[Mesh.ARRAY_INDEX]
 	var output := SurfaceTool.new(); output.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cell_size := Vector2i(atlas.get_width()/2,atlas.get_height()/2)
+	var cell_size := Vector2i(int(float(atlas.get_width())/2),int(float(atlas.get_height())/2))
 	var covered_area := 0.0
 	for card in 4:
 		var a: int=indices[card*6]; var b: int=indices[card*6+2]; var c: int=indices[card*6+1]
@@ -192,10 +192,10 @@ static func grass_card_contour_mesh(atlas: Image) -> ArrayMesh:
 		var ua: Vector2=original[Mesh.ARRAY_TEX_UV][a]
 		var ub: Vector2=original[Mesh.ARRAY_TEX_UV][b]
 		var uc: Vector2=original[Mesh.ARRAY_TEX_UV][c]
-		var origin := Vector2i(card%2,card/2)*cell_size
+		var origin := Vector2i(card%2,int(float(card)/2))*cell_size
 		var points := PackedVector2Array()
 		for band in 8:
-			var y0 := band*cell_size.y/8; var y1 := (band+1)*cell_size.y/8
+			var y0 := int(float(band*cell_size.y)/8); var y1 := int(float((band+1)*cell_size.y)/8)
 			var left := cell_size.x; var right := -1
 			for y in range(maxi(0,y0-8),mini(cell_size.y,y1+8)):
 				for x in cell_size.x:

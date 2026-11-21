@@ -12,6 +12,10 @@ var _current_direction := ""
 var _signature := ""
 var _initialized := false
 var _toast_tween: Tween
+var _reward_toast: PanelContainer
+var _reward_text: Label
+var _reward_tween: Tween
+var _reward_items: Dictionary = {}
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -31,23 +35,23 @@ func _ready() -> void:
 	_objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_objective.custom_minimum_size.x = 310
 	column.add_child(_objective)
-	_toast = _panel("QuestUpdate")
-	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_toast.offset_left = -240
-	_toast.offset_right = 240
-	_toast.offset_top = 72
-	_toast_text = Label.new()
-	_toast_text.custom_minimum_size.x = 448
-	_toast_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_toast_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.add_child(_toast_text)
-	_toast.hide()
+	var notifications := VBoxContainer.new()
+	notifications.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(notifications)
+	notifications.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	notifications.offset_left = -240
+	notifications.offset_right = 240
+	notifications.offset_top = 144
+	_reward_toast = _panel("CombatRewardUpdate", notifications)
+	_reward_text = _notification_label(_reward_toast)
+	_toast = _panel("QuestUpdate", notifications)
+	_toast_text = _notification_label(_toast)
 	if progress_state != null:
 		progress_state.progress_changed.connect(refresh)
 		progress_state.exploration_leader_changed.connect(func(_hero_id: String): refresh())
 	refresh()
 
-func _panel(node_name: String) -> PanelContainer:
+func _panel(node_name: String, parent: Control = null) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.name = node_name
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -61,8 +65,21 @@ func _panel(node_name: String) -> PanelContainer:
 	style.content_margin_top = 10
 	style.content_margin_bottom = 10
 	panel.add_theme_stylebox_override("panel",style)
-	add_child(panel)
+	if parent == null:
+		parent = self
+	parent.add_child(panel)
 	return panel
+
+
+func _notification_label(panel: PanelContainer) -> Label:
+	var label := Label.new()
+	label.custom_minimum_size.x = 448
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(label)
+	panel.hide()
+	return label
 
 func refresh() -> void:
 	if not is_inside_tree() or progress_state == null: return
@@ -104,9 +121,34 @@ func current_direction() -> String:
 func show_update(message: String) -> void:
 	if _toast_tween != null: _toast_tween.kill()
 	_toast_text.text = message
-	_toast.modulate.a = 1
-	_toast.show()
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(3.5)
-	_toast_tween.tween_property(_toast,"modulate:a",0.0,0.35)
-	_toast_tween.tween_callback(_toast.hide)
+	_toast_tween = _show_notification(_toast, 3.5)
+
+
+func show_combat_reward(item: Dictionary) -> void:
+	show_combat_rewards([item])
+
+
+func show_combat_rewards(items: Array) -> void:
+	if not _reward_toast.visible:
+		_reward_items.clear()
+	for item in items:
+		var id := str(item.itemId)
+		if not _reward_items.has(id):
+			_reward_items[id] = {"nameRu": item.nameRu, "count": 0}
+		_reward_items[id].count += int(item.count)
+	var lines := PackedStringArray(["Награда за бой"])
+	for item in _reward_items.values():
+		lines.append("%s +%d" % [item.nameRu, item.count])
+	_reward_text.text = "\n".join(lines)
+	if _reward_tween != null: _reward_tween.kill()
+	_reward_tween = _show_notification(_reward_toast, 4.5)
+
+
+func _show_notification(panel: PanelContainer, seconds: float) -> Tween:
+	panel.modulate.a = 1
+	panel.show()
+	var tween := create_tween()
+	tween.tween_interval(seconds)
+	tween.tween_property(panel, "modulate:a", 0.0, 0.35)
+	tween.tween_callback(panel.hide)
+	return tween

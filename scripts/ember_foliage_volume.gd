@@ -23,6 +23,28 @@ static func interior_material() -> StandardMaterial3D:
 	return material
 
 
+static func new_mound_layer(interior: bool) -> MeshInstance3D:
+	var layer := MeshInstance3D.new()
+	layer.name = "Interior" if interior else "Leaves"
+	layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	layer.material_override = (interior_material() as Variant) if interior else summer_material(0.24)
+	return layer
+
+
+static func prepare_mound_rendering(host: Node3D) -> void:
+	# Forward+ can precompile surfaces as they enter the scene, even hidden.
+	# Hold the material variants for this map without activating distant patches.
+	var warmup := Node3D.new()
+	warmup.name = "PlantingMoundRenderPreparation"
+	warmup.hide()
+	var mesh := mound_mesh(Rect2(0.0, 0.0, 1.0, 1.0), 0.1, 1.0)
+	for interior in [true, false]:
+		var layer := new_mound_layer(interior)
+		layer.mesh = mesh
+		warmup.add_child(layer)
+	host.add_child(warmup, false, Node.INTERNAL_MODE_BACK)
+
+
 static func mound_height(bounds: Rect2, point: Vector2, height: float) -> float:
 	if not bounds.has_area() or height <= 0.0: return 0.0
 	var radius := minf(bounds.size.x, bounds.size.y) * 0.5

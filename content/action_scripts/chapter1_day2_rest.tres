@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "chapter1_day2_rest"
+document = {
+  "id": "chapter1_day2_rest",
+  "nameRu": "Начать следующее утро",
+  "steps": [
+    {
+      "type": "talk",
+      "dialogueId": "chapter1_day2_invite"
+    },
+    {
+      "type": "set_active_party",
+      "heroIds": [
+        "protagonist"
+      ]
+    },
+    {
+      "type": "set_flag",
+      "flag": "chapter1_day2_status",
+      "value": "active"
+    }
+  ]
+}

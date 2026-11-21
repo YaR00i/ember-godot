@@ -9,9 +9,9 @@ import shutil
 from run_interaction_tests import ROOT, prepare_project as prepare_code
 from run_voxel_migration_tests import hashes
 
-TESTS = ('test_cuttable_grass.gd', 'test_tree_leaf_palette.gd', 'test_leaf_pile.gd', 'test_world_strike.gd', 'test_physical_crates.gd', 'test_mechanism_circuits.gd', 'test_pressure_gate.gd', 'test_quest_conversation_draft.gd', 'test_quest_authoring_journey.gd', 'test_quest_npc_options.gd', 'test_quest_harbor_errand.gd', 'test_quest_reach_zone.gd', 'test_object_inspector_model.gd', 'test_object_inspector_panel.gd',
+TESTS = ('test_cuttable_grass.gd', 'test_tree_leaf_palette.gd', 'test_leaf_pile.gd', 'test_world_strike.gd', 'test_physical_crates.gd', 'test_mechanism_circuits.gd', 'test_mechanism_form_drafts.gd', 'test_pressure_gate.gd', 'test_quest_conversation_draft.gd', 'test_quest_authoring_journey.gd', 'test_quest_npc_options.gd', 'test_quest_harbor_errand.gd', 'test_quest_reach_zone.gd', 'test_object_inspector_model.gd', 'test_object_inspector_panel.gd',
          'test_object_inspector_actions.gd', 'test_scene_edit_roundtrip.gd',
-         'test_standalone_trigger_authoring.gd', 'test_quest_journal_authoring.gd',
+         'test_standalone_trigger_authoring.gd', 'test_standalone_bounds_form.gd', 'test_quest_journal_authoring.gd',
          'test_graph_workspace.gd', 'test_quest_graph_workflow.gd', 'test_quest_object_zone.gd', 'test_quest_crate_placement.gd', 'test_map_visual_library.gd', 'test_voxel_surface_sculpt.gd', 'test_world_surface_projection.gd', 'test_voxel_prefab_rebuild.gd', 'test_diorama_materials.gd', 'test_surface_large_profile.gd', 'test_vox_axes_native.gd', 'test_native_perf_fixture.gd', 'test_graph_lifecycle.gd')
 
 

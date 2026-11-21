@@ -31,6 +31,8 @@ static func accepted_parameters(kind: int) -> Dictionary:
 		3:p=maple_parameters();p.crown_shape=1
 		_:p=spruce_parameters();p.merge({"crown_shape":1,"main_branch_count":12,"branch_splits":3,"branch_levels":3,"branch_start":24},true)
 	p["painted_tree"]=true;p["tree_leaf_density"]=45 if kind==1 else 60
+	if kind == 1:
+		p["tree_leaf_atlas"] = Provider.OAK_STUDY_LEAF_STYLE
 	p["tree_leaf_depth"]=100;p["tree_leaf_receive"]=40;p["tree_rim_enabled"]=true
 	p["tree_wood_rim"]=45;p["tree_leaf_rim"]=18;p["tree_leaf_local"]={};p["tree_leaf_revision"]=""
 	return Provider.normalize(p)
@@ -51,9 +53,9 @@ static func birch_parameters() -> Dictionary:
 		"branch_levels":3,"branch_count_variation":35,"branch_start":31,
 		"foliage_amount":0,"bark_pattern":false},true)
 	return Provider.normalize(result)
-static func legacy(kind: int,seed:=7) -> Dictionary:
+static func legacy(kind: int,random_seed:=7) -> Dictionary:
 	var p:=parameters(kind)
-	var built:=Provider.build(p,seed,Color.WHITE,{},NAMES[kind],"species_%d"%kind)
+	var built:=Provider.build(p,random_seed,Color.WHITE,{},NAMES[kind],"species_%d"%kind)
 	assert(not built.has("error"))
 	var offset:=Vector3(built.pivot_bias.x,0,built.pivot_bias.y)
 	var smooth:=Rounded.new()
@@ -66,13 +68,13 @@ static func legacy(kind: int,seed:=7) -> Dictionary:
 	return {"source":built.geometry,"structure":built.structure,"parameters":p,
 		"pivot_bias":built.pivot_bias,"wood":smooth.smooth_wood(),"leaves":st.commit(),
 		"presentation":"rounded provider crown supports, not a source mesh replacement"}
-static func birch(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func birch(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var p:=birch_parameters();p.merge(overrides,true);p=Provider.normalize(p)
-	var built:=Provider.build(p,seed,Color.WHITE,{},"Birch22 LAB","birch22_lab")
+	var built:=Provider.build(p,random_seed,Color.WHITE,{},"Birch22 LAB","birch22_lab")
 	assert(not built.has("error"))
-	var result:=Branching.from_built(built,p,seed)
+	var result:=Branching.from_built(built,p,random_seed)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":0.64})
+	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":0.64})
 	result["leaves"]=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
@@ -83,13 +85,13 @@ static func maple_parameters() -> Dictionary:
 		"trunk_width":9,"crown_spread":68,"branch_thickness":65,"branch_curve":60,
 		"root_flare":65,"foliage_amount":0,"bark_pattern":false},true)
 	return Provider.normalize(result)
-static func maple(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func maple(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var p:=maple_parameters();p.merge(overrides,true);p=Provider.normalize(p)
-	var built:=Provider.build(p,seed,Color.WHITE,{},"Maple23 LAB","maple23_lab")
+	var built:=Provider.build(p,random_seed,Color.WHITE,{},"Maple23 LAB","maple23_lab")
 	assert(not built.has("error"))
-	var result:=Branching.from_built(built,p,seed)
+	var result:=Branching.from_built(built,p,random_seed)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":0.82})
+	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":0.82})
 	result["leaves"]=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
@@ -100,27 +102,27 @@ static func savanna_parameters() -> Dictionary:
 		"trunk_width":8,"crown_spread":80,"branch_thickness":70,"branch_curve":65,
 		"root_flare":35,"foliage_amount":0,"bark_pattern":false},true)
 	return Provider.normalize(result)
-static func savanna(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func savanna(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var p:=savanna_parameters();p.merge(overrides,true);p=Provider.normalize(p)
-	var built:=Provider.build(p,seed,Color.WHITE,{},"Savanna24 LAB","savanna24_lab")
+	var built:=Provider.build(p,random_seed,Color.WHITE,{},"Savanna24 LAB","savanna24_lab")
 	assert(not built.has("error"))
-	var result:=Branching.from_built(built,p,seed)
+	var result:=Branching.from_built(built,p,random_seed)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":0.88})
+	result["full_leaves"]=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":0.88})
 	result["leaves"]=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
-static func savanna_umbrella(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func savanna_umbrella(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var settings: Dictionary={"crown_shape":1,"main_branch_count":5,"branch_splits":3,
 		"branch_levels":3,"branch_count_variation":30,"branch_start":36,
 		"trunk_width":10,"branch_thickness":82,"branch_curve":70}
 	settings.merge(overrides,true)
-	return savanna(seed,settings)
+	return savanna(random_seed,settings)
 
-static func savanna_umbrella_foliage(seed:=7,overrides: Dictionary={}) -> Dictionary:
-	var result:=savanna_umbrella(seed,overrides)
+static func savanna_umbrella_foliage(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
+	var result:=savanna_umbrella(random_seed,overrides)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":1.05,"canopy_envelope":true})
+	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":1.05,"canopy_envelope":true})
 	result.leaves=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
@@ -130,30 +132,30 @@ static func spruce_parameters() -> Dictionary:
 		"branch_levels":3,"branch_count_variation":55,"branch_start":25,
 		"foliage_amount":0,"bark_pattern":false},true)
 	return Provider.normalize(result)
-static func spruce(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func spruce(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var p:=spruce_parameters();p.merge(overrides,true);p=Provider.normalize(p)
-	var built:=Provider.build(p,seed,Color.WHITE,{},"Spruce25 LAB","spruce25_lab")
+	var built:=Provider.build(p,random_seed,Color.WHITE,{},"Spruce25 LAB","spruce25_lab")
 	assert(not built.has("error"))
-	var result:=Branching.from_built(built,p,seed)
+	var result:=Branching.from_built(built,p,random_seed)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
 	# Hidden controller input only during the silhouette gate, not needle art.
-	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":0.50})
+	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":0.50})
 	result.leaves=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
-static func spruce_needles(seed:=7,overrides: Dictionary={}) -> Dictionary:
-	var result:=spruce(seed,overrides)
+static func spruce_needles(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
+	var result:=spruce(random_seed,overrides)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":SPRUCE_CARD_SIZE,"needle_sprays":true})
+	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":SPRUCE_CARD_SIZE,"needle_sprays":true})
 	result.leaves=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 
-static func spruce_boughs(seed:=7,overrides: Dictionary={}) -> Dictionary:
+static func spruce_boughs(random_seed:=7,overrides: Dictionary={}) -> Dictionary:
 	var settings: Dictionary={"crown_shape":1,"main_branch_count":12,"branch_splits":3,"branch_levels":3,"branch_start":24}
 	settings.merge(overrides,true)
-	var result:=spruce(seed,settings)
+	var result:=spruce(random_seed,settings)
 	var offset:=Vector3(result.pivot_bias.x,0,result.pivot_bias.y)
-	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,seed,{"branch_growth":true,"size":SPRUCE_CARD_SIZE,"needle_sprays":true,"needle_boughs":true})
+	result.full_leaves=Branching.crown_cards(result.layout,result.structure,offset,16.0,random_seed,{"branch_growth":true,"size":SPRUCE_CARD_SIZE,"needle_sprays":true,"needle_boughs":true})
 	result.leaves=Branching.thin_crown_cards(result.full_leaves,0.60)
 	return result
 

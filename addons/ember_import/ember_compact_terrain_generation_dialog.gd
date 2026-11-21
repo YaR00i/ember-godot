@@ -282,6 +282,7 @@ func _ready() -> void:
 	_road_surface = OptionButton.new()
 	_road_surface.add_item("Грунт")
 	_road_surface.add_item("Брусчатка")
+	_road_surface.add_item("Каменные плиты")
 	_road_surface.item_selected.connect(_changed.unbind(1))
 	_road_grid.add_child(_road_surface)
 	_road_grid.hide()

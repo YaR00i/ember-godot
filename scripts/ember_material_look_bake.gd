@@ -53,12 +53,12 @@ static func _region(source: Image,target: Image,height: Image,box: Rect2i,look: 
 	# Colour-aware subdivision: featureless areas stay broad, detailed borders
 	# get smaller triangles. No randomly coloured tessellation over the picture.
 	if look==1 and box.size.x>int(recipe.get("min_cell",4)) and lo.x!=INF and (hi-lo).length()>float(recipe.get("tolerance",0.08)):
-		var half:=box.size/2;var regions:=0
+		var half:=Vector2i(Vector2(box.size) * 0.5);var regions:=0
 		for dy in 2:
 			for dx in 2:regions+=_region(source,target,height,Rect2i(box.position+Vector2i(dx,dy)*half,half),look,recipe)
 		return regions
 	var sums: Array[Vector3]=[Vector3.ZERO,Vector3.ZERO];var counts: Array[int]=[0,0]
-	var diagonal:=posmod(box.position.x/box.size.x+box.position.y/box.size.y+int(recipe.get("seed",0)),2)
+	var diagonal:=posmod(int(float(box.position.x)/box.size.x)+int(float(box.position.y)/box.size.y)+int(recipe.get("seed",0)),2)
 	for y in box.size.y:
 		for x in box.size.x:
 			var c:=source.get_pixelv(box.position+Vector2i(x,y))

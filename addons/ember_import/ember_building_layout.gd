@@ -19,6 +19,34 @@ const ROOF_PARAPET := 3
 const FENCE_OUTSET_KEYS := ["fence_front_m", "fence_right_m", "fence_rear_m", "fence_left_m"]
 const FENCE_NORMALS := [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]
 const FENCE_GATE_HALF_M := 0.625
+const CONTOUR_MIN_EDGE := 1.0
+const CONTOUR_LIMIT := 48
+
+
+static func contour_error(points: PackedVector2Array, closed: bool, minimum_edge := CONTOUR_MIN_EDGE, limit := CONTOUR_LIMIT) -> String:
+	if points.size() > limit: return "На контуре можно поставить до %d точек." % limit
+	if closed and points.size() < 3: return "Для замыкания нужны хотя бы три точки."
+	for index in points.size():
+		if not points[index].is_finite(): return "Поставьте точку на сетке."
+		if points.find(points[index]) != index: return "На этой точке уже есть угол."
+	var segments := points.size() if closed else points.size() - 1
+	for i in segments:
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		if a.distance_to(b) < minimum_edge - 0.001: return "Стена должна быть длиной от %s м." % str(minimum_edge)
+		for j in range(i + 1, segments):
+			var c := points[j]
+			var d := points[(j + 1) % points.size()]
+			if Geometry2D.segment_intersects_segment(a, b, c, d) != null and b != c and a != d:
+				return "Стены контура пересекаются."
+			for point: Vector2 in [c, d]:
+				if point != a and point != b and Geometry2D.get_closest_point_to_segment(point, a, b).distance_to(point) < 0.001:
+					return "Стены контура накладываются или касаются."
+			for point: Vector2 in [a, b]:
+				if point != c and point != d and Geometry2D.get_closest_point_to_segment(point, c, d).distance_to(point) < 0.001:
+					return "Стены контура накладываются или касаются."
+	if closed and Geometry2D.triangulate_polygon(points).is_empty(): return "Контур должен окружать площадку."
+	return ""
 ## Building-provider authoring data in the existing GeneratorRecipe.structure.
 static func has_wing(p:Dictionary)->bool:return int(p.get("wing_side",0))!=0
 

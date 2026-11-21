@@ -1,0 +1,119 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Blue"]
+albedo_color = Color(0.27451, 0.368627, 0.439216, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Lining"]
+albedo_color = Color(0.211765, 0.298039, 0.356863, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Inset"]
+albedo_color = Color(0.376471, 0.466667, 0.541176, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Glass"]
+albedo_color = Color(0.396078, 0.6, 0.631373, 1)
+roughness = 0.36
+
+[sub_resource type="StandardMaterial3D" id="Brass"]
+albedo_color = Color(0.764706, 0.639216, 0.364706, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="StileBlue"]
+material = SubResource("Blue")
+size = Vector3(0.12, 1.75, 0.068)
+
+[sub_resource type="BoxMesh" id="TopBlue"]
+material = SubResource("Blue")
+size = Vector3(0.51, 0.135, 0.068)
+
+[sub_resource type="BoxMesh" id="LockRailBlue"]
+material = SubResource("Blue")
+size = Vector3(0.51, 0.135, 0.068)
+
+[sub_resource type="BoxMesh" id="BottomBlue"]
+material = SubResource("Blue")
+size = Vector3(0.51, 0.9, 0.068)
+
+[sub_resource type="BoxMesh" id="GlassGlass"]
+material = SubResource("Glass")
+size = Vector3(0.51, 0.604, 0.042)
+
+[sub_resource type="BoxMesh" id="MullionLining"]
+material = SubResource("Lining")
+size = Vector3(0.043, 0.61, 0.075)
+
+[sub_resource type="BoxMesh" id="GlazingBarLining"]
+material = SubResource("Lining")
+size = Vector3(0.51, 0.042, 0.075)
+
+[sub_resource type="BoxMesh" id="RaisedPanelLining"]
+material = SubResource("Lining")
+size = Vector3(0.41, 0.58, 0.025)
+
+[sub_resource type="BoxMesh" id="InsetPanelInset"]
+material = SubResource("Inset")
+size = Vector3(0.34, 0.51, 0.019)
+
+[sub_resource type="BoxMesh" id="LatchBrass"]
+material = SubResource("Brass")
+size = Vector3(0.107, 0.048, 0.06)
+
+[node name="BlueGlazedDoor" type="Node3D"]
+
+[node name="Stile" type="MeshInstance3D" parent="."]
+position = Vector3(-0.315, 0, 0)
+mesh = SubResource("StileBlue")
+
+[node name="Stile2" type="MeshInstance3D" parent="."]
+position = Vector3(0.315, 0, 0)
+mesh = SubResource("StileBlue")
+
+[node name="Top" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.8075, 0)
+mesh = SubResource("TopBlue")
+
+[node name="LockRail" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.075, 0)
+mesh = SubResource("LockRailBlue")
+
+[node name="Bottom" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.425, 0)
+mesh = SubResource("BottomBlue")
+
+[node name="Glass" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.44, 0)
+mesh = SubResource("GlassGlass")
+
+[node name="Mullion" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.44, 0)
+mesh = SubResource("MullionLining")
+
+[node name="GlazingBar" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.44, 0)
+mesh = SubResource("GlazingBarLining")
+
+[node name="RaisedPanel" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.45, -0.037)
+mesh = SubResource("RaisedPanelLining")
+
+[node name="InsetPanel" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.45, -0.054)
+mesh = SubResource("InsetPanelInset")
+
+[node name="Latch" type="MeshInstance3D" parent="."]
+position = Vector3(-0.291, 0.083, -0.066)
+mesh = SubResource("LatchBrass")
+
+[node name="RaisedPanel2" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.45, 0.037)
+mesh = SubResource("RaisedPanelLining")
+
+[node name="InsetPanel2" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.45, 0.054)
+mesh = SubResource("InsetPanelInset")
+
+[node name="Latch2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.291, 0.083, 0.066)
+mesh = SubResource("LatchBrass")

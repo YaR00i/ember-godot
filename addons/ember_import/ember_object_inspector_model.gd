@@ -5,6 +5,16 @@ extends RefCounted
 ## asset metadata, scene-owned nodes and generated prefab state without writes.
 
 
+static func quest_conversation_sources(root: Node, quest_id: String, destination: EmberInteract) -> Array[EmberInteract]:
+	var sources: Array[EmberInteract] = []
+	for node in root.find_children("*", "Area3D", true, false):
+		if node is EmberInteract and node != destination and node.quest_id == quest_id and quest_conversation_target(node) != null:
+			var settings: Dictionary = node.quest_conversation_settings()
+			if not settings.objective_scripts.is_empty() or not settings.available_script_id.is_empty() 				or not settings.active_fallback_script_id.is_empty() or not settings.completed_script_id.is_empty():
+				sources.append(node)
+	return sources
+
+
 static func quest_conversation_target(target: Node) -> EmberInteract:
 	if not is_instance_valid(target):
 		return null

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberCombatAiProfileResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_ai_profile_resource.gd" id="1_profile"]
+
+[resource]
+script = ExtResource("1_profile")
+profile_id = "shore_charge"
+display_name = "Штурмовик · береговой кабан"
+description = "Сокращает дистанцию до цели и использует открытые полосы для объявляемого рывка, если он задан во встрече."
+tactical_role = 2
+target_priority = 0
+action_priority = 1
+prefer_elemental_reactions = false
+positioning_behavior = 1
+low_hp_threshold_percent = 0
+low_hp_behavior = 0
+accent_color = Color(0.905882, 0.603922, 0.403922, 1)

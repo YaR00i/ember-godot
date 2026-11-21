@@ -56,6 +56,63 @@ static func fill_native(scatter: MultiMesh, transforms: Array[Transform3D], prof
 		scatter.set_instance_transform(i, transforms[source].scaled_local(scale))
 
 
+# Transform-only MultiMesh data in Godot's row-major layout.
+const BUFFER_LAYOUT := 1
+const BUFFER_STRIDE := 12
+const UNSCALED := [100.0, 6.0, 1.0]
+
+
+static func buffer_profile(profile: Dictionary) -> Array:
+	return [profile.grass_amount, profile.grass_width, profile.grass_height]
+
+
+static func packed_buffer(transforms: Array, profile: Array) -> PackedFloat32Array:
+	var count := roundi(transforms.size() * (float(profile[0]) / 100.0))
+	var scale := Vector3(profile[1] / 6.0, profile[2], profile[1] / 6.0)
+	var buffer := PackedFloat32Array()
+	buffer.resize(count * BUFFER_STRIDE)
+	for i in count:
+		var source := floori((i + 0.5) * transforms.size() / count)
+		var pose: Transform3D = transforms[source]
+		pose = pose.scaled_local(scale)
+		var offset := i * BUFFER_STRIDE
+		buffer[offset] = pose.basis.x.x
+		buffer[offset + 1] = pose.basis.y.x
+		buffer[offset + 2] = pose.basis.z.x
+		buffer[offset + 3] = pose.origin.x
+		buffer[offset + 4] = pose.basis.x.y
+		buffer[offset + 5] = pose.basis.y.y
+		buffer[offset + 6] = pose.basis.z.y
+		buffer[offset + 7] = pose.origin.y
+		buffer[offset + 8] = pose.basis.x.z
+		buffer[offset + 9] = pose.basis.y.z
+		buffer[offset + 10] = pose.basis.z.z
+		buffer[offset + 11] = pose.origin.z
+	return buffer
+
+
+static func saved_buffer(record: Dictionary, look: int, count: int, profile: Array) -> Variant:
+	if record.get("buffer_layout") != BUFFER_LAYOUT or record.get("buffer_profile") != profile:
+		return null
+	var buffers: Variant = record.get("buffers")
+	if not buffers is Dictionary: return null
+	var buffer: Variant = buffers.get(look)
+	if not buffer is PackedFloat32Array or buffer.size() != roundi(count * (float(profile[0]) / 100.0)) * BUFFER_STRIDE:
+		return null
+	for value: float in buffer:
+		if not is_finite(value): return null
+	return buffer
+
+
+static func prepared_record(looks: Dictionary, profile: Array, max_bytes: int) -> Dictionary:
+	var buffers := {}
+	for look in looks: buffers[look] = packed_buffer(looks[look], profile)
+	var record := {"looks": looks, "buffer_layout": BUFFER_LAYOUT, "buffer_profile": profile, "buffers": buffers}
+	# Keep valid older-sized placement records when a dense custom patch
+	# cannot fit both representations in the bounded store.
+	return record if var_to_bytes(record).size() + 256 < max_bytes else {"looks": looks}
+
+
 static func save_settings(values: Dictionary, path := PATH) -> Error:
 	var clean := validated(values)
 	if clean.size() != FIELDS.size():

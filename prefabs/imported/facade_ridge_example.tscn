@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://bqq750nm8hndo"]
+
+[ext_resource type="PackedScene" uid="uid://bf151g1vidl0r" path="res://content/mesh_models/facade_ridge_example/source.glb" id="1_56j45"]
+
+[node name="facade_ridge_example" type="Node3D" unique_id=508523026]
+metadata/ember_import_source = "res://content/mesh_models/facade_ridge_example/source.glb"
+metadata/ember_facade_slot = "roof_ridge"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_ridge_example/authoring/detail.blend",
+"pitch": 0.46,
+"size": Vector2(0.46, 0.168),
+"start": -0.23,
+&"title": "Глиняный гребень · пример",
+"width": 0.14
+}
+
+[node name="Source" parent="." unique_id=343012947 instance=ExtResource("1_56j45")]
+
+[editable path="Source"]

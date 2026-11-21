@@ -99,6 +99,9 @@ static func adapt_common(clip:Animation,source:Skeleton3D,target:Skeleton3D,path
 	return result
 
 static func adapt_bindings(profile:Dictionary,source_profile:Dictionary,source:Skeleton3D,target:Skeleton3D,library:AnimationLibrary)->void:
+	if source_profile.has("loadout"):profile.loadout=source_profile.loadout.duplicate(true)
+	for key in ["primary_action","pickup_action"]:
+		if source_profile.has(key):profile[key]=source_profile[key]
 	for category in ["grips","holsters"]:
 		profile[category]={}
 		for key in source_profile[category]:
@@ -127,7 +130,9 @@ static func adapt_bindings(profile:Dictionary,source_profile:Dictionary,source:S
 			elif clip.track_get_type(track)==Animation.TYPE_POSITION_3D:target.set_bone_pose_position(bone,clip.position_track_interpolate(track,at))
 		var hand:=target.get_bone_global_pose(target.find_bone(profile.grips[grip].bone))
 		var parent:=target.get_bone_global_pose(target.find_bone(profile.holsters[holster].bone))
-		profile.holsters[holster].frame=parent.affine_inverse()*hand*profile.grips[grip].frame
+		var item:Dictionary=profile.items.get(data.get("weapon",""),{})
+		var anchor:Transform3D=item.get("primary",Transform3D.IDENTITY)
+		profile.holsters[holster].frame=parent.affine_inverse()*hand*profile.grips[grip].frame*anchor.affine_inverse()*item.get("stow",anchor)
 	target.reset_bone_poses()
 	var a:=source.get_bone_global_rest(source.find_bone("J_Bip_C_Hips")).origin.y
 	var b:=target.get_bone_global_rest(target.find_bone("J_Bip_C_Hips")).origin.y
@@ -149,10 +154,12 @@ static func fit_holster(library:AnimationLibrary,id:String,sk:Skeleton3D)->Dicti
 		if clip.track_get_type(track)==Animation.TYPE_ROTATION_3D:sk.set_bone_pose_rotation(bone,clip.rotation_track_interpolate(track,at))
 		elif clip.track_get_type(track)==Animation.TYPE_POSITION_3D:sk.set_bone_pose_position(bone,clip.position_track_interpolate(track,at))
 	var grip:Dictionary=profile.grips[data.get("grip","right")]
-	var frame:Transform3D=sk.get_bone_global_pose(sk.find_bone(old.bone)).affine_inverse()*sk.get_bone_global_pose(sk.find_bone(grip.bone))*grip.frame
+	var item:Dictionary=profile.items[data.weapon]
+	var frame:Transform3D=sk.get_bone_global_pose(sk.find_bone(old.bone)).affine_inverse()*sk.get_bone_global_pose(sk.find_bone(grip.bone))*grip.frame*item.primary.affine_inverse()*item.get("stow",item.primary)
 	for bone in sk.get_bone_count():sk.set_bone_pose(bone,saved[bone])
 	var mount_id:String=data.weapon+"_mount"
 	profile.holsters[mount_id]={"bone":old.bone,"frame":frame,"title":"Крепление · "+profile.items[data.weapon].title}
+	if profile.get("loadout",{}).has(data.weapon):profile.loadout[data.weapon].holster=mount_id
 	for name in next.get_animation_list():
 		var source:=next.get_animation(name);var assignment:=Profile.Action.settings(source)
 		if assignment.get("weapon","")==data.weapon:

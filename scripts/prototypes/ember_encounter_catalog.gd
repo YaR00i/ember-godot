@@ -8,12 +8,7 @@ const ROOT := "res://content/combat/encounters"
 
 static func ids() -> Array[String]:
 	var result: Array[String] = []
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return result
-	for filename in dir.get_files():
-		if filename.get_extension().to_lower() != "tres":
-			continue
+	for filename in _resource_files():
 		var encounter := ResourceLoader.load(ROOT.path_join(filename)) as EmberEncounterResource
 		if encounter != null and not encounter.encounter_id.strip_edges().is_empty():
 			result.append(encounter.encounter_id.strip_edges())
@@ -39,10 +34,9 @@ static func resource_path(encounter_id: String) -> String:
 
 static func _resource_files() -> PackedStringArray:
 	var result := PackedStringArray()
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return result
-	for filename in dir.get_files():
+	var files := ResourceLoader.list_directory(ROOT)
+	files.sort()
+	for filename in files:
 		if filename.get_extension().to_lower() == "tres":
 			result.append(filename)
 	return result

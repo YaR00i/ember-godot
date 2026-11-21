@@ -3,6 +3,7 @@ extends Node3D
 ## Scene-owned editable scatter of the accepted painted tuft. Only parameters
 ## are saved; meshes/instances follow the existing map surface and material bank.
 const Styles = preload("res://scripts/ember_material_look_bake.gd")
+const DiagnosticEvents=preload("res://scripts/ember_world_diagnostic_events.gd")
 const Fixture = preload("res://scripts/prototypes/ember_painted_light_fixture.gd")
 const Materials = preload("res://scripts/ember_voxel_surface_materials.gd")
 const Detail = preload("res://scripts/ember_detail_scatter.gd")
@@ -13,6 +14,7 @@ const LeafCover = preload("res://scripts/ember_ground_leaf_cover.gd")
 const SurfaceCover := preload("res://scripts/ember_surface_cover.gd")
 const CrystalGrowth := preload("res://scripts/ember_crystal_growth.gd")
 const Moss = preload("res://scripts/ember_object_moss.gd")
+const Storage = preload("res://scripts/prototypes/ember_derived_data_cache.gd")
 const GrassProfile = preload("res://scripts/ember_grass_profile.gd")
 const GRASS_CARD_ATLAS = preload("res://content/terrain_materials/textures/grass-cards-runtime.png")
 const GRASS_CARD_MESH = preload("res://prefabs/voxels/meshes/grass_card_contour.res")
@@ -78,6 +80,7 @@ var _pattern_data: Dictionary = {}
 var _density_decode_error:=""
 var _density_bad_blob:=PackedByteArray()
 var _density_storage_valid:=true
+var _encoded_density: PackedByteArray
 var density_cells: Dictionary = {}:
 	set(value):
 		# Brush/history already replace complete snapshots. Keep the stored one
@@ -85,13 +88,14 @@ var density_cells: Dictionary = {}:
 		# no hash collisions, stale aliases or another full mask copy in RAM.
 		density_cells = value.duplicate()
 		density_cells.make_read_only()
+		_encoded_density.clear()
 		_density_storage_valid=Detail.validation_errors(density_cells).is_empty()
 		_dirty = true
 		_wake_preparation()
 		_invalidate_moss_neighbors()
 		_density_decode_error="";_density_bad_blob=PackedByteArray()
 var density_mask:PackedByteArray=PackedByteArray():
-	get:return _density_bad_blob if not _density_decode_error.is_empty() else Detail.encode_mask(density_cells)
+	get:return _density_bad_blob if not _density_decode_error.is_empty() else _saved_density_mask()
 	set(value):
 		var decoded:=Detail.decode_mask(value)
 		if not decoded.error.is_empty():
@@ -112,6 +116,37 @@ var _detail_transform_cache: Dictionary = {}
 var _detail_cache_key := 0
 ## Content address of the painted transforms, used by the offline map packer.
 var prepared_placement_key := ""
+var native_foliage_owner: WeakRef
+
+func native_foliage_query() -> Dictionary:
+	var consumer: Node = native_foliage_owner.get_ref() if native_foliage_owner != null else null
+	return consumer.query_patch(self) if consumer != null else {"claimed":false,"active":false,"instances":0,"group_id":-1}
+
+func set_native_foliage_owner(consumer: Node) -> void:
+	native_foliage_owner = weakref(consumer) if consumer != null else null
+	Preparation.cancel_patch(self)
+	_dirty = true; _rebuilding = false; _detail_resident = false
+	_detail_transform_cache.clear()
+	if is_instance_valid(_visual):
+		_visual.multimesh = null; _visual.material_override = null; _visual.hide()
+	set_process(consumer == null)
+	if consumer == null and is_inside_tree(): _register_detail_poll()
+
+func native_foliage_material(map: EmberMapLoader, projection: Node3D) -> ShaderMaterial:
+	var material := Materials.compact_flower_material()
+	var source = projection.document
+	var slot: int = source.palette_surface_roles.find("grass")
+	Materials.set_compact_terrain_roles(material,source.palette_surface_roles,source.palette_material_ids,source.palette)
+	material.set_shader_parameter("smooth_surface_enabled",true)
+	material.set_shader_parameter("painterly_blades",true)
+	if detail_kind == 3: FlowerCover.bind(material,cover_pattern,slot)
+	else: _bind_grass_cards(material,slot)
+	material.set_shader_parameter("ember_texture_world_unit",map.imported_tile_size)
+	material.set_shader_parameter("material_light_mode",map.compact_material_light_mode)
+	material.set_shader_parameter("material_gray_preview",map.compact_material_gray_preview)
+	map.bind_voxel_light(material,0,map.imported_tile_size)
+	return material
+
 var detail_generations := 0
 var detail_disk_hits := 0
 static var _pebble_meshes: Dictionary = {}
@@ -136,10 +171,35 @@ static var _pebble_meshes: Dictionary = {}
 var _dirty := true
 var _rebuilding := false:
 	set(value):
+		if value and not _rebuilding:
+			_diagnostic_generation+=1
+			if DiagnosticEvents.active:_trace_cover("calculating", "PREPARE_SCATTER")
+		elif not value and _rebuilding and _dirty:
+			if DiagnosticEvents.active:_trace_cover("cancelled", "OBSOLETE_SCATTER")
 		_rebuilding=value
 		if not value:
+			if _detail_context!=null:
+				var context:RefCounted=_detail_context.get_ref()
+				if is_instance_valid(context):context.resume_inflight_patch(self)
 			_pending_material=null;_material_role_binding=false;_material_role_refreshes.clear()
 var _pending_material:ShaderMaterial
+var _diagnostic_generation:=0
+var _trace_cover_wait := ""
+var _trace_cover_session := 0
+
+func _trace_cover(stage: String, reason: String, extra: Dictionary = {}) -> void:
+	if not is_inside_tree() or not is_instance_valid(_map()): return
+	var area := _world_area()
+	extra.merge({"generation":_diagnostic_generation,"kind":detail_kind,"reason":reason,
+		"bounds":AABB(Vector3(area.position.x,global_position.y,area.position.y),Vector3(area.size.x,0,area.size.y)),
+		"render_node":(str(_visual.get_path()) as Variant) if is_instance_valid(_visual) else null})
+	DiagnosticEvents.record(self, "cover", stage, extra)
+
+func _trace_cover_blocked(reason: String) -> void:
+	if not DiagnosticEvents.active or (_trace_cover_wait == reason and _trace_cover_session == DiagnosticEvents.session): return
+	_trace_cover_wait = reason
+	_trace_cover_session = DiagnosticEvents.session
+	_trace_cover("queued", reason, {"generation":_diagnostic_generation+1,"representation":"scatter","request_reason":"ENTERED_PREPARE_RADIUS"})
 var _material_role_binding:=false
 var _material_role_refreshes:Dictionary={} # Latest profile commands only while role IO awaits.
 var _detail_resident := false
@@ -164,6 +224,8 @@ var _detail_context_projection_id:=0
 var _map_owner:EmberMapLoader
 
 func _wake_preparation() -> void:
+	if native_foliage_owner != null and native_foliage_owner.get_ref() != null:
+		native_foliage_owner.get_ref().release("Authored patch changed")
 	set_process(true)
 	if not is_inside_tree():return
 	_detail_priority_pending=true
@@ -309,6 +371,7 @@ func _ensure_visual()->void:
 	add_child(_visual,false,Node.INTERNAL_MODE_BACK)
 
 func _register_detail_poll() -> void:
+	if native_foliage_owner != null and native_foliage_owner.get_ref() != null: return
 	if not is_inside_tree() or (Engine.is_editor_hint() and owner == null) or not _detail_preview.is_empty(): return
 	var map := _map()
 	if map == null: return
@@ -484,6 +547,7 @@ func prepared_coloured_look_mesh(look: int, slot: int) -> ArrayMesh:
 
 
 func _process(_delta: float) -> void:
+	if native_foliage_owner != null and native_foliage_owner.get_ref() != null: return
 	var began:=Time.get_ticks_usec()
 	var map := _map()
 	if map == null: return
@@ -509,6 +573,7 @@ func _process(_delta: float) -> void:
 		if is_instance_valid(_visual) and _visual.material_override is ShaderMaterial and _detail_fade_state.size()==6:
 			var material:=_visual.material_override as ShaderMaterial
 			if material.get_instance_id()==_detail_fade_state[0] and material.shader.get_instance_id()==_detail_fade_state[1] and (material.get_shader_parameter("ember_anomaly_prepared")==true)==_detail_fade_state[5]:
+				_move_detail_fade_anchor(projection.detail_fade_world_anchor(), material)
 				context.finish_detail(began)
 				return
 	var area:=_world_area()
@@ -522,6 +587,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 		_watch_object_surface(map,false)
 		if _detail_resident:
 			_detail_resident=false
+			if DiagnosticEvents.active:_trace_cover("released", "OUTSIDE_RETAIN_RADIUS", {"generation":_diagnostic_generation+int(not _trace_cover_wait.is_empty())})
 			Preparation.cancel_patch(self)
 			_dirty=true
 			_detail_transform_cache.clear()
@@ -538,6 +604,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 		if (not Engine.is_editor_hint() or owner != null) and _detail_preview.is_empty():
 			Preparation.for_projection(projection).sleep_patch(self)
 		return
+	if not _detail_resident: _trace_cover_wait = ""
 	_detail_resident=true
 	_watch_object_surface(map, not _is_ground_cover())
 	_update_detail_fade(projection,map)
@@ -552,18 +619,31 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 	# Residency/fade and all invalidators still run for a clean resident. Only a
 	# rebuild needs ready terrain: do not rescan its tiles every rendered frame.
 	if projection.editor_detail_active():
-		if not projection.detail_area_ready(_world_area()):return
-	elif projection.pending_tile_count()>0:return
+		if not projection.detail_area_ready(_world_area()):
+			_trace_cover_blocked("WAITING_GROUND")
+			return
+	elif projection.pending_tile_count()>0:
+		_trace_cover_blocked("WAITING_GROUND")
+		return
 	if Engine.is_editor_hint() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): return
-	if not Engine.is_editor_hint() and not Preparation.for_projection(projection).available(): return
+	if not Engine.is_editor_hint() and not Preparation.for_projection(projection).available():
+		_trace_cover_blocked("WAITING_FRAME_BUDGET")
+		return
+	_trace_cover_blocked("PREREQUISITES_READY")
+	_trace_cover_wait = ""
 	_dirty = false
 	_transform = global_transform
 	_revision = projection.column_revision()
 	_rebuilding = true
+	# Cold plants have no visible fade to update while awaiting their buffer.
+	# The map checks their spatial validity when its streaming window moves.
+	if OS.has_feature("template") and painted_only and detail_kind in [0,3] and projection.editor_detail_active() and _visual.multimesh==null:
+		Preparation.for_projection(projection).suspend_inflight_patch(self)
 	_rebuild.call_deferred(map, projection)
 
 
 func _scatter_current(map: EmberMapLoader, projection: Node3D) -> bool:
+	if native_foliage_owner != null and native_foliage_owner.get_ref() != null: return false
 	if not _detail_resident:return false
 	if not is_inside_tree() or not is_instance_valid(map) or not is_instance_valid(projection) or projection.document==null or map.get_node_or_null("DerivedCompactWorldTerrain")!=projection or projection._live_brush_active or global_transform!=_transform or _dirty:return false
 	if projection.column_revision()!=_revision:
@@ -576,24 +656,35 @@ func _update_detail_fade(projection:Node3D,map:EmberMapLoader)->void:
 	if not is_instance_valid(_visual) or not _visual.material_override is ShaderMaterial:return
 	var material:=_visual.material_override as ShaderMaterial
 	var active:bool=projection.editor_detail_active()
-	var anchor:Vector3=projection.detail_world_anchor()
+	var anchor:Vector3=projection.detail_fade_world_anchor()
 	var fade:=Vector2(projection.detail_policy.detail_fade_begin_m,projection.detail_policy.detail_fade_end_m)*map.imported_tile_size
 	var anomaly_active:bool=material.get_shader_parameter("ember_anomaly_prepared")==true
 	var state:Array=[material.get_instance_id(),material.shader.get_instance_id(),active,anchor,fade,anomaly_active]
 	if state==_detail_fade_state:return
-	var fully_faded:=false
-	if active and not anomaly_active:
-		var area:=_world_area();var focus:=Vector2(anchor.x,anchor.z)
-		# Every instance root lies inside this conservative patch area. Once
-		# even its nearest edge is past fade-end, the vertex shader collapses
-		# every instance to zero. Keep its resident buffer, skip the empty draw.
-		fully_faded=focus.distance_to(focus.clamp(area.position,area.end))>=fade.y
-	_detail_native_visible=not fully_faded and not (is_detail_stone() and _look==2)
-	_visual.visible=_detail_native_visible and not _detail_render_override
 	material.set_shader_parameter("world_detail_fade_enabled",active)
-	material.set_shader_parameter("world_detail_anchor",anchor)
 	material.set_shader_parameter("world_detail_fade_range",fade)
 	_detail_fade_state=state
+	_move_detail_fade_anchor(anchor,material,true)
+
+
+func _move_detail_fade_anchor(anchor: Vector3, material: ShaderMaterial, force := false) -> void:
+	if not force and (not _detail_fade_state[2] or _detail_fade_state[3]==anchor):return
+	_detail_fade_state[3]=anchor
+	var fully_faded:=false
+	if _detail_fade_state[2] and not _detail_fade_state[5]:
+		var area:=_area_bounds
+		var focus:=Vector2(anchor.x,anchor.z)
+		var end:float=_detail_fade_state[4].y
+		# An entire patch outside the radial shader fade can skip its draw.
+		fully_faded=focus.distance_squared_to(focus.clamp(area.position,area.end))>=end*end
+	var local_visible:=not fully_faded and not (is_detail_stone() and _look==2)
+	if force or local_visible!=_detail_native_visible:
+		_detail_native_visible=local_visible
+		_visual.visible=local_visible and not _detail_render_override
+	if force or local_visible:
+		if not material.has_meta("ember_shared_plant_material") or material.get_meta("ember_shared_fade_anchor",Vector3.INF)!=anchor:
+			material.set_shader_parameter("world_detail_anchor",anchor)
+			if material.has_meta("ember_shared_plant_material"):material.set_meta("ember_shared_fade_anchor",anchor)
 
 func _surface_signature(projection:Node3D)->Array:
 	var source=projection.document
@@ -706,7 +797,7 @@ func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 		if not map.is_ancestor_of(prop): continue
 		var visual := prop.get_node_or_null("Mesh") as MeshInstance3D
 		if visual == null or visual.mesh == null: continue
-		var bounds: AABB = visual.global_transform*visual.mesh.get_aabb()
+		var bounds: AABB = prop.surface_floor_bounds() if prop.has_method("surface_floor_bounds") else visual.global_transform*visual.mesh.get_aabb()
 		blocked.append(Rect2(Vector2(bounds.position.x,bounds.position.z),Vector2(bounds.size.x,bounds.size.z)))
 	var preparation = Preparation.for_projection(projection)
 	_pending_material=material
@@ -715,6 +806,7 @@ func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 	var stored: Dictionary = await preparation.read_async(disk_key,self,func():return not _scatter_current(map,projection))
 	if not await _wait_preparation(map,projection):return
 	if stored.has(_look):
+		_detail_transform_cache=stored;prepared_placement_key=disk_key
 		transforms.assign(stored[_look]); detail_disk_hits+=1
 		await _publish_scatter(transforms,colored,material,map,projection); return
 	var smooth = preload("res://scripts/prototypes/ember_terrain_smooth_surface.gd")
@@ -732,8 +824,10 @@ func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 			if not floor_hit.get("solid", false) or floor_hit.get("material_role") != "grass": continue
 			var cell: Vector2i = floor_hit.cell
 			var index: int = document.column_index(cell.x, cell.y)
-			if document.column_value("water_levels", index) > document.column_value("heights", index): continue
-			var weights: Dictionary = smooth.material_weights(document, cell, weights_cache)
+			var water_level:int=document.column_value("water_levels",index)
+			var ground_height:float=float(floor_hit.height_voxel)+1.0 if projection.height_source!=null else document.column_value("heights",index)
+			if water_level>0 and water_level>ground_height:continue
+			var weights: Dictionary = projection.height_source.material_weights(cell,weights_cache) if projection.height_source!=null and not projection.height_source.palette_ids.is_empty() else smooth.material_weights(document, cell, weights_cache)
 			var grass: float = weights.get(slot, 0.0)
 			if grass < 0.60: continue
 			var patch := smoothstep(-0.35,0.32,patches.get_noise_2dv(p))
@@ -746,12 +840,13 @@ func _rebuild(map: EmberMapLoader, projection: Node3D) -> void:
 			if _look > 0:
 				var local := projection.to_local(point)
 				var q := Vector2(local.x, local.z)
-				local.y = float(document.origin_y + document.column_value("heights", index)) if _look == 2 else float(projection.LookBake.plane(projection._smooth_field(Vector2i(cell.x/64, cell.y/64)), q).height)
+				local.y = float(document.origin_y + document.column_value("heights", index)) if _look == 2 else float(projection.LookBake.plane(projection._smooth_field(Vector2i(int(float(cell.x)/64), int(float(cell.y)/64))), q).height)
 				point = projection.to_global(local)
-			var basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(width,height,width)*unit)
-			transforms.append(global_transform.affine_inverse()*Transform3D(basis, point))
+			var local_basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(width,height,width)*unit)
+			transforms.append(global_transform.affine_inverse()*Transform3D(local_basis, point))
 	if not await _wait_preparation(map,projection): return
-	preparation.write(disk_key,{_look:transforms},func():return not _scatter_current(map,projection))
+	_detail_transform_cache={_look:transforms};prepared_placement_key=disk_key;detail_generations+=1
+	preparation.write(disk_key,_detail_transform_cache,func():return not _scatter_current(map,projection))
 	await _publish_scatter(transforms, colored, material, map, projection)
 
 
@@ -903,7 +998,12 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 			_folded_leaves.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			add_child(_folded_leaves, false, Node.INTERNAL_MODE_BACK)
 		if is_instance_valid(_folded_leaves):
-			_folded_leaves.material_override = film_material if elemental else null if moss else LeafCover.folded_material()
+			var leaf_material: Material = null
+			if elemental:
+				leaf_material = film_material
+			elif not moss:
+				leaf_material = LeafCover.folded_material()
+			_folded_leaves.material_override = leaf_material
 			_folded_leaves.visibility_range_end = (12.0 if moss else 15.0) * unit
 			_folded_leaves.visibility_range_end_margin = 3.0 * unit
 			_folded_leaves.mesh = details
@@ -912,6 +1012,7 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 				load("res://scripts/ember_snow_runtime.gd").ensure(map).register_patch(self, film_material, float(Moss.GROUND_APRON)/Moss.GROUND_TEXTURE_SIZE)
 		if fire: refresh_fire_battle_area()
 	_rebuilding = false
+	if DiagnosticEvents.active:_trace_cover("published", "PROJECTED_COVER_ASSIGNED", {"representation":"projected-cover","empty":dry_cells.is_empty()})
 
 
 func refresh_snow_settings() -> void:
@@ -939,8 +1040,9 @@ func _clear_leaf_cover() -> void:
 		_folded_leaves.mesh = null
 
 
-func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, material: ShaderMaterial, map: EmberMapLoader, projection: Node3D) -> void:
-	map.bind_voxel_light(material, _look, map.imported_tile_size)
+func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, material: ShaderMaterial, map: EmberMapLoader, projection: Node3D, buffer: Variant = null, baked := false) -> void:
+	if not material.has_meta("ember_shared_plant_material"):
+		map.bind_voxel_light(material, _look, map.imported_tile_size)
 	var preparation=Preparation.for_projection(projection)
 	while true:
 		var features_ready:bool=Materials.prepare_terrain_features_step(material)
@@ -949,9 +1051,15 @@ func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, materi
 			_rebuilding=false;_dirty=true;return
 	if not await _wait_preparation(map,projection):return
 	var scatter := MultiMesh.new()
+	if DiagnosticEvents.active:
+		var reason := "UPLOAD_BAKED_BUFFER" if baked else "UPLOAD_WORKER_BUFFER" if buffer != null else "BUILD_MULTIMESH_BUFFER"
+		_trace_cover("uploading", reason, {"instances":transforms.size()})
 	scatter.transform_format = MultiMesh.TRANSFORM_3D
 	scatter.mesh = colored
-	if detail_kind == 0:
+	if buffer is PackedFloat32Array:
+		scatter.instance_count = buffer.size() / GrassProfile.BUFFER_STRIDE
+		if not buffer.is_empty(): scatter.buffer = buffer
+	elif detail_kind == 0:
 		GrassProfile.fill_native(scatter, transforms, GrassProfile.settings())
 	else:
 		scatter.instance_count = transforms.size()
@@ -962,6 +1070,7 @@ func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, materi
 	# Feature program is already warm before this publication budget turn.
 	_visual.material_override = material
 	_visual.multimesh = scatter
+	if DiagnosticEvents.active:_trace_cover("published", "MULTIMESH_ASSIGNED", {"representation":"scatter","instances":scatter.instance_count})
 	_detail_native_visible = not (is_detail_stone() and _look == 2)
 	_visual.visible = _detail_native_visible and not _detail_render_override
 	_update_detail_fade(projection,map)
@@ -972,8 +1081,16 @@ func _publish_scatter(transforms: Array[Transform3D], colored: ArrayMesh, materi
 	_notify_detail_scatter()
 
 
+func _saved_density_mask() -> PackedByteArray:
+	if _encoded_density.is_empty():
+		_encoded_density=Detail.encode_mask(density_cells)
+	return _encoded_density
+
+
 func validation_errors() -> Array[String]:
-	var errors := Detail.validation_errors(density_cells)
+	var errors: Array[String] = []
+	if not _density_storage_valid:
+		errors=Detail.validation_errors(density_cells)
 	if planting_bounds != Rect2():
 		if (not planting_bounds.position.is_finite() or not planting_bounds.size.is_finite()
 				or not planting_bounds.has_area() or planting_bounds.position.x < 0.0 or planting_bounds.position.y < 0.0
@@ -1047,7 +1164,7 @@ func _pebble_look_mesh(look: int) -> ArrayMesh:
 
 func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 	var cells: Dictionary = _detail_preview.get("cells", density_cells)
-	if not Detail.validation_errors(cells).is_empty() or not validation_errors().is_empty():
+	if (_detail_preview.has("cells") and not Detail.validation_errors(cells).is_empty()) or not validation_errors().is_empty():
 		_visual.hide(); _rebuilding = false; return
 	if detail_kind == 2:
 		_pattern_data = await PatternBake.prepare(detail_preset,self)
@@ -1065,31 +1182,45 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 			_rebuilding=false;_dirty=true;return
 		if not await _wait_preparation(map,projection):return
 	var colored := prepared_coloured_look_mesh(_look, slot)
-	var material := Materials.compact_flower_material() if detail_kind == 3 or (detail_kind == 0 and _look == 0) else Materials.compact_grass_material() if detail_kind == 0 else Materials.compact_terrain_material()
 	var source = projection.document
-	if detail_kind in [0,3]:
-		var layout:Array=[source.palette_surface_roles.duplicate(),source.palette_material_ids.duplicate(),source.palette.duplicate()]
-		_pending_material=material;_material_role_binding=true
-		if not await Preparation.for_projection(projection).bind_saved_material_roles_async(material,layout[0],layout[1],layout[2],self,func():return not _scatter_current(map,projection)):
-			_rebuilding=false;_dirty=true;return
-		_material_role_binding=false
-		if not _scatter_current(map,projection) or projection.document!=source or layout!=[source.palette_surface_roles,source.palette_material_ids,source.palette]:
-			_rebuilding=false;_dirty=true;return
-		var refreshes:Array=_material_role_refreshes.values();_material_role_refreshes.clear()
-		for refresh:Array in refreshes:refresh_shared_material(refresh[0],refresh[1])
-		if not await _wait_preparation(map,projection):return
-	elif detail_kind == 1: Materials.set_compact_terrain_roles(material, PackedStringArray(["stone"]), PackedStringArray(["cartoon_stone"]))
-	else:
-		var palette: PackedColorArray = _pattern_data.variants[detail_variant].palette
-		var roles := PackedStringArray(); roles.resize(palette.size())
-		Materials.set_compact_terrain_roles(material,roles,PackedStringArray(),palette)
-	material.set_shader_parameter("smooth_surface_enabled", true)
-	material.set_shader_parameter("painterly_blades", detail_kind in [0,3])
-	if detail_kind == 3: FlowerCover.bind(material,_cover_preview if _cover_preview != null else cover_pattern,slot)
-	if detail_kind == 0 and _look == 0: _bind_grass_cards(material,slot)
-	material.set_shader_parameter("ember_texture_world_unit", unit)
-	material.set_shader_parameter("material_light_mode", map.compact_material_light_mode)
-	material.set_shader_parameter("material_gray_preview", map.compact_material_gray_preview)
+	var preparation = Preparation.for_projection(projection)
+	var material_key := ""
+	if OS.has_feature("template") and detail_kind in [0,3] and _cover_preview==null and not planting_bounds.has_area():
+		# Runtime patches of the same kind share saved shading and the same
+		# map-wide fade. The editor keeps private materials for live edits.
+		material_key=Storage.digest([detail_kind,_look,slot,cover_pattern.get_instance_id() if detail_kind==3 else 0,
+			source.palette_surface_roles,source.palette_material_ids,source.palette,map.compact_material_light_mode,map.compact_material_gray_preview,unit])
+	var material:ShaderMaterial = preparation.packed_materials.get(material_key)
+	if material==null:
+		material = Materials.compact_flower_material() if detail_kind == 3 or (detail_kind == 0 and _look == 0) else Materials.compact_grass_material() if detail_kind == 0 else Materials.compact_terrain_material()
+		if detail_kind in [0,3]:
+			var layout:Array=[source.palette_surface_roles.duplicate(),source.palette_material_ids.duplicate(),source.palette.duplicate()]
+			_pending_material=material;_material_role_binding=true
+			if not await preparation.bind_saved_material_roles_async(material,layout[0],layout[1],layout[2],self,func():return not _scatter_current(map,projection)):
+				_rebuilding=false;_dirty=true;return
+			_material_role_binding=false
+			if not _scatter_current(map,projection) or projection.document!=source or layout!=[source.palette_surface_roles,source.palette_material_ids,source.palette]:
+				_rebuilding=false;_dirty=true;return
+			var refreshes:Array=_material_role_refreshes.values();_material_role_refreshes.clear()
+			for refresh:Array in refreshes:refresh_shared_material(refresh[0],refresh[1])
+			if not await _wait_preparation(map,projection):return
+		elif detail_kind == 1: Materials.set_compact_terrain_roles(material, PackedStringArray(["stone"]), PackedStringArray(["cartoon_stone"]))
+		else:
+			var palette: PackedColorArray = _pattern_data.variants[detail_variant].palette
+			var roles := PackedStringArray(); roles.resize(palette.size())
+			Materials.set_compact_terrain_roles(material,roles,PackedStringArray(),palette)
+		material.set_shader_parameter("smooth_surface_enabled", true)
+		material.set_shader_parameter("painterly_blades", detail_kind in [0,3])
+		if detail_kind == 3: FlowerCover.bind(material,_cover_preview if _cover_preview != null else cover_pattern,slot)
+		if detail_kind == 0 and _look == 0: _bind_grass_cards(material,slot)
+		material.set_shader_parameter("ember_texture_world_unit", unit)
+		material.set_shader_parameter("material_light_mode", map.compact_material_light_mode)
+		material.set_shader_parameter("material_gray_preview", map.compact_material_gray_preview)
+		if not material_key.is_empty():
+			map.bind_voxel_light(material,_look,unit)
+			if preparation.packed_materials.size()>=16:preparation.packed_materials.erase(preparation.packed_materials.keys()[0])
+			material.set_meta("ember_shared_plant_material",true)
+			preparation.packed_materials[material_key]=material
 	var transforms: Array[Transform3D] = []
 	var seed_value: int = _detail_preview.get("seed", scatter_seed)
 	var size_value: float = _detail_preview.get("size", tuft_size)
@@ -1097,25 +1228,35 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 	var variation: float = _detail_preview.get("variation", detail_variation)
 	var yaw_range: float = _detail_preview.get("yaw", detail_yaw)
 	_surface_stamp=_surface_signature(projection)
-	var cache_key := hash([cells,seed_value,size_value,jitter,variation,yaw_range,detail_kind,flower_growth,_pattern_data.get("key",""),detail_variant,detail_mixed,_surface_stamp,global_transform,unit])
+	var active_cover:EmberCompactTerrainPattern=_cover_preview if _cover_preview!=null else cover_pattern
+	var flower_roots:Array=[active_cover.flower_shape,flower_growth,planting_mound_height,FlowerCover.head_radius(active_cover)] if detail_kind==3 else []
+	var cache_key := hash([cells,seed_value,size_value,jitter,variation,yaw_range,detail_kind,flower_growth,_pattern_data.get("key",""),detail_variant,detail_mixed,_surface_stamp,global_transform,unit,flower_roots])
 	if cache_key == _detail_cache_key and _detail_transform_cache.has(_look):
 		_visual.show(); await _publish_scatter(_detail_transform_cache[_look], colored, material, map, projection); return
 	var detailed: Array[Transform3D] = []; var low_poly: Array[Transform3D] = []; var voxel: Array[Transform3D] = []
 	var variants := {0:detailed,1:low_poly,2:voxel}
 	var patch_origin := map.to_local(global_position) / unit
 	var absolute_cell := Vector2i.ZERO if planting_bounds.has_area() else Detail.cell_address(Vector2(patch_origin.x, patch_origin.z))
-	var preparation = Preparation.for_projection(projection)
 	_pending_material=material
 	# Tightening the render silhouette must not change placement/support samples.
 	var placement_mesh: ArrayMesh = Fixture.grass_card_mesh() if detail_kind==0 else colored
-	var disk_key: String = await preparation.content_key(projection,_surface_stamp,[true,Detail.encode_mask(cells),seed_value,size_value,jitter,variation,yaw_range,detail_kind,_pattern_data.get("key",""),detail_variant,detail_mixed,placement_mesh.get_aabb(),global_transform,unit,"object-roots-v1"],self,func():return not _scatter_current(map,projection))
+	var placement_mask:=Detail.encode_mask(cells) if _detail_preview.has("cells") else _saved_density_mask()
+	var placement_inputs: Array = [true,placement_mask,seed_value,size_value,jitter,variation,yaw_range,detail_kind,_pattern_data.get("key",""),detail_variant,detail_mixed,placement_mesh.get_aabb(),global_transform,unit,"object-roots-v1"]
+	if detail_kind == 3:
+		# Flower support probes and cushion spacing depend on shape/growth, even
+		# when two meshes happen to share the same bounding box.
+		var flower_key:Array=["flower-roots-v1"];flower_key.append_array(flower_roots)
+		placement_inputs.append(flower_key)
+	var disk_key: String = await preparation.content_key(projection,_surface_stamp,placement_inputs,self,func():return not _scatter_current(map,projection))
 	if not _scatter_current(map,projection): _rebuilding=false; _dirty=true; return
-	var stored: Dictionary = await preparation.read_async(disk_key,self,func():return not _scatter_current(map,projection))
+	var render_profile := GrassProfile.buffer_profile(GrassProfile.settings()) if detail_kind==0 else GrassProfile.UNSCALED
+	var read: Dictionary = await preparation.read_async(disk_key,self,func():return not _scatter_current(map,projection),_look,render_profile)
 	if not await _wait_preparation(map,projection):return
+	var stored: Dictionary = read.get("looks",{})
 	if stored.has(0) and stored.has(1) and stored.has(2) and stored[0].size()==stored[1].size() and stored[0].size()==stored[2].size():
 		_detail_transform_cache=stored; _detail_cache_key=cache_key; prepared_placement_key=disk_key; detail_disk_hits+=1
 		transforms.assign(stored[_look]); _visual.show()
-		await _publish_scatter(transforms,colored,material,map,projection); return
+		await _publish_scatter(transforms,colored,material,map,projection,read.get("buffer"),read.get("baked",false)); return
 	# Footprint roots are only consumed by a new scatter. A valid disk hit
 	# must not read back and scan every look mesh for every painted patch.
 	var roots:=PackedVector3Array()
@@ -1161,7 +1302,7 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 			else:worker_variants=terrain_job.result
 	if not foreground_cells.is_empty():
 		var occupied: Dictionary = {}
-		var head_radius := FlowerCover.head_radius(cover_pattern) if flower_mound else 0.0
+		var head_radius := float(flower_roots[3]) if flower_mound else 0.0
 		var spacing_cell := maxf(0.001, head_radius * size_value * (1.0 + variation) * 2.0 + 0.002)
 		var ordered := foreground_cells.keys(); ordered.sort()
 		for cell: Vector2i in ordered:
@@ -1193,19 +1334,19 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 				var footprint := maxf(colored.get_aabb().size.x,colored.get_aabb().size.z)*0.45 if detail_kind == 2 else 0.035
 				if not on_object and not _footprint_clear(point, footprint * unit * size_random, projection, unit): continue
 				var shape_scale := Vector3(1, 1.6, 1) if detail_kind == 0 else Vector3(1,0.35,1) if detail_kind == 1 else Vector3.ONE
-				var basis := Basis(Vector3.UP, yaw).scaled(shape_scale * size_random * unit)
+				var local_basis := Basis(Vector3.UP, yaw).scaled(shape_scale * size_random * unit)
 				if flower_mound:
 					var local_normal: Vector3 = (global_basis.transposed() * hit.normal).normalized()
-					basis = Basis(Quaternion(Vector3.UP, local_normal)) * basis
+					local_basis = Basis(Quaternion(Vector3.UP, local_normal)) * local_basis
 				if planting_bounds.has_area():
-					basis = global_basis * basis
-				if on_object and ((not flower_mound and hit.normal.y<0.55) or not _object_roots_clear(point,basis,roots,map,unit,candidates)):continue
+					local_basis = global_basis * local_basis
+				if on_object and ((not flower_mound and hit.normal.y<0.55) or not _object_roots_clear(point,local_basis,roots,map,unit,candidates)):continue
 				if flower_mound:
 					var local_point := to_local(point) / unit
 					var fitted := Detail.fit_spaced(local_point, head_radius * size_random + 0.001,
 						head_radius * size_value * (1.0 - variation) + 0.001, occupied, spacing_cell)
 					if fitted <= 0.0: continue
-					basis = basis.scaled(Vector3.ONE * ((fitted - 0.001) / (head_radius * size_random)))
+					local_basis = local_basis.scaled(Vector3.ONE * ((fitted - 0.001) / (head_radius * size_random)))
 				var outward:=_edge_direction(point,map,unit,candidates) if on_object and detail_kind==0 else Vector3.ZERO
 				for variant in [0,1,2]:
 					var placed := point
@@ -1213,10 +1354,10 @@ func _rebuild_painted(map: EmberMapLoader, projection: Node3D) -> void:
 						var local := projection.to_local(point)
 						local.y = float(source.origin_y + source.column_value("heights", index)) if variant == 2 else float(projection.LookBake.plane(projection._smooth_field(Vector2i(hit.cell.x/64, hit.cell.y/64)), Vector2(local.x,local.z)).height)
 						placed = projection.to_global(local)
-					var placed_basis:=basis
+					var placed_basis:=local_basis
 					# Shear along blade height: all y=0 roots stay fixed. No new
 					# shader/custom-data channel, geometry variant or detached fringe.
-					if variant==0:placed_basis.y+=outward*basis.y.length()*0.45
+					if variant==0:placed_basis.y+=outward*local_basis.y.length()*0.45
 					variants[variant].append(global_transform.affine_inverse() * Transform3D(placed_basis, placed))
 			if not worker_variants.is_empty():foreground_ranges[cell]=Vector2i(begin,variants[0].size()-begin)
 	if not worker_variants.is_empty():variants=Detail.merge_cells(cells,worker_variants,terrain_job.cell_ranges,variants,foreground_ranges)
@@ -1256,10 +1397,10 @@ func _terrain_only_cells(cells:Dictionary,candidates:Array,unit:float,jitter:flo
 
 func _terrain_scatter_job(projection:Node3D,cells:Dictionary,absolute_cell:Vector2i,unit:float,seed_value:int,size_value:float,jitter:float,variation:float,yaw_range:float)->RefCounted:
 	if projection.ground_style!=1:return null
-	var basis:=projection.global_basis
+	var local_basis:=projection.global_basis
 	# Tilted/sheared terrain and object-supported tufts retain the exact scene
 	# query path. Ordinary upright terrain uses only immutable CPU snapshots.
-	if absf(basis.x.y)+absf(basis.z.y)+absf(basis.y.x)+absf(basis.y.z)>0.00001 or basis.y.y<=0:return null
+	if absf(local_basis.x.y)+absf(local_basis.z.y)+absf(local_basis.y.x)+absf(local_basis.y.z)>0.00001 or local_basis.y.y<=0:return null
 	var area:=_world_area();var low:=Vector2.INF;var high:=-Vector2.INF
 	for p:Vector2 in [area.position,Vector2(area.end.x,area.position.y),area.end,Vector2(area.position.x,area.end.y)]:
 		var local:=projection.to_local(Vector3(p.x,projection.global_position.y,p.y))
@@ -1269,12 +1410,16 @@ func _terrain_scatter_job(projection:Node3D,cells:Dictionary,absolute_cell:Vecto
 	if not bounds.has_area():return null
 	var snapshot=source.dense_window(bounds)
 	var fields:Dictionary={}
-	for z in range(bounds.position.y/64,(bounds.end.y-1)/64+1):
-		for x in range(bounds.position.x/64,(bounds.end.x-1)/64+1):
+	for z in range(int(float(bounds.position.y)/64),int(float((bounds.end.y-1))/64)+1):
+		for x in range(int(float(bounds.position.x)/64),int(float((bounds.end.x-1))/64)+1):
 			var key:=Vector2i(x,z);var field:Dictionary=projection._smooth_field(key)
 			fields[key]={"start":field.start,"size":field.size,"heights":field.heights.duplicate()}
 	var job:=Detail.TerrainJob.new()
 	job.input={"bounds":bounds,"extent":Vector2i(source.width,source.depth),"heights":snapshot.heights.duplicate(),"tops":snapshot.top_materials.duplicate(),"water":snapshot.water_levels.duplicate(),"origin_y":source.origin_y,"roles":source.palette_surface_roles.duplicate(),"fields":fields,"cells":cells.duplicate(true),"absolute_cell":absolute_cell,"unit":unit,"seed":seed_value,"size":size_value,"jitter":jitter,"variation":variation,"yaw":yaw_range,"kind":detail_kind,"projection":projection.global_transform,"projection_inverse":projection.global_transform.affine_inverse(),"patch":global_transform,"patch_inverse":global_transform.affine_inverse()}
+	if projection.height_source!=null and not projection.height_source.palette_ids.is_empty():
+		var native_inputs:Dictionary=projection.height_source.scatter_inputs(bounds)
+		job.input.heights=native_inputs.heights;job.input.tops=native_inputs.tops;job.input.solid=native_inputs.solid
+		job.input.voxel_heights=native_inputs.voxel_heights
 	return job
 
 func _wait_preparation(map: EmberMapLoader, projection: Node3D) -> bool:
@@ -1310,8 +1455,12 @@ func _detail_surface_sample(point: Vector3, map: EmberMapLoader, candidates: Var
 		"normal": (global_basis.inverse().transposed() * normal).normalized()}
 
 
+func uses_planting_mound() -> bool:
+	return detail_kind == 3 and flower_growth == 1 and planting_bounds.has_area() and planting_mound_height > 0.0
+
+
 func _sync_planting_mound(unit: float) -> void:
-	var active := detail_kind == 3 and flower_growth == 1 and planting_bounds.has_area() and planting_mound_height > 0.0
+	var active := uses_planting_mound()
 	if is_instance_valid(_mound_visual): _mound_visual.visible = active
 	if not active: return
 	var signature := [planting_bounds, planting_mound_height, unit]
@@ -1320,12 +1469,8 @@ func _sync_planting_mound(unit: float) -> void:
 		_mound_visual = Node3D.new()
 		_mound_visual.name = "LeafMound"
 		_visual.add_child(_mound_visual, false, Node.INTERNAL_MODE_BACK)
-		for key in ["Interior", "Leaves"]:
-			var layer := MeshInstance3D.new()
-			layer.name = key
-			layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			layer.material_override = FoliageVolume.interior_material() if key == "Interior" else FoliageVolume.summer_material(0.24)
-			_mound_visual.add_child(layer, false, Node.INTERNAL_MODE_BACK)
+		for interior in [true, false]:
+			_mound_visual.add_child(FoliageVolume.new_mound_layer(interior), false, Node.INTERNAL_MODE_BACK)
 	var interior := _mound_visual.get_node("Interior") as MeshInstance3D
 	var margin := minf(0.008, minf(planting_bounds.size.x, planting_bounds.size.y) * 0.04)
 	interior.mesh = FoliageVolume.mound_mesh(planting_bounds.grow(-margin), planting_mound_height * 0.92, unit)
@@ -1342,9 +1487,9 @@ func _release_planting_mound() -> void:
 	_mound_signature.clear()
 
 
-func _object_roots_clear(point:Vector3,basis:Basis,roots:PackedVector3Array,map:EmberMapLoader,unit:float,candidates:Variant=null)->bool:
+func _object_roots_clear(point:Vector3,local_basis:Basis,roots:PackedVector3Array,map:EmberMapLoader,unit:float,candidates:Variant=null)->bool:
 	for root_point in roots:
-		var root_world:=point+basis*root_point
+		var root_world:=point+local_basis*root_point
 		var sample := _detail_surface_sample(root_world, map, candidates)
 		if not sample.get("solid",false) or sample.get("material_role") not in ["grass","soil"] or sample.get("submerged",false) or absf(sample.position.y-root_world.y)>0.04*unit:return false
 	return true

@@ -2,7 +2,7 @@ extends SceneTree
 const Workspace = preload("res://addons/ember_import/ember_voxel_sculpt_workspace.gd")
 const Model = preload("res://addons/ember_import/ember_voxel_sculpt_model.gd")
 const Mesher = preload("res://scripts/ember_voxel_surface_mesher.gd")
-const Native = preload("res://addons/ember_import/ember_voxel_tools_preview.gd")
+const Native = preload("res://scripts/ember_voxel_native_mesher.gd")
 const TEMP_PATH := "user://ember_height_slice_test.tres"
 var errors: Array[String] = []
 

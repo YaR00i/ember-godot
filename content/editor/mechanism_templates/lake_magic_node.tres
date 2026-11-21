@@ -1,0 +1,149 @@
+[gd_resource type="Resource" format=3 uid="uid://c6hyd34olhdyd"]
+
+[ext_resource type="Script" uid="uid://cp6ugk61aennn" path="res://addons/ember_import/ember_mechanism_template.gd" id="1_btuny"]
+
+[resource]
+script = ExtResource("1_btuny")
+title = "Магический узел"
+document = {
+"links": Array[Dictionary]([{
+"from": "seal",
+"port": 0,
+"to": "field_time"
+}, {
+"from": "field_time",
+"port": 0,
+"to": "pull"
+}, {
+"from": "field_time",
+"port": 0,
+"to": "field_light"
+}, {
+"from": "plate",
+"port": 0,
+"to": "gate"
+}, {
+"from": "clear_lever",
+"port": 0,
+"to": "obstacle"
+}]),
+"nodes": Array[Dictionary]([{
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "seal",
+"kind": "shot_target",
+"label": "Древняя печать",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(30, 30),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": ""
+}, {
+"character_weight": 1.0,
+"hold_seconds": 5.0,
+"id": "field_time",
+"kind": "hold",
+"label": "Время притяжения",
+"offset": Vector3(0, 40, 0),
+"position": Vector2(300, 30),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "pull",
+"kind": "attract",
+"label": "Притянуть камень",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(590, 30),
+"pull_acceleration": 14.0,
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": "",
+"template_requirements": {
+"stop": 1
+}
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "field_light",
+"kind": "lamp",
+"label": "Свечение поля",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(590, 170),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": ""
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "plate",
+"kind": "plate",
+"label": "Камень на плите",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(30, 320),
+"required_weight": 7.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": "",
+"template_requirements": {
+"crate": 1
+}
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "gate",
+"kind": "door",
+"label": "Открыть проход",
+"offset": Vector3(0, 1.94, 0),
+"pending_binding": true,
+"position": Vector2(300, 320),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"start_closed": true,
+"target": "",
+"template_requirements": {
+"clearance": 1
+}
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "clear_lever",
+"kind": "lever",
+"label": "Рычаг преграды",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(30, 515),
+"required_weight": 0.0,
+"seconds": 0.6,
+"settle": 0.35,
+"target": ""
+}, {
+"character_weight": 1.0,
+"hold_seconds": 3.0,
+"id": "obstacle",
+"kind": "drive",
+"label": "Убрать преграду",
+"offset": Vector3(0, 40, 0),
+"pending_binding": true,
+"position": Vector2(300, 515),
+"required_weight": 0.0,
+"return_on_off": true,
+"seconds": 0.8,
+"settle": 0.35,
+"target": "",
+"template_requirements": {
+"stop": 1
+}
+}])
+}
+allow_reset = true

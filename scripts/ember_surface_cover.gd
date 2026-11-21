@@ -72,7 +72,7 @@ static func bind_smolder(material: ShaderMaterial, kind: int) -> void:
 			depth.generate_mipmaps()
 			_paving_height = ImageTexture.create_from_image(depth)
 	material.set_shader_parameter("paving_albedo", Paving.albedo_texture)
-	material.set_shader_parameter("paving_depth", _paving_height if _paving_height != null else Paving.depth_texture)
+	material.set_shader_parameter("paving_depth", (_paving_height as Variant) if _paving_height != null else Paving.depth_texture)
 	material.set_shader_parameter("paving_size_m", Paving.pattern_size_m)
 
 
@@ -115,14 +115,14 @@ static func finish(pixel: Vector2, mask: float, kind: int, noise: FastNoiseLite)
 	if is_visual(kind):
 		return Color(1.0, 1.0, 1.0, smoothstep(0.15, 0.65, mask))
 	if kind == FIRE:
-		var streak := noise.get_noise_2dv(pixel.rotated(0.58) * Vector2(0.44, 1.8)) * 0.5 + 0.5
+		var noise_streak := noise.get_noise_2dv(pixel.rotated(0.58) * Vector2(0.44, 1.8)) * 0.5 + 0.5
 		var curl := noise.get_noise_2dv(pixel.rotated(-0.71) * Vector2(0.7, 1.5)) * 0.5 + 0.5
-		var tongue := pow(smoothstep(0.35, 0.80, maxf(streak, curl)), 1.65)
+		var tongue := pow(smoothstep(0.35, 0.80, maxf(noise_streak, curl)), 1.65)
 		var contour := mask + tongue * 0.37 * smoothstep(0.0, 0.14, mask)
 		var ember := smoothstep(0.37, 0.77, noise.get_noise_2dv(pixel * 1.8) * 0.5 + 0.5)
-		var rim := (1.0 - smoothstep(0.43, 0.72, contour)) * (0.34 + tongue * 0.66)
-		var glow := Color("351415").lerp(Color("f75c20"), maxf(ember * 0.77, rim))
-		glow = glow.lerp(Color("ffc66f"), pow(rim, 2.0))
+		var edge_rim := (1.0 - smoothstep(0.43, 0.72, contour)) * (0.34 + tongue * 0.66)
+		var glow := Color("351415").lerp(Color("f75c20"), maxf(ember * 0.77, edge_rim))
+		glow = glow.lerp(Color("ffc66f"), pow(edge_rim, 2.0))
 		glow.a = smoothstep(0.33, 0.40, contour)
 		return glow
 	if kind == WET:
@@ -155,7 +155,7 @@ static func ground_roughness(albedo: Texture2D, kind: int) -> ImageTexture:
 
 
 static func battle_texture(cells: Dictionary, area: Rect2, frame: Transform3D, anchor: Vector3,
-		cell_size: float, painted: Callable, kind := WET) -> ImageTexture:
+		cell_size: float, painted: Callable, kind := WET, water := Callable()) -> ImageTexture:
 	const PIXELS_PER_CELL := 20
 	var size := Vector2i((area.size * PIXELS_PER_CELL).ceil())
 	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
@@ -202,6 +202,7 @@ static func battle_texture(cells: Dictionary, area: Rect2, frame: Transform3D, a
 				authored_fire *= clampf(density, 0.0, 1.0)
 			var mask := maxf(maxf(authored_wet, authored_fire), generated)
 			if mask > 0.0:
+				if water.is_valid() and not is_finite(float(water.call(world))): continue
 				var color := finish(grain, mask, kind, noise)
 				if visual_cover and painted.is_valid():
 					# Ground paint is already visible. Add the combat silhouette around it.

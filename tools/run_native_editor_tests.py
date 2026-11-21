@@ -10,7 +10,7 @@ from run_interaction_tests import ROOT, prepare_project as prepare_code
 from run_voxel_migration_tests import hashes
 
 
-TESTS = ("test_native_editor_dependencies.gd", "test_content_migration_report.gd", "test_content_migration_dashboard.gd")
+TESTS = ("test_native_editor_dependencies.gd", "test_content_migration_report.gd", "test_content_migration_report_async.gd", "test_content_migration_dashboard.gd")
 
 
 def prepare_project(destination):

@@ -2,6 +2,7 @@ extends SceneTree
 ## Native regression for the floating, centre-height battle rectangles.
 const Grid := preload("res://scripts/prototypes/ember_combat_grid.gd")
 const BattleView := preload("res://scenes/prototypes/combat_grid_3d_world.tscn")
+const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
 var failures := 0
 
 class Support extends Node3D:
@@ -20,6 +21,7 @@ func run() -> void:
 	if DisplayServer.get_name() == "headless":
 		quit(2)
 		return
+	check_overlapping_river_water()
 	root.size = Vector2i(1024, 768)
 	var scene := Node3D.new()
 	root.add_child(scene)
@@ -121,9 +123,28 @@ func run() -> void:
 	check(not view.has_node("CombatOverlays3D/CombatOverlay_1_1"), "preview creates no floating cell plane")
 	view.update_action_preview({}, "", Vector2i(-1, -1), Vector2i(-1, -1))
 	check(overlay.material.get_shader_parameter("cell_colors").get_image().get_pixel(1, 1).a == 0.0, "cancelling preview clears surface colour")
-	# Reconfiguration must release the old lease before installing its successor.
+	# The displayed obstacles are read from the same physical geometry as movement.
+	var blocked := Vector2i(1, 1)
+	var west := Vector2i(2, 1)
+	var east := Vector2i(3, 1)
+	var terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
+	state["fieldGeometry"] = {
+		"blocked": {blocked: true},
+		"edges": {terrain.world_edge_key(west, east): true, terrain.world_edge_key(east, east + Vector2i.DOWN): true},
+	}
 	view.configure(state, "", "", Vector2i(-1, -1), false)
-	check(ground.material_overlay == view.get_node("CombatOverlays3D/WorldCellEdges").material, "reconfiguration installs one current grid")
+	var rebuilt := view.get_node("CombatOverlays3D/WorldCellEdges")
+	check(ground.material_overlay == rebuilt.material, "reconfiguration installs one current grid")
+	var obstacle_texture := rebuilt.material.get_shader_parameter("obstacle_cells") as ImageTexture
+	check(obstacle_texture != null, "field obstacles are supplied to the projected grid")
+	if obstacle_texture != null:
+		var obstacle_image := obstacle_texture.get_image()
+		check(Grid.is_blocked(state, blocked) and obstacle_image.get_pixelv(blocked).r == 1.0, "blocked slope cell receives a hatch")
+		check(not Grid.is_blocked(state, west) and not Grid.is_blocked(state, east)
+			and terrain.world_edge_blocked(state, west, east) and obstacle_image.get_pixelv(west).g == 1.0,
+			"an impassable edge is marked without blocking either cell")
+		check(obstacle_image.get_pixelv(east).b == 1.0 and obstacle_image.get_pixelv(Vector2i.ZERO) == Color.BLACK,
+			"south edge is marked and unobstructed cells have no obstruction ink")
 	view.free()
 	check(ground.material_overlay == editor_material, "combat exit restores editor overlay")
 	check(visual.material_overlay == previous, "combat exit restores solid support overlay")
@@ -131,8 +152,87 @@ func run() -> void:
 	check(ground.material_overlay == null and ground.lod_bias == original_lod, "editor exit restores terrain state")
 	check(source_heights == map.compact_terrain.heights, "authored terrain unchanged")
 	scene.free()
+	await check_submerged_grid()
 	print("COMBAT_SURFACE_GRID ", "PASS" if failures == 0 else "FAIL", " failures=", failures)
 	quit(0 if failures == 0 else 1)
+
+func check_overlapping_river_water() -> void:
+	var flow := preload("res://world_look/ember_water_flow_field.gd").new()
+	var axis := Curve2D.new()
+	axis.add_point(Vector2(1, 3))
+	axis.add_point(Vector2(5, 3))
+	flow.targets = [{
+		"id": "fixture_river",
+		"axis": axis,
+		"levels": PackedFloat32Array([4.5, 3.5]),
+		"shore": PackedVector2Array([Vector2(1, 2), Vector2(5, 2), Vector2(5, 4), Vector2(1, 4)]),
+	}]
+	flow.terrain_lake = {"bounds": Rect2(0, 0, 6, 6), "level": 3.25}
+	var floor := Vector3(3, 3, 3)
+	check(is_equal_approx(flow.surface_at(floor, floor.y), 3.25), "contact can choose the nearer lake")
+	check(is_equal_approx(flow.top_surface_at(floor, floor.y), 4.0), "battle depth and ice use the visible river at an overlap")
+	check(is_equal_approx(flow.top_surface_at(Vector3(3, 3, 1), floor.y), 3.25), "battle falls back to lake outside the river outline")
+	check(not is_finite(flow.top_surface_at(Vector3(7, 3, 1), floor.y)), "no battle water outside both surfaces")
+	flow.marine_outlets["fixture_river"] = true
+	check(is_equal_approx(flow.top_surface_at(floor, floor.y), 3.25), "battle respects sea ownership at a marine outlet")
+
+
+func check_submerged_grid() -> void:
+	var scene := Node3D.new()
+	root.add_child(scene)
+	var camera := Camera3D.new()
+	scene.add_child(camera)
+	camera.look_at_from_position(Vector3(0, 6, 0), Vector3.ZERO, Vector3.FORWARD)
+	camera.make_current()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(4, 4)
+	var floor := MeshInstance3D.new()
+	floor.mesh = plane
+	scene.add_child(floor)
+	var water := MeshInstance3D.new()
+	water.mesh = plane
+	water.position.y = 0.5
+	var shader := Shader.new()
+	shader.code = "shader_type spatial; render_mode unshaded, depth_draw_always; void fragment() { ALBEDO = vec3(0.04,0.20,0.37); ALPHA = 1.0; }"
+	var water_material := ShaderMaterial.new()
+	water_material.shader = shader
+	water.material_override = water_material
+	scene.add_child(water)
+	var source := EmberMapLoader.new()
+	var overlay := SurfaceGrid.new()
+	overlay.surface_root = source
+	overlay.grid_origin = Vector2(-2, -2)
+	overlay.grid_size = Vector2(4, 4)
+	overlay.cell_size = 1.0
+	scene.add_child(overlay)
+	var patch := MeshInstance3D.new()
+	patch.mesh = plane
+	patch.position.y = 0.025
+	scene.add_child(patch)
+	patch.hide()
+	var hidden := await center_pixel()
+	patch.material_override = overlay.material
+	patch.show()
+	check(hidden.is_equal_approx(await center_pixel()), "the water depth hides a regular floor grid")
+	patch.material_override = overlay._make_water_grid_material()
+	var visible := await center_pixel()
+	check(visible.r > hidden.r + 0.2, "the submerged grid is rendered through water")
+	var cover := MeshInstance3D.new()
+	cover.mesh = BoxMesh.new()
+	cover.position.y = 1.3
+	scene.add_child(cover)
+	var covered := await center_pixel()
+	patch.hide()
+	check(covered.is_equal_approx(await center_pixel()), "a solid object still hides the submerged grid")
+	scene.free()
+	source.free()
+
+
+func center_pixel() -> Color:
+	for i in 4: await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	return frame.get_pixelv(frame.get_size() / 2)
+
 
 func terrain() -> EmberTerrainPilotResource:
 	var resource := EmberTerrainPilotResource.new()

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/bronze_glass_pendant.tscn" id="1_n48bd"]
+
+[node name="bronze_glass_pendant" type="Node3D" unique_id=1739378533]
+metadata/ember_import_source = "res://prefabs/construction_parts/bronze_glass_pendant.tscn"
+metadata/ember_facade_slot = "pendant"
+
+[node name="Source" parent="." unique_id=578219208 instance=ExtResource("1_n48bd")]
+
+[editable path="Source"]

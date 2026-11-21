@@ -20,9 +20,18 @@ class PreparationJob extends RefCounted:
 	var builder: Callable
 	var stale := false # Main-thread publication guard only.
 	var us := 0
+	var near := false
+	var pulls := PackedFloat32Array()
+	var living: Dictionary = {}
+	var publish_source: WeakRef
+	var host: WeakRef
+	var resident := false
 	func run() -> void:
 		var started := Time.get_ticks_usec()
-		data = builder.call(arrays, model)
+		if near: living = Solid.prepare_living_data(model,Solid.AUTHORED_BLOCK_M,pulls)
+		# Deformed carriers get a second CPU step after main-thread upload:
+		# capture the real packed GPU channels, exactly as the original path.
+		if living.is_empty(): data = builder.call(arrays, model)
 		us = Time.get_ticks_usec() - started
 		arrays = []
 		model = {}
@@ -35,6 +44,7 @@ static func preparation_job(source: ArrayMesh, model: Dictionary) -> Preparation
 	job.arrays = source.surface_get_arrays(0).duplicate(true)
 	job.model = model
 	job.builder = _prepare_data
+	job.publish_source = weakref(source)
 	return job
 
 ## Same bounded CPU cache as the synchronous authoring path. No GPU allocation
@@ -53,8 +63,8 @@ static func prepared_mesh(source:ArrayMesh,model:Variant)->ArrayMesh:
 	if source.has_meta("solid_layer_faces"):return source
 	var key:=source.get_instance_id()
 	if _prepared.has(key):
-		var reference := _prepared[key].mesh as WeakRef
-		var alive := reference.get_ref() as ArrayMesh if reference != null else null
+		var stored_reference := _prepared[key].mesh as WeakRef
+		var alive := stored_reference.get_ref() as ArrayMesh if stored_reference != null else null
 		if alive!=null:return alive
 	var started:=Time.get_ticks_usec()
 	var data:Dictionary
@@ -90,12 +100,12 @@ static func prepare_runtime_depth_programs() -> void:
 	# The first switch on a material with a live renderer RID is expensive.
 	# Warm the same two shared shader pairs used by the actual solid props.
 	for full: Shader in [Solid.solid_depth_shader(), _layer_shader()]:
-		var material := ShaderMaterial.new()
-		material.shader = full
-		material.get_rid()
-		material.shader = Solid.far_depth_shader(full)
-		material.get_rid()
-		material.shader.get_shader_uniform_list()
+		var surface_material := ShaderMaterial.new()
+		surface_material.shader = full
+		surface_material.get_rid()
+		surface_material.shader = Solid.far_depth_shader(full)
+		surface_material.get_rid()
+		surface_material.shader.get_shader_uniform_list()
 	_runtime_depth_prepared = true
 
 static func bind(target:ShaderMaterial,mesh:ArrayMesh)->void:
@@ -144,10 +154,10 @@ static func sync_scale(target:ShaderMaterial,visual:Node3D)->void:
 static func seam_segment(face:PackedVector3Array,cut:Plane,clip:Array)->PackedVector3Array:
 	var hits:=PackedVector3Array()
 	for i in face.size():
-		var a:=face[i];var b:=face[(i+1)%face.size()]
-		var da:=cut.distance_to(a);var db:=cut.distance_to(b)
-		if absf(da)<0.001:hits.append(a)
-		if da*db < -0.000001:hits.append(a.lerp(b,da/(da-db)))
+		var local_a:=face[i];var local_b:=face[(i+1)%face.size()]
+		var da:=cut.distance_to(local_a);var db:=cut.distance_to(local_b)
+		if absf(da)<0.001:hits.append(local_a)
+		if da*db < -0.000001:hits.append(local_a.lerp(local_b,da/(da-db)))
 	if hits.size()<2:return PackedVector3Array()
 	var a:=hits[0];var b:=hits[hits.size()-1];var delta:=b-a
 	var low:=0.0;var high:=1.0

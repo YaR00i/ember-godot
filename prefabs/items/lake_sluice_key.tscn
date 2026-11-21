@@ -1,0 +1,45 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="rim"]
+albedo_color = Color(0.67, 0.37, 0.12, 1)
+metallic = 0.36
+roughness = 0.46
+
+[sub_resource type="StandardMaterial3D" id="inlay"]
+albedo_color = Color(0.17, 0.72, 0.64, 1)
+emission_enabled = true
+emission = Color(0.06, 0.41, 0.35, 1)
+emission_energy_multiplier = 0.45
+
+[sub_resource type="CylinderMesh" id="disc"]
+material = SubResource("rim")
+top_radius = 0.115
+bottom_radius = 0.115
+height = 0.09
+radial_segments = 20
+
+[sub_resource type="BoxMesh" id="notch"]
+material = SubResource("rim")
+size = Vector3(0.07, 0.045, 0.08)
+
+[sub_resource type="CylinderMesh" id="inset"]
+material = SubResource("inlay")
+top_radius = 0.079
+bottom_radius = 0.079
+height = 0.014
+radial_segments = 8
+
+[node name="SluiceKey" type="Node3D"]
+
+[node name="Disc" type="MeshInstance3D" parent="."]
+rotation = Vector3(1.57079633, 0, 0)
+mesh = SubResource("disc")
+
+[node name="Inset" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, 0.050)
+rotation = Vector3(1.57079633, 0, 0)
+mesh = SubResource("inset")
+
+[node name="Tab" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.110, 0)
+mesh = SubResource("notch")

@@ -50,6 +50,11 @@ static func normalized_document(raw: Dictionary) -> Dictionary:
 			listing["sellPrice"] = maxi(0, roundi(float(listing.get("sellPrice", 0))))
 			if listing.has("stock"):
 				listing["stock"] = maxi(0, roundi(float(listing.get("stock", 0))))
+			var required_flag := str(listing.get("requiredFlagId", "")).strip_edges()
+			if required_flag.is_empty():
+				listing.erase("requiredFlagId")
+			else:
+				listing["requiredFlagId"] = required_flag
 			listings.append(listing)
 	result["listings"] = listings
 	return result

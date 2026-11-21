@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/oak_crossbar_window.tscn" id="1_lk1rv"]
+
+[node name="oak_crossbar_window" type="Node3D" unique_id=508827890]
+metadata/ember_import_source = "res://prefabs/construction_parts/oak_crossbar_window.tscn"
+metadata/ember_facade_slot = "window"
+
+[node name="Source" parent="." unique_id=1278483153 instance=ExtResource("1_lk1rv")]
+
+[node name="Lintel" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.955, 0)
+
+[node name="Jamb" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3325, 0.505, 0)
+
+[node name="Jamb2" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3325, 0.505, 0)
+
+[node name="Sill" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0425, -0.01)
+
+[node name="LowerGlass" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.29, 0)
+
+[node name="UpperGlass" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)
+
+[node name="Upright" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+
+[node name="Transom" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.495, 0)
+
+[editable path="Source"]

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "chapter1_fair_flowers_deliver"
+document = {
+  "id": "chapter1_fair_flowers_deliver",
+  "nameRu": "Цветы для оформления · сдать",
+  "steps": [
+    {
+      "type": "handover_quest_items",
+      "questId": "chapter1_fair_flowers",
+      "objectiveId": "deliver",
+      "rewards": {
+        "coin": 3
+      }
+    },
+    {
+      "type": "talk",
+      "dialogueId": "chapter1_fair_flowers_thanks"
+    }
+  ]
+}

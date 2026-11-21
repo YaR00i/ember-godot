@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_fair_cargo_reward_talk"
+document = {
+  "id": "chapter1_fair_cargo_reward_talk",
+  "nameRu": "Груз торговца · награда",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Торговец",
+      "textRu": "Все три на месте! Вот деньги за работу. Теперь могу разложить весь товар. Хотите посмотреть?",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ func update(contacts: Array[EmberWaterContact3D], units_per_metre: float, wave_f
 	for contact in contacts:
 		if is_instance_valid(contact) and is_instance_valid(contact.get_parent()) and contact.get_parent().is_visible_in_tree():
 			visible_contacts += 1
-	var wake_budget := maxi(1, 12 / maxi(1, visible_contacts))
+	var wake_budget := maxi(1, int(12.0 / maxi(1, visible_contacts)))
 	for contact in contacts:
 		if not is_instance_valid(contact): continue
 		if not is_instance_valid(contact.get_parent()) or not contact.get_parent().is_visible_in_tree(): continue

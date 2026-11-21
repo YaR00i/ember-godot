@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "break_reed_barricade"
+display_name = "Разрушение заслона"
+description = "Открывает занятую разрушаемым заслоном клетку."
+operation = 3
+block_mode = 1
+remove_cell_tags = PackedStringArray("breakable_barrier")

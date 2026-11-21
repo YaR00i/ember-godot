@@ -87,6 +87,7 @@ func _rebuild() -> void:
 	for raw_cell in _preview.get("approachPath", []):
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
+	var danger := Combat.charge_cells(_state) if Combat.outcome(_state) == "active" else {}
 	for y in int(grid.get("height", Grid.HEIGHT)):
 		for x in int(grid.get("width", Grid.WIDTH)):
 			var cell := Vector2i(x, y)
@@ -142,6 +143,10 @@ func _rebuild() -> void:
 				border = COLOR_HERO
 			elif _move_mode and cell in reachable and actual_occupant.is_empty() and not Grid.is_focus_cell(_state, cell):
 				border = Color("82e6a3")
+			if danger.has(cell):
+				background = Color("98452e")
+				border = Color("ffc4a8")
+				button.tooltip_text += "\nОпасная полоса рывка"
 			button.add_theme_stylebox_override("normal", _style(background.darkened(0.26), border, 2))
 			button.add_theme_stylebox_override("hover", _style(background.darkened(0.05), Color.WHITE, 2))
 			button.add_theme_stylebox_override("pressed", _style(background.lightened(0.08), Color.WHITE, 3))

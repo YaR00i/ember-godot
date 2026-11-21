@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://b7lhcioea6qew"]
+
+[ext_resource type="PackedScene" uid="uid://dvwopa3fcfljb" path="res://content/mesh_models/facade_wall_example_solid/source.glb" id="1_hygof"]
+
+[node name="facade_wall_example_solid" type="Node3D" unique_id=664702614]
+metadata/ember_import_source = "res://content/mesh_models/facade_wall_example_solid/source.glb"
+metadata/ember_facade_slot = "wall"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_wall_example_solid/authoring/detail.blend",
+"half_depth": 0.1875,
+"size": Vector2(4, 3.25),
+"start": -2.0,
+&"title": "Фахверковая секция · пример"
+}
+
+[node name="Source" parent="." unique_id=170976975 instance=ExtResource("1_hygof")]
+
+[editable path="Source"]

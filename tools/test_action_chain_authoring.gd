@@ -94,8 +94,9 @@ func _run_history(errors: Array[String], root: Node, prop: EmberVoxelProp) -> vo
 		"steps": [{"type": "talk", "dialogueId": "missing_dialogue"}],
 	}).size() < 2:
 		errors.append("writer validation did not reject invalid id and missing reference")
-	if Store.STEP_TYPES != ["talk", "give_item", "set_flag", "wait", "open_shop", "change_map", "start_battle", "run_script"]:
-		errors.append("editor step palette does not cover the canonical eight action types")
+	if Store.STEP_TYPES != ["talk", "give_item", "exchange_items", "handover_quest_items", "set_flag", "set_active_party",
+			"wait", "play_cutscene", "open_shop", "change_map", "start_battle", "run_script"]:
+		errors.append("editor step palette diverged from the supported action types")
 	if Store.validation_errors({
 		"id": "bad_map_order",
 		"nameRu": "Broken map order",

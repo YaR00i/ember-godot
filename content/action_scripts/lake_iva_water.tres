@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "lake_iva_water"
+document = {
+  "id": "lake_iva_water",
+  "nameRu": "Ива · старая свая",
+  "steps": [
+    {
+      "type": "talk",
+      "dialogueId": "lake_iva_water_text"
+    },
+    {
+      "type": "set_flag",
+      "flag": "lake_water_watch_checked",
+      "value": true
+    }
+  ]
+}

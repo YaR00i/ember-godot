@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="EmberCombatUnitResource" format=3 uid="uid://bpdcd202x11f8"]
+
+[ext_resource type="Resource" uid="uid://cvx6n5va48g0f" path="res://content/combat/loot_tables/reed_fox_drops.tres" id="1_wtox1"]
+[ext_resource type="Script" uid="uid://q4ngrioc7g6w" path="res://scripts/prototypes/ember_combat_unit_resource.gd" id="2_njmd4"]
+
+[resource]
+script = ExtResource("2_njmd4")
+unit_id = "lake_reed_fox"
+display_name = "Камышовая лиса"
+team = 1
+description = "Выманивает путников к воде, держится за панцирным жуком."
+combat_level = 2
+creature_type = 1
+max_hp = 19
+max_mp = 8
+strength = 4
+magic = 7
+resistance = 5
+speed = 15
+accuracy = 94
+luck = 5
+action_ids = PackedStringArray("reed_fox_splash", "reed_fox_jet", "enemy_strike")
+ai_profile_id = "lake_reed_fox"
+loot_table = ExtResource("1_wtox1")
+combat_tags = PackedStringArray("animal", "fox")
+water_resistance = 20
+lightning_resistance = -15
+battle_color = Color(0.31764707, 0.7019608, 0.6745098, 1)

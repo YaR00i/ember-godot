@@ -1,6 +1,6 @@
 extends SceneTree
 const Visual=preload("res://scripts/ember_hoshi_visual.gd")
-const Exchange=preload("res://addons/ember_animation/ember_blender_exchange.gd")
+const Exchange=preload("res://addons/animation_workshop/exchange.gd")
 const Action=preload("res://scripts/ember_animation_action.gd")
 class Snapshot extends SkeletonModifier3D:
 	var poses:Array[Transform3D]=[]
@@ -66,7 +66,7 @@ func run()->void:
 	visual._action_layer.update_context("swim")
 	for i in 20:await tick()
 	assert(visual._action_layer.clip==null,"Context change did not fade the action out")
-	var invalid:=clip.duplicate();var config:Dictionary=invalid.get_meta(Action.META).duplicate();config.bones=PackedStringArray(["J_Bip_R_Hand"]);invalid.set_meta(Action.META,config)
+	var invalid:=clip.duplicate() as Animation;var config:=Action.settings(invalid).duplicate();config.bones=PackedStringArray(["J_Bip_R_Hand"]);invalid.set_meta(&"ember_action",config)
 	assert(not Action.validate(invalid,sk).is_empty())
 	report["context_and_occupation_rejected"]=true;report["right_mask_rejected"]=true;report["pass"]=true
 	FileAccess.open(args[1],FileAccess.WRITE).store_string(JSON.stringify(report,"  "));print("LEFT_ACTION_RUNTIME_PASS ",JSON.stringify(report));quit()

@@ -24,13 +24,31 @@ const SUN_LOOK_VALUES := {
 	"shadow_softness": ["Размер солнца / мягкость теней", "light_angular_distance", 0.0, 5.0, 0.1],
 }
 
-## Repeatable material checks, applied to the existing scene Sun/Environment.
-## No saved preset index or time-of-day owner; node values are the truth.
+## Stable IDs shared by authored maps, the location tester and material studies.
+const MAP_LIGHT := -1
+const NIGHT_LIGHT := 2
+const WORLD_LIGHT_ORDER := [3, 1, 0, 2]
 const MATERIAL_LIGHT_PRESETS := [
-	{"name":"Вечер","sun_color":Color(1,0.87,0.65),"sun_energy":1.3,"elevation":32.0,"ambient_color":Color(0.58,0.67,0.85),"ambient_energy":0.45,"background_color":Color(0.22,0.27,0.25)},
-	{"name":"День","sun_color":Color(1,0.98,0.94),"sun_energy":1.15,"elevation":62.0,"ambient_color":Color(0.72,0.82,1),"ambient_energy":0.55,"background_color":Color(0.35,0.47,0.54)},
-	{"name":"Ночь","sun_color":Color(0.56,0.68,1),"sun_energy":0.22,"elevation":38.0,"ambient_color":Color(0.36,0.46,0.72),"ambient_energy":0.16,"background_color":Color(0.035,0.05,0.085)},
+	{"name":"Вечер","sun_color":Color(1,0.87,0.65),"sun_energy":1.3,"elevation":32.0,"azimuth":-122.0,"ambient_color":Color(0.58,0.67,0.85),"ambient_energy":0.45,"background_color":Color(0.22,0.27,0.25)},
+	{"name":"День","sun_color":Color(1,0.98,0.94),"sun_energy":1.15,"elevation":62.0,"azimuth":-32.0,"ambient_color":Color(0.72,0.82,1),"ambient_energy":0.55,"background_color":Color(0.35,0.47,0.54)},
+	{"name":"Ночь","sun_color":Color(0.56,0.68,1),"sun_energy":0.22,"elevation":38.0,"azimuth":35.0,"ambient_color":Color(0.36,0.46,0.72),"ambient_energy":0.16,"background_color":Color(0.035,0.05,0.085)},
+	{"name":"Утро","sun_color":Color(1,0.90,0.75),"sun_energy":0.95,"elevation":22.0,"azimuth":58.0,"ambient_color":Color(0.66,0.77,1),"ambient_energy":0.48,"background_color":Color(0.38,0.52,0.67)},
 ]
+const WORLD_LIGHT_SKIES: Array[Sky] = [
+	preload("res://content/world_presets/sky_evening.tres"),
+	preload("res://world_look/day_environment.tres").sky,
+	preload("res://content/world_presets/sky_night.tres"),
+	preload("res://content/world_presets/sky_morning.tres"),
+]
+const CLOUD_LIGHT_GRADES := [
+	[Vector3(1.08, 0.59, 0.36), Vector3(0.79, 0.53, 0.70)],
+	[Vector3.ONE, Vector3.ONE],
+	[Vector3(0.031, 0.051, 0.102), Vector3(0.021, 0.037, 0.075)],
+	[Vector3(1.05, 0.83, 0.69), Vector3(0.72, 0.90, 1.05)],
+]
+
+static func world_light_sky(index: int) -> Sky:
+	return WORLD_LIGHT_SKIES[index]
 
 static func apply_material_light_preset(sun: DirectionalLight3D, environment: Environment, index: int) -> void:
 	if sun==null or environment==null or index<0 or index>=MATERIAL_LIGHT_PRESETS.size():return

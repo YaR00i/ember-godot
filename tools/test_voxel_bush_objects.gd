@@ -29,8 +29,7 @@ func settle(panel: Node) -> void:
 	check(false, "panel work did not settle")
 
 func _run() -> void:
-	var presets := Generator.creation_presets(Generator.BUSH)
-	check(presets.size() == 3, "three bush presets")
+	var presets := Generator.creation_presets(Generator.BUSH, true).slice(0, 3)
 	for entry in presets:
 		for style in [1, 3]:
 			var recipe: Resource = entry.recipe.duplicate(true)
@@ -85,7 +84,7 @@ func _run() -> void:
 	var ui_recipe: Resource = presets[0].recipe.duplicate(true)
 	ui_recipe.parameters.foliage_style = 1
 	panel.open_for({"root": scene, "parent": scene, "undo": undo, "world_size": 1.0}, ui_recipe)
-	check(panel._provider.item_count == 3 and panel._provider.selected == 2 and panel._title.text == "Куст", "bush studio provider visible")
+	check(panel._provider.item_count == panel.PROVIDERS.size() and panel._provider.selected == panel.PROVIDERS.find(Generator.BUSH) and panel._title.text == "Куст", "bush studio provider visible")
 	check(panel.controls.foliage_style.visible and panel.controls.structure_diversity.get_parent().visible and panel.controls.foliage_pattern_strength.get_parent().visible, "bush controls visible")
 	check(panel.controls.base_height.get_parent().visible, "independent base control visible")
 	panel.controls.base_height.value = 7
@@ -188,6 +187,7 @@ func _run() -> void:
 		saved.discard()
 		check(saved.recipe.parameters == reopened.parameters and FileAccess.get_sha256(path) == digest, "profile discard protects source")
 		saved.free()
+	check_leafy_shrub(panel, scene, undo)
 	panel.free()
 	if DisplayServer.get_name() != "headless":
 		await capture(presets)
@@ -272,3 +272,29 @@ func capture(presets: Array[Dictionary]) -> void:
 	check(viewport.get_texture().get_image().save_png(path) == OK, "native capture")
 	print("BUSH_NATIVE_CAPTURE ", ProjectSettings.globalize_path(path))
 	viewport.free()
+
+func check_leafy_shrub(panel: GenerationPanel, scene: Node3D, undo: UndoRedo) -> void:
+	var recipe: Resource = Generator.creation_presets(Generator.BUSH)[0].recipe
+	var creation := Creation.new()
+	creation.source_directory = panel.session.source_directory
+	creation.prefab_directory = panel.session.prefab_directory
+	creation.recipe_directory = panel.session.recipe_directory
+	if not creation.prepare_recipe(recipe, "Ягодный куст") or not creation.save_to_library(scene, undo):
+		check(false, creation.error)
+		return
+	var id := creation.source.model_id
+	var source := load(creation.source_directory.path_join(id + ".tres")) as EmberVoxelModelResource
+	var saved := Creation.load_recipe(id, creation.recipe_directory)
+	check(saved != null and Creation.matches_saved_generated_source(saved, source), "leafy shrub recipe can rebuild the published Source")
+	var saved_panel := SavedPanel.new()
+	root.add_child(saved_panel)
+	saved_panel.recipe_directory = creation.recipe_directory
+	if saved_panel.open_source(source, {"root": scene, "parent": scene, "undo": undo}):
+		saved_panel.controls.berry_clusters.value = 0
+		saved_panel.prepare()
+		check(saved_panel.creation != null and saved_panel.creation.recipe.parameters.berry_clusters == 0, "saved shrub without berries prepares")
+		saved_panel.discard()
+		check(saved_panel.recipe.parameters.berry_clusters == 3, "discard restores original fruit")
+	else:
+		check(false, "saved leafy shrub exposes its generator controls")
+	saved_panel.free()

@@ -1444,7 +1444,6 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	var old_triangles := old_mesh.get_faces().size() / 3
 	var hedge_triangles := 0
 	var baseline_instances := 0
-	var cutout_sample: MeshInstance3D
 	for member: Node3D in Plot.snapshot(fresh):
 		var point := Vector2(member.position.x, member.position.z) / fresh.imported_tile_size
 		if member.get_meta(Plot.META, "") != mansion_id:
@@ -1458,56 +1457,22 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 		var hedge := member.get_node_or_null("Edge/HedgeShape") as CollisionShape3D
 		if hedge != null:
 			var crown := member.get_node_or_null("Edge/HedgeCrown") as MeshInstance3D
-			var interior := member.get_node_or_null("Edge/HedgeInterior") as MeshInstance3D
-			var wood := member.get_node_or_null("Edge/HedgeBranches") as MeshInstance3D
-			var sprigs := member.get_node_or_null("Edge/HedgeSprigs") as MeshInstance3D
-			check(crown != null and interior != null and wood != null and sprigs != null and point.y == 64, "crown and interior, sparse branches and edge leaves reopen")
-			if crown != null and interior != null and wood != null and sprigs != null:
-				var box := crown.get_aabb()
-				var size := (hedge.shape as BoxShape3D).size / fresh.imported_tile_size
+			check(crown != null and point.y == 64, "saved hedge opens at the authored location")
+			if crown != null:
+				var tile := fresh.imported_tile_size
+				var box := crown.transform * crown.get_aabb()
+				var size := (hedge.shape as BoxShape3D).size / tile
 				var height := 1.5 if point.x == 6 else 1.75
 				var mat := crown.material_override as ShaderMaterial
-				var autumn := point.x == 27.5
-				var leaf_patch := Plot.HEDGE_AUTUMN_PATCH_M * 1.30 if autumn else Plot.HEDGE_LEAF_PATCH_M
-				var atlas := mat.get_shader_parameter("leaf_atlas") as Texture2D
-				var arrays := (crown.mesh as ArrayMesh).surface_get_arrays(0)
-				var cap_point: Vector3 = arrays[Mesh.ARRAY_VERTEX][-1]
-				var cap_uv: Vector2 = arrays[Mesh.ARRAY_TEX_UV][-1]
-				var ground_y := -Plot.HEDGE_GROUND_OVERLAP_M * fresh.imported_tile_size
-				check(is_equal_approx(box.position.y, ground_y) and absf(box.end.y / fresh.imported_tile_size - height) < 0.05
-					and is_equal_approx(size.y, height * 0.9), "hedge reaches the ground and keeps its chosen height")
-				check(is_equal_approx(box.size.x / fresh.imported_tile_size, size.x)
-					and atlas != null and atlas.resource_path == (Plot.HEDGE_AUTUMN_LEAVES if autumn else Plot.HEDGE_LEAVES)
-					and bool(mat.get_shader_parameter("autumn")) == autumn
-					and is_equal_approx(float(mat.get_shader_parameter("leaf_patch_m")), leaf_patch)
-					and cap_uv.is_equal_approx(Vector2(cap_point.x, cap_point.z) / fresh.imported_tile_size),
-					"each hedge keeps its chosen leaf scale and seasonal atlas")
-				check((sprigs.material_override as StandardMaterial3D).albedo_texture == atlas, "edge leaves use the chosen seasonal atlas")
-				if autumn:
-					var dry_leaves := interior.material_override as ShaderMaterial
-					check(dry_leaves != null and bool(dry_leaves.get_shader_parameter("understory"))
-						and dry_leaves.get_shader_parameter("leaf_atlas") == atlas, "autumn core uses dry leaves from the same atlas")
-					var leaf_bed := dry_leaves.get_shader_parameter("understory_paint") as Texture2D
-					check(leaf_bed != null and leaf_bed.resource_path == Plot.HEDGE_INNER_LEAVES,
-						"painted inner foliage survives save and reopen")
-					check(wood.get_aabb().end.y / fresh.imported_tile_size > height * 0.75,
-						"autumn branches reach into the upper crown")
-				else:
-					check(interior.material_override is StandardMaterial3D and wood.get_aabb().end.y / fresh.imported_tile_size < height * 0.55,
-						"green hedge keeps its own core and shorter branches")
-				if point.x == 27.5:
-					cutout_sample = crown
-				var inner_box := interior.transform * interior.get_aabb()
-				var near_gap := (inner_box.position.z - box.position.z) / fresh.imported_tile_size
-				var far_gap := (box.end.z - inner_box.end.z) / fresh.imported_tile_size
-				var end_gap := (inner_box.position.x - box.position.x) / fresh.imported_tile_size
-				check(box.grow(0.001).encloses(inner_box) and is_equal_approx(near_gap, 0.035) and is_equal_approx(far_gap, 0.035)
-					and is_equal_approx(end_gap, 0.09), "dense interior almost reaches the outer leaves")
-				check(is_equal_approx(inner_box.position.y, ground_y), "the inner crown reaches the same ground height")
-				check(not mesh_has_cap_at(crown, ground_y) and not mesh_has_cap_at(interior, ground_y),
-					"neither hedge shell has a hidden bottom cap")
-				hedge_triangles += (crown.mesh.get_faces().size() + interior.mesh.get_faces().size()
-					+ wood.mesh.get_faces().size() + sprigs.mesh.get_faces().size()) / 3
+				var atlas := mat.get_shader_parameter("painted_leaf_card_albedo") as Texture2D
+				var pigment := Plot.HedgeVolume.OAK_AUTUMN if point.x == 27.5 else Plot.HedgeVolume.OAK_GREEN
+				check(is_equal_approx(box.position.y / tile, -Plot.HEDGE_GROUND_OVERLAP_M)
+					and is_equal_approx(box.end.y / tile, height) and is_equal_approx(size.y, height * 0.9)
+					and is_equal_approx(box.size.x / tile, size.x), "new foliage keeps the footprint and collider")
+				check(atlas != null and atlas.resource_path == Plot.TreeSurface.OAK_STUDY_LEAF_ATLAS
+					and (mat.get_shader_parameter("painted_leaf_palette_primary") as Color).is_equal_approx(pigment),
+					"both seasons use the oak atlas with their own palette")
+				hedge_triangles += crown.mesh.get_faces().size() / 3
 				baseline_instances += ceili(size.x / 0.95)
 			hedges += 1
 		if point.y < gazebo_start.y or point.x < 20.0 or point.x > 25.0:
@@ -1526,9 +1491,9 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	for point: Vector2 in column_points:
 		check(point in reopened_columns, "saved column remains on the selected grid node")
 	check(apples.size() == 3 and hedges == 2, "reopen all orchard trees and hedge runs")
-	check(hedge_triangles < old_triangles * baseline_instances, "shell hedge geometry is cheaper than repeating the former mesh")
+	check(hedge_triangles < old_triangles * baseline_instances, "foliage card geometry is smaller than repeating the former mesh")
 	print("GARDEN_FOLIAGE ", JSON.stringify({"old_triangles": old_triangles * baseline_instances,
-		"shell_branches_and_sprigs_triangles": hedge_triangles, "old_instances": baseline_instances}))
+		"oak_leaf_card_triangles": hedge_triangles, "old_instances": baseline_instances}))
 	var crenels := 0
 	var walk_span := false
 	for member: Node3D in Plot.snapshot(fresh):
@@ -1548,7 +1513,6 @@ func build_palace_court_and_castle(world: Node, path: String, mansion_id: String
 	await check_chamfered_structures(fresh)
 	await check_castle_walk(fresh, walk_key)
 	await check_docked_towers(fresh, dock_keys)
-	await check_hedge_cutout(cutout_sample, fresh.imported_tile_size)
 	await dress_palace_preview(fresh, mansion_id)
 	var shots := [
 			[mansion_id, Vector3(930, 520, -25), Vector3(352, 105, 510), "mira-palace-court.png"],
@@ -2363,63 +2327,6 @@ func check_saved_finish(piece: Node3D, tile: float, group := Plot.FINISH_SURFACE
 		check(material != null and material.albedo_color.is_equal_approx(tint)
 			and (texture == null if is_door else texture != null and texture.resource_path == Plot.STONE_TEXTURE),
 			"the finish covers each surface in the chosen group")
-
-
-func mesh_has_cap_at(part: MeshInstance3D, height: float) -> bool:
-	var faces := part.mesh.get_faces()
-	for first in range(0, faces.size(), 3):
-		if is_equal_approx((part.transform * faces[first]).y, height) \
-				and is_equal_approx((part.transform * faces[first + 1]).y, height) \
-				and is_equal_approx((part.transform * faces[first + 2]).y, height):
-			return true
-	return false
-
-
-func check_hedge_cutout(crown: MeshInstance3D, tile: float) -> void:
-	if crown == null:
-		check(false, "find the saved hedge cutout sample")
-		return
-	var material := crown.material_override as ShaderMaterial
-	var atlas := material.get_shader_parameter("leaf_atlas") as Texture2D
-	check(atlas != null and atlas.resource_path == Plot.HEDGE_AUTUMN_LEAVES, "the autumn leaf atlas survives save and reopen")
-	var interior := crown.get_parent().get_node_or_null("HedgeInterior") as MeshInstance3D
-	if interior == null:
-		check(false, "find the inner crown for the render comparison")
-		return
-	var box := BoxMesh.new()
-	box.size = Vector3(2.5, 0.9, 0.025) * tile
-	var paint := StandardMaterial3D.new()
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.albedo_color = Color.MAGENTA
-	var marker := MeshInstance3D.new()
-	marker.mesh = box
-	marker.material_override = paint
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	crown.add_child(marker)
-	marker.position = Vector3(crown.get_aabb().get_center().x / tile, 1.0, 0.38) * tile
-	var center := crown.to_global(Vector3(marker.position.x, marker.position.y, 0))
-	_camera.look_at_from_position(center - crown.global_basis.z.normalized() * (tile * 3.5), center)
-	var visible_marker_pixels: Array[int] = []
-	for mode in 3:
-		crown.material_override = StandardMaterial3D.new() if mode == 0 else material
-		interior.visible = mode == 2
-		await frames(4)
-		await RenderingServer.frame_post_draw
-		var image := _camera.get_viewport().get_texture().get_image()
-		var middle := image.get_size() / 2
-		var count := 0
-		for y in range(middle.y - 60, middle.y + 60, 2):
-			for x in range(middle.x - 100, middle.x + 100, 2):
-				var pixel := image.get_pixel(x, y)
-				if pixel.r > 0.70 and pixel.b > 0.70 and pixel.g < 0.25:
-					count += 1
-		visible_marker_pixels.append(count)
-	marker.free()
-	check(visible_marker_pixels[0] == 0 and visible_marker_pixels[1] > 40,
-		"opaque foliage hides an interior marker and cutouts reveal it")
-	check(visible_marker_pixels[2] < visible_marker_pixels[1] * 0.5, "inner crown closes most see-through gaps in the middle")
-	print("GARDEN_HEDGE_GAPS ", JSON.stringify({"opaque": visible_marker_pixels[0],
-		"cutout": visible_marker_pixels[1], "with_inner_crown": visible_marker_pixels[2]}))
 
 
 func click_small_facade(world: Node, map: EmberMapLoader, x: float) -> void:

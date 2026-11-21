@@ -7,6 +7,8 @@ signal refresh_requested
 signal save_requested
 signal close_requested
 
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+
 const Report = preload("res://addons/ember_import/ember_content_migration_report.gd")
 const DOMAIN_FILTERS := [
 	{"id": "all", "label": "Все разделы"},
@@ -62,6 +64,7 @@ func _ensure_ui() -> void:
 	if _built:
 		return
 	_built = true
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	name = "ContentMigrationDashboard"
 	custom_minimum_size = Vector2(900.0, 560.0)
 
@@ -88,7 +91,9 @@ func _ensure_ui() -> void:
 	header.add_child(safety_badge)
 
 	var hint := Label.new()
-	hint.text = "Фильтры ничего не меняют. Перенос доступен только для точной проверенной партии, одной операцией Ctrl+Z/Redo; schema остаётся прежней."
+	# Bound first-layout wrapping before the popup receives its final width.
+	hint.custom_minimum_size.x = 300
+	hint.text = "Проверка показывает состояние исходников, ссылок и готовых объектов. Фильтры не меняют файлы; JSON сохраняет отчёт в пользовательскую папку."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(hint)
 
@@ -102,7 +107,7 @@ func _ensure_ui() -> void:
 	filters.add_child(_domain_filter)
 	_state_filter = _option(STATE_FILTERS)
 	_state_filter.name = "MigrationStateFilter"
-	_state_filter.tooltip_text = "Показать ownership, проблемы или одну из проверяемых партий."
+	_state_filter.tooltip_text = "Показать готовый контент, проблемы или используемые сценой записи."
 	_state_filter.item_selected.connect(func(_index: int) -> void: _refresh_rows())
 	filters.add_child(_state_filter)
 	_search = LineEdit.new()
@@ -137,6 +142,7 @@ func _ensure_ui() -> void:
 	split.add_child(detail_side)
 	_detail_title = Label.new()
 	_detail_title.name = "MigrationDetailTitle"
+	_detail_title.custom_minimum_size.x = 250
 	_detail_title.text = "Выберите запись"
 	_detail_title.add_theme_font_size_override("font_size", 16)
 	_detail_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -148,11 +154,12 @@ func _ensure_ui() -> void:
 	_detail.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	detail_side.add_child(_detail)
 
-	var footer := HBoxContainer.new()
+	var footer := HFlowContainer.new()
 	footer.add_theme_constant_override("separation", 8)
 	body.add_child(footer)
 	var refresh := _button("Обновить измерение", func() -> void: refresh_requested.emit())
 	refresh.name = "RefreshMigrationDashboard"
+	refresh.theme_type_variation = &"WorkshopPrimaryButton"
 	footer.add_child(refresh)
 	var save := _button("Сохранить JSON", func() -> void: save_requested.emit())
 	save.name = "SaveMigrationDashboardJson"

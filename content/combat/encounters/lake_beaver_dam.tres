@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberEncounterResource" format=3 uid="uid://byjpm5yskujv1"]
+
+[ext_resource type="Script" uid="uid://e50vl7dosnaa" path="res://scripts/prototypes/ember_encounter_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/battlefields/lake_beaver_dam.tres" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/prototypes/combat_grid_3d_world.tscn" id="3"]
+[ext_resource type="Resource" path="res://content/combat/actions/shift_passage.tres" id="4"]
+
+[resource]
+script = ExtResource("1")
+encounter_id = "lake_beaver_dam"
+display_name = "Запрудник"
+intro_text = "Запрудник перебрасывает брёвна между двумя проходами. Можно обойти запруду или сорвать перестройку."
+battlefield = ExtResource("2")
+arena_scene = ExtResource("3")
+party_unit_ids = PackedStringArray("mira", "orik", "sena", "protagonist")
+enemy_unit_ids = PackedStringArray("lake_bank_beaver", "lake_forest_fox")
+passage_unit_id = "lake_bank_beaver"
+passage_action = ExtResource("4")
+passage_candidates = Array[Vector2i]([Vector2i(3, 1), Vector2i(3, 2), Vector2i(3, 3), Vector2i(3, 4)])
+victory_xp = 12

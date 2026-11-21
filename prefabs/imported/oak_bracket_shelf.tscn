@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/oak_bracket_shelf.tscn" id="1_38400"]
+
+[node name="oak_bracket_shelf" type="Node3D" unique_id=1666671701]
+metadata/ember_import_source = "res://prefabs/construction_parts/oak_bracket_shelf.tscn"
+metadata/ember_facade_slot = "room_decor"
+
+[node name="Source" parent="." unique_id=505879531 instance=ExtResource("1_38400")]
+
+[node name="Board" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.104, 0.125)
+
+[node name="Nosing" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.11, 0.248)
+
+[node name="WallBracket" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.369, -0.042, 0.011)
+
+[node name="WallBracket2" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.369, -0.042, 0.011)
+
+[node name="Strut" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 0.71091354, -0.7032794, 0, 0.7032794, 0.71091354, -0.369, -0.009, 0.09)
+
+[node name="Strut2" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 0.71091354, -0.7032794, 0, 0.7032794, 0.71091354, 0.369, -0.009, 0.09)
+
+[node name="BraceTop" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.369, 0.061, 0.11)
+
+[node name="BraceTop2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.369, 0.061, 0.11)
+
+[editable path="Source"]

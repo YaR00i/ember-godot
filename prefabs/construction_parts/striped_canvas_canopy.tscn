@@ -1,0 +1,136 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.282353, 0.282353, 0.294118, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Linen"]
+albedo_color = Color(0.92549, 0.878431, 0.741176, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Red"]
+albedo_color = Color(0.643137, 0.333333, 0.258824, 1)
+roughness = 0.76
+
+[sub_resource type="BoxMesh" id="LedgerIron"]
+material = SubResource("Iron")
+size = Vector3(1.16, 0.039, 0.043)
+
+[sub_resource type="BoxMesh" id="FrontBarIron"]
+material = SubResource("Iron")
+size = Vector3(1.16, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="StripeRed"]
+material = SubResource("Red")
+size = Vector3(0.16, 0.022, 0.665)
+
+[sub_resource type="BoxMesh" id="ValanceRed"]
+material = SubResource("Red")
+size = Vector3(0.16, 0.105, 0.021)
+
+[sub_resource type="BoxMesh" id="StripeLinen"]
+material = SubResource("Linen")
+size = Vector3(0.16, 0.022, 0.665)
+
+[sub_resource type="BoxMesh" id="ValanceLinen"]
+material = SubResource("Linen")
+size = Vector3(0.16, 0.105, 0.021)
+
+[sub_resource type="BoxMesh" id="BraceIron"]
+material = SubResource("Iron")
+size = Vector3(0.024, 0.027, 0.638)
+
+[sub_resource type="BoxMesh" id="WallBracketIron"]
+material = SubResource("Iron")
+size = Vector3(0.046, 0.18, 0.034)
+
+[node name="StripedCanvasCanopy" type="Node3D"]
+
+[node name="Ledger" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.167, 0.023)
+mesh = SubResource("LedgerIron")
+
+[node name="FrontBar" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.015, 0.63)
+mesh = SubResource("FrontBarIron")
+
+[node name="Stripe" type="MeshInstance3D" parent="."]
+position = Vector3(-0.48, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeRed")
+
+[node name="Valance" type="MeshInstance3D" parent="."]
+position = Vector3(-0.48, -0.064, 0.643)
+mesh = SubResource("ValanceRed")
+
+[node name="Stripe2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.32, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeLinen")
+
+[node name="Valance2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.32, -0.064, 0.643)
+mesh = SubResource("ValanceLinen")
+
+[node name="Stripe3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.16, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeRed")
+
+[node name="Valance3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.16, -0.064, 0.643)
+mesh = SubResource("ValanceRed")
+
+[node name="Stripe4" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeLinen")
+
+[node name="Valance4" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.064, 0.643)
+mesh = SubResource("ValanceLinen")
+
+[node name="Stripe5" type="MeshInstance3D" parent="."]
+position = Vector3(0.16, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeRed")
+
+[node name="Valance5" type="MeshInstance3D" parent="."]
+position = Vector3(0.16, -0.064, 0.643)
+mesh = SubResource("ValanceRed")
+
+[node name="Stripe6" type="MeshInstance3D" parent="."]
+position = Vector3(0.32, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeLinen")
+
+[node name="Valance6" type="MeshInstance3D" parent="."]
+position = Vector3(0.32, -0.064, 0.643)
+mesh = SubResource("ValanceLinen")
+
+[node name="Stripe7" type="MeshInstance3D" parent="."]
+position = Vector3(0.48, 0.082, 0.326)
+rotation = Vector3(0.29, 0, 0)
+mesh = SubResource("StripeRed")
+
+[node name="Valance7" type="MeshInstance3D" parent="."]
+position = Vector3(0.48, -0.064, 0.643)
+mesh = SubResource("ValanceRed")
+
+[node name="Brace" type="MeshInstance3D" parent="."]
+position = Vector3(-0.43, -0.073, 0.32)
+rotation = Vector3(-0.178, 0, 0)
+mesh = SubResource("BraceIron")
+
+[node name="WallBracket" type="MeshInstance3D" parent="."]
+position = Vector3(-0.43, -0.078, 0.017)
+mesh = SubResource("WallBracketIron")
+
+[node name="Brace2" type="MeshInstance3D" parent="."]
+position = Vector3(0.43, -0.073, 0.32)
+rotation = Vector3(-0.178, 0, 0)
+mesh = SubResource("BraceIron")
+
+[node name="WallBracket2" type="MeshInstance3D" parent="."]
+position = Vector3(0.43, -0.078, 0.017)
+mesh = SubResource("WallBracketIron")

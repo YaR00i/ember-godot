@@ -88,13 +88,13 @@ static func _flat_validation(raw: Variant, target_mode: String, check_item_setti
 	if not raw is Dictionary: return ["Условия применения должны быть словарём."]
 	var known := PackedStringArray()
 	for key in STATUS_FIELDS:
-		var values: Variant = raw.get(key, PackedStringArray())
-		if typeof(values) not in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
+		var field_values: Variant = raw.get(key, PackedStringArray())
+		if typeof(field_values) not in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
 			errors.append(LABELS[key] + ": нужен список статусов.")
 			continue
 		var seen := {}
-		if not values.is_empty() and known.is_empty(): known = StatusRules.StatusCatalog.ids()
-		for id in values:
+		if not field_values.is_empty() and known.is_empty(): known = StatusRules.StatusCatalog.ids()
+		for id in field_values:
 			if not id is String or id not in known:
 				errors.append(LABELS[key] + ": неизвестный статус «%s»." % str(id))
 			if seen.has(id): errors.append(LABELS[key] + ": статус повторяется «%s»." % str(id))
@@ -310,12 +310,12 @@ static func summary(rules: Dictionary) -> String:
 static func _flat_summary(rules: Dictionary) -> String:
 	var lines := PackedStringArray()
 	for key in STATUS_FIELDS:
-		var values: Variant = rules.get(key, [])
-		if typeof(values) not in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
+		var field_values: Variant = rules.get(key, [])
+		if typeof(field_values) not in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
 			lines.append("Некорректный список статусов: " + key)
 			continue
 		var names := PackedStringArray()
-		for id in values: names.append(StatusRules.display_name(str(id)))
+		for id in field_values: names.append(StatusRules.display_name(str(id)))
 		if not names.is_empty(): lines.append("%s: %s." % [LABELS[key], ", ".join(names)])
 	var values: Variant = rules.get(VALUE_FIELD, [])
 	if values is Array:

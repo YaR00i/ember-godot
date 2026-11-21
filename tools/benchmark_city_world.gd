@@ -1,8 +1,9 @@
 extends "res://tools/test_world_gameplay_stress.gd"
 ## Reuses the accepted 576m source, production scene/mesher/cover and population.
 ## Native Forward+ only for measurements. All writes require a disposable marker.
-## -- phase=build|run|preview fixture=<absolute-dir> output=<absolute-dir>
-##    [suite=route|ablation|distance|population|all] [repeat=1] [sample=3]
+## -- phase=build|run|preview|play fixture=<absolute-dir> output=<absolute-dir>
+##    [suite=route|comparison|ablation|distance|population|reference|all] [sample=3]
+## Manual play keeps extra NPC bodies still by default; npc-motion=on opts in.
 const Terrain=preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
 const MapCreation=preload("res://addons/ember_import/ember_compact_map_creation.gd")
 const CONFIG="res://tools/fixtures/city_world_benchmark.json"
@@ -31,7 +32,7 @@ func _init()->void:
  if not FileAccess.file_exists("res://.city-engine-review"):
   printerr("Refusing: disposable .city-engine-review project required");quit(2);return
  if not options.has("fixture") or not options.has("output"):
-  printerr("Required: phase=build|run|preview fixture=<dir> output=<dir>");quit(2);return
+  printerr("Required: phase=build|run|preview|play fixture=<dir> output=<dir>");quit(2);return
  POP=options.fixture;OUT=options.output
  if not POP.is_absolute_path() or not OUT.is_absolute_path() or options.get("phase","") not in ["build","run","preview","play"]:
   printerr("Choose absolute fixture/output paths and explicit phase");quit(2);return
@@ -116,6 +117,10 @@ func run()->void:
  if suite in ["ablation","all"]:await ablation()
  if suite in ["distance","comparison","all"]:await distance_benchmark()
  if suite in ["population","all"]:await population_benchmark()
+ if suite=="reference":
+  for view in ["city_near","city_wide"]:
+   set_view(view);await view_ready();reset_population();await settle(3.0)
+   await measure("steady_ref_"+view,5.0);await capture("reference_"+view)
  await done()
 
 func build()->void:
@@ -274,25 +279,46 @@ func own_tree(node:Node,owner_node:Node)->void:
 
 func populate(world:Node,anchor:Vector3)->void:
  check(await Hoshi.prepare_resources(world),"current native character resources prepared")
- for i in 39:
-  var point=Vector3((277.0+(i%2)*1.5)*16,anchor.y,(240.0+floori(i/2.0)*2.0)*16)
+ var passive_count=128 if options.get("suite","")=="population" else int(config.npc_count)
+ for i in passive_count+int(config.important_characters)-1:
+  var placement=i if passive_count==32 or i<passive_count else i-passive_count+12
+  var point=Vector3((277.0+(placement%2)*1.5)*16,anchor.y,(240.0+floori(placement/2.0)*2.0)*16)
   check(await map._visual_surface_projection.prepare_floor_query(point),"NPC support")
   var actor=CityPopulationActor.new();actor.name="PopulationNPC_%02d"%i;actor.position=map.safe_spawn_world(point)+Vector3.UP*.1
-  actor.set_physics_process(false)
-  actor.age=i*.618;actor.animation_slot=i;actor.animation_phase_offset=i*.113;actor.simulation_essential=i>=32
+  # Keep the intended physics tick visible to WorldRecovery. The controller
+  # itself stays inert until its ordinary streamed support barrier completes.
+  actor.benchmark_motion_enabled=false
+  actor.age=i*.618;actor.animation_slot=i;actor.animation_phase_offset=i*.113;actor.simulation_essential=i>=passive_count
   actor.collision_layer=2;actor.collision_mask=1|4
   var shape=CollisionShape3D.new();var capsule=CapsuleShape3D.new();capsule.height=23.68;capsule.radius=3.2;shape.shape=capsule;shape.position.y=11.84;actor.add_child(shape);world.add_child(actor)
-  var visual=make_population_visual();actor.add_child(visual);visual.important_character=i>=32
+  var visual=make_population_visual();actor.add_child(visual);visual.important_character=i>=passive_count
   check(visual.setup(actor,16.0),"current Hoshi loaded")
   population_actors.append(actor);population_visuals.append(visual);await process_frame
- # Activate only after the new bodies/shapes reached the physics server.
+ # WorldRecovery owns holding/restoring physics while support is absent.
  await physics_frame;await physics_frame
- for actor in population_actors:actor.set_physics_process(true)
+ var recovery=world.get_node_or_null("WorldRecovery")
+ var deadline=Time.get_ticks_msec()+90000
+ while is_instance_valid(recovery) and Time.get_ticks_msec()<deadline:
+  var pending=false
+  for actor in population_actors:
+   if recovery._pending_support.has(actor.get_instance_id()):pending=true;break
+  if not pending:break
+  await process_frame
+ if is_instance_valid(recovery):
+  for actor in population_actors:
+   if recovery._pending_support.has(actor.get_instance_id()):errors.append("NPC streamed support activation timeout");return
+ for i in population_actors.size():
+  var actor=population_actors[i]
+  actor.benchmark_motion_enabled=options.phase!="play" or options.get("npc-motion","off")=="on"
+  if not actor.benchmark_motion_enabled:actor.animation_clip="walk" if i%3==0 else "idle"
 
 func population_status(world:Node)->Dictionary:
  var data=super.population_status(world)
- data.houses=int(config.city.rows)*int(config.city.columns);data.important_characters=8;data.passive_npcs=32
+ data.houses=int(config.city.rows)*int(config.city.columns);data.important_characters=int(config.important_characters);data.passive_npcs=population_actors.size()-int(config.important_characters)+1
  return data
+
+func make_population_visual()->Node3D:
+ return MeasuredHoshi.new() if options.get("suite","")=="ablation" else PopulationVisual.new()
 
 func height_at(source:Resource,p:Vector2)->float:
  return source.origin_y+source.column_value("heights",int(p.x*16)+int(p.y*16)*source.width)
@@ -328,7 +354,8 @@ func settle(seconds:float)->void:
  while Time.get_ticks_msec()<until:await process_frame
 
 func view_ready()->void:
- var deadline=Time.get_ticks_msec()+120000
+ var timeout=360000 if options.get("suite","")=="ablation" and result.current_camera.view=="snow_rock" else 120000
+ var deadline=Time.get_ticks_msec()+timeout
  var stable=0
  var last=0
  while Time.get_ticks_msec()<deadline:
@@ -385,7 +412,12 @@ func reset_population()->void:
 func residency()->Dictionary:
  var projection=map._visual_surface_projection
  var detail=preload("res://scripts/ember_detail_preparation.gd").for_projection(projection)
- return {"ground_tiles":projection._tiles.size(),"overviews":projection._overviews.size(),"terrain_pending":projection.pending_tile_count(),"objects":map.object_detail_profile(),"population":population_status(scene),"streaming_bytes":streaming_bytes(),"grass":grass_status(scene)}
+ var active_physics=0;var active_visual=0
+ for actor in population_actors:
+  if actor.is_physics_processing() and actor.can_process() and actor.benchmark_motion_enabled:active_physics+=1
+ for visual in population_visuals:
+  if visual.is_processing() and visual.can_process():active_visual+=1
+ return {"ground_tiles":projection._tiles.size(),"overviews":projection._overviews.size(),"terrain_pending":projection.pending_tile_count(),"objects":map.object_detail_profile(),"population":population_status(scene),"active_npc_physics":active_physics,"active_visual_drivers":active_visual,"cache_hits":detail.hits,"cache_misses":detail.misses,"preparation_waiters":detail._budget_waiters.size(),"streaming_bytes":streaming_bytes(),"grass":grass_status(scene)}
 
 func streaming_bytes()->int:
  return Engine.get_singleton("TextureStreaming").get_memory_budget_bytes_used() if Engine.has_singleton("TextureStreaming") else -1
@@ -422,6 +454,12 @@ func texture_inventory()->Dictionary:
 func measure(label:String,seconds:float=-1,movement:Dictionary={})->Dictionary:
  if seconds<0:seconds=float(options.get("sample",config.sample_seconds))
  var rows:Array=[];var began=Time.get_ticks_usec();var previous=began
+ var counters_before=[]
+ if options.get("suite","")=="ablation":
+  for i in population_actors.size():
+   var actor=population_actors[i];var visual=population_visuals[i]
+   actor.measure_calls=true;visual.measure_calls=true
+   counters_before.append([actor.measured_usec,actor.measured_calls,visual.measured_usec,visual.measured_calls])
  while Time.get_ticks_usec()-began<seconds*1000000 or rows.size()<90:
   if movement.has("from"):
    var phase=clampf(float(Time.get_ticks_usec()-began)/1000000.0/seconds,0,1)
@@ -445,6 +483,12 @@ func measure(label:String,seconds:float=-1,movement:Dictionary={})->Dictionary:
   for row in rows:values.append(row[column])
   summary.metrics[fields[column]]=stats(values)
  summary.fps=1000.0/float(summary.metrics.wall_ms.median)
+ if not counters_before.is_empty():
+  summary.actor_cpu=[]
+  for i in population_actors.size():
+   var actor=population_actors[i];var visual=population_visuals[i];var before=counters_before[i]
+   var physics_calls=actor.measured_calls-before[1];var visual_calls=visual.measured_calls-before[3]
+   summary.actor_cpu.append({"node":actor.name,"important":visual.important_character,"physics_calls":physics_calls,"physics_total_us":actor.measured_usec-before[0],"visual_calls":visual_calls,"visual_total_us":visual.measured_usec-before[2]})
  result.samples.append(summary)
  save_json(label,{"fields":fields,"rows":rows,"summary":summary});stage(label)
  return summary
@@ -493,11 +537,13 @@ func distance_benchmark()->void:
 
 func population_benchmark()->void:
  set_view("city_near")
- for count in [0,8,16,32,39]:
+ var max_passive=population_actors.size()-int(config.important_characters)+1
+ for count in [0,8,16,32,64,128]:
   for i in population_actors.size():
-   population_actors[i].process_mode=Node.PROCESS_MODE_INHERIT if i<count else Node.PROCESS_MODE_DISABLED
-   population_visuals[i].visible=i<count
-  await settle(3.0);await measure("population_%d_plus_player"%count)
+   var active=i<count or i>=max_passive
+   population_actors[i].process_mode=Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
+   population_visuals[i].visible=active
+  await settle(3.0);await measure("population_8heroes_%dnpcs"%count)
  for i in population_actors.size():population_actors[i].process_mode=Node.PROCESS_MODE_INHERIT;population_visuals[i].show()
 
 func done()->void:

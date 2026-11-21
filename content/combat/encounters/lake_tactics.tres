@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberEncounterResource" format=3]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_encounter_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/battlefields/lake_tactics.tres" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/prototypes/combat_grid_3d_world.tscn" id="3"]
+[resource]
+script = ExtResource("1")
+encounter_id = "lake_tactics"
+display_name = "Стрелок и грозовой огонёк"
+intro_text = "Мокрая просека у озера."
+battlefield = ExtResource("2")
+arena_scene = ExtResource("3")
+enemy_unit_ids = PackedStringArray("lake_marksman", "lake_storm_wisp")
+victory_xp = 12
+repeatable = true

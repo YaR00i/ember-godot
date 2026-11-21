@@ -107,10 +107,10 @@ static func ground_texture(cells: Dictionary, halo := {}, kind := GROUND_KIND, a
 
 
 static func ground_tuft_mesh(hits: Dictionary, cells: Dictionary, frame: Transform3D,
-		unit: float, seed: int, detail: Vector3) -> ArrayMesh:
+		unit: float, random_seed: int, detail: Vector3) -> ArrayMesh:
 	if detail.z <= 0.0: return null
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed
+	rng.seed = random_seed
 	var keys := hits.keys()
 	keys.sort()
 	var inverse := frame.affine_inverse()

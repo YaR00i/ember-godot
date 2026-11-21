@@ -5,10 +5,12 @@ var actor: Node3D
 var _pivot: Node3D
 var _start := Vector3.ZERO
 var _height := 8.0
+var _world_scale := 1.0
 var _collapsing := false
 
 func play(visual: Node3D, collector: Node3D) -> void:
 	actor = collector
+	_world_scale = (collector as EmberPlayer).tile_size / 16.0 if collector is EmberPlayer else 1.0
 	add_to_group("ember_item_pickup_effects")
 	var bounds := AABB(visual.global_position,Vector3.ZERO)
 	var first := true
@@ -26,7 +28,7 @@ func play(visual: Node3D, collector: Node3D) -> void:
 	_pivot.global_position = bounds.get_center()
 	visual.reparent(_pivot,true)
 	_start = _pivot.global_position
-	_height = maxf(8.0,absf(_destination().y-_start.y)*0.5+4.0)
+	_height = maxf(8.0 * _world_scale, absf(_destination().y - _start.y) * 0.5 + 4.0 * _world_scale)
 	var tween := create_tween()
 	tween.tween_method(_fly,0.0,1.0,0.44)
 	tween.tween_callback(func():_collapsing=true)
@@ -36,7 +38,7 @@ func play(visual: Node3D, collector: Node3D) -> void:
 
 func _destination() -> Vector3:
 	var label := actor.get_node_or_null("Status") as Node3D
-	return (label.global_position if label != null else actor.global_position+Vector3.UP*28.0) + Vector3.UP*3.0
+	return (label.global_position if label != null else actor.global_position + Vector3.UP * 28.0 * _world_scale) + Vector3.UP * 3.0 * _world_scale
 
 func _fly(weight: float) -> void:
 	if not is_instance_valid(actor) or actor.is_queued_for_deletion(): queue_free();return

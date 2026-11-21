@@ -164,22 +164,27 @@ func _run() -> void:
 				if int(progress.flags.get("combat_defeated_tag_swamp", 0)) != 3:
 					errors.append("enemy tag counter lost defeated swamp units")
 				var expected_loot := _reward_totals(expected_report.get("lootRewards", []))
-				var ui := current_scene.find_child("InteractionUI", true, false)
-				if ui == null or str((ui.call("view_state") as Dictionary).get("mode", "")) != "reward":
-					errors.append("returned world did not present the outcome action")
-				else:
-					for _index in 10:
-						var ui_state := ui.call("view_state") as Dictionary
-						if not bool(ui_state.get("scriptActive", false)):
-							break
-						ui.call("advance")
-						await process_frame
+				var ui := current_scene.find_child("InteractionUI", true, false) as EmberInteractionUi
+				if ui == null or ui.blocks_movement():
+					errors.append("battle rewards blocked input after return to exploration")
+				var toast := current_scene.find_child("CombatRewardUpdate", true, false) as Control
+				var receipt := _label_texts(toast) if toast != null else ""
+				var granted_coins := 5 + int(expected_loot.get("coin", 0))
+				if toast == null or not toast.is_visible_in_tree() or toast.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+					errors.append("the battle reward notification is missing or consumes pointer input")
+				elif not ("Монета +%d" % granted_coins) in receipt or not "Чай цинсинь +1" in receipt:
+					errors.append("the notification did not combine fixed and rolled loot: " + receipt)
 				if int(progress.inventory.get("coin", 0)) != before_coins + 5 + int(expected_loot.get("coin", 0)):
 					errors.append("victory queue did not grant fixed coins and rolled coins once")
 				if int(progress.inventory.get("herb", 0)) != before_herbs - 1 + int(expected_loot.get("herb", 0)):
 					errors.append("battle consumption and victory herb loot were not applied exactly once")
 				if int(progress.inventory.get("qingxin_tea", 0)) != before_tea + int(expected_loot.get("qingxin_tea", 0)):
 					errors.append("victory queue did not grant elite loot once")
+				var saved := EmberExploreState.new()
+				saved.storage_root = progress.storage_root
+				if not saved.load_autosave() or saved.inventory != progress.inventory:
+					errors.append("victory inventory was not saved before the notification expired")
+				saved.free()
 	EmberCombatTransition.clear_for_test()
 	if not errors.is_empty():
 		printerr("FAIL encounter transition")
@@ -201,7 +206,7 @@ func _run() -> void:
 	print("  actual fixture autosave restores departure XZ; saved source scene remains unchanged")
 	print("  radial battle HUD -> victory modal -> Continue returns to exploration")
 	print("  party XP/level-up, fallen-at-1 rule and spent inventory return once")
-	print("  repeated Continue cannot apply progression or grant rewards twice")
+	print("  fixed and rolled rewards share a click-through notification and survive autosave; repeated Continue grants once")
 	quit(0)
 
 

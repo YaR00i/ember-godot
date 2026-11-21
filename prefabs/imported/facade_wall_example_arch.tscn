@@ -1,0 +1,21 @@
+[gd_scene format=3 uid="uid://bvn7lmdfj00ei"]
+
+[ext_resource type="PackedScene" uid="uid://c0xyx7ero3mdo" path="res://content/mesh_models/facade_wall_example_arch/source.glb" id="1_32ima"]
+
+[node name="facade_wall_example_arch" type="Node3D" unique_id=438068606]
+metadata/ember_import_source = "res://content/mesh_models/facade_wall_example_arch/source.glb"
+metadata/ember_facade_slot = "wall"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_wall_example_arch/authoring/detail.blend",
+&"cutout": PackedVector2Array(-0.96, 0, -0.96, 1.6575, -0.94541544, 1.8098763, -0.9021049, 1.9576226, -0.83138436, 2.09625, -0.73540264, 2.2215462, -0.6170761, 2.329704, -0.48, 2.4174373, -0.32833934, 2.4820802, -0.16670226, 2.521669, 5.878305e-17, 2.535, 0.16670226, 2.521669, 0.32833934, 2.4820802, 0.48, 2.4174373, 0.6170761, 2.329704, 0.73540264, 2.2215462, 0.83138436, 2.09625, 0.9021049, 1.9576226, 0.94541544, 1.8098763, 0.96, 1.6575, 0.96, 0),
+&"cutout_center": 2.0,
+&"cutout_size": Vector2(1.92, 2.535),
+"half_depth": 0.1875,
+"size": Vector2(4, 3.25),
+"start": -2.0,
+&"title": "Арка с проходом · пример"
+}
+
+[node name="Source" parent="." unique_id=688163967 instance=ExtResource("1_32ima")]
+
+[editable path="Source"]

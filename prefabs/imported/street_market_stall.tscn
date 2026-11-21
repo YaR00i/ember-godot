@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/street_market_stall.tscn" id="1_p0t4b"]
+
+[node name="street_market_stall" type="Node3D" unique_id=502356024]
+metadata/ember_import_source = "res://prefabs/construction_parts/street_market_stall.tscn"
+metadata/ember_warehouse_provenance = {
+"credit": "market-stall-94937d by Polyfork, CC BY 4.0. Scaled, centered and given a collision shape in Ember.",
+"file": "market-stall-94937d.glb",
+"key": "street_market_stall",
+"license": "CC BY 4.0",
+"pack": "Polyfork Medieval Village",
+"source": "https://polyfork.dev/asset/market-stall-94937d"
+}
+
+[node name="Source" parent="." unique_id=1800624369 instance=ExtResource("1_p0t4b")]
+
+[editable path="Source"]

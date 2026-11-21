@@ -36,7 +36,7 @@ static func area(parent: Node3D, name: String, at: Vector3, size: Vector3, mask:
 	node.add_child(shape)
 	return node
 
-static func build(map_id := "landscape_compact") -> Node3D:
+static func build(map_id := EmberMapTransition.DEFAULT_MAP_ID) -> Node3D:
 	var kit := preload("res://scripts/ember_mechanism_circuit.gd").new() as Node3D
 	kit.name = "Mechanism"
 	kit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
@@ -103,7 +103,7 @@ static func item_visual(body: RigidBody3D, item_id: String, collider: bool) -> v
 		shape.shape.size = Vector3.ONE * 16.0
 		body.add_child(shape)
 
-static func build_workshop(map_id := "landscape_compact") -> Node3D:
+static func build_workshop(map_id := EmberMapTransition.DEFAULT_MAP_ID) -> Node3D:
 	var kit := build(map_id)
 	var second_plate := area(kit, "PlateB", Vector3(0, 14, 0), Vector3(30, 28, 30), 4)
 	second_plate.position = Vector3(40, 0, 0)

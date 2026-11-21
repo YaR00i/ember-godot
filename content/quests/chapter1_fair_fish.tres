@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "chapter1_fair_fish"
+definition = {
+  "id": "chapter1_fair_fish",
+  "titleRu": "Рыба для повара",
+  "summaryRu": "Принести повару три полосатых окуня для ярмарочного блюда.",
+  "statusFlagId": "chapter1_fair_fish_status",
+  "startExplicitly": true,
+  "objectives": [
+    {
+      "id": "deliver",
+      "flagId": "chapter1_fair_fish_dish",
+      "progressMode": "handover",
+      "handoverItemId": "chapter1_perch",
+      "requiredCount": 3,
+      "textRu": "Принести повару три полосатых окуня для ярмарочного блюда",
+      "directionRu": "Удочка стоит у воды на дальнем берегу. Повар ждёт у западного прилавка на площади."
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/square_zinc_downspout.tscn" id="1_5mfdl"]
+
+[node name="square_zinc_downspout" type="Node3D" unique_id=124461554]
+metadata/ember_import_source = "res://prefabs/construction_parts/square_zinc_downspout.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=1049392512 instance=ExtResource("1_5mfdl")]
+
+[node name="Pipe" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.125, 0.091)
+
+[node name="Inlet" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.055, 0.048)
+
+[node name="UpperBend" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 0.9820042, 0.1888589, 0, -0.1888589, 0.9820042, 0, 0.847, 0.071)
+
+[node name="Outlet" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 0.5816831, 0.8134155, 0, -0.8134155, 0.5816831, 0, -1.077, 0.151)
+
+[node name="Collar" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.71, 0.079)
+
+[node name="Bracket" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.71, 0.032)
+
+[node name="Collar2" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.18, 0.079)
+
+[node name="Bracket2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.18, 0.032)
+
+[node name="Collar3" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.69, 0.079)
+
+[node name="Bracket3" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.69, 0.032)
+
+[editable path="Source"]

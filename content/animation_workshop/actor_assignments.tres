@@ -1,0 +1,22 @@
+[gd_resource type="Resource" format=3 uid="uid://chlemjw37w438"]
+
+[ext_resource type="Script" uid="uid://oivm4edwx2ks" path="res://scripts/ember_actor_animations.gd" id="1_uu7ve"]
+
+[resource]
+script = ExtResource("1_uu7ve")
+actors = {
+"mira": {
+"idle": {
+"clip": "running",
+"family": "vroid",
+"library": "res://content/animation_workshop/variants/running-723565232.res",
+"model": "res://assets/local_characters/hoshi/mira_avatar.scn"
+},
+"walk": {
+"clip": "walk_adventure_stowed",
+"family": "vroid",
+"library": "res://content/animation_workshop/variants/walk_adventure_stowed-2469865258.res",
+"model": "res://assets/local_characters/hoshi/mira_avatar.scn"
+}
+}
+}

@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/round_copper_downspout.tscn" id="1_qwnp1"]
+
+[node name="round_copper_downspout" type="Node3D" unique_id=1757897901]
+metadata/ember_import_source = "res://prefabs/construction_parts/round_copper_downspout.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=210116950 instance=ExtResource("1_qwnp1")]
+
+[node name="Pipe" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.13, 0.105)
+
+[node name="Inlet" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.077, 0.058)
+
+[node name="UpperBend" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 0.97589743, 0.21822962, 0, -0.21822962, 0.97589743, 0, 0.85, 0.082)
+
+[node name="Outlet" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 0.589788, 0.8075581, 0, -0.8075581, 0.589788, 0, -1.118, 0.168)
+
+[node name="Collar" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.77, 0.105)
+
+[node name="Bracket" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.77, 0.05)
+
+[node name="Collar2" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 0.105)
+
+[node name="Bracket2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.09, 0.05)
+
+[node name="Collar3" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0.105)
+
+[node name="Bracket3" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0.05)
+
+[editable path="Source"]

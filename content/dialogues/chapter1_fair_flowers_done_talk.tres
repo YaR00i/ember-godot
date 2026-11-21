@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_fair_flowers_done_talk"
+document = {
+  "id": "chapter1_fair_flowers_done_talk",
+  "nameRu": "Цветы для оформления · готово",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Оформитель",
+      "textRu": "Гирлянда уже наверху. Теперь можно и фонари развесить.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

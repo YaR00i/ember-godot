@@ -79,7 +79,7 @@ func _refresh() -> void:
 		_profile.positioning_behavior_label(),
 		_profile.target_priority_label(),
 		_profile.action_priority_label(),
-		"приоритет" if _profile.prefer_elemental_reactions else "обычный порядок",
+		"приоритет с учётом риска для своих" if _profile.prefer_elemental_reactions else "обычный порядок",
 		low_hp,
 		_profile.description,
 	]

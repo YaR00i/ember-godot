@@ -4,7 +4,7 @@
 [ext_resource type="ArrayMesh" path="res://content/mesh_models/coastal_rock/prepared/de5bf27f61f9ae2c/voxel-boundary.res" id="2_eletq"]
 [ext_resource type="Shape3D" path="res://content/mesh_models/coastal_rock/prepared/de5bf27f61f9ae2c/collision.res" id="3_jddhd"]
 
-[node name="vox_external_coastal_rock" type="Node3D" unique_id=55360744]
+[node name="vox_external_coastal_rock" type="Node3D" unique_id=55360744 groups=["ember_camera_occluder"]]
 script = ExtResource("1_o0vf2")
 model_id = "vox_external_coastal_rock"
 metadata/ember_solid_source = true

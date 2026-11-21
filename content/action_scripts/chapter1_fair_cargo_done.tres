@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "chapter1_fair_cargo_done"
+document = {
+  "id": "chapter1_fair_cargo_done",
+  "nameRu": "Груз торговца · ассортимент",
+  "steps": [
+    {
+      "type": "open_shop",
+      "shopId": "chapter1_fair_merchant"
+    }
+  ]
+}

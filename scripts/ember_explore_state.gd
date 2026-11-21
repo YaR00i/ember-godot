@@ -5,7 +5,7 @@ extends Node
 ## they are never serialized beside the canonical `party` payload.
 
 const QuestCatalog = preload("res://scripts/ember_quest_catalog.gd")
-const EmberPartyState = preload("res://scripts/ember_party_state.gd")
+const PartyState = preload("res://scripts/ember_party_state.gd")
 const GameStart = preload("res://scripts/ember_game_start_resource.gd")
 const WorldItems = preload("res://scripts/ember_world_items.gd")
 
@@ -33,7 +33,7 @@ var inventory: Dictionary = {}
 var world_items: Dictionary = {}
 var shop_stock: Dictionary = {}
 var party: Dictionary = {}
-var active_hero_ids: Array[String] = EmberPartyState.HERO_IDS.duplicate()
+var active_hero_ids: Array[String] = PartyState.HERO_IDS.duplicate()
 # Process-local transaction guard, owned/cleared by CombatTransition.
 var combat_party_locked := false
 var battle_strategy: Array[String] = []
@@ -45,7 +45,7 @@ var max_hp := DEFAULT_MAX_HP
 var playtime_seconds := 0.0
 # Session preference, intentionally excluded from gameplay save v2.
 var party_follow_mode := "formation"
-var exploration_leader_id := EmberPartyState.LEADER_ID
+var exploration_leader_id := PartyState.LEADER_ID
 
 var _map_id := EmberMapTransition.DEFAULT_MAP_ID
 var _player: Node3D
@@ -62,7 +62,11 @@ var _item_definitions_cache_ready := false
 
 
 func _ready() -> void:
-	if not Engine.is_editor_hint() and EmberCombatTransition.isolated_editor_process_requested():
+	if not Engine.is_editor_hint() and (
+		EmberCombatTransition.isolated_editor_process_requested()
+		or "--actor-animation-review" in OS.get_cmdline_user_args()
+		or "--mira-slots-review" in OS.get_cmdline_user_args()
+	):
 		persistence_enabled = false
 		restore_enabled = false
 		storage_root = "user://ember-library-lab/%d/saves" % OS.get_process_id()
@@ -95,7 +99,7 @@ func _boot_new_game() -> void:
 	# No save could be loaded. Keep a playable neutral session, but prevent an
 	# invalid/missing author recipe from overwriting the user's persistent saves.
 	persistence_enabled = false
-	_initialize_new_game({"party": EmberPartyState.new_game(_items()), "inventory": {EmberEconomy.WALLET_ITEM_ID: 20} if _items().has(EmberEconomy.WALLET_ITEM_ID) else {}})
+	_initialize_new_game({"party": PartyState.new_game(_items()), "inventory": {EmberEconomy.WALLET_ITEM_ID: 20} if _items().has(EmberEconomy.WALLET_ITEM_ID) else {}})
 	push_warning("Ember: временная сессия со стандартным стартом; сохранение отключено до исправления Старт игры.")
 
 
@@ -104,8 +108,8 @@ func _initialize_new_game(recipe: Dictionary) -> void:
 	world_items = {}
 	shop_stock = {}
 	party = recipe.party
-	active_hero_ids = EmberPartyState.HERO_IDS.duplicate()
-	battle_strategy = EmberPartyState.normalize_battle_strategy([])
+	active_hero_ids = PartyState.HERO_IDS.duplicate()
+	battle_strategy = PartyState.normalize_battle_strategy([])
 	_sync_compatibility_from_party()
 	opened_chests = []
 	flags = {}
@@ -117,7 +121,7 @@ func _initialize_new_game(recipe: Dictionary) -> void:
 	_saved_y = null
 	_saved_elev = null
 	_saved_tile = {"tx": 0, "ty": 0}
-	exploration_leader_id = EmberPartyState.LEADER_ID
+	exploration_leader_id = PartyState.LEADER_ID
 	economy_changed.emit()
 	progress_changed.emit()
 	exploration_leader_changed.emit(exploration_leader_id)
@@ -137,6 +141,8 @@ func set_exploration_leader(hero_id: String) -> bool:
 		return false
 	if exploration_leader_id == clean_id:
 		return true
+	if exploration_leader_id in active_hero_ids and not can_interrupt_companion_hold():
+		return false
 	exploration_leader_id = clean_id
 	exploration_leader_changed.emit(exploration_leader_id)
 	return true
@@ -151,14 +157,23 @@ func next_exploration_leader() -> String:
 
 
 func set_active_hero_ids(raw: Variant, autosave := true) -> bool:
-	if combat_party_locked or not EmberPartyState.valid_active_hero_ids(raw):
+	if combat_party_locked or not PartyState.valid_active_hero_ids(raw):
 		return false
-	active_hero_ids = EmberPartyState.normalize_active_hero_ids(raw)
+	var next := PartyState.normalize_active_hero_ids(raw)
+	if active_hero_ids != next and not can_interrupt_companion_hold():
+		return false
+	active_hero_ids = next
 	_ensure_active_leader()
 	progress_changed.emit()
 	if autosave:
 		save_autosave()
 	return true
+
+
+func can_interrupt_companion_hold() -> bool:
+	if _restore_pending or not is_instance_valid(_player) or not _player.has_method("can_interrupt_companion_hold"):
+		return true
+	return _player.can_interrupt_companion_hold()
 
 
 func _ensure_active_leader() -> void:
@@ -415,9 +430,19 @@ func exchange_items(costs: Dictionary, rewards: Dictionary, autosave := true, _h
 	return _commit_item_exchange(preview, _handover_flag, [], autosave)
 
 
-func _commit_item_exchange(preview: Dictionary, completion_flag: String, updates: Array[Dictionary], autosave: bool) -> Dictionary:
+func install_socket_item(flag: String, item_id: String) -> bool:
+	if not flag.begins_with("mechanism_socket_") or flags.has(flag) or combat_party_locked:
+		return false
+	var preview := preview_exchange({item_id: 1}, {})
+	if not preview.ok:
+		return false
+	_commit_item_exchange(preview, flag, [], true, item_id)
+	return true
+
+
+func _commit_item_exchange(preview: Dictionary, completion_flag: String, updates: Array[Dictionary], autosave: bool, completion_value: Variant = true) -> Dictionary:
 	inventory = preview.inventory
-	if not completion_flag.is_empty(): flags[completion_flag] = true
+	if not completion_flag.is_empty(): flags[completion_flag] = completion_value
 	_apply_world_action_updates(updates)
 	economy_changed.emit()
 	progress_changed.emit()
@@ -536,6 +561,20 @@ func destroy_world_item(id: String) -> bool:
 	save_autosave()
 	return true
 
+func deliver_quest_world_item(pickup_id: String, completion_flag: String) -> bool:
+	if combat_party_locked or flags.get(completion_flag, false) == true:
+		return false
+	var row: Dictionary = world_items.get(pickup_id, {})
+	if int(row.get("count", 0)) <= 0 or row.has("carrierHeroId"):
+		return false
+	var permission := QuestCatalog.authored_flag_transition(completion_flag, true, flags)
+	if not permission.get("quest", false) or not permission.allowed:
+		return false
+	# Save the consumed record and completed objective together.
+	row.count = 0
+	return set_flag(completion_flag, true)
+
+
 func pickup_world_item(id: String, autosave := true) -> Dictionary:
 	if combat_party_locked or not world_items.has(id): return {"ok":false,"reason":"missing_item"}
 	var row: Dictionary = world_items[id]
@@ -560,7 +599,7 @@ func pickup_world_item(id: String, autosave := true) -> Dictionary:
 
 
 func inventory_view() -> Dictionary:
-	return inventory_view_for_member(EmberPartyState.LEADER_ID)
+	return inventory_view_for_member(PartyState.LEADER_ID)
 
 
 func inventory_view_for_member(hero_id: String) -> Dictionary:
@@ -568,7 +607,7 @@ func inventory_view_for_member(hero_id: String) -> Dictionary:
 		return {}
 	_sync_party_from_compatibility()
 	var items := _items()
-	var member := EmberPartyState.member_view(party, hero_id, items)
+	var member := PartyState.member_view(party, hero_id, items)
 	if member.is_empty():
 		return {}
 	member["items"] = EmberEquipment.inventory_views(inventory, items)
@@ -577,31 +616,31 @@ func inventory_view_for_member(hero_id: String) -> Dictionary:
 
 func party_view() -> Array[Dictionary]:
 	_sync_party_from_compatibility()
-	return EmberPartyState.views(party, _items(), active_hero_ids)
+	return PartyState.views(party, _items(), active_hero_ids)
 
 
 func party_member_view(hero_id: String) -> Dictionary:
 	_sync_party_from_compatibility()
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {}
 	# The compatibility sync already normalized the entire party, including
 	# retired equipment recovery. HUD reads must not repeat that work.
-	return EmberPartyState._member_view_from_normalized(party, hero_id, _items())
+	return PartyState._member_view_from_normalized(party, hero_id, _items())
 
 
 func equip_item(item_id: String, slot := "") -> Dictionary:
-	return equip_item_for_member(EmberPartyState.LEADER_ID, item_id, slot)
+	return equip_item_for_member(PartyState.LEADER_ID, item_id, slot)
 
 
 func equip_item_for_member(hero_id: String, item_id: String, slot := "") -> Dictionary:
 	if hero_id not in active_hero_ids:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	_sync_party_from_compatibility()
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	var items := _items()
 	var item: Dictionary = items.get(item_id.strip_edges(), {})
-	if not item.is_empty() and not EmberPartyState.equipment_allowed(item, hero_id):
+	if not item.is_empty() and not PartyState.equipment_allowed(item, hero_id):
 		return {"ok": false, "reason": "wrong_hero", "inventory": inventory.duplicate(true)}
 	var member: Dictionary = party.get(hero_id, {})
 	var result := EmberEquipment.equip(
@@ -616,14 +655,14 @@ func equip_item_for_member(hero_id: String, item_id: String, slot := "") -> Dict
 
 
 func unequip_slot(slot: String) -> Dictionary:
-	return unequip_slot_for_member(EmberPartyState.LEADER_ID, slot)
+	return unequip_slot_for_member(PartyState.LEADER_ID, slot)
 
 
 func unequip_slot_for_member(hero_id: String, slot: String) -> Dictionary:
 	if hero_id not in active_hero_ids:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	_sync_party_from_compatibility()
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	var member: Dictionary = party.get(hero_id, {})
 	var result := EmberEquipment.unequip(
@@ -637,14 +676,14 @@ func unequip_slot_for_member(hero_id: String, slot: String) -> Dictionary:
 
 
 func use_item(item_id: String, autosave := true) -> Dictionary:
-	return use_item_on_member(EmberPartyState.LEADER_ID, item_id, autosave)
+	return use_item_on_member(PartyState.LEADER_ID, item_id, autosave)
 
 
 func use_item_on_member(hero_id: String, item_id: String, autosave := true) -> Dictionary:
 	if hero_id not in active_hero_ids:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	_sync_party_from_compatibility()
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	var member: Dictionary = party.get(hero_id, {})
 	var item := (_items().get(item_id.strip_edges(), {}) as Dictionary)
@@ -660,7 +699,7 @@ func use_item_on_member(hero_id: String, item_id: String, autosave := true) -> D
 		return result
 	inventory = result.get("inventory", {}).duplicate(true)
 	member["equipment"] = EmberEquipment.normalize(result.get("equipment", {}))
-	var derived := EmberPartyState.derived_stats(hero_id, member, _items())
+	var derived := PartyState.derived_stats(hero_id, member, _items())
 	var before := int(member.get("hp", 0))
 	var before_mp := int(member.get("mp", 0))
 	if before <= 0 and int(result.get("reviveHp", 0)) > 0:
@@ -684,16 +723,16 @@ func use_item_on_member(hero_id: String, item_id: String, autosave := true) -> D
 
 
 func apply_damage(raw_damage: float, autosave := true) -> Dictionary:
-	return apply_damage_to_member(EmberPartyState.LEADER_ID, raw_damage, autosave)
+	return apply_damage_to_member(PartyState.LEADER_ID, raw_damage, autosave)
 
 
 func apply_damage_to_member(hero_id: String, raw_damage: float, autosave := true) -> Dictionary:
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero"}
-	if hero_id == EmberPartyState.LEADER_ID:
+	if hero_id == PartyState.LEADER_ID:
 		_sync_party_from_compatibility()
 	var member: Dictionary = party.get(hero_id, {})
-	var derived := EmberPartyState.derived_stats(hero_id, member, _items())
+	var derived := PartyState.derived_stats(hero_id, member, _items())
 	var member_hp := float(member.get("hp", 0.0))
 	var member_max_hp := float(derived.get("maxHp", 1.0))
 	var raw := raw_damage if is_finite(raw_damage) else 0.0
@@ -731,16 +770,16 @@ func apply_damage_to_member(hero_id: String, raw_damage: float, autosave := true
 
 
 func respawn(autosave := true) -> Dictionary:
-	return respawn_member(EmberPartyState.LEADER_ID, autosave)
+	return respawn_member(PartyState.LEADER_ID, autosave)
 
 
 func respawn_member(hero_id: String, autosave := true) -> Dictionary:
-	if hero_id not in EmberPartyState.HERO_IDS:
+	if hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero"}
-	if hero_id == EmberPartyState.LEADER_ID:
+	if hero_id == PartyState.LEADER_ID:
 		_sync_party_from_compatibility()
 	var member: Dictionary = party.get(hero_id, {})
-	var derived := EmberPartyState.derived_stats(hero_id, member, _items())
+	var derived := PartyState.derived_stats(hero_id, member, _items())
 	var member_hp := float(member.get("hp", 0.0))
 	var member_max_hp := float(derived.get("maxHp", 1.0))
 	if member_hp > 0.0:
@@ -764,8 +803,22 @@ func respawn_member(hero_id: String, autosave := true) -> Dictionary:
 	}
 
 
-func shop_view(shop_id: String) -> Dictionary:
+func _available_shop(shop_id: String) -> Dictionary:
 	var shop := EmberInteractionContent.shop_definition(shop_id)
+	if shop.is_empty():
+		return shop
+	var listings: Array = shop.get("listings", [])
+	shop["listings"] = listings.filter(func(listing: Variant) -> bool:
+		if not listing is Dictionary:
+			return false
+		var required_flag := str(listing.get("requiredFlagId", ""))
+		return required_flag.is_empty() or flags.get(required_flag, false) == true
+	)
+	return shop
+
+
+func shop_view(shop_id: String) -> Dictionary:
+	var shop := _available_shop(shop_id)
 	if shop.is_empty():
 		return {}
 	var remaining := _remaining_for_shop(shop)
@@ -787,7 +840,7 @@ func shop_view(shop_id: String) -> Dictionary:
 
 
 func buy(shop_id: String, item_id: String) -> Dictionary:
-	var shop := EmberInteractionContent.shop_definition(shop_id)
+	var shop := _available_shop(shop_id)
 	var result := EmberEconomy.buy(
 		shop,
 		item_id,
@@ -800,7 +853,7 @@ func buy(shop_id: String, item_id: String) -> Dictionary:
 
 
 func sell(shop_id: String, item_id: String) -> Dictionary:
-	var shop := EmberInteractionContent.shop_definition(shop_id)
+	var shop := _available_shop(shop_id)
 	var result := EmberEconomy.sell(
 		shop,
 		item_id,
@@ -814,7 +867,7 @@ func sell(shop_id: String, item_id: String) -> Dictionary:
 
 func combat_party_snapshot() -> Dictionary:
 	_sync_party_from_compatibility()
-	return EmberPartyState.battle_snapshot(party, _items())
+	return PartyState.battle_snapshot(party, _items())
 
 
 func combat_inventory_snapshot() -> Dictionary:
@@ -822,11 +875,11 @@ func combat_inventory_snapshot() -> Dictionary:
 
 
 func combat_strategy_snapshot() -> Array[String]:
-	return EmberPartyState.normalize_battle_strategy(battle_strategy).duplicate()
+	return PartyState.normalize_battle_strategy(battle_strategy).duplicate()
 
 
 func set_battle_strategy(raw: Variant) -> Array[String]:
-	battle_strategy = EmberPartyState.normalize_battle_strategy(raw)
+	battle_strategy = PartyState.normalize_battle_strategy(raw)
 	progress_changed.emit()
 	return battle_strategy.duplicate()
 
@@ -838,7 +891,7 @@ func apply_combat_result(
 	victory := false,
 ) -> void:
 	_sync_party_from_compatibility()
-	party = EmberPartyState.apply_combat_result(
+	party = PartyState.apply_combat_result(
 		party,
 		combat_state,
 		_items(),
@@ -1001,13 +1054,19 @@ func _apply_v2_payload(data: Dictionary, pending_restore: bool) -> void:
 	var items := _items()
 	inventory = EmberEconomy.compact_counts(data.get("inventory", {}))
 	world_items = WorldItems.normalize(data.get("worldItems",{}))
+	# The coast scene will register uncollected quest pickups at their new positions.
+	for id in ["shore_message_bottle", "shore_shell_1", "shore_shell_2", "shore_shell_3"]:
+		var item: Dictionary = world_items.get(id, {})
+		if item.get("mapId") == "landscape_compact" and int(item.get("count", 0)) > 0 \
+				and not item.has("physical"):
+			world_items.erase(id)
 	shop_stock = _parse_shop_stock(data.get("shopStock", {}))
 	opened_chests = _parse_string_array(data.get("openedChests", []))
 	flags = _parse_flags(data.get("flags", {}))
-	var normalized := EmberPartyState.normalize(data.get("party", {}), items)
+	var normalized := PartyState.normalize(data.get("party", {}), items)
 	party = normalized.get("party", {}).duplicate(true)
-	battle_strategy = EmberPartyState.normalize_battle_strategy(data.get("battleStrategy", []))
-	active_hero_ids = EmberPartyState.normalize_active_hero_ids(data.get("activeHeroIds", null))
+	battle_strategy = PartyState.normalize_battle_strategy(data.get("battleStrategy", []))
+	active_hero_ids = PartyState.normalize_active_hero_ids(data.get("activeHeroIds", null))
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
 	playtime_seconds = maxf(0.0, float(data.get("playtimeSeconds", 0.0)))
 	_sync_compatibility_from_party()
@@ -1017,10 +1076,15 @@ func _apply_v2_payload(data: Dictionary, pending_restore: bool) -> void:
 	progress_changed.emit()
 
 
-func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
+func capture_world_items() -> void:
 	if is_inside_tree():
 		for body in get_tree().get_nodes_in_group("ember_world_item_bodies"):
-			if body.get("progress_state") == self: body.capture_progress()
+			if body.get("progress_state") == self:
+				body.capture_progress()
+
+
+func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
+	capture_world_items()
 	_sync_party_from_compatibility()
 	var pos := _current_save_position()
 	var tx := floori(pos.x / _tile_size)
@@ -1040,9 +1104,9 @@ func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
 		"elev": pos.y,
 		"inventory": EmberEconomy.compact_counts(inventory),
 		"worldItems": WorldItems.normalize(world_items),
-		"party": EmberPartyState.serialize(party, _items()),
+		"party": PartyState.serialize(party, _items()),
 		"activeHeroIds": active_hero_ids.duplicate(),
-		"battleStrategy": EmberPartyState.normalize_battle_strategy(battle_strategy),
+		"battleStrategy": PartyState.normalize_battle_strategy(battle_strategy),
 		"openedChests": _parse_string_array(opened_chests),
 		"shopStock": _parse_shop_stock(shop_stock),
 		"flags": _parse_flags(flags),
@@ -1316,16 +1380,16 @@ func _migrate_legacy_slot(slot: int) -> bool:
 	shop_stock = _parse_shop_stock(legacy.get("shopStock", {}))
 	opened_chests = _parse_string_array(legacy.get("openedChests", []))
 	flags = _parse_flags(legacy.get("flags", {}))
-	party = EmberPartyState.new_game(items)
-	battle_strategy = EmberPartyState.normalize_battle_strategy([])
-	active_hero_ids = EmberPartyState.HERO_IDS.duplicate()
-	var leader: Dictionary = party.get(EmberPartyState.LEADER_ID, {})
+	party = PartyState.new_game(items)
+	battle_strategy = PartyState.normalize_battle_strategy([])
+	active_hero_ids = PartyState.HERO_IDS.duplicate()
+	var leader: Dictionary = party.get(PartyState.LEADER_ID, {})
 	leader["equipment"] = _parse_equipment(legacy.get("equipment", {}))
-	party[EmberPartyState.LEADER_ID] = leader
-	var normalized := EmberPartyState.normalize(party, items)
+	party[PartyState.LEADER_ID] = leader
+	var normalized := PartyState.normalize(party, items)
 	party = normalized.get("party", {}).duplicate(true)
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
-	leader = party.get(EmberPartyState.LEADER_ID, {})
+	leader = party.get(PartyState.LEADER_ID, {})
 	var old_max: float
 	if _is_finite_number(legacy.get("maxHp", null)) and float(legacy.get("maxHp", 0.0)) > 0.0:
 		old_max = float(legacy["maxHp"])
@@ -1334,9 +1398,9 @@ func _migrate_legacy_slot(slot: int) -> bool:
 	var old_hp := old_max
 	if _is_finite_number(legacy.get("hp", null)):
 		old_hp = clampf(float(legacy.get("hp", old_max)), 0.0, old_max)
-	var leader_max := int(EmberPartyState.derived_stats(EmberPartyState.LEADER_ID, leader, items).get("maxHp", 1))
+	var leader_max := int(PartyState.derived_stats(PartyState.LEADER_ID, leader, items).get("maxHp", 1))
 	leader["hp"] = clampi(roundi(float(leader_max) * old_hp / maxf(1.0, old_max)), 0, leader_max)
-	party[EmberPartyState.LEADER_ID] = leader
+	party[PartyState.LEADER_ID] = leader
 	playtime_seconds = maxf(0.0, float(legacy.get("playtimeSeconds", 0.0)))
 	# Preserve the historical location in the converted file; relocation is a
 	# runtime load decision applied below, never old coordinates on a new map.
@@ -1379,7 +1443,7 @@ func _metadata_from_payload(data: Dictionary, kind: String, slot: int) -> Dictio
 	if typeof(party_raw) == TYPE_DICTIONARY:
 		party_count = 0
 		alive_count = 0
-		var saved_active := EmberPartyState.normalize_active_hero_ids(data.get("activeHeroIds", null))
+		var saved_active := PartyState.normalize_active_hero_ids(data.get("activeHeroIds", null))
 		for hero_id in saved_active:
 			var raw_member: Variant = party_raw.get(hero_id, {})
 			if typeof(raw_member) != TYPE_DICTIONARY:
@@ -1427,17 +1491,17 @@ func _empty_metadata(kind: String, slot: int) -> Dictionary:
 func _sync_party_from_compatibility() -> void:
 	var items := _items()
 	if party.is_empty():
-		party = EmberPartyState.new_game(items)
-	var leader: Dictionary = party.get(EmberPartyState.LEADER_ID, {})
+		party = PartyState.new_game(items)
+	var leader: Dictionary = party.get(PartyState.LEADER_ID, {})
 	# Preserve raw legacy keys until Party normalization returns retired items.
 	leader["equipment"] = equipment.duplicate(true)
-	var derived := EmberPartyState.derived_stats(EmberPartyState.LEADER_ID, leader, items)
+	var derived := PartyState.derived_stats(PartyState.LEADER_ID, leader, items)
 	leader["hp"] = clampi(roundi(hp), 0, int(derived.get("maxHp", 1)))
-	party[EmberPartyState.LEADER_ID] = leader
-	var normalized := EmberPartyState.normalize(party, items)
+	party[PartyState.LEADER_ID] = leader
+	var normalized := PartyState.normalize(party, items)
 	party = normalized.get("party", {}).duplicate(true)
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
-	_sync_compatibility_from_party(EmberPartyState._member_view_from_normalized(party, EmberPartyState.LEADER_ID, items))
+	_sync_compatibility_from_party(PartyState._member_view_from_normalized(party, PartyState.LEADER_ID, items))
 
 
 func _return_unequipped_items(item_ids: Array, _catalog: Dictionary) -> void:
@@ -1453,7 +1517,7 @@ func _sync_compatibility_from_party(view: Dictionary = {}) -> void:
 	# Mutating callers still use the validating path. A caller that just
 	# normalized the party can pass its leader view without another full pass.
 	if view.is_empty():
-		view = EmberPartyState.member_view(party, EmberPartyState.LEADER_ID, _items())
+		view = PartyState.member_view(party, PartyState.LEADER_ID, _items())
 	if view.is_empty():
 		return
 	equipment = EmberEquipment.normalize(view.get("equipment", {}))

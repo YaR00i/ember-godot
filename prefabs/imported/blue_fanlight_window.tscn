@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/blue_fanlight_window.tscn" id="1_qhn6n"]
+
+[node name="blue_fanlight_window" type="Node3D" unique_id=652972447]
+metadata/ember_import_source = "res://prefabs/construction_parts/blue_fanlight_window.tscn"
+metadata/ember_facade_slot = "window"
+
+[node name="Source" parent="." unique_id=1691739645 instance=ExtResource("1_qhn6n")]
+
+[node name="Lintel" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+
+[node name="Jamb" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.335, 0.5, 0)
+
+[node name="Jamb2" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.335, 0.5, 0)
+
+[node name="Sill" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.045, 0)
+
+[node name="MainLight" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.38, 0)
+
+[node name="Fanlight" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.784, 0)
+
+[node name="Transom" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.669, 0)
+
+[node name="Mullion" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.12, 0.782, 0)
+
+[node name="Mullion2" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, 0.782, 0)
+
+[editable path="Source"]

@@ -214,6 +214,8 @@ static func command_ids_for_current_actor(state: Dictionary, include_items := tr
 	for action_id in ["ignite_leaves", "quench_leaves", "freeze_surface"]:
 		if not eligible_target_cells(state, action_id).is_empty():
 			result.append(action_id)
+	if not eligible_target_cells(state, "break_barrier").is_empty():
+		result.append("break_barrier")
 	if include_items and str(unit_definition(state, actor_id).get("team", "")) == "hero":
 		result.append_array(combat_item_ids(state))
 	return result
@@ -463,7 +465,8 @@ static func _target_cells(state: Dictionary, action_id: String, check_position: 
 		or action.is_empty()
 		or str(action.get("target", "")) != "cell"
 		or not state.has("grid")
-		or (not synthetic_throw and not action.has("surfaceTag") and action_id not in actor.get("actions", []))
+		or (action_id == "break_barrier" and actor.get("team") != "hero")
+		or (not synthetic_throw and not action.has("surfaceTag") and action_id != "break_barrier" and action_id not in actor.get("actions", []))
 		or (not held_target_id(state, actor_id).is_empty() and not synthetic_throw)
 		or int(actor.get("mp", 0)) < int(action.get("mpCost", 0))
 		or not duo_partner_unavailable_reason(state, action_id).is_empty()
@@ -492,6 +495,10 @@ static func _target_cells(state: Dictionary, action_id: String, check_position: 
 
 
 static func _cell_accepts_action(state: Dictionary, action: Dictionary, cell: Vector2i) -> bool:
+	if action.get("id") == "break_barrier":
+		var entry_definition := Terrain.cell_definition(state, cell)
+		if not entry_definition.get("tags", []).has("breakable_barrier") or state.get("fieldGeometry", {}).get("blocked", {}).has(cell):
+			return false
 	if not action.has("surfaceTag"):
 		return _effect_steps_apply_to_cell(state, action, cell)
 	var definition := Terrain.cell_definition(state, cell)
@@ -631,7 +638,7 @@ static func preview(
 		(
 			not is_item_command(action_id)
 			and not synthetic_command
-			and action_id != "push_world_item"
+			and action_id not in ["push_world_item", "break_barrier"]
 			and not action.has("surfaceTag")
 			and action_id not in actor.get("actions", [])
 		)
@@ -952,7 +959,7 @@ static func _apply_unit_effects(unit: Dictionary, resolved: Dictionary) -> void:
 	if resolved.get("removeStatuses", {}).has(id) or resolved.get("setStatuses", {}).has(id):
 		var statuses: Dictionary = unit.get("statuses", {}).duplicate()
 		for status in resolved.get("removeStatuses", {}).get(id, []): statuses.erase(str(status))
-		for status in resolved.get("setStatuses", {}).get(id, {}): statuses[str(status)] = (resolved.setStatuses[id][status] as Array).duplicate() if resolved.setStatuses[id][status] is Array else int(resolved.setStatuses[id][status])
+		for status in resolved.get("setStatuses", {}).get(id, {}): statuses[str(status)] = ((resolved.setStatuses[id][status] as Array).duplicate() as Variant) if resolved.setStatuses[id][status] is Array else int(resolved.setStatuses[id][status])
 		unit.statuses = statuses
 	if resolved.get("restoreHp", {}).has(id): unit.hp = clampi(int(resolved.restoreHp[id]), 0, int(unit.get("maxHp", 1)))
 	if resolved.get("restoreMp", {}).has(id): unit.mp = clampi(int(resolved.restoreMp[id]), 0, int(unit.get("maxMp", 0)))
@@ -1073,6 +1080,22 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		actor["nextAt"] = float(actor.get("nextAt", 0.0)) + _delay_for(
 			action, maxi(1, int(actor.get("speed", 10)))
 		)
+		if resolved.has("prepareCharge"):
+			# A targeted warning leaves the threatened hero a turn. Other charges
+			# keep their usual timing after the first living, free hero.
+			var response_at := INF
+			var threatened_id := str(resolved.prepareCharge.get("responseUnitId", ""))
+			for unit: Dictionary in units.values():
+				if unit.get("team") != "hero" or int(unit.get("hp", 0)) <= 0 or is_held(state, str(unit.id)):
+					continue
+				if unit.id == threatened_id:
+					response_at = float(unit.nextAt)
+					break
+				response_at = minf(response_at, float(unit.nextAt))
+			if is_finite(response_at): actor.nextAt = maxf(float(actor.nextAt), response_at + 0.01)
+		if resolved.has("chargeDelay"):
+			actor.nextAt = float(state.units[actor_id].nextAt) + _delay_for(
+				{"delay": int(resolved.chargeDelay)}, maxi(1, int(actor.get("speed", 10))))
 		var ending := StatusRules.turn_end(actor)
 		ending_copy = _turn_end_copy(actor, ending)
 		actor["hp"] = ending.hp
@@ -1110,18 +1133,29 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		holds.erase(carrier_id)
 	result["holds"] = holds
 	result["units"] = units
+	if resolved.get("passageSwitched", false):
+		result["passageSwitched"] = true
+	if resolved.has("prepareCharge"):
+		if not result.has("charges"): result["charges"] = {}
+		result.charges[actor_id] = resolved.prepareCharge.duplicate(true)
+	if result.has("charges"):
+		_update_charges(result, actor_id if resolved.get("releaseCharge", false) else "")
 	result["turn"] = int(result.get("turn", 1)) + 1
-	var log: Array = result.get("log", []).duplicate()
+	var log_entries: Array = result.get("log", []).duplicate()
 	var summary := str(resolved.get("summary", "Действие выполнено."))
 	if not ending_copy.is_empty() and not summary.contains(ending_copy): summary += "\n" + ending_copy
-	log.append(summary)
-	result["log"] = log
+	log_entries.append(summary)
+	result["log"] = log_entries
 	return result
 
 
 static func enemy_command(
 	state: Dictionary,
 	position_options: Array[Dictionary] = [],
+	pursuit_routes: Callable = Callable(),
+	explain := false,
+	barrier_detour: Callable = Callable(),
+	choose_passages: Callable = Callable(),
 ) -> Dictionary:
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
@@ -1136,6 +1170,17 @@ static func enemy_command(
 			"lowHpThresholdPercent": 0, "lowHpBehavior": "keep_fighting",
 			"positioningBehavior": "move_to_action",
 		}
+	var charge := _ai_charge_preview(state, actor, profile)
+	if charge.is_empty():
+		charge = _ai_passage_preview(state, actor, choose_passages)
+	if not charge.is_empty():
+		charge["aiProfileId"] = profile_id
+		if explain:
+			charge["aiDecision"] = {"reason": "charge", "summary": charge.summary}
+			if charge.has("passageChoice"):
+				charge.aiDecision.summary += "
+Подход героев: %+d шагов. Выигрыш союзников: %+d шагов." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
+		return charge
 	var low_hp_command := (
 		{}
 		if not held_target_id(state, actor_id).is_empty()
@@ -1143,6 +1188,7 @@ static func enemy_command(
 	)
 	if bool(low_hp_command.get("ok", false)):
 		low_hp_command["aiProfileId"] = profile_id
+		if explain: low_hp_command["aiDecision"] = {"reason": "low_hp", "alternatives": []}
 		return low_hp_command
 	var positions: Array[Dictionary] = [{
 		"state": state,
@@ -1150,30 +1196,73 @@ static func enemy_command(
 		"movementCost": 0,
 	}]
 	if (
-		str(profile.get("positioningBehavior", "move_to_action")) == "move_to_action"
+		str(profile.get("positioningBehavior", "move_to_action")) != "hold_position"
 		and not position_options.is_empty()
 	):
 		positions = position_options
+	var ally_chain_targets: Array[Dictionary] = []
+	if profile.get("avoidAllyChains", false):
+		ally_chain_targets = _ai_ally_chain_targets(state, actor)
+	var ally_charge_lane := _ai_ally_charge_lane(state, actor)
 	var candidates: Array[Dictionary] = []
+	var role := str(profile.get("tacticalRole", "standard"))
+	var screen := _ai_guard_line(state, actor) if role == "defender" and state.has("grid") else {}
 	var actions: Array[String] = command_ids_for_current_actor(state, false)
 	var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
+	var origin_screen := _ai_guard_score(origin, screen)
 	for option in positions:
 		var positioned_state: Dictionary = option.get("state", state)
 		var positioned_actor := unit_definition(positioned_state, actor_id)
 		var destination: Vector2i = option.get("destination", origin)
 		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
+		var blocks_ally_chain: bool = not ally_chain_targets.is_empty()
+		for primary: Dictionary in ally_chain_targets:
+			if not _can_chain_spark(positioned_state, primary, positioned_actor):
+				blocks_ally_chain = false
+				break
+		var position_cost := movement_cost * 10 + int(option.get("fallDamage", 0)) * 1000
+		var screen_score := _ai_guard_score(destination, screen)
+		# Keep an open chain when choosing between otherwise comparable attacks.
+		if blocks_ally_chain:
+			position_cost += 180
+		var blocks_ally_charge := ally_charge_lane.has(destination)
+		if blocks_ally_charge:
+			position_cost += 180
+		if screen_score > origin_screen and screen_score > position_cost:
+			var path: Array[Vector2i] = []
+			path.assign(option.get("movementPath", []))
+			if path.size() > 1:
+				var reposition := _ai_idle_preview(state, actor, "", path)
+				_compose_movement_preview(reposition, actor_id, path, int(option.get("fallDamage", 0)))
+				reposition["movementOnly"] = true
+				reposition["summary"] = "%s прикрывает союзника: %s → %s." % [actor.name, _cell_label(origin), _cell_label(destination)]
+				candidates.append({
+					"score": screen_score - position_cost, "reacts": false, "movementCost": movement_cost,
+					"tactics": {"friendlyRisk": 0, "distance": 0}, "roleScore": screen_score,
+					"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
+					"key": "%04d|guard|%d:%d" % [movement_cost, destination.x, destination.y],
+					"resolved": reposition,
+				})
 		for action_index in actions.size():
 			var action_id := str(actions[action_index])
 			var action := command_definition(positioned_state, action_id)
 			if action.is_empty():
 				continue
 			if str(action.get("target", "")) == "cell":
+				var builds_barrier: bool = role == "defender" and action.get("effects", []).any(func(effect: Dictionary) -> bool: return effect.get("blockMode") == "block")
+				if builds_barrier and (screen.is_empty() or not barrier_detour.is_valid()):
+					continue
 				for target_cell in valid_target_cells(positioned_state, action_id):
 					var resolved := preview(
 						positioned_state, action_id, "", INVALID_CELL, target_cell
 					)
 					if not bool(resolved.get("ok", false)):
 						continue
+					var detour := 0
+					if builds_barrier:
+						detour = int(barrier_detour.call(positioned_state, screen.ally, resolved.cellChanges))
+						if detour <= 0:
+							continue
 					if destination != origin:
 						var path: Array[Vector2i] = []
 						for raw_cell in option.get("movementPath", [origin, destination]):
@@ -1194,10 +1283,15 @@ static func enemy_command(
 						score += _ai_target_score(
 							positioned_state, positioned_actor, occupant, profile
 						)
-					score -= movement_cost * 10
-					score -= int(option.get("fallDamage", 0)) * 1000
+					var reacts: bool = bool(profile.get("preferReactions", false)) and (
+						(action.has("surfaceTag") and not resolved.get("cellChanges", {}).is_empty())
+						or (not occupant.is_empty() and _has_reaction_setup(positioned_state, occupant, action)))
+					var tactics := _ai_tactical_score(positioned_state, positioned_actor, occupant, action, profile, reacts)
+					var role_score := mini(detour, 6) * 6000 + screen_score + _ai_role_attack_score(positioned_state, positioned_actor, occupant, role)
+					score += int(tactics.score) - position_cost + role_score
 					candidates.append({
-						"score": score,
+						"score": score, "reacts": reacts, "movementCost": movement_cost, "tactics": tactics, "roleScore": role_score, "barrierDetour": detour,
+						"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
 						"key": "%04d|%s|cell:%d:%d|%d:%d" % [
 							movement_cost, action_id, target_cell.x, target_cell.y,
 							destination.x, destination.y,
@@ -1235,14 +1329,13 @@ static func enemy_command(
 					score += _ai_target_score(
 						positioned_state, positioned_actor, target, profile,
 					)
-					score -= movement_cost * 10
-					score -= int(option.get("fallDamage", 0)) * 1000
-					if bool(profile.get("preferReactions", false)) and _has_reaction_setup(
-						positioned_state, target, action
-					):
-						score += 1000000
+					var reacts := bool(profile.get("preferReactions", false)) and _has_reaction_setup(positioned_state, target, action)
+					var tactics := _ai_tactical_score(positioned_state, positioned_actor, target, action, profile, reacts)
+					var role_score := screen_score + _ai_role_attack_score(positioned_state, positioned_actor, target, role)
+					score += int(tactics.score) - position_cost + role_score
 					candidates.append({
-						"score": score,
+						"score": score, "reacts": reacts, "movementCost": movement_cost, "tactics": tactics, "roleScore": role_score,
+						"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
 						"key": "%04d|%s|%s|%d:%d|%d:%d" % [
 							movement_cost, action_id, target_id, destination.x, destination.y,
 							secondary_cell.x, secondary_cell.y,
@@ -1250,11 +1343,18 @@ static func enemy_command(
 						"resolved": resolved,
 					})
 	if candidates.is_empty():
-		var pursuit := _ai_pursuit_preview(state, actor, profile, positions)
-		if bool(pursuit.get("ok", false)):
-			pursuit["aiProfileId"] = profile_id
-			return pursuit
-		return _invalid_preview("У врага нет доступного действия или клетки сближения.")
+		var pursuit := _ai_pursuit_preview(state, actor, profile, positions, pursuit_routes)
+		if not bool(pursuit.get("ok", false)):
+			pursuit = _ai_idle_preview(state, actor, "", [])
+			pursuit["summary"] = "%s пропускает ход: нет доступного действия или пути к цели." % actor.get("name", actor_id)
+			if explain: pursuit["aiDecision"] = {"reason": "wait", "alternatives": []}
+		elif explain:
+			pursuit["aiDecision"] = {
+				"reason": "pursuit", "alternatives": [],
+				"targetId": pursuit.get("approachTargetId", pursuit.get("targetId", "")),
+			}
+		pursuit["aiProfileId"] = profile_id
+		return pursuit
 	candidates.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
 		if int(left.get("score", 0)) != int(right.get("score", 0)):
 			return int(left.get("score", 0)) > int(right.get("score", 0))
@@ -1262,7 +1362,96 @@ static func enemy_command(
 	)
 	var selected := (candidates[0].get("resolved", {}) as Dictionary).duplicate(true)
 	selected["aiProfileId"] = profile_id
+	if explain:
+		var alternatives: Array[Dictionary] = []
+		for index in mini(3, candidates.size()):
+			var candidate := candidates[index]
+			var resolved: Dictionary = candidate.resolved
+			alternatives.append({
+				"actionId": resolved.get("actionId", ""), "targetId": resolved.get("targetId", ""),
+				"targetCell": resolved.get("targetCell", INVALID_CELL),
+				"destination": resolved.get("moves", {}).get(actor_id, origin),
+				"score": candidate.score, "movementCost": candidate.movementCost, "roleScore": candidate.roleScore, "barrierDetour": candidate.get("barrierDetour", 0),
+			"reactionPreferred": candidate.reacts and int(candidate.tactics.friendlyRisk) == 0,
+			"friendlyRisk": candidate.tactics.friendlyRisk, "distance": candidate.tactics.distance,
+				"blocksAllyChain": candidate.blocksAllyChain, "blocksAllyCharge": candidate.blocksAllyCharge,
+			})
+		selected["aiDecision"] = {
+			"reason": "action", "alternatives": alternatives, "tacticalRole": role,
+			"allyChainAvailable": not ally_chain_targets.is_empty(),
+			"allyChargeAvailable": not ally_charge_lane.is_empty(),
+			"targetPriority": profile.get("targetPriority", ""), "actionPriority": profile.get("actionPriority", ""),
+		}
 	return selected
+
+
+static func _ai_guard_line(state: Dictionary, actor: Dictionary) -> Dictionary:
+	var allies: Array[Dictionary] = []
+	var threats: Array[Dictionary] = []
+	for unit: Dictionary in state.units.values():
+		if unit.id == actor.id or int(unit.get("hp", 0)) <= 0 or not unit.has("cell") or is_held(state, unit.id):
+			continue
+		if unit.team == actor.team:
+			allies.append(unit)
+		elif unit.team == "hero":
+			threats.append(unit)
+	# Every defender uses its nearest ally under pressure. The ID tie-break
+	# makes the result independent of instance insertion order.
+	var nearest := {}
+	var best := 1000000
+	var key := ""
+	for ally in allies:
+		for threat in threats:
+			var score := _ai_distance(state, ally, threat) * 4 + _ai_distance(state, actor, ally)
+			var pair := "%s|%s" % [ally.id, threat.id]
+			if score < best or (score == best and pair < key):
+				nearest = {"ally": ally.cell, "threat": threat.cell}
+				best = score
+				key = pair
+	return nearest
+
+
+static func _ai_guard_score(cell: Vector2i, screen: Dictionary) -> int:
+	if screen.is_empty():
+		return 0
+	var ally: Vector2i = screen.ally
+	var threat: Vector2i = screen.threat
+	var axis := Vector2(threat - ally)
+	if axis.length_squared() < 4.0:
+		return 0
+	var forward := axis.normalized()
+	var offset := Vector2(cell - ally)
+	var depth := clampf(axis.length() - 1.0, 1.0, 2.0)
+	var intercept := forward * depth
+	# Allow progress toward the lane over several turns. The destination and
+	# every step toward it still come from shared movement rules.
+	var miss := (offset - intercept).length()
+	return maxi(1, roundi(13000.0 / (1.0 + miss * miss)))
+
+
+static func _ai_role_attack_score(state: Dictionary, actor: Dictionary, target: Dictionary, role: String) -> int:
+	if role not in ["assault", "flanker"] or not actor.has("cell") or not target.has("cell") or target.team == actor.team:
+		return 0
+	if role == "assault":
+		return maxi(0, 4 - _ai_distance(state, actor, target)) * 65
+	var approach := Vector2(actor.cell - target.cell).normalized()
+	var best := 0
+	var has_ally := false
+	for ally: Dictionary in state.units.values():
+		if ally.team != actor.team or ally.id == actor.id or int(ally.hp) <= 0 or not ally.has("cell") or is_held(state, ally.id):
+			continue
+		var offset := Vector2(ally.cell - target.cell)
+		if offset.length_squared() > 16.0:
+			continue
+		has_ally = true
+		best = maxi(best, roundi((1.0 - approach.dot(offset.normalized())) * 320.0))
+	if has_ally:
+		return best
+	# A solitary flanker prefers the side with less immediate retaliation.
+	for other: Dictionary in state.units.values():
+		if other.id != target.id and other.team == target.team and int(other.hp) > 0 and other.has("cell") and not is_held(state, other.id):
+			best -= maxi(0, 3 - _ai_distance(state, actor, other)) * 180
+	return best
 
 
 static func _ai_pursuit_preview(
@@ -1270,15 +1459,16 @@ static func _ai_pursuit_preview(
 	actor: Dictionary,
 	profile: Dictionary,
 	positions: Array[Dictionary],
+	pursuit_routes: Callable,
 ) -> Dictionary:
-	if str(profile.get("positioningBehavior", "move_to_action")) != "move_to_action":
+	if str(profile.get("positioningBehavior", "move_to_action")) == "hold_position":
 		return {}
 	var actor_id := str(actor.get("id", ""))
 	var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
 	var targets: Array[Dictionary] = []
 	for raw_id in state.get("units", {}):
-		var target_id := str(raw_id)
-		var target := unit_definition(state, target_id)
+		var resolved_target_id := str(raw_id)
+		var target := unit_definition(state, resolved_target_id)
 		if (
 			int(target.get("hp", 0)) <= 0
 			or str(target.get("team", "")) == str(actor.get("team", ""))
@@ -1286,7 +1476,7 @@ static func _ai_pursuit_preview(
 		):
 			continue
 		targets.append({
-			"id": target_id,
+			"id": resolved_target_id,
 			"score": _ai_target_score(state, actor, target, profile),
 		})
 	if targets.is_empty():
@@ -1296,9 +1486,19 @@ static func _ai_pursuit_preview(
 			return int(left.get("score", 0)) > int(right.get("score", 0))
 		return str(left.get("id", "")) < str(right.get("id", ""))
 	)
-	var target_id := str(targets[0].get("id", ""))
+	var target_id := str(targets[0].id)
+	var route: Dictionary = {}
+	if pursuit_routes.is_valid():
+		var routes: Dictionary = pursuit_routes.call()
+		target_id = ""
+		for target in targets:
+			route = routes.get(str(target.id), {})
+			if route.has(origin):
+				target_id = str(target.id)
+				break
+		if target_id.is_empty(): return {}
 	var best_destination := origin
-	var best_distance := _ai_distance(state, actor, unit_definition(state, target_id))
+	var best_distance := int(route[origin]) if not route.is_empty() else _ai_distance(state, actor, unit_definition(state, target_id))
 	var best_cost := 0
 	var best_path: Array[Vector2i] = []
 	var best_fall := 0
@@ -1307,19 +1507,11 @@ static func _ai_pursuit_preview(
 		var positioned_state: Dictionary = option.get("state", state)
 		var destination: Vector2i = option.get("destination", origin)
 		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
-		var distance := _ai_distance(
-			positioned_state,
-			unit_definition(positioned_state, actor_id),
-			unit_definition(positioned_state, target_id),
-		)
-		if (
-			distance < best_distance
-			or (
-				distance == best_distance
-				and destination != origin
-				and (best_destination == origin or movement_cost < best_cost)
-			)
-		):
+		var distance := int(route.get(destination, 1000000)) if not route.is_empty() else _ai_distance(
+			positioned_state, unit_definition(positioned_state, actor_id), unit_definition(positioned_state, target_id))
+		var tied := distance == best_distance and best_destination != origin and (
+			movement_cost < best_cost or (movement_cost == best_cost and destination < best_destination))
+		if distance < best_distance or tied:
 			best_destination = destination
 			best_distance = distance
 			best_cost = movement_cost
@@ -1354,38 +1546,216 @@ static func _ai_pursuit_preview(
 		if best_fall > 0:
 			defended["summary"] += "\nПадение по пути наносит %d HP." % best_fall
 		return defended
-	var result := {
-		"ok": true,
-		"stateTurn": int(state.get("turn", 1)),
-		"stateHash": hash(state),
-		"actorId": actor_id,
-		"actionId": "",
-		"statusRulesHash": StatusRules.content_hash(),
-		"targetId": target_id,
-		"mpCost": 0,
-		"mpBefore": int(actor.get("mp", 0)),
-		"mpAfter": int(actor.get("mp", 0)),
-		"damage": {},
-		"fixedDamage": {},
-		"setStatuses": {},
-		"removeStatuses": {},
-		"moves": {},
-		"movementPath": best_path,
-		"cellChanges": {},
-		"restoreHp": {},
-		"restoreMp": {},
-		"inventoryCost": {},
-		"reaction": "Сближение",
-		"notes": ["Ход завершается без атаки."],
-		"movementOnly": true,
-		"summary": "%s приближается к %s: %s → %s.\nХод завершается без атаки." % [
-			actor_name, target_name, _cell_label(origin), _cell_label(best_destination),
-		],
-	}
+	var result := _ai_idle_preview(state, actor, target_id, best_path)
+	result["movementOnly"] = true
+	result["summary"] = "%s приближается к %s: %s → %s. Ход завершается без атаки." % [
+		actor_name, target_name, _cell_label(origin), _cell_label(best_destination),
+	]
 	_compose_movement_preview(result, actor_id, best_path, best_fall)
 	if best_fall > 0:
 		result["summary"] += "\nПадение по пути наносит %d HP." % best_fall
 	return result
+
+
+static func _ai_passage_preview(state: Dictionary, actor: Dictionary, choose_passages: Callable) -> Dictionary:
+	var rule: Dictionary = state.get("passageRule", {})
+	if rule.is_empty() or not actor.has("cell") or not state.has("grid") 		or str(actor.get("templateId", actor.id)) != str(rule.templateId) or state.get("passageSwitched", false):
+		return {}
+	var origin: Vector2i = actor.cell
+	var pending: Dictionary = state.get("charges", {}).get(actor.id, {})
+	if pending.is_empty():
+		for intent: Dictionary in state.get("charges", {}).values():
+			if intent.has("openCell"):
+				return {}
+		if _charge_interrupted(state, actor, origin):
+			return {}
+		var pair := _passage_pair(state, rule, origin, choose_passages)
+		if pair.is_empty():
+			return {}
+		var result := _ai_idle_preview(state, actor, "", [])
+		result["prepareCharge"] = {
+			"cells": [pair.closeCell], "openCell": pair.openCell, "origin": origin, "name": rule.name,
+			"hint": "красный закроется, бирюзовый откроется · сдвинь врага или займи красную клетку",
+		}
+		if pair.has("heroDelay"):
+			result["passageChoice"] = pair
+		result["summary"] = "%s · %s закроется, %s откроется. Сдвиньте запрудника или займите красную клетку." % [
+			rule.name, _cell_label(pair.closeCell), _cell_label(pair.openCell),
+		]
+		return result
+	if not pending.has("openCell"):
+		return {}
+	var close_cell: Vector2i = pending.cells[0]
+	var open_cell: Vector2i = pending.openCell
+	var resolved := _ai_idle_preview(state, actor, "", [])
+	resolved["releaseCharge"] = true
+	resolved["chargeDelay"] = int(rule.delay)
+	if not _passages_can_switch(state, rule, close_cell, open_cell):
+		resolved["summary"] = "%s: подготовка сорвана. Проходы не изменились." % rule.name
+		return resolved
+	_apply_authored_effects(state, resolved, actor, {}, {"effects": [rule.closeEffect]}, close_cell)
+	_apply_authored_effects(state, resolved, actor, {}, {"effects": [rule.openEffect]}, open_cell)
+	resolved["chargeTargetCell"] = close_cell
+	resolved["passageSwitched"] = true
+	resolved["summary"] = "Проход %s закрыт, %s открыт." % [_cell_label(close_cell), _cell_label(open_cell)]
+	return resolved
+
+
+static func _passage_pair(state: Dictionary, rule: Dictionary, origin: Vector2i, choose_passages: Callable) -> Dictionary:
+	var candidates: Array = rule.get("candidates", []).duplicate()
+	var fixed := candidates.is_empty()
+	if fixed:
+		candidates = [rule.closeCell, rule.openCell]
+	else:
+		candidates.sort()
+	var pairs: Array[Dictionary] = []
+	for close_cell: Vector2i in candidates:
+		if (fixed and close_cell != rule.closeCell) or Terrain.action_distance(state, origin, close_cell) > int(rule.range):
+			continue
+		for open_cell: Vector2i in candidates:
+			if (fixed and open_cell != rule.openCell) or Terrain.action_distance(state, origin, open_cell) > int(rule.range):
+				continue
+			if _passages_can_switch(state, rule, close_cell, open_cell):
+				pairs.append({"closeCell": close_cell, "openCell": open_cell})
+	if pairs.is_empty():
+		return {}
+	if fixed:
+		return pairs[0]
+	return choose_passages.call(state, pairs) if choose_passages.is_valid() else {}
+
+
+static func _passages_can_switch(state: Dictionary, rule: Dictionary, close_cell: Vector2i, open_cell: Vector2i) -> bool:
+	var field_blocks: Dictionary = state.get("fieldGeometry", {}).get("blocked", {})
+	var pressure_gate: Vector2i = state.get("pressureGate", {}).get("gateCell", INVALID_CELL)
+	var close_definition := Terrain.cell_definition(state, close_cell)
+	return not rule.closeEffect.is_empty() and not rule.openEffect.is_empty() 		and close_cell != pressure_gate and open_cell != pressure_gate 		and not close_definition.is_empty() and not close_definition.get("blocked", true) 		and Terrain.cell_definition(state, open_cell).get("blocked", false) 		and not field_blocks.has(open_cell) and _grid_occupant(state, close_cell).is_empty()
+
+
+static func _ai_charge_preview(state: Dictionary, actor: Dictionary, profile: Dictionary) -> Dictionary:
+	var rule: Dictionary = state.get("chargeRule", {})
+	if rule.is_empty() or not actor.has("cell") or not state.has("grid") \
+		or str(actor.get("templateId", actor.id)) != str(rule.get("templateId", "")):
+		return {}
+	var actor_id := str(actor.id)
+	var action: Dictionary = rule.action
+	var origin: Vector2i = actor.cell
+	var pending: Dictionary = state.get("charges", {}).get(actor_id, {})
+	var result := _ai_idle_preview(state, actor, "", [])
+	var action_name := str(action.name)
+	if not pending.is_empty():
+		result["releaseCharge"] = true
+		result["chargeTargetCell"] = pending.cells[-1]
+		result["chargeDelay"] = int(action.delay)
+		var path := _open_charge_path(state, actor, pending.cells)
+		var target_id := ""
+		if not path.is_empty():
+			target_id = _grid_occupant(state, path[-1])
+		if not target_id.is_empty():
+			var target := unit_definition(state, target_id)
+			path.pop_back()
+			if target.team != actor.team and not target.has("worldItemId"):
+				var hit := _locked_roll(state, actor, action, target, target.cell, "hit") <= _hit_chance(actor, target, action)
+				if hit:
+					result["critical"] = _locked_roll(state, actor, action, target, target.cell, "crit") <= _critical_chance(actor, action)
+					result.damage[target_id] = int(action.power)
+					var impact_actor := actor.duplicate()
+					impact_actor.cell = path[-1]
+					_apply_authored_effects(state, result, impact_actor, target, action, target.cell)
+					_finalize_action_damage(state, result, actor, action)
+					_apply_guard_preview(state, result)
+				result["targetId"] = target_id
+				result["summary"] = "%s · %s: %s" % [action_name, target.name, "−%d HP" % result.damage.get(target_id, 0) if hit else "промах"]
+				if result.moves.has(target_id):
+					result.summary += " · отброшен на %s" % _cell_label(result.moves[target_id])
+			else:
+				result["summary"] = "%s остановлен препятствием." % action_name
+		else:
+			result["summary"] = "%s: %s" % [action_name, "путь перекрыт" if path.size() <= 1 else "полоса пуста"]
+		if path.size() > 1:
+			_compose_movement_preview(result, actor_id, path, Terrain.path_fall_damage(state, path))
+		return result
+	if _charge_interrupted(state, actor, origin):
+		return {}
+	var aim := _charge_target(state, actor, int(action.range), profile)
+	if not aim.is_empty():
+		result["prepareCharge"] = {"cells": aim.cells, "origin": origin, "name": action_name}
+		if profile.get("targetPriority") == "isolated":
+			result.prepareCharge["responseUnitId"] = aim.target.id
+			result["summary"] = "%s · цель: %s. Покиньте отмеченную полосу." % [action_name, aim.target.name]
+		else:
+			result["summary"] = "%s готовится. Покиньте отмеченную полосу." % action_name
+		return result
+	return {}
+
+
+static func _open_charge_path(state: Dictionary, actor: Dictionary, cells: Array) -> Array[Vector2i]:
+	var path: Array[Vector2i] = [actor.cell]
+	for cell: Vector2i in cells:
+		var ground := Terrain.cell_definition(state, cell)
+		if ground.is_empty() or ground.get("blocked", false) \
+			or cell == state.grid.get("focus", {}).get("cell", INVALID_CELL) \
+			or not Terrain.can_step(state, path[-1], cell, int(actor.get("jumpHeight", 0))):
+			break
+		path.append(cell)
+		if not _grid_occupant(state, cell).is_empty(): break
+	return path
+
+
+static func _charge_target(state: Dictionary, actor: Dictionary, reach: int, profile: Dictionary) -> Dictionary:
+	var origin: Vector2i = actor.cell
+	var best := {}
+	var best_score := -INF
+	var prefer_isolated := str(profile.get("targetPriority", "")) == "isolated"
+	for axis: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var line: Array[Vector2i] = []
+		for step in range(1, reach + 1):
+			line.append(origin + axis * step)
+		var path := _open_charge_path(state, actor, line)
+		var distance := path.size() - 1
+		if distance < 2: continue
+		var target := unit_definition(state, _grid_occupant(state, path[-1]))
+		if target.get("team") != "hero": continue
+		var score := _ai_target_score(state, actor, target, profile) if prefer_isolated else -distance
+		if score > best_score:
+			best = {"cells": path.slice(1), "target": target}
+			best_score = score
+	return best
+
+
+static func _charge_interrupted(state: Dictionary, actor: Dictionary, origin: Vector2i) -> bool:
+	return int(actor.get("hp", 0)) <= 0 or actor.get("cell", INVALID_CELL) != origin \
+		or is_held(state, str(actor.id)) or not held_target_id(state, str(actor.id)).is_empty() \
+		or _has_status(actor, "frozen")
+
+
+static func _update_charges(state: Dictionary, consumed: String) -> void:
+	var charges: Dictionary = state.charges
+	charges.erase(consumed)
+	for id: String in charges.keys():
+		if _charge_interrupted(state, unit_definition(state, id), charges[id].origin):
+			state.log.append("%s: подготовка сорвана." % charges[id].name)
+			charges.erase(id)
+	if charges.is_empty(): state.erase("charges")
+
+
+static func charge_cells(state: Dictionary) -> Dictionary:
+	var cells := {}
+	for charge: Dictionary in state.get("charges", {}).values():
+		for cell: Vector2i in charge.cells: cells[cell] = true
+	return cells
+
+
+static func _ai_idle_preview(state: Dictionary, actor: Dictionary, target_id: String, path: Array[Vector2i]) -> Dictionary:
+	return {
+		"ok": true, "stateTurn": int(state.get("turn", 1)), "stateHash": hash(state),
+		"actorId": str(actor.get("id", "")), "actionId": "", "targetId": target_id,
+		"statusRulesHash": StatusRules.content_hash(),
+		"mpCost": 0, "mpBefore": int(actor.get("mp", 0)), "mpAfter": int(actor.get("mp", 0)),
+		"damage": {}, "fixedDamage": {}, "setStatuses": {}, "removeStatuses": {},
+		"moves": {}, "movementPath": path, "cellChanges": {},
+		"restoreHp": {}, "restoreMp": {}, "inventoryCost": {},
+		"notes": ["Ход завершается без атаки."],
+	}
 
 
 static func _ai_low_hp_command(
@@ -1407,6 +1777,84 @@ static func _ai_low_hp_command(
 		if not targets.is_empty():
 			return preview(state, action_id, targets[0])
 	return {}
+
+
+static func _ai_ally_charge_lane(state: Dictionary, actor: Dictionary) -> Dictionary:
+	var lane := {}
+	for id: String in state.get("charges", {}):
+		if id != actor.id and unit_definition(state, id).get("team") == actor.team:
+			for cell: Vector2i in state.charges[id].cells:
+				lane[cell] = true
+	return lane
+
+
+static func _ai_ally_chain_targets(state: Dictionary, actor: Dictionary) -> Array[Dictionary]:
+	var primaries: Array[Dictionary] = []
+	if not state.has("grid"):
+		return primaries
+	var units: Dictionary = state.units
+	for caster: Dictionary in units.values():
+		if (
+			caster.id == actor.id or caster.team != actor.team or int(caster.hp) <= 0
+			or caster.has("worldItemId") or not caster.has("cell")
+			or is_held(state, caster.id) or _has_status(caster, "frozen")
+		):
+			continue
+		for action_id: String in caster.get("actions", []):
+			if action_definition(action_id).get("effect", "") != "spark":
+				continue
+			# Evaluate legal targets from the caster's current cell without committing a turn.
+			var view := state.duplicate()
+			view.units = units.duplicate()
+			var ready := caster.duplicate()
+			ready.nextAt = float(actor.nextAt) - 1.0
+			view.units[caster.id] = ready
+			for target_id in valid_target_ids(view, action_id):
+				var primary: Dictionary = units[target_id]
+				if primary.team == caster.team or not _is_wet(state, primary):
+					continue
+				var hits_other_foe := false
+				var hits_ally := false
+				for other: Dictionary in units.values():
+					if other.id == actor.id or not _can_chain_spark(state, primary, other):
+						continue
+					if other.team == caster.team:
+						hits_ally = true
+						break
+					hits_other_foe = true
+				if hits_other_foe and not hits_ally:
+					primaries.append(primary)
+	return primaries
+
+
+static func _ai_tactical_score(
+	state: Dictionary, actor: Dictionary, target: Dictionary, action: Dictionary, profile: Dictionary, reacts: bool,
+) -> Dictionary:
+	var score := 1000000 if reacts else 0
+	var friendly_risk := 0
+	var distance_bonus := 0
+	var keep_distance := str(profile.get("positioningBehavior", "")) == "keep_distance" and state.has("grid")
+	var spark_chain := reacts and str(action.get("effect", "")) == "spark"
+	if keep_distance or spark_chain:
+		var nearest := 1000
+		var chain_foes := 0
+		for other: Dictionary in state.get("units", {}).values():
+			if int(other.get("hp", 0)) <= 0 or other.has("worldItemId") or (state.has("grid") and not other.has("cell")): continue
+			var friendly: bool = other.team == actor.team
+			if keep_distance and not friendly:
+				nearest = mini(nearest, _ai_distance(state, actor, other))
+			if spark_chain and _can_chain_spark(state, target, other):
+				if friendly: friendly_risk += 1
+				else: chain_foes += 1
+		if keep_distance and nearest < 1000:
+			# Favor space from the whole opposing team, capped at weapon range.
+			distance_bonus = mini(nearest, int(action.get("range", 1)))
+			score += distance_bonus * 40
+		if spark_chain:
+			# Rank from geometry/statuses, before any hidden hit/crit result.
+			if friendly_risk > 0: score -= 2000000 + friendly_risk * 2500
+			else: score += chain_foes * 1500
+	return {"score": score, "friendlyRisk": friendly_risk, "distance": distance_bonus}
 
 
 static func _ai_action_score(
@@ -1439,6 +1887,16 @@ static func _ai_target_score(
 			return 1000 - distance
 		"farthest":
 			return distance
+		"isolated":
+			var nearest_ally := -1
+			for ally: Dictionary in state.get("units", {}).values():
+				if ally.id == target.id or ally.team != target.team or int(ally.hp) <= 0 \
+					or ally.has("worldItemId") or is_held(state, ally.id) \
+					or (state.has("grid") and not ally.has("cell")):
+					continue
+				var gap := _ai_distance(state, target, ally)
+				nearest_ally = gap if nearest_ally < 0 else mini(nearest_ally, gap)
+			return maxi(0, nearest_ally) * 100 - distance
 		_:
 			return 10000 - current_hp
 
@@ -2027,7 +2485,7 @@ static func _apply_guard_preview(state: Dictionary, resolved: Dictionary) -> voi
 
 
 ## Geometric intent only: never read resolved damage, hit, crit or cell deltas.
-static func target_unavailable_reason(state: Dictionary, action_id: String, cell: Vector2i, target_id: String) -> String:
+static func target_unavailable_reason(state: Dictionary, action_id: String, _cell: Vector2i, target_id: String) -> String:
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	var action := command_definition(state, action_id)

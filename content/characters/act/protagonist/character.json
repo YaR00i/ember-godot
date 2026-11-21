@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "protagonist",
+  "name": "Кай",
+  "rig": "vroid",
+  "kind": "hero",
+  "model": "res://assets/local_characters/kai/avatar.scn",
+  "source_model": "res://assets/local_characters/hoshi/avatar.scn",
+  "stock": "res://assets/local_characters/hoshi/motion.res",
+  "definition": "res://content/combat/units/protagonist.tres",
+  "source": "../Random/body_editor_lab/out/toon_hair_shared/Kai_ACT_Hair_Shared.blend",
+  "appearance_parts": {"Face": "Face.001", "Hair": "Hair"}
+}

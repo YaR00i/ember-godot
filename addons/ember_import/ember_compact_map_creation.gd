@@ -3,6 +3,7 @@ extends RefCounted
 ## Prepares one flat compact map without touching the current scene.
 
 const TerrainResource = preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
+const NativeCreation := preload("res://addons/ember_import/ember_native_map_creation.gd")
 const BrushMath = preload("res://scripts/prototypes/ember_terrain_pilot_brush_math.gd")
 const WorldCanvas = preload("res://scripts/world_canvas.gd")
 const Region = preload("res://scripts/ember_region.gd")
@@ -145,6 +146,21 @@ func scene_path() -> String:
 
 func terrain_path() -> String:
 	return terrain_directory.path_join(map_id + ".res")
+
+
+func native_directory() -> String:
+	return terrain_directory.path_join("native").path_join(map_id)
+
+
+func commit_native() -> String:
+	if source == null or not error.is_empty():
+		error = "Сначала обновите предпросмотр."
+		return ""
+	var result := await NativeCreation.create(source, map_id, scene_path(), native_directory())
+	if result != OK:
+		error = "Не удалось создать карту Terrain3D. " + error_string(result)
+		return ""
+	return scene_path()
 
 
 func commit() -> String:

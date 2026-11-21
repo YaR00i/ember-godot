@@ -1,0 +1,11 @@
+Polyfork Medieval Village — GLB assets
+
+Market Stall by Polyfork — https://polyfork.dev/asset/market-stall-94937d
+Village Well by Polyfork — https://polyfork.dev/asset/village-well-f8e361
+Wheelbarrow by Polyfork — https://polyfork.dev/asset/wheelbarrow-13f422
+Barrel by Polyfork — https://polyfork.dev/asset/barrel-aadc94
+
+Licensed under CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+Original GLB files are preserved in content/mesh_models/street_*/source.glb.
+Ember scene variants rescale and center the models and add static collision.
+The Ember wooden bench is made from project materials and is not from this pack.

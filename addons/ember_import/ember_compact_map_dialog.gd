@@ -163,7 +163,7 @@ func _prepare() -> void:
 	_texture.custom_minimum_size = preview_size
 	if coast:
 		_texture.texture = ImageTexture.create_from_image(_coast_preview(source))
-	_preview_label.text = "Вид сверху: %d×%d участка · %d×%d ячеек\n%s\nСцена: %s.tscn\nЗемля: %s.res" % [int(_width.value), int(_depth.value), source.width, source.depth, "Берег · высота %d · вода %d · seed %d" % [creation.height, int(_water.value), int(_seed.value)] if coast else "Ровная высота %d · без воды" % creation.height, creation.map_id, creation.map_id]
+	_preview_label.text = "Вид сверху: %d×%d участка · %d×%d ячеек\n%s\nСцена: %s.tscn\nРегионы Terrain3D: %s" % [int(_width.value), int(_depth.value), source.width, source.depth, "Берег · высота %d · вода %d · seed %d" % [creation.height, int(_water.value), int(_seed.value)] if coast else "Ровная высота %d · без воды" % creation.height, creation.map_id, creation.native_directory()]
 	_status.text = "Предпросмотр готов. Файлы появятся после создания."
 
 
@@ -183,7 +183,9 @@ func _coast_preview(source: TerrainResource) -> Image:
 
 
 func _commit() -> void:
-	var path := creation.commit()
+	get_create_button().disabled = true
+	_status.text = "Сохраняю регионы Terrain3D…"
+	var path := await creation.commit_native()
 	if path.is_empty():
 		get_create_button().disabled = true
 		_status.text = creation.error

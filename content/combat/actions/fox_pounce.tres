@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "fox_pounce"
+display_name = "Лисий выпад"
+menu_group = 1
+power = 5
+delay = 105
+range_cells = 3
+hint = "Лиса отмечает полосу и бросается по ней на следующем ходу."
+requirements_text = "Уйдите с полосы либо сдвиньте или обездвижьте лису."

@@ -1,0 +1,173 @@
+{
+	"libraries": [
+		{
+			"file": "mixamo_action_adventure_pack.res",
+			"id": "mixamo_action_adventure_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Action Adventure Pack"
+		},
+		{
+			"file": "mixamo_basic_shooter_pack.res",
+			"id": "mixamo_basic_shooter_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Basic Shooter Pack"
+		},
+		{
+			"file": "mixamo_capoeira_pack.res",
+			"id": "mixamo_capoeira_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Capoeira Pack"
+		},
+		{
+			"file": "mixamo_creature_npc_pack.res",
+			"id": "mixamo_creature_npc_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Creature NPC Pack"
+		},
+		{
+			"file": "mixamo_creature_pack.res",
+			"id": "mixamo_creature_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Creature Pack"
+		},
+		{
+			"file": "mixamo_farming_pack.res",
+			"id": "mixamo_farming_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Farming Pack"
+		},
+		{
+			"file": "mixamo_female_basic_locomotion_pack.res",
+			"id": "mixamo_female_basic_locomotion_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Female Basic Locomotion Pack"
+		},
+		{
+			"file": "mixamo_gestures_pack_basic.res",
+			"id": "mixamo_gestures_pack_basic",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Gestures Pack Basic"
+		},
+		{
+			"file": "mixamo_great_sword_pack.res",
+			"id": "mixamo_great_sword_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Great Sword Pack"
+		},
+		{
+			"file": "mixamo_lite_longbow_pack.res",
+			"id": "mixamo_lite_longbow_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Lite Longbow Pack"
+		},
+		{
+			"file": "mixamo_lite_magic_pack.res",
+			"id": "mixamo_lite_magic_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Lite Magic Pack"
+		},
+		{
+			"file": "mixamo_lite_rifle_pack.res",
+			"id": "mixamo_lite_rifle_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Lite Rifle Pack"
+		},
+		{
+			"file": "mixamo_locomotion_pack_female.res",
+			"id": "mixamo_locomotion_pack_female",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Locomotion Pack female"
+		},
+		{
+			"file": "mixamo_locomotion_pack_male.res",
+			"id": "mixamo_locomotion_pack_male",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Locomotion Pack male"
+		},
+		{
+			"file": "mixamo_longbow_locomotion_pack.res",
+			"id": "mixamo_longbow_locomotion_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Longbow Locomotion Pack"
+		},
+		{
+			"file": "mixamo_magic_locomotion_pack.res",
+			"id": "mixamo_magic_locomotion_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Magic Locomotion Pack"
+		},
+		{
+			"file": "mixamo_male_drunk_pack.res",
+			"id": "mixamo_male_drunk_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Male Drunk Pack"
+		},
+		{
+			"file": "mixamo_male_injured_pack.res",
+			"id": "mixamo_male_injured_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Male Injured Pack"
+		},
+		{
+			"file": "mixamo_not_so_scary_zombie_pack.res",
+			"id": "mixamo_not_so_scary_zombie_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Not So Scary Zombie Pack"
+		},
+		{
+			"file": "mixamo_pistol_handgun_locomotion_pack.res",
+			"id": "mixamo_pistol_handgun_locomotion_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pistol_Handgun Locomotion Pack"
+		},
+		{
+			"file": "mixamo_pro_longbow_pack.res",
+			"id": "mixamo_pro_longbow_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pro Longbow Pack"
+		},
+		{
+			"file": "mixamo_pro_magic_pack.res",
+			"id": "mixamo_pro_magic_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pro Magic Pack"
+		},
+		{
+			"file": "mixamo_pro_melee_axe_pack.res",
+			"id": "mixamo_pro_melee_axe_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pro Melee Axe Pack"
+		},
+		{
+			"file": "mixamo_pro_rifle_pack.res",
+			"id": "mixamo_pro_rifle_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pro Rifle Pack"
+		},
+		{
+			"file": "mixamo_pro_sword_and_shield_pack.res",
+			"id": "mixamo_pro_sword_and_shield_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Pro Sword and Shield Pack"
+		},
+		{
+			"file": "mixamo_rifle_8_way_locomotion_pack.res",
+			"id": "mixamo_rifle_8_way_locomotion_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Rifle 8-Way Locomotion Pack"
+		},
+		{
+			"file": "mixamo_scary_zombie_pack.res",
+			"id": "mixamo_scary_zombie_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Scary Zombie Pack"
+		},
+		{
+			"file": "mixamo_shooter_pack.res",
+			"id": "mixamo_shooter_pack",
+			"scene": "res://assets/local_characters/hoshi/mira_avatar.scn",
+			"title": "Mixamo · Shooter Pack"
+		}
+	],
+	"version": 1
+}

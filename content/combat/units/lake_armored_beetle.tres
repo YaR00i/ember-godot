@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="EmberCombatUnitResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_unit_resource.gd" id="1"]
+
+[ext_resource type="Resource" path="res://content/combat/loot_tables/swamp_elite_drops.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+unit_id = "lake_armored_beetle"
+display_name = "Панцирный жук"
+team = 1
+description = "Удерживает проход и предупреждает перед толчком рогом."
+combat_level = 2
+creature_type = 1
+loot_table = ExtResource("2")
+max_hp = 24
+max_mp = 4
+strength = 7
+defense = 8
+resistance = 3
+speed = 9
+accuracy = 91
+move_range = 1
+jump_height = 1
+weight_class = 3
+push_resistance = 1
+action_ids = PackedStringArray("enemy_strike", "defend", "reed_barricade")
+ai_profile_id = "reed_guard"
+combat_tags = PackedStringArray("animal", "insect")
+battle_color = Color(0.35, 0.23, 0.14, 1)

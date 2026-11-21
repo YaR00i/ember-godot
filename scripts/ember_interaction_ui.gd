@@ -1,6 +1,7 @@
 class_name EmberInteractionUi
 extends Control
 signal dialogue_closed(completed: bool)
+signal combat_reward_granted(item: Dictionary)
 ## One runtime owner for talk/shop presentation. Reads JOI content through
 ## EmberInteractionContent; EmberExploreState owns inventory and persistence.
 
@@ -29,6 +30,7 @@ var _shop_feedback := ""
 var _script_queue: Array[Dictionary] = []
 var _script_active := false
 var _script_mutated := false
+var _notify_combat_rewards := false
 var _source_interact: EmberInteract
 var _source_is_primary := false
 var _wait_serial := 0
@@ -94,9 +96,9 @@ func activate(area: EmberInteract) -> String:
 	return ""
 
 
-func activate_script(script_id: String) -> String:
+func activate_script(script_id: String, notify_combat_rewards := false) -> String:
 	_clear_source_interact()
-	return _start_script(script_id)
+	return _start_script(script_id, notify_combat_rewards)
 
 
 func activate_dialogue(dialogue_id: String) -> String:
@@ -119,31 +121,7 @@ func set_conversation_session(session: EmberDialogueSession) -> void:
 	_dialogue = session
 
 
-func activate_script_with_steps(script_id: String, appended_steps: Array) -> String:
-	## The transition has already saved combat loot. Its private receipt steps
-	## display it without granting it again; authored give_item keeps its route.
-	_clear_source_interact()
-	var steps: Array[Dictionary] = []
-	if not script_id.strip_edges().is_empty():
-		var built := EmberActionScript.queue_for(script_id)
-		if not bool(built.get("ok", false)):
-			return str(built.get("error", "Сценарий не найден"))
-		for raw_step in built.get("steps", []):
-			if typeof(raw_step) == TYPE_DICTIONARY:
-				steps.append((raw_step as Dictionary).duplicate(true))
-	for raw_step in appended_steps:
-		if typeof(raw_step) != TYPE_DICTIONARY:
-			continue
-		var step: Dictionary = raw_step
-		if str(step.get("type", "")) not in ["give_item", "show_item_reward"]:
-			continue
-		var item_id := str(step.get("itemId", "")).strip_edges()
-		if not item_id.is_empty() and not EmberItemCatalog.definition(item_id).is_empty():
-			steps.append(step.duplicate(true))
-	return _start_steps(steps)
-
-
-func _start_script(script_id: String) -> String:
+func _start_script(script_id: String, notify_combat_rewards := false) -> String:
 	var built := EmberActionScript.queue_for(script_id)
 	if not bool(built.get("ok", false)):
 		return str(built.get("error", "Сценарий не найден"))
@@ -151,10 +129,7 @@ func _start_script(script_id: String) -> String:
 	for raw_step in built.get("steps", []):
 		if typeof(raw_step) == TYPE_DICTIONARY:
 			steps.append((raw_step as Dictionary).duplicate(true))
-	return _start_steps(steps)
-
-
-func _start_steps(steps: Array[Dictionary]) -> String:
+	_notify_combat_rewards = notify_combat_rewards
 	_script_queue.clear()
 	_wait_serial += 1
 	_wait_seconds = 0.0
@@ -248,6 +223,7 @@ func close() -> void:
 	_script_queue.clear()
 	_script_active = false
 	_script_mutated = false
+	_notify_combat_rewards = false
 	_shop.clear()
 	visible = false
 	_clear_source_interact()
@@ -263,6 +239,10 @@ func close() -> void:
 
 func is_open() -> bool:
 	return not _mode.is_empty()
+
+
+func is_interacting_with(area: EmberInteract) -> bool:
+	return area != null and _source_interact == area and (is_open() or _script_active)
 
 
 func blocks_movement() -> bool:
@@ -298,11 +278,6 @@ func _advance_script_queue() -> String:
 		match str(step.get("type", "")):
 			"play_cutscene":
 				return _begin_presentation(str(step.get("presentationId", "")))
-			"show_item_reward":
-				var item_id := str(step.get("itemId", ""))
-				var item := EmberItemCatalog.definition(item_id)
-				_show_item_reward(item, int(step.get("before", 0)), int(step.get("after", 0)))
-				return ""
 			"talk":
 				var result := _open_dialogue(str(step.get("dialogueId", "")))
 				if result.is_empty():
@@ -322,6 +297,11 @@ func _advance_script_queue() -> String:
 				if bool(granted.get("ok", false)):
 					_script_mutated = true
 					var after := int(economy_state.inventory.get(item_id, before))
+					if _notify_combat_rewards:
+						if after > before:
+							granted["count"] = after - before
+							combat_reward_granted.emit(granted)
+						continue
 					_show_item_reward(granted, before, after)
 					return ""
 				else:
@@ -340,6 +320,13 @@ func _advance_script_queue() -> String:
 					_show_notice(message)
 					return ""
 				_script_mutated = true
+			"set_active_party":
+				if economy_state == null or not economy_state.set_active_hero_ids(step.get("heroIds", []), false):
+					_script_queue.clear()
+					_source_is_primary = false
+					_show_notice("Сейчас нельзя изменить состав отряда.")
+					return ""
+				_script_mutated = true
 			"set_flag":
 				if economy_state:
 					var transition := economy_state.apply_authored_flag(
@@ -350,6 +337,8 @@ func _advance_script_queue() -> String:
 					if bool(transition.get("changed", false)):
 						_script_mutated = true
 					elif not bool(transition.get("allowed", true)):
+						_script_queue.clear()
+						_source_is_primary = false
 						_show_notice(str(transition.get("message", "Цель пока недоступна")))
 						return ""
 			"wait":

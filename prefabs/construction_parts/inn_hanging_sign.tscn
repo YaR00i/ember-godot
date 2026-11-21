@@ -1,0 +1,92 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.23, 0.21, 0.19, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="Board"]
+albedo_color = Color(0.37, 0.17, 0.12, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="Ink"]
+albedo_color = Color(0.92, 0.76, 0.45, 1)
+roughness = 0.78
+
+[sub_resource type="BoxMesh" id="Arm"]
+material = SubResource("Iron")
+size = Vector3(0.045, 0.042, 0.53)
+
+[sub_resource type="BoxMesh" id="Plate"]
+material = SubResource("Iron")
+size = Vector3(0.10, 0.24, 0.032)
+
+[sub_resource type="BoxMesh" id="Frame"]
+material = SubResource("Iron")
+size = Vector3(0.060, 0.38, 0.44)
+
+[sub_resource type="BoxMesh" id="Panel"]
+material = SubResource("Board")
+size = Vector3(0.066, 0.335, 0.395)
+
+[sub_resource type="BoxMesh" id="Hanger"]
+material = SubResource("Iron")
+size = Vector3(0.027, 0.115, 0.032)
+
+[sub_resource type="BoxMesh" id="Tankard"]
+material = SubResource("Ink")
+size = Vector3(0.076, 0.138, 0.133)
+
+[sub_resource type="BoxMesh" id="Foam"]
+material = SubResource("Ink")
+size = Vector3(0.086, 0.028, 0.153)
+
+[sub_resource type="TorusMesh" id="Handle"]
+material = SubResource("Ink")
+inner_radius = 0.036
+outer_radius = 0.058
+rings = 12
+ring_segments = 6
+
+[node name="InnHangingSign" type="Node3D"]
+
+[node name="Arm" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.238, 0.267)
+mesh = SubResource("Arm")
+
+[node name="Plate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.152, 0.016)
+mesh = SubResource("Plate")
+
+[node name="Frame" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.006, 0.382)
+mesh = SubResource("Frame")
+
+[node name="Panel" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.006, 0.382)
+mesh = SubResource("Panel")
+
+[node name="NearHanger" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.192, 0.233)
+mesh = SubResource("Hanger")
+
+[node name="FarHanger" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.192, 0.498)
+mesh = SubResource("Hanger")
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+position = Vector3(0.037, -0.023, 0.447)
+rotation = Vector3(0, 0, 1.570796)
+mesh = SubResource("Handle")
+
+[node name="Tankard" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.026, 0.360)
+mesh = SubResource("Tankard")
+
+[node name="Foam" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.043, 0.360)
+mesh = SubResource("Foam")
+
+[node name="RearHandle" type="MeshInstance3D" parent="."]
+position = Vector3(-0.037, -0.023, 0.447)
+rotation = Vector3(0, 0, 1.570796)
+mesh = SubResource("Handle")

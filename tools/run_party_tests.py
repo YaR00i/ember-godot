@@ -21,8 +21,20 @@ FIXTURE_ITEMS = ('party_fixture_weapon.tres', 'party_fixture_arena.tres',
 
 def prepare_project(destination):
     copy_code(destination)
+    # EmberMapLoader references the native Terrain3D class even in voxel fixtures.
+    extension = Path("addons/terrain_3d/terrain.gdextension")
+    binary_suffixes = {".dll", ".so", ".dylib"}
+    for source in (ROOT / extension.parent / "bin").iterdir():
+        if source.is_file() and source.suffix in binary_suffixes:
+            target = destination / source.relative_to(ROOT)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    shutil.copyfile(ROOT / extension, destination / extension)
+    (destination / ".godot" / "extension_list.cfg").write_text(
+        "res://" + extension.as_posix() + "\n", encoding="utf-8"
+    )
     for folder in ('content/items', 'content/item_icons', 'content/game_start', 'materials', 'tools/fixtures'):
-        shutil.copytree(ROOT / folder, destination / folder)
+        shutil.copytree(ROOT / folder, destination / folder, dirs_exist_ok=True)
     for name in TESTS:
         shutil.copyfile(ROOT / 'tools' / name, destination / 'tools' / name)
     # Save-v2 preloads the current encounter; its arena is a small native scene.

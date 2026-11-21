@@ -1,6 +1,7 @@
 extends MeshInstance3D
 
 const RANGE_M := 8.0
+const HIT_MASK := 1 | 4 | preload("res://scripts/ember_mechanism_shot_target.gd").PROJECTILE_LAYER
 
 var direction := Vector3.FORWARD
 var speed := 0.0
@@ -50,7 +51,7 @@ func _physics_process(dt: float) -> void:
 	var distance := minf(remaining, speed * dt)
 	var from := global_position
 	var to := from + direction * distance
-	var ray := PhysicsRayQueryParameters3D.create(from, to, 1 | 4, [shooter])
+	var ray := PhysicsRayQueryParameters3D.create(from, to, HIT_MASK, [shooter])
 	ray.collide_with_areas = true
 	ray.hit_from_inside = true
 	var collision := get_world_3d().direct_space_state.intersect_ray(ray)
@@ -63,6 +64,7 @@ func _physics_process(dt: float) -> void:
 			queue_free()
 			return
 	if not collision.is_empty():
+		preload("res://scripts/ember_plant_motion.gd").impulse(self, collision.position, direction, 0.85)
 		on_hit.call(collision.collider, direction)
 		queue_free()
 		return

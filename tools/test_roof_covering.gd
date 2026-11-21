@@ -6,17 +6,68 @@ var maximum_triangles := 0
 func check(value: bool, message: String) -> void:
 	if not value: errors.append(message)
 
+func check_gable_corners() -> void:
+	for spec: Vector3 in [Vector3(6.0, 2.2, 0.8), Vector3(3.5, 1.9, 0.6)]:
+		var roof := Plot.make_roof(Vector2(spec.x, 4.5), Plot.BuildingLayout.ROOF_GABLE, spec.y,
+			Color.WHITE, 1.0, {}, {"wall": Color.WHITE, "timber": Color.BLACK, "trim": true, "thickness": 0.25},
+			Plot.ROOF_OVERHANG, false, Vector2(spec.z, 0.55))
+		var fixture := Node3D.new()
+		Plot.attach(fixture, fixture, roof)
+		var packed := PackedScene.new()
+		var path := "user://gable-corners-fixture.tscn"
+		if packed.pack(fixture) != OK or ResourceSaver.save(packed, path) != OK:
+			check(false, "gable corner geometry saves")
+			fixture.free()
+			continue
+		fixture.free()
+		var reopened := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+		if reopened == null:
+			check(false, "gable corner geometry reopens")
+			continue
+		var house := reopened.instantiate()
+		for side: String in ["Front", "Rear"]:
+			var timber := house.get_node("PlotRoof/Roof/Gable%sTimber" % side) as MeshInstance3D
+			var tie := house.get_node("PlotRoof/Roof/Gable%sTie" % side) as MeshInstance3D
+			var tie_bounds: AABB = tie.transform * tie.get_aabb()
+			var faces := timber.mesh.get_faces()
+			for x: float in [tie_bounds.position.x + 0.01, tie_bounds.end.x - 0.01]:
+				var point := Vector2(x, tie_bounds.end.y + 0.01)
+				var covered := false
+				for i in range(0, faces.size(), 3):
+					var triangle := PackedVector2Array()
+					for j in range(3):
+						triangle.append(Vector2(faces[i + j].x, faces[i + j].y))
+					if Geometry2D.is_point_in_polygon(point, triangle):
+						covered = true
+						break
+				check(covered, "gable %s leaves a gap above the tie at x=%.3f" % [side, x])
+		house.free()
+
 func _init() -> void:
+	if "--gable-corners-only" in OS.get_cmdline_user_args():
+		check_gable_corners()
+		print("GABLE_CORNERS ", JSON.stringify({"pass": errors.is_empty(), "errors": errors}))
+		quit(0 if errors.is_empty() else 1)
+		return
 	var split := {}
 	var left := Vector3(1,1,0).normalized(); var right := Vector3(-1,1,0).normalized()
 	for spec in [[0.0,2.0,left],[0.0,1.0,right],[1.0,2.0,right]]:
 		split[split.size()]={"a":Vector3(0,1,spec[0]),"b":Vector3(0,1,spec[1]),"normal":spec[2],"other":spec[2],"count":1,"crease":false}
 	var seams := Plot.RoofCovering.seam_edges(split)
 	check(seams.size()==1 and seams[0].crease and seams[0].count==2 and is_equal_approx(seams[0].a.distance_to(seams[0].b),2.0),"dormer T-junctions form one continuous ridge instead of exposed side strips")
+	var hip_start := Vector3(52.5, 60.0, 52.5)
+	var hip_end := Vector3(55.25, 58.0, 55.25)
+	var rounding := Vector3(0.00008, 0.00006, 0)
+	var trim_paths := Plot.RoofCovering.roof_detail_paths(PackedVector3Array([
+		hip_start, hip_end, Vector3(55.25, 58.0, 49.75),
+		hip_end + rounding, hip_start + rounding, Vector3(49.75, 58.0, 55.25)]))
+	check(trim_paths.hip.size() == 1 and trim_paths.hip[0].a.distance_to(trim_paths.hip[0].b) > 4.0,
+		"inclined decorative seam welds nearly coincident edges between two roof planes")
 	if "--seams-only" in OS.get_cmdline_user_args():
 		print("ROOF_SEAMS ",JSON.stringify({"pass":errors.is_empty(),"errors":errors}))
 		quit(0 if errors.is_empty() else 1)
 		return
+	check_gable_corners()
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	Plot.RoofCovering.prism(surface,PackedVector2Array([Vector2(-1,-1),Vector2(-1,1),Vector2(1,1),Vector2(1,-1)]),

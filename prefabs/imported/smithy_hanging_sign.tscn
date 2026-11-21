@@ -1,0 +1,44 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/smithy_hanging_sign.tscn" id="1_2klem"]
+
+[node name="smithy_hanging_sign" type="Node3D" unique_id=986117705]
+metadata/ember_import_source = "res://prefabs/construction_parts/smithy_hanging_sign.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=1075776940 instance=ExtResource("1_2klem")]
+
+[node name="Bracket" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.28, 0.285)
+
+[node name="Plate" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0.013)
+
+[node name="Brace" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 0.8525245, 0.52268726, 0, -0.52268726, 0.8525245, 0, 0.161, 0.187)
+
+[node name="Border" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.035, 0.395)
+
+[node name="Face" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.035, 0.395)
+
+[node name="AnvilCrown" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, 0.397)
+
+[node name="AnvilHorn" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 0.98722726, 0.15931821, 0, -0.15931821, 0.98722726, 0, 0.023, 0.523)
+
+[node name="AnvilWaist" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.036, 0.383)
+
+[node name="AnvilFoot" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.086, 0.386)
+
+[node name="Hanger" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.222, 0.265)
+
+[node name="Hanger2" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.222, 0.525)
+
+[editable path="Source"]

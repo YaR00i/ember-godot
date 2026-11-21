@@ -1,11 +1,35 @@
 [gd_scene format=3]
 
+[ext_resource type="Script" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
 [ext_resource type="Script" path="res://scripts/world_canvas.gd" id="world"]
 [ext_resource type="Script" path="res://scripts/ember_map_loader.gd" id="map"]
 [ext_resource type="Script" path="res://scripts/ember_region.gd" id="region"]
 [ext_resource type="Script" path="res://scripts/ember_interact.gd" id="interact"]
-[ext_resource type="Resource" path="res://content/world_terrains/chapter1/chapter1_woodland.res" id="ground"]
 [ext_resource type="PackedScene" path="res://prefabs/items/chapter1_zipline.tscn" id="route"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="chapter_native_terrain_rock"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="chapter_native_terrain_soil"]
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_l0k52"]
+_shader_parameters = {
+&"bias_distance": null,
+&"blend_sharpness": null,
+&"depth_blur": null,
+&"distant_normal_scale": null,
+&"flat_terrain_normals": null,
+&"general_uniforms": null,
+&"mipmap_bias": null,
+&"mipmaps": null,
+&"private": null
+}
+world_background = 0
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_ildyr"]
+texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("chapter_native_terrain_rock"), ExtResource("chapter_native_terrain_soil")])
+resource_name = "Chapter ground"
 
 [sub_resource type="Environment" id="ambient"]
 background_mode = 1
@@ -18,32 +42,36 @@ ambient_light_energy = 0.85
 size = Vector3(24, 32, 24)
 
 [sub_resource type="Curve3D" id="curve0"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 0, -20, 4, 0, 0, 0, 0, 125, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, -0.1667, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -1.3333, 19.8333, -1.5000, 1.3333, 56.0000, -4.0000, -1.0000, -21.5000, 1.8333, 0.8333, 21.5000, -1.8333, -0.8333, 119.0000, -9.0000, 8.0000, -21.0000, 2.5000, 2.8333, 21.0000, -2.5000, -2.8333, 185.0000, -15.0000, -6.0000, -10.0000, 1.5000, 0.5000, 0.0000, 0.0000, 0.0000, 245.0000, -24.0000, -9.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve1"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 4, -20, 4, 0, 0, 0, 0, 132, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.0000, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -0.6667, 19.8333, -1.5000, 0.6667, 56.0000, -4.0000, 0.0000, -21.5000, 1.8333, -0.0000, 21.5000, -1.8333, 0.0000, 119.0000, -9.0000, 4.0000, -22.6667, 2.5000, 0.6667, 22.6667, -2.5000, -0.6667, 185.0000, -15.0000, 0.0000, -11.6667, 1.5000, -0.0000, 0.0000, 0.0000, 0.0000, 255.0000, -24.0000, 0.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve2"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, -4, -20, 4, 0, 0, 0, 0, 139, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.1667, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -0.0000, 19.8333, -1.5000, 0.0000, 56.0000, -4.0000, 1.0000, -21.5000, 1.8333, -0.8333, 21.5000, -1.8333, 0.8333, 119.0000, -9.0000, 0.0000, -24.3333, 2.5000, -1.5000, 24.3333, -2.5000, 1.5000, 185.0000, -15.0000, 6.0000, -13.3333, 1.5000, -0.5000, 0.0000, 0.0000, 0.0000, 265.0000, -24.0000, 9.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve3"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 0, -20, 4, 0, 0, 0, 0, 146, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.3333, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, 0.6667, 19.8333, -1.5000, -0.6667, 56.0000, -4.0000, 2.0000, -21.5000, 1.8333, -1.6667, 21.5000, -1.8333, 1.6667, 119.0000, -9.0000, -4.0000, -26.0000, 2.5000, -3.6667, 26.0000, -2.5000, 3.6667, 185.0000, -15.0000, 12.0000, -15.0000, 1.5000, -1.0000, 0.0000, 0.0000, 0.0000, 275.0000, -24.0000, 18.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [node name="traversal_vine_park" type="Node3D"]
 script = ExtResource("world")
@@ -52,12 +80,11 @@ sandbox_storage_root = "user://ember-chapter1-blockout"
 metadata/chapter1_blockout = true
 metadata/blockout_title = "Парк лиан"
 
-[node name="Map" type="Node3D" parent="."]
+[node name="Map" type="Node3D" parent="." node_paths=PackedStringArray("authored_terrain3d")]
 script = ExtResource("map")
 map_id = "traversal_vine_park"
-compact_terrain = ExtResource("ground")
-compact_material_light_mode = 1
-authored_size_blocks = Vector2i(40, 36)
+authored_terrain3d = NodePath("Terrain3D")
+authored_size_blocks = Vector2i(48, 32)
 camera_distance = 145.0
 camera_polar = 0.81
 camera_yaw = 0.35
@@ -71,6 +98,18 @@ rotation = Vector3(-0.85, -0.45, 0)
 light_energy = 1.2
 shadow_enabled = true
 [node name="Terrain" type="Node3D" parent="Map"]
+
+[node name="Terrain3D" type="Terrain3D" parent="Map" node_paths=PackedStringArray("light_target")]
+data_directory = "res://scenes/chapter1_ground/traversal_vine_park"
+material = SubResource("Terrain3DMaterial_l0k52")
+assets = SubResource("Terrain3DAssets_ildyr")
+light_target = NodePath("../Look/Sun")
+free_editor_textures = false
+save_16_bit = false
+collision_mode = 3
+top_level = true
+metadata/_edit_lock_ = true
+
 [node name="Props" type="Node3D" parent="Map"]
 
 [node name="Return" type="Area3D" parent="Map/Props"]
@@ -92,10 +131,10 @@ pixel_size = 0.105
 [node name="Lane0" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 170)
 route_mode = 1
-speed = 50
+speed = 66.0
 right_vine = NodePath("../Lane1")
-transfer_start = 0.24
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane0" index="4"]
 visible = false
@@ -109,11 +148,11 @@ curve = SubResource("curve0")
 [node name="Lane1" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 202)
 route_mode = 1
-speed = 56
+speed = 76.0
 left_vine = NodePath("../Lane0")
 right_vine = NodePath("../Lane2")
-transfer_start = 0.28
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane1" index="4"]
 visible = false
@@ -127,11 +166,11 @@ curve = SubResource("curve1")
 [node name="Lane2" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 234)
 route_mode = 1
-speed = 60
+speed = 88.0
 left_vine = NodePath("../Lane1")
 right_vine = NodePath("../Lane3")
-transfer_start = 0.33
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane2" index="4"]
 visible = false
@@ -145,10 +184,10 @@ curve = SubResource("curve2")
 [node name="Lane3" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 266)
 route_mode = 1
-speed = 54
+speed = 100.0
 left_vine = NodePath("../Lane2")
-transfer_start = 0.38
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane3" index="4"]
 visible = false
@@ -175,6 +214,12 @@ shape = SubResource("entry_shape")
 offset_left = 16.0
 offset_top = 104.0
 text = "Парк лиан · F на площадке · A / D в зоне прыжка · скольжение сверху."
+
+[node name="ConnectedWater" type="Node" parent="." node_paths=PackedStringArray("map")]
+script = ExtResource("ember_connected_world_water")
+map = NodePath("../Map")
+prepared_water_path = "res://scenes/chapter1_ground/traversal_vine_park/prepared_water.res"
+
 [editable path="Map/Props/Lane0"]
 [editable path="Map/Props/Lane1"]
 [editable path="Map/Props/Lane2"]

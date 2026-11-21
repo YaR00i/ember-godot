@@ -14,7 +14,7 @@ static func map_entries() -> Array[Dictionary]:
 	for map_id in EmberInteractionContent.map_ids():
 		# Map cards stay lightweight. Saved geometry/regions belong to the
 		# selected entrance view, not an eager load of every authored scene.
-		var path := EmberInteractionContent.MAP_SCENE_DIRECTORY.path_join(map_id + ".tscn")
+		var path := EmberMapTransition.scene_path(map_id)
 		result.append({
 			"id": map_id, "label": map_id,
 			"tooltip": "Карта Godot · %s\n%s\nСхема сохранённых регионов доступна при выборе точки входа." % [map_id, path],
