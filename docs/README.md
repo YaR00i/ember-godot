@@ -6,9 +6,9 @@
 
 1. ../AGENTS.md — правила; EMBER_NOW.md — активный срез и точка возврата.
    Основная карта для игры и редактирования — [Островная деревня](../scenes/ember_village_island/ember_village_island.tscn).
-2. Выбрать **одно направление** ниже; сначала найти заголовки или owner через rg.
+2. Найти своё направление и затронутые зависимости. Начать с заголовка или владельца.
 3. Прочитать выбранный раздел и необходимые зависимости, найти код и targeted tests.
-4. EMBER_WORKFLOW.md → «Контракт текущего среза» — согласовать изменения.
+4. Для нетривиальной работы — [контракт текущего среза](EMBER_WORKFLOW.md#контракт-текущего-среза).
 
 Состояние по направлениям (что принято, что открыто, где остановились):
 [directions/README.md](directions/README.md).
@@ -42,7 +42,8 @@ Handoff → «Слои и зависимости», directions/world-map.md → 
 - Общий визуальный ориентир: EMBER_PRODUCT_PLAN.md → «Видение», «Столпы», D5.
 - Сохранённые окружения ALLfiring: [референсы](art/references/allfiring/environments/README.md).
 - Мира: docs/art/characters/mira/README.md относительно корня репозитория.
-- Визуальная библиотека: EMBER_VISUAL_LIBRARY_DESIGN.md; освещение: ../LIGHTING_GATE.md.
+- Визуальная библиотека: EMBER_VISUAL_LIBRARY_DESIGN.md.
+- Освещение: [проверки Forward+](../MIGRATION_TEST_PLAN.md#lighting-и-forward-gate) и [замеры мира](EMBER_WORLD_PERFORMANCE.md).
 - Любой editor/player UI: EMBER_UI_PIPELINE.md → размер задачи и выбранный этап.
 
 ### Игра и история

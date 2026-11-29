@@ -8491,11 +8491,11 @@ native1440p/scale1. Ground neutral, общий physical/cover clock активе
 Принятые raw/summary/movie — Bridge `outputs/Terrain3D-comparison-2026-11-08`;
 метод/цифры/ограничения — Performance → «Terrain3D и подготовленная трава».
 
-Профили света проверяются в порядке `0/2/4/8/12/16`: `8` — production,
+В сценариях, которые используют профили локальных теней, проверяются `0/2/4/8/12/16`: `8` — production,
 `12` и `16` — stress. В Play `F3` показывает active/candidate shadows и
-frame/render metrics, `F4` переключает профили. Изменение света, материалов,
-воды или derived mesh проверяется на production-профиле и минимум одном stress
-профиле; подробный художественный gate остаётся в `LIGHTING_GATE.md`.
+frame/render metrics, `F4` переключает профили. При изменении нагрузки или
+поведения локальных теней сравниваются production-профиль и связанный
+stress-профиль. Для остальных изменений выбирать проверку по затронутому пути.
 
 Механики проверяются на Ember-сценах, а не на `hu_tao_yard`/`hu_tao_p1`.
 Forward+ проверка должна подтвердить отсутствие shader/renderer errors,
