@@ -342,7 +342,23 @@ func _resolve_projection() -> void:
 func swimming_surface_sample() -> Dictionary:
 	if _projections_dirty:
 		_resolve_projection()
-	return _select_water_sample(INF, false)
+	var best := _select_water_sample(INF, false)
+	var point := _target.global_position
+	var best_distance := absf(best.position.y - point.y) if best.get("wet", false) else INF
+	# Terrain3D already handles its own visual contacts. Use its surface here
+	# for gameplay without giving it a second wake or ripple producer.
+	for controller in get_tree().get_nodes_in_group(&"ember_terrain_water"):
+		if controller.get_viewport() != get_viewport():
+			continue
+		var level: float = controller.swimming_surface_at(point)
+		var block_size: float = controller.map.imported_tile_size
+		var depth := level - point.y
+		if not is_finite(level) or depth < (feet_offset_blocks - dry_tolerance_blocks) * block_size:
+			continue
+		if absf(depth) < best_distance:
+			best_distance = absf(depth)
+			best = {"wet": true, "position": Vector3(point.x, level, point.z), "block_world_size": block_size}
+	return best
 
 
 func _select_water_sample(depth_limit := -1.0, track_contact := true) -> Dictionary:

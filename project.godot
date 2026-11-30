@@ -18,7 +18,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
-MCPRuntime="*uid://b2isfyc1s7ep8"
+MCPRuntime="*res://addons/godot_mcp/services/mcp_runtime.gd"
 EmberExploreProgress="*res://scripts/ember_explore_state.gd"
 
 [display]

@@ -6,6 +6,7 @@ extends CharacterBody3D
 const STEP_VOXELS := 4.0
 const SPEED_BLOCKS := 3.0
 const STEP_SECONDS := 0.16
+const CAPSULE_MANTLE_SECONDS := 1.05
 const LOW_STEP_M := 0.10
 const REVIEW_GROUND_ACCEL_SECONDS := 0.085
 const REVIEW_GROUND_STOP_SECONDS := 0.16
@@ -772,9 +773,10 @@ func _physics_process(dt: float) -> void:
 		_cancel_step()
 		_mira_ground_wish = Vector3.ZERO
 		_mira_stop_deceleration = 0.0
-		_hoshi_visual.clear_gait_tempo()
-		_hoshi_visual.wait_for_gait_stop_contact(false)
-		_hoshi_visual.set_gait_braking(false)
+		if is_instance_valid(_hoshi_visual):
+			_hoshi_visual.clear_gait_tempo()
+			_hoshi_visual.wait_for_gait_stop_contact(false)
+			_hoshi_visual.set_gait_braking(false)
 		wish = wish.limit_length(tile_size * 1.45)
 	elif rolling:
 		wish = _interaction_forward * tile_size * _hoshi_visual.traversal_roll_speed() if not is_on_wall() else Vector3.ZERO
@@ -872,7 +874,8 @@ func _physics_process(dt: float) -> void:
 		_finish_step_if_supported()
 	_ground_leaf_steps.tick(self, dt, tile_size, not input_axis.is_zero_approx() and not _trial_swimming and not _sliding_on_ice and not rolling)
 	if is_instance_valid(_hoshi_visual) and _hoshi_visual.uses_gait_transitions():
-		_hoshi_visual.update_traversal_pose(is_on_floor() or _step_active, _trial_swimming, descent, dt, swim_surface + _trial_swim_swell, previous_y, not input_axis.is_zero_approx())
+		var animate_swim: bool = _trial_swimming and _hoshi_visual.can_swim_in_trial()
+		_hoshi_visual.update_traversal_pose(is_on_floor() or _step_active, animate_swim, descent, dt, swim_surface + _trial_swim_swell, previous_y, not input_axis.is_zero_approx())
 		if not was_grounded and is_on_floor() and (preserve_momentum or _hoshi_visual.moving_landing_speed() < 1.0):
 			_mira_ground_wish = Vector3(get_real_velocity().x, 0.0, get_real_velocity().z)
 	if is_instance_valid(_hoshi_visual) and _hoshi_visual.uses_ground_ik():
@@ -992,9 +995,8 @@ func _tick_flight(dt: float) -> void:
 func _try_mantle() -> bool:
 	if not is_on_floor() or _step_active or _trial_swimming or _sliding_on_ice or _ui_blocks_movement() or is_instance_valid(ice_sled) or _magic_push_body != null or is_instance_valid(_reaching_door):
 		return false
-	if not is_instance_valid(_hoshi_visual):
-		return false
-	var duration: float = _hoshi_visual.mantle_duration()
+	var has_visual := is_instance_valid(_hoshi_visual)
+	var duration: float = _hoshi_visual.mantle_duration() if has_visual else CAPSULE_MANTLE_SECONDS
 	if duration <= 0.0:
 		return false
 	var space := get_world_3d().direct_space_state
@@ -1014,8 +1016,11 @@ func _try_mantle() -> bool:
 	var rise := top - global_position.y
 	if rise < tile_size * 0.27 or rise > tile_size * 1.12:
 		return false
-	var hands_first: bool = rise > _hoshi_visual.mantle_waist_height()
-	var jumps: bool = not hands_first and rise > _hoshi_visual.mantle_unassisted_height()
+	var height := HeroScale.height(controlled_hero_id, tile_size)
+	var waist_height: float = _hoshi_visual.mantle_waist_height() if has_visual else height * 0.48
+	var unassisted_height: float = _hoshi_visual.mantle_unassisted_height() if has_visual else height * 0.30
+	var hands_first := rise > waist_height
+	var jumps := not hands_first and rise > unassisted_height
 	var palms: Array[Vector3] = []
 	if hands_first:
 		for side in [-1.0, 1.0]:
@@ -1055,18 +1060,20 @@ func _try_mantle() -> bool:
 	floor_snap_length = 0.0
 	velocity = Vector3.ZERO
 	_mira_ground_wish = Vector3.ZERO
-	_hoshi_visual.begin_mantle(palms, forward, supports, hands_first, jumps)
+	if has_visual:
+		_hoshi_visual.begin_mantle(palms, forward, supports, hands_first, jumps)
 	return true
 
 
 func _tick_mantle(dt: float) -> void:
-	if _defeated or not is_instance_valid(_hoshi_visual) or not _hoshi_visual.visible:
+	if _defeated:
 		_finish_mantle()
 		return
 	_mantle_time += dt
 	var phase := _mantle_time / _mantle_duration
 	if _mantle_jumps:
-		_hoshi_visual.set_ledge_jump_phase(phase)
+		if is_instance_valid(_hoshi_visual):
+			_hoshi_visual.set_ledge_jump_phase(phase)
 		if phase >= MiraMotionControls.LEDGE_JUMP_RECOVERED:
 			_finish_mantle()
 			return
@@ -1194,14 +1201,16 @@ func _trial_swim_surface() -> float:
 	var already_swimming := _trial_swimming
 	_trial_swimming = false
 	_trial_swim_swell = 0.0
-	if not is_instance_valid(_hoshi_visual) or not _hoshi_visual.can_swim_in_trial() or is_instance_valid(ice_sled):
+	if is_instance_valid(ice_sled):
 		return 0.0
 	var contact := get_node_or_null("WaterContact") as EmberWaterContact3D
 	if contact == null: return 0.0
 	var sample := contact.swimming_surface_sample()
 	if not sample.get("wet", false): return 0.0
 	var surface: float = sample.position.y
-	var head_depth: float = _hoshi_visual.swim_entry_depth()
+	var head_depth := HeroScale.height(controlled_hero_id, tile_size) - tile_size * 0.075
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.can_swim_in_trial():
+		head_depth = _hoshi_visual.swim_entry_depth()
 	if not already_swimming:
 		_trial_swimming = surface - global_position.y >= head_depth
 	else:

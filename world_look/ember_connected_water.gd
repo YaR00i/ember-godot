@@ -326,6 +326,16 @@ func battle_surface_at(point: Vector3) -> float:
 	return flow.top_surface_at(point)
 
 
+func swimming_surface_at(point: Vector3) -> float:
+	if water_mode == WaterMode.GRID:
+		var level := battle_surface_at(point)
+		# The runoff grid samples whole cells. The collision shoreline can cut
+		# through a wet cell, so only expose water above the local ground.
+		var floor_height := terrain.data.get_surface_height(point)
+		return -INF if is_finite(floor_height) and floor_height >= level else level
+	return flow.surface_at(point)
+
+
 func sync_sea_waves() -> void:
 	if lake_material == null: return
 	var angle := deg_to_rad(sea_wave_direction)

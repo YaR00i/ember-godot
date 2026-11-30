@@ -367,6 +367,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	var avatar_scene := _avatar_scene
 	animation_profile=AnimationProfile.read(trial_clips)
 	if not animation_profile.is_empty():
+		if not ResourceLoader.exists(animation_profile.scene): return false
 		avatar_scene=load(animation_profile.scene) as PackedScene
 		if avatar_scene==null:return false
 	elif review_model != null:
@@ -535,10 +536,12 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	var item_library := selected_library
 	var use_shared_items: bool = animation_profile.is_empty() and assigned_clips != null and (
 		CharacterLibrary.read(animation_actor).get("kind") == "hero" or assigned_clips.has_equipment_choices(animation_actor))
+	var source := load(ActorAnimations.EQUIPMENT_LIBRARY) as AnimationLibrary if use_shared_items else null
+	var source_path := str(AnimationProfile.read(source).get("scene", "")) if source != null else ""
+	use_shared_items = not source_path.is_empty() and ResourceLoader.exists(source_path)
 	if use_shared_items:
-		var source := load(ActorAnimations.EQUIPMENT_LIBRARY) as AnimationLibrary
 		var review := preload("res://addons/animation_workshop/review_set.gd")
-		var base := (load(AnimationProfile.read(source).scene) as PackedScene).instantiate()
+		var base := (load(source_path) as PackedScene).instantiate()
 		var source_rig := review.skeleton_in(base)
 		var player := base.get_node("Motion") as AnimationPlayer
 		item_library = review.profile_for(source,source_rig,player.get_node(player.root_node).get_path_to(source_rig),avatar_scene.resource_path,avatar,skeleton)
@@ -1853,6 +1856,8 @@ func can_swim_in_trial() -> bool:
 	return loaded and visible and motion.has_animation(&"swim_stowed")
 
 func swim_entry_depth() -> float:
+	if _terrain_head < 0:
+		return (height_m - 0.075) * unit
 	var head_rest := skeleton.get_bone_global_rest(_terrain_head).origin
 	return ((skeleton.transform * head_rest).y + _avatar_base_y - 0.075) * unit
 

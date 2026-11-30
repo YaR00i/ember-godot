@@ -44,7 +44,6 @@ var _actor_item_runtime: ActorItemRuntime
 var _actor_item_source := ""
 var _actor_item_revision := ""
 var _preview_starting_item := false
-var _actor_source_model: PackedScene
 var _actor_desk: ActorDesk
 var _actor_reference: Dictionary
 var _actor_library: VBoxContainer
@@ -2580,7 +2579,10 @@ func _save_bridge_clip(source: AnimationLibrary, path: String, id: StringName, e
 
 
 func _actor_equipment_library(source: AnimationLibrary, motion: AnimationPlayer, skeleton: Skeleton3D, model_path: String) -> AnimationLibrary:
-	var original := (load(Profile.read(source).scene) as PackedScene).instantiate()
+	var source_path := str(Profile.read(source).get("scene", "")) if source != null else ""
+	if source_path.is_empty() or not ResourceLoader.exists(source_path):
+		return null
+	var original := (load(source_path) as PackedScene).instantiate()
 	var rig := ReviewSet.skeleton_in(original)
 	var player := ActorAnimations.player_in(original)
 	var view := ReviewSet.profile_for(source, rig, player.get_node(player.root_node).get_path_to(rig), model_path, motion.get_parent(), skeleton)
@@ -2598,7 +2600,6 @@ func _install_review_stage(next: Dictionary, model_id: String) -> void:
 	if _actor_mode and not _actor_item_source.is_empty():
 		var model := _review_motion.get_parent() as Node3D
 		var source := _review_source if _review.library_path == _actor_item_source else ActorAnimations.library_for({"library":_actor_item_source}, true)
-		_actor_source_model = load(Profile.read(source).scene) as PackedScene
 		var library_view := _actor_equipment_library(source, _review_motion, _review_skeleton, _model_choice)
 		if library_view != null:
 			_actor_item_runtime = ActorItemRuntime.new()
