@@ -78,6 +78,7 @@ func _run() -> void:
 		progress.flags = {"attempt_marker": "prebattle"}
 		var prebattle_party := progress.combat_party_snapshot()
 		var prebattle_inventory := progress.combat_inventory_snapshot()
+		var prebattle_heroes := progress.active_hero_ids.duplicate()
 		EmberCombatTransition.clear_for_test()
 		var enter_error := EmberCombatTransition.change_scene(self, ENCOUNTER_ID, progress)
 		if enter_error != OK:
@@ -89,8 +90,9 @@ func _run() -> void:
 			if hud == null:
 				errors.append("Combat Lab HUD missing")
 			else:
+				if hud.deployment_snapshot().active and not bool(hud.call("_confirm_deployment")):
+					errors.append("could not confirm the starting party deployment")
 				var first_state: Dictionary = hud.call("state_snapshot")
-				var first_seed := int(first_state.get("rngSeed", 0))
 				var persistent_party := progress.party.duplicate(true)
 				var persistent_inventory := progress.inventory.duplicate(true)
 				var persistent_flags := progress.flags.duplicate(true)
@@ -109,7 +111,7 @@ func _run() -> void:
 					await process_frame
 					var retried: Dictionary = hud.call("state_snapshot")
 					_assert_retry_state(
-						retried, first_seed, prebattle_party, prebattle_inventory, errors
+						retried, first_state, prebattle_heroes, prebattle_party, prebattle_inventory, errors
 					)
 					if progress.party != persistent_party or progress.inventory != persistent_inventory or progress.flags != persistent_flags:
 						errors.append("Retry mutated persistent party, inventory or flags")
@@ -219,7 +221,17 @@ func _run() -> void:
 			printerr(" - ", message)
 		quit(1)
 		return
-	await _test_pair_retry(progress, errors)
+	await _test_roster_retry(progress, ["mira", "orik"], errors)
+	# The authored field has exactly four starting cells, so four heroes cannot
+	# open Edit Deployment. Add one valid cell to a test-only copy of the field.
+	var encounter := EmberEncounterCatalog.definition(ENCOUNTER_ID)
+	var authored_field := encounter.battlefield
+	var test_field := authored_field.duplicate() as EmberBattlefieldResource
+	test_field.party_deployment_cells = authored_field.party_deployment_cells.duplicate()
+	test_field.party_deployment_cells.append(Vector2i(0, 2))
+	encounter.battlefield = test_field
+	await _test_roster_retry(progress, EmberPartyState.HERO_IDS, errors)
+	encounter.battlefield = authored_field
 	if FileAccess.get_sha256(fixture_path) != fixture_hash:
 		errors.append("runtime changed the saved native exploration fixture")
 	if not errors.is_empty():
@@ -230,6 +242,7 @@ func _run() -> void:
 	print("PASS combat defeat/retry")
 	print("  defeated attempts cannot commit HP/MP, inventory, flags or save writes")
 	print("  Retry restores pre-battle party/inventory/deployment with a new RNG seed")
+	print("  two-hero and four-hero rosters preserve a customized confirmed deployment")
 	print("  load-only result UI opens three manual slots plus autosave")
 	print("  corrupt load failures preserve persistent progress and the active handoff")
 	print("  R cannot bypass the load-only panel; Back keeps its focus contract")
@@ -238,35 +251,52 @@ func _run() -> void:
 	quit(0)
 
 
-func _test_pair_retry(progress: EmberExploreState, errors: Array[String]) -> void:
-	progress.set_active_hero_ids(["mira", "orik"], false)
+func _test_roster_retry(progress: EmberExploreState, heroes: Array[String], errors: Array[String]) -> void:
+	if current_scene.scene_file_path != _source_scene:
+		if change_scene_to_file(_source_scene) != OK:
+			errors.append("could not reopen the exploration fixture for %s" % [heroes])
+			return
+		await scene_changed
+	if not progress.set_active_hero_ids(heroes, false):
+		errors.append("could not set the prebattle roster %s" % [heroes])
+		return
 	var party_before := progress.combat_party_snapshot()
 	var inventory_before := progress.combat_inventory_snapshot()
 	if EmberCombatTransition.change_scene(self, ENCOUNTER_ID, progress) != OK:
-		errors.append("pair battle was rejected")
+		errors.append("battle was rejected for %s" % [heroes])
 		return
 	await scene_changed
 	await process_frame
 	var hud := current_scene.find_child("CombatHUD", true, false)
-	if "--capture-active" in OS.get_cmdline_user_args():
+	var capture := heroes.size() == 2 and "--capture-active" in OS.get_cmdline_user_args()
+	if capture:
 		await _capture_active("ready")
+	var setup: Dictionary = hud.deployment_snapshot()
+	var original: Dictionary = setup.placement
+	hud.call("_enter_deployment_edit")
+	hud.call("_select_deployment_hero", heroes[0])
+	hud.call("_place_selected_hero", original[heroes[1]])
+	var customized: Dictionary = hud.deployment_snapshot().placement
+	if customized == original:
+		errors.append("could not customize deployment for %s" % [heroes])
 	if not bool(hud.call("_confirm_deployment")):
-		errors.append("pair ready deployment could not be confirmed")
+		errors.append("custom deployment could not be confirmed for %s" % [heroes])
 	var first: Dictionary = hud.call("state_snapshot")
-	var placement := _hero_cells(first)
+	if _hero_cells(first) != customized or hud.deployment_snapshot().confirmedPlacement != customized:
+		errors.append("battle did not use the confirmed placement for %s" % [heroes])
 	_force_spent_defeat(hud)
 	hud.call("_retry_encounter")
 	var retried: Dictionary = hud.call("state_snapshot")
-	if EmberPartyState.combat_hero_ids(retried) != ["mira", "orik"] or retried.get("rngSeed") == first.get("rngSeed"):
-		errors.append("Retry lost pair roster or reused seed")
-	if _hero_cells(retried) != placement or retried.get("inventory") != inventory_before:
-		errors.append("pair Retry lost confirmed placement or inventory")
-	for hero_id in ["mira", "orik"]:
+	if EmberPartyState.combat_hero_ids(retried) != heroes or retried.get("rngSeed") == first.get("rngSeed"):
+		errors.append("Retry lost roster %s or reused seed" % [heroes])
+	if _hero_cells(retried) != customized or retried.get("inventory") != inventory_before:
+		errors.append("Retry lost confirmed placement or inventory for %s" % [heroes])
+	for hero_id in heroes:
 		if retried["units"][hero_id]["hp"] != party_before[hero_id]["hp"] or retried["units"][hero_id]["mp"] != party_before[hero_id]["mp"]:
-			errors.append("pair Retry did not restore HP/MP")
-	if progress.party != party_before or progress.inventory != inventory_before or progress.active_hero_ids != ["mira", "orik"]:
-		errors.append("pair Retry changed world")
-	if "--capture-active" in OS.get_cmdline_user_args():
+			errors.append("Retry did not restore HP/MP for %s in %s" % [hero_id, heroes])
+	if progress.party != party_before or progress.inventory != inventory_before or progress.active_hero_ids != heroes:
+		errors.append("Retry changed world for %s" % [heroes])
+	if capture:
 		await _capture_active("retry")
 	EmberCombatTransition.clear_for_test()
 
@@ -332,28 +362,28 @@ func _assert_defeat_modal(hud: Node, errors: Array[String]) -> void:
 
 func _assert_retry_state(
 	state: Dictionary,
-	first_seed: int,
+	first_state: Dictionary,
+	prebattle_heroes: Array[String],
 	prebattle_party: Dictionary,
 	prebattle_inventory: Dictionary,
 	errors: Array[String],
 ) -> void:
 	if EmberCombatPrototype.outcome(state) != "active":
 		errors.append("Retry did not rebuild an active encounter")
-	if int(state.get("rngSeed", 0)) == first_seed:
+	if state.get("rngSeed") == first_state.get("rngSeed"):
 		errors.append("Retry reused the previous encounter RNG seed")
 	if (state.get("inventory", {}) as Dictionary) != prebattle_inventory:
 		errors.append("Retry did not restore the exact pre-battle inventory")
+	if EmberPartyState.combat_hero_ids(first_state) != prebattle_heroes or EmberPartyState.combat_hero_ids(state) != prebattle_heroes:
+		errors.append("initial encounter or Retry did not use the active pre-battle party")
 	var units := state.get("units", {}) as Dictionary
-	for hero_id in EmberPartyState.HERO_IDS:
+	for hero_id in prebattle_heroes:
 		var unit := units.get(hero_id, {}) as Dictionary
 		var member := prebattle_party.get(hero_id, {}) as Dictionary
 		if int(unit.get("hp", -1)) != int(member.get("hp", -2)) or int(unit.get("mp", -1)) != int(member.get("mp", -2)):
 			errors.append("Retry did not restore pre-battle HP/MP for %s" % hero_id)
-	var encounter := EmberEncounterCatalog.definition(ENCOUNTER_ID)
-	for index in encounter.party_unit_ids.size():
-		var hero_id := str(encounter.party_unit_ids[index])
-		if (units.get(hero_id, {}) as Dictionary).get("cell", Vector2i(-1, -1)) != encounter.battlefield.party_deployment_cells[index]:
-			errors.append("Retry changed authored deployment for %s" % hero_id)
+	if _hero_cells(state) != _hero_cells(first_state):
+		errors.append("Retry changed the confirmed deployment of the active party")
 
 
 func _assert_load_choices(errors: Array[String]) -> void:

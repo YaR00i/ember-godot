@@ -194,9 +194,11 @@ func can_interrupt_companion_hold() -> bool:
 	return _player.can_interrupt_companion_hold()
 
 
-func _ensure_active_leader() -> void:
+func _ensure_active_leader(notify := true) -> void:
 	if exploration_leader_id not in active_hero_ids:
-		set_exploration_leader(active_hero_ids[0])
+		exploration_leader_id = active_hero_ids[0]
+		if notify:
+			exploration_leader_changed.emit(exploration_leader_id)
 
 
 func set_world_context(map_id: String, player: Node3D, tile_size: float) -> void:
@@ -1011,7 +1013,7 @@ func load_autosave() -> bool:
 	return _load_v2_path(autosave_path(), "autosave", -1)
 
 
-func adopt_loaded_save(source: EmberExploreState) -> void:
+func adopt_loaded_save(source: EmberExploreState, after_scene_change: SceneTree = null) -> void:
 	## Commit a save that was already parsed and normalized by another instance of
 	## this owner. Combat transitions use this as the second phase of loading so a
 	## corrupt save or rejected scene change cannot partially mutate live progress.
@@ -1040,7 +1042,20 @@ func adopt_loaded_save(source: EmberExploreState) -> void:
 	_saved_elev = source._saved_elev
 	_saved_tile = source._saved_tile.duplicate(true)
 	_recovery_write_blocked = source._recovery_write_blocked
-	_ensure_active_leader()
+	var previous_leader := exploration_leader_id
+	_ensure_active_leader(after_scene_change == null)
+	if after_scene_change == null:
+		_notify_loaded_save()
+	else:
+		# The new scene needs the data during _ready. The outgoing nodes still
+		# have live signal connections until SceneTree frees them.
+		var changed_leader := exploration_leader_id if previous_leader != exploration_leader_id else ""
+		after_scene_change.scene_changed.connect(_notify_loaded_save.bind(changed_leader), CONNECT_ONE_SHOT)
+
+
+func _notify_loaded_save(changed_leader := "") -> void:
+	if not changed_leader.is_empty() and exploration_leader_id == changed_leader:
+		exploration_leader_changed.emit(changed_leader)
 	economy_changed.emit()
 	progress_changed.emit()
 

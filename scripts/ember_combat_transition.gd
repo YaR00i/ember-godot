@@ -25,6 +25,7 @@ static var _result_applied := false
 static var _party_ids_snapshot: Array[String] = []
 static var _locked_progress: WeakRef
 static var _in_place_host: WeakRef
+static var _save_load_source_scene: Node
 static var last_start_error := ""
 
 
@@ -274,14 +275,22 @@ static func load_save(
 	if target_scene == null:
 		staged.free()
 		return ERR_CANT_OPEN
+	# SceneTree removes the source synchronously. Suppress its exit autosave
+	# while the staged save is still separate from the live progress.
+	_save_load_source_scene = tree.current_scene
 	var error := tree.change_scene_to_packed(target_scene)
+	_save_load_source_scene = null
 	if error != OK:
 		staged.free()
 		return error
-	progress.adopt_loaded_save(staged)
+	progress.adopt_loaded_save(staged, tree)
 	staged.free()
 	abandon_active_encounter()
 	return OK
+
+
+static func suppresses_exit_autosave(scene: Node) -> bool:
+	return scene != null and scene == _save_load_source_scene
 
 
 static func abandon_active_encounter() -> void:

@@ -537,7 +537,7 @@ func _exit_tree() -> void:
 	if Engine.is_editor_hint() or _player == null or _reloading_mechanisms:
 		return
 	var progress := _progress()
-	if progress and not progress.has_pending_spawn_restore():
+	if progress and not progress.has_pending_spawn_restore() and not EmberCombatTransition.suppresses_exit_autosave(self):
 		progress.save_autosave()
 
 
