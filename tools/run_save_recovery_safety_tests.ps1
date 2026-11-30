@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$GodotConsole,
     [Parameter(Mandatory)][string]$ProjectPath,
-    [Parameter(Mandatory)][string]$TestRoot
+    [Parameter(Mandatory)][string]$TestRoot,
+    [switch]$ForwardPlus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,24 @@ try {
 
 $survives = (Test-Path -LiteralPath $source -PathType Leaf) -and
     (Get-FileHash -LiteralPath $source).Hash -eq $original.Hash
-"RESULT suite=$suiteExit archive=$archiveExit archive_original_unchanged=$survives logs=$results" |
+
+$env:EMBER_SAVE_SAFETY_DIR = Join-Path $results 'hud'
+$env:APPDATA = Join-Path $env:EMBER_SAVE_SAFETY_DIR 'appdata'
+$env:LOCALAPPDATA = Join-Path $env:EMBER_SAVE_SAFETY_DIR 'localappdata'
+New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA -Force | Out-Null
+$hudTest = 'res://tools/test_save_recovery_hud.gd'
+& $exe --path $project --headless --script $hudTest -- seed 2>&1 |
+    Tee-Object -FilePath (Join-Path $results 'hud-fixture.log')
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the HUD fixture.' }
+$displayArgs = @('--headless')
+if ($ForwardPlus) {
+    $displayArgs = @('--rendering-method', 'forward_plus', '--audio-driver', 'Dummy', '--resolution', '1280x720')
+}
+& $exe --path $project @displayArgs --script $hudTest 2>&1 |
+    Tee-Object -FilePath (Join-Path $results 'hud.log')
+$hudExit = $LASTEXITCODE
+
+"RESULT suite=$suiteExit archive=$archiveExit archive_original_unchanged=$survives hud=$hudExit logs=$results" |
     Tee-Object -FilePath (Join-Path $results 'summary.txt')
-if ($suiteExit -ne 0 -or $archiveExit -ne 0 -or -not $survives) { exit 1 }
+if ($suiteExit -ne 0 -or $archiveExit -ne 0 -or -not $survives -or $hudExit -ne 0) { exit 1 }
 exit 0

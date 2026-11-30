@@ -26,7 +26,7 @@ const MANUAL_SLOT_COUNT := 3
 const DEFAULT_MAX_HP := 100.0
 const DEFAULT_STORAGE_ROOT := "user://ember-save-v2"
 const DEFAULT_LEGACY_STORAGE_ROOT := "user://ember-save-v1"
-const RECOVERY_WRITE_MESSAGE := "Не удалось восстановить сохранения. Запись заблокирована для их защиты. Загрузите исправный слот."
+const RECOVERY_WRITE_MESSAGE := "Не удалось восстановить сохранения. Запись отключена до успешной загрузки"
 
 var active_slot := DEFAULT_SLOT
 var storage_root := DEFAULT_STORAGE_ROOT
@@ -1430,8 +1430,10 @@ func _archive_and_remove_saves(paths: Array[String], archive_stem: String) -> Di
 		if _verify_saved_bytes(existing[index], originals[index]) != OK:
 			return {"ok": false, "deleted": 0, "archivedPaths": archived, "reason": "source_changed"}
 	var deleted := 0
-	for source in existing:
-		var remove_error := _remove_save_file(source)
+	# Callers list the primary save first. Keep it until recovery files are gone,
+	# so refreshing save metadata cannot restore an older copy after a failure.
+	for index in range(existing.size() - 1, -1, -1):
+		var remove_error := _remove_save_file(existing[index])
 		if remove_error != OK:
 			return {
 				"ok": false,

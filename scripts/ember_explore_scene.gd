@@ -56,6 +56,8 @@ func _prepare_world() -> void:
 	_add_inventory_ui()
 	_add_quest_journal_ui()
 	_add_pause_ui()
+	if progress:
+		_add_save_recovery_warning(progress)
 	if progress and not starting_controlled_hero.is_empty():
 		progress.set_exploration_leader(starting_controlled_hero)
 	_spawn_player(ts)
@@ -106,6 +108,41 @@ func _prepare_world() -> void:
 
 func _install_mira_trial_visual() -> void:
 	_player._ensure_mira_visual()
+
+
+func _add_save_recovery_warning(progress: EmberExploreState) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "SaveRecoveryWarning"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.045, 0.065, 0.09, 0.95)
+	style.border_color = Color("ffe4a0")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", style)
+	var label := Label.new()
+	label.name = "Message"
+	label.text = EmberExploreState.RECOVERY_WRITE_MESSAGE
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_color_override("font_color", Color("ffe4a0"))
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(label)
+	$CanvasLayer.add_child(panel)
+	panel.anchor_left = 0.22
+	panel.anchor_right = 0.78
+	panel.offset_top = 66
+	panel.offset_bottom = panel.offset_top
+	_refresh_save_recovery_warning(progress, panel)
+	progress.progress_changed.connect(_refresh_save_recovery_warning.bind(progress, panel))
+
+
+func _refresh_save_recovery_warning(progress: EmberExploreState, panel: PanelContainer) -> void:
+	panel.visible = progress.persistence_enabled and not progress.save_block_reason().is_empty()
 
 
 func _physics_process(dt: float) -> void:

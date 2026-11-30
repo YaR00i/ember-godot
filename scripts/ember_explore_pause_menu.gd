@@ -201,7 +201,10 @@ func _finish_delete(result: Dictionary, success_message: String) -> void:
 	elif result.get("reason", "") == "remove":
 		var deleted := int(result.get("deleted", 0))
 		var archived: Array = result.get("archivedPaths", [])
-		_feedback.text = "Удалено %d из %d файлов. Резервные копии сохранены." % [deleted, archived.size()]
+		_feedback.text = (
+			"Удалено %d из %d файлов. Резервные копии сохранены." % [deleted, archived.size()]
+			if deleted > 0 else "Не удалось удалить сохранение. Резервные копии сохранены."
+		)
 	else:
 		_feedback.text = "Не удалось удалить сохранение."
 	_refresh_save_metadata()

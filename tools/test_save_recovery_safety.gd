@@ -346,34 +346,79 @@ func _test_empty_archive() -> void:
 
 
 func _test_partial_removal() -> void:
-	var state := _new_state("archive_partial_removal")
-	if not _require(_save_for_archive(state), "could not seed the partial deletion fixture"):
+	_test_partial_removal_case("recovery")
+	_test_partial_removal_case("primary")
+	_test_partial_removal_case("legacy")
+
+
+func _test_partial_removal_case(blocked: String) -> void:
+	var state := _new_state("archive_partial_removal_" + blocked)
+	var manual := blocked == "legacy"
+	if not _require(state.reset_new_game() and (state.save_slot(0) if manual else state.save_autosave()),
+		"could not seed the partial deletion fixture"):
 		state.free()
 		return
-	var source := state.autosave_path()
+	var source := state.save_path(0) if manual else state.autosave_path()
 	var previous := source + ".previous"
-	var recovery := state.capture_save("autosave")
+	var legacy := state.legacy_save_path(0)
+	var recovery := state.capture_save("manual" if manual else "autosave", 0)
+	recovery.savedAtMs = OLD_STAMP
 	recovery.flags = {"qa_distinct_recovery": true}
 	if not _require(_write_fixture(previous, recovery), "could not seed the distinct recovery file"):
 		state.free()
 		return
-	var bytes := FileAccess.get_file_as_bytes(source)
-	var previous_bytes := FileAccess.get_file_as_bytes(previous)
-	state.blocked_removal = previous
-	var result := state.delete_autosave()
-	var exact: bool = result.archivedPaths.size() == 2 \
-		and FileAccess.get_file_as_bytes(result.archivedPaths[0]) == bytes \
-		and FileAccess.get_file_as_bytes(result.archivedPaths[1]) == previous_bytes
-	var partial := not FileAccess.file_exists(source) and FileAccess.get_file_as_bytes(previous) == previous_bytes
-	print("ARCHIVE_PARTIAL_DELETE ok=", result.ok, " deleted=", result.deleted, " archives_exact=", exact)
-	_expect(not result.ok and result.deleted == 1 and result.reason == "remove" and exact and partial,
-		"partial deletion must retain the verified archives and return the real number of removed originals")
+	if manual and not _require(_write_fixture(legacy, {"version": EmberExploreState.LEGACY_SAVE_VERSION,
+			"packId": EmberExploreState.PACK_ID, "slot": 0, "savedAtMs": OLD_STAMP}), "could not seed the legacy file"):
+		state.free()
+		return
+
 	var menu := EmberExplorePauseMenu.new()
 	menu.progress_state = state
 	root.add_child(menu)
+	menu.open_menu()
+	var original_meta := state.slot_metadata(0) if manual else state.autosave_metadata()
+	var label: Label = menu._slot_labels[0] if manual else menu._autosave_label
+	var original_label := label.text
+	var bytes := FileAccess.get_file_as_bytes(source)
+	var previous_bytes := FileAccess.get_file_as_bytes(previous)
+	var archive_bytes: Array[PackedByteArray] = [bytes]
+	var legacy_bytes := PackedByteArray()
+	if manual:
+		legacy_bytes = FileAccess.get_file_as_bytes(legacy)
+		archive_bytes.append(legacy_bytes)
+	archive_bytes.append(previous_bytes)
+	state.blocked_removal = legacy if manual else (previous if blocked == "recovery" else source)
+	var result := state.delete_slot(0) if manual else state.delete_autosave()
 	menu._finish_delete(result, "Успех")
-	_expect("1 из 2" in menu._feedback.text and "копии сохранены" in menu._feedback.text,
-		"the pause menu must report partial deletion and preserved copies")
+
+	var present_bytes := FileAccess.get_file_as_bytes(source) if FileAccess.file_exists(source) else PackedByteArray()
+	var current_meta := state.slot_metadata(0) if manual else state.autosave_metadata()
+	var previous_exists := FileAccess.file_exists(previous)
+	var previous_exact := previous_exists and FileAccess.get_file_as_bytes(previous) == previous_bytes
+	var exact: bool = result.archivedPaths.size() == archive_bytes.size()
+	if exact:
+		for index in archive_bytes.size():
+			if FileAccess.get_file_as_bytes(result.archivedPaths[index]) != archive_bytes[index]:
+				exact = false
+				break
+	var deleted := 0 if blocked == "recovery" else 1
+	print("ARCHIVE_PARTIAL_DELETE blocked=", blocked, " reported_deleted=", result.deleted,
+		" primary_exact=", present_bytes == bytes, " recovered_previous=", present_bytes == previous_bytes,
+		" previous_exists=", previous_exists, " metadata_unchanged=", current_meta == original_meta,
+		" archives_exact=", exact)
+	_expect(not result.ok and result.deleted == deleted and result.reason == "remove" and exact,
+		"partial deletion must keep verified archive bytes and report the actual number removed")
+	_expect(present_bytes == bytes and current_meta == original_meta and label.text == original_label,
+		"refreshing the menu after partial deletion must preserve the original save, metadata and label")
+	_expect(previous_exact if blocked == "recovery" else not previous_exists,
+		"the recovery copy must remain only if its deletion failed")
+	if manual:
+		_expect(FileAccess.file_exists(legacy) and FileAccess.get_file_as_bytes(legacy) == legacy_bytes,
+			"failed legacy removal must preserve its original bytes")
+	var feedback := "Не удалось удалить сохранение." if deleted == 0 else "Удалено 1 из %d файлов." % archive_bytes.size()
+	_expect(feedback in menu._feedback.text and "копии сохранены" in menu._feedback.text,
+		"the pause menu must report the deletion result and that the verified archives are retained")
+	menu.close_menu()
 	menu.free()
 	state.free()
 
