@@ -152,7 +152,7 @@ func setup(scene: Node3D, actions: RefCounted, workspace: Window, wires: HBoxCon
 		if _available(): workspace.add_logic(str(_logic_menu.get_popup().get_item_metadata(id)))
 	)
 	_add_motion = Button.new(); _add_motion.text = "+ Переместить объект"; content.add_child(_add_motion)
-	_add_motion.pressed.connect(workspace.add_motion_action)
+	_add_motion.pressed.connect(_add_graph_block.bind("drive"))
 	_logic_picker = OptionButton.new(); _logic_picker.fit_to_longest_item = false; _logic_picker.clip_text = true; content.add_child(_logic_picker)
 	_logic_picker.item_selected.connect(func(i): focus_component(wires.circuit(), str(_logic_picker.get_item_metadata(i))))
 	_graph_button = Button.new()
@@ -697,6 +697,7 @@ func _open_binding_picker() -> void:
 			continue
 		if component.kind == "socket" and not node is Marker3D: continue
 		if component.kind == "lamp" and not (node is Light3D or node is MeshInstance3D): continue
+		if not Model.Catalog.special_binding_error(component.kind, node).is_empty(): continue
 		if component.kind == "presence" and node is EmberInteract: continue
 		if not Geometry.valid_destruction_target(component.kind, node):
 			if component.kind != "destroyed" or not Geometry.can_author_breakable_section(node): continue

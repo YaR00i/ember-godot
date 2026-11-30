@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_hidden_player_intent(errors)
 	_test_deterministic_resistances(errors)
 	_test_pair_techniques(errors)
+	_test_prepared_pair_and_cell(errors)
 	_test_enemy_command(errors)
 	if not errors.is_empty():
 		printerr("FAIL combat prototype")
@@ -424,6 +425,56 @@ func _timeline_index(rows: Array[Dictionary], unit_id: String) -> int:
 		if str(rows[index].get("unitId", "")) == unit_id:
 			return index
 	return rows.size()
+
+
+func _test_prepared_pair_and_cell(errors: Array[String]) -> void:
+	var state := Grid.initial_state(null, 1)
+	_force_turn(state, "sena")
+	state.units.sena.speed = 10
+	state.units.wisp.statuses = {"wet": 2}
+	state.units.wisp.cell = Vector2i(2, 1)
+	var pair := Combat.action_definition("duo_pulse")
+	pair.windup = 30
+	state["authoringActions"] = {"duo_pulse": pair}
+	var windup := Combat.preview(state, "duo_pulse", "wisp")
+	var pending := Combat.commit(state, windup)
+	if not windup.get("ok", false) or not windup.has("prepareCharge") \
+			or pending.units.sena.mp != state.units.sena.mp - int(pair.mpCost) \
+			or pending.units.mira.mp != state.units.mira.mp:
+		errors.append("a pair preparation must announce and pay only the initiator's MP")
+	else:
+		var release := Combat.prepared_action(pending)
+		var done := Combat.commit(pending, release)
+		if not release.get("releaseAuthored", false) or not done.get("charges", {}).is_empty() \
+				or done.units.sena.mp != pending.units.sena.mp \
+				or done.units.mira.mp != pending.units.mira.mp - int(pair.partnerMpCost):
+			errors.append("the pair did not join and pay exactly once on release")
+		var alone := pending.duplicate(true)
+		alone.units.mira.mp = 0
+		var failed := Combat.commit(alone, Combat.prepared_action(alone))
+		if failed.turn != alone.turn + 1 or not failed.get("charges", {}).is_empty() or failed.units.wisp.hp != alone.units.wisp.hp:
+			errors.append("a lost partner stalled the queue or released an invalid technique")
+
+	var puddle := Grid.initial_state(null, 19)
+	_force_turn(puddle, "wisp")
+	puddle.units.wisp.cell = Vector2i(2, 2)
+	puddle.units.wisp.actions.append("chill")
+	puddle.units.wisp.mp = 5
+	var chill := Combat.action_definition("chill")
+	chill.merge({"id": "freeze_surface", "effect": "freeze_surface", "target": "cell", "surfaceTag": "wet",
+		"power": 0, "range": 3, "windup": 30}, true)
+	puddle["authoringActions"] = {"freeze_surface": chill}
+	puddle.grid.focus = {}
+	for x in [3, 4]:
+		var tile: Dictionary = puddle.grid.cells["%d:2" % x]
+		tile.merge({"elevation": 0, "blocked": false, "tags": ["wet"]}, true)
+	var mark := Grid.enemy_command(puddle)
+	var warned := Combat.commit(puddle, mark)
+	var finish := Combat.commit(warned, Grid.enemy_command(warned))
+	if mark.get("actionId") != "freeze_surface" or not mark.has("prepareCharge") \
+			or not Combat.charge_cells(warned).has_all([Vector2i(3, 2), Vector2i(4, 2)]) \
+			or mark.get("cellChanges", {}) != {} or not "frozen" in finish.grid.cells["4:2"].tags:
+		errors.append("the enemy's prepared cell action did not mark and freeze linked water")
 
 
 func _force_turn(state: Dictionary, active_id: String) -> void:

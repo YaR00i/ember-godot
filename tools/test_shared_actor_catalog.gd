@@ -67,13 +67,28 @@ func _verify_island(rows: Dictionary) -> void:
 func _expect_parts(model: Node3D, id: String, parts: Array) -> void:
 	var binding: Dictionary = model.get_meta(Appearance.BINDING, {})
 	var originals: Dictionary = binding.get("visibility", {})
+	if not _check(not originals.is_empty(), "No base meshes replaced: " + id): return
+	var published: Node3D = binding.visual
+	_check(published.get_meta("ember_author_source_sha256", "") == FileAccess.get_sha256(Characters.source_path(id)),
+		"Publication differs from the saved Blender source: " + id)
 	var hidden: Array = originals.keys().map(func(mesh): return String(mesh.name))
-	hidden.sort()
-	var expected := parts.duplicate()
-	expected.sort()
-	_check(hidden == expected, "Publication hid clothing or missed a required part: " + id)
-	var anchor := model.get_node_or_null("Skeleton3D/Мира · Верхняя синяя юбка" if id == "mira" else "Skeleton3D/Body") as MeshInstance3D
-	_check(anchor != null and anchor.visible and anchor.mesh != null, "Existing garment/body was lost: " + id)
+	for mesh: MeshInstance3D in binding.base_meshes:
+		var replaced: bool = parts.is_empty() or String(mesh.name) in parts
+		_check(originals.has(mesh) == replaced and (not replaced or not mesh.visible),
+			"Unexpected base visibility: %s / %s" % [id, mesh.name])
+	if not parts.is_empty():
+		hidden.sort()
+		var expected := parts.duplicate()
+		expected.sort()
+		_check(hidden == expected, "Part selection changed: " + id)
+		return
+	var required := ["Мира · Короткий жакет", "Мира · Верхняя синяя юбка", "Мира · Нижняя юбка со складками"] if id == "mira" else ["Кай A · Распашная рубашка", "Кай A · Бордовый шарф", "Кай A · Перчатка Л", "03 · Укороченные брюки"]
+	for label: String in required:
+		var garment := published.find_child(label, true, false) as MeshInstance3D
+		_check(garment != null and garment.visible and garment.mesh != null and garment.skin != null
+			and garment.get_node_or_null(garment.skeleton) is Skeleton3D,
+			"Published costume missing its skinned garment: %s / %s" % [id, label])
+
 
 
 func _check(ok: bool, message: String) -> bool:

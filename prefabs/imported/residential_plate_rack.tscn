@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_plate_rack/source.glb" id="1_uxg2e"]
+
+[node name="residential_plate_rack" type="Node3D" unique_id=427878212]
+metadata/ember_import_source = "res://content/mesh_models/residential_plate_rack/source.glb"
+metadata/ember_facade_slot = "room_decor"
+metadata/ember_facade_authoring = {
+"room_role": "shelf",
+"title": "Настенная полка для тарелок"
+}
+
+[node name="Source" parent="." unique_id=576348034 instance=ExtResource("1_uxg2e")]
+
+[editable path="Source"]

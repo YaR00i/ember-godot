@@ -42,6 +42,7 @@ func _run() -> void:
 	var fixture_path := _directory.path_join(map_id + ".tscn")
 	var fixture_hash := FileAccess.get_sha256(fixture_path)
 	progress.reset_new_game()
+	progress.set_active_hero_ids(EmberPartyState.HERO_IDS, false)
 	var persistent_mira: Dictionary = progress.party.get("mira", {})
 	persistent_mira["hp"] = 11
 	persistent_mira["mp"] = 13

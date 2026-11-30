@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_elemental_tray.gd" id="1"]
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_color = Color(0.27, 0.19, 0.125, 1)
+roughness = 0.83
+
+[sub_resource type="BoxMesh" id="bottom"]
+material = SubResource("wood")
+size = Vector3(1.35, 0.14, 0.95)
+
+[sub_resource type="BoxMesh" id="long_side"]
+material = SubResource("wood")
+size = Vector3(1.35, 0.2, 0.09)
+
+[sub_resource type="BoxMesh" id="short_side"]
+material = SubResource("wood")
+size = Vector3(0.09, 0.2, 0.77)
+
+[sub_resource type="StandardMaterial3D" id="water"]
+albedo_color = Color(0.105, 0.42, 0.64, 1)
+metallic = 0.28
+roughness = 0.16
+
+[sub_resource type="BoxMesh" id="water_surface"]
+material = SubResource("water")
+size = Vector3(1.17, 0.04, 0.77)
+
+[sub_resource type="StandardMaterial3D" id="ice"]
+albedo_color = Color(0.56, 0.84, 0.92, 1)
+roughness = 0.3
+
+[sub_resource type="BoxMesh" id="ice_surface"]
+material = SubResource("ice")
+size = Vector3(1.17, 0.065, 0.77)
+
+[node name="Лоток" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Основание" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.07, 0)
+mesh = SubResource("bottom")
+
+[node name="ПереднийБорт" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.225, 0.43)
+mesh = SubResource("long_side")
+
+[node name="ЗаднийБорт" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.225, -0.43)
+mesh = SubResource("long_side")
+
+[node name="ЛевыйБорт" type="MeshInstance3D" parent="."]
+position = Vector3(-0.63, 0.225, 0)
+mesh = SubResource("short_side")
+
+[node name="ПравыйБорт" type="MeshInstance3D" parent="."]
+position = Vector3(0.63, 0.225, 0)
+mesh = SubResource("short_side")
+
+[node name="Water" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, 0.21, 0)
+mesh = SubResource("water_surface")
+
+[node name="Ice" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, 0.22, 0)
+mesh = SubResource("ice_surface")

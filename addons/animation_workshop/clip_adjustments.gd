@@ -4,6 +4,7 @@ extends RefCounted
 const Profile = preload("profile.gd")
 const Action = preload("action.gd")
 const ArmSpacing = preload("arm_spacing.gd")
+const ClipReverse = preload("clip_reverse.gd")
 const RootMotion = preload("clip_root_motion.gd")
 const REFLECT := Basis(Vector3.LEFT, Vector3.UP, Vector3.BACK)
 const EPS := 0.00001
@@ -22,6 +23,7 @@ static func build(source: Animation, skeleton: Skeleton3D, path: NodePath, optio
 	if not is_zero_approx(arms):
 		result = ArmSpacing.bake(source, skeleton, path, arms)
 		if result == null: return {"error": "Для развода рук нужны дорожки поворота обоих плеч."}
+	var reverse := bool(options.get("reverse", false))
 	var action := Action.settings(source)
 	if options.mirror and (not String(action.get("weapon", "")).is_empty() or String(action.get("next_stance", "")) not in ["", "@base"]):
 		return {"error": "Зеркало требует отдельной настройки предмета или следующей стойки."}
@@ -36,11 +38,19 @@ static func build(source: Animation, skeleton: Skeleton3D, path: NodePath, optio
 		if not error.is_empty(): return {"error": error}
 	if options.in_place and not RootMotion.remove_planar_drift(result, skeleton, path):
 		return {"error": "В клипе нет дорожки перемещения таза или корня."}
+	if reverse:
+		var error := ClipReverse.apply(result, source, start, end, tempo)
+		if not error.is_empty(): return {"error": error}
 	if not action.is_empty():
+		var grip_keys: Array = action.get("regrip_keys",[])
+		if not grip_keys.is_empty() and (retimed or reverse):
+			var timed := Action.settings(result).duplicate(true)
+			timed.regrip_keys = preload("regrip.gd").retime(grip_keys,start,end,tempo,reverse)
+			result.set_meta(Action.META,timed)
 		result = _update_action(result, tempo, options.mirror)
 		var error := Action.validate(result, skeleton)
 		if not error.is_empty(): return {"error": error}
-	return {"clip": result, "start": start, "tempo": tempo, "error": ""}
+	return {"clip": result, "start": end if reverse else start, "tempo": -tempo if reverse else tempo, "error": ""}
 
 
 static func _update_action(clip: Animation, tempo: float, mirror: bool) -> Animation:

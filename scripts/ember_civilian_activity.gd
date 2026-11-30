@@ -328,8 +328,9 @@ func _blocked(pose: Transform3D, motion: Vector3) -> bool:
 	var door := leaf.get_parent() as EmberInteract
 	if (
 		door != null and door.kind == "door" and door.swing_leaf() == leaf
+		and door.required_hero_id.is_empty()
 		and door.target_map_id.is_empty() and door.runtime_available()
-		and door.routed_script_id().is_empty() and door.swing_is_closed()
+		and door.routed_script_id().is_empty() and door.swing_is_closed() and not door.reversible_swing()
 	):
 		door.open_swing_leaf()
 	return true

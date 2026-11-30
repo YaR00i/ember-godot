@@ -3,6 +3,7 @@ extends RefCounted
 ## Editor-only, read-only projection. Existing Resources/catalogs remain owners.
 
 const Items = preload("res://scripts/ember_item_catalog.gd")
+const ItemParameters = preload("res://scripts/ember_item_parameters.gd")
 const Equipment = preload("res://scripts/ember_equipment.gd")
 const Statuses = preload("res://scripts/prototypes/ember_combat_status_catalog.gd")
 const Effects = preload("res://scripts/prototypes/ember_combat_effect_catalog.gd")
@@ -14,6 +15,7 @@ const Encounters = preload("res://scripts/prototypes/ember_encounter_catalog.gd"
 const MODULES := [
 	["start", "Старт игры", "Уровни и экипировка четырёх героев, общая сумка."],
 	["item", "Библиотека предметов", "Все предметы игры: экипировка, расходники, материалы и ключевые предметы. Один источник для сумки, магазинов и лута."],
+	["parameter", "Параметры предметов", "Значения для зарядников и условий механизмов. К каждому значению можно привязать 3D-эффект."],
 	["status", "Статусы", "Длительность, повторное наложение, модификаторы урона и условия снятия состояний."],
 	["effect", "Эффекты", "Переиспользуемые шаги: статус, лечение, толчок, клетка и перемещение."],
 	["action", "Приёмы", "Цель, дальность, стоимость и последовательность эффектов."],
@@ -29,6 +31,7 @@ const MODULES := [
 static func refresh() -> void:
 	for catalog in [Statuses, Effects, Actions, Ai]:
 		catalog.refresh()
+	ItemParameters.refresh()
 
 
 static func entries(module: String) -> Array[Dictionary]:
@@ -42,6 +45,9 @@ static func entries(module: String) -> Array[Dictionary]:
 	elif module == "civilian":
 		for resource in EmberCivilianCard.library():
 			result.append(_record(resource, "civilian_id"))
+	elif module == "parameter":
+		for resource in ItemParameters.definitions().values():
+			result.append(_record(resource, "parameter_id"))
 	elif module == "start":
 		var resource := preload("res://scripts/ember_game_start_resource.gd").saved()
 		if resource != null: result.append(_record(resource, "start_id"))

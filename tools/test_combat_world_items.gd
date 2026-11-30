@@ -3,6 +3,8 @@ const Content=preload("res://tools/fixtures/ember_interaction_test_fixture.gd")
 const Item=preload("res://scripts/ember_world_item_3d.gd")
 const Combat=preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const Grid=preload("res://scripts/prototypes/ember_combat_grid.gd")
+const Circuit = preload("res://scripts/ember_mechanism_circuit.gd")
+const Component = preload("res://scripts/ember_mechanism_component.gd")
 var setup: Dictionary
 var errors: Array[String]=[]
 var hud: Control
@@ -63,6 +65,125 @@ func perform(result: Dictionary,label: String) -> void:
 	hud._current_preview=result;hud._confirm_action()
 	check(hud._state.turn>before_turn,label+": HUD did not commit command")
 	await frames(40)
+
+
+func add_charger(zone: Node3D) -> void:
+	var circuit := Circuit.new()
+	circuit.name = "FixtureCircuit"
+	circuit.circuit_id = "battle_item_fixture"
+	circuit.links = [{"from": "enable", "to": "charger", "port": 0}]
+	var lever_target := Marker3D.new()
+	lever_target.name = "LeverTarget"
+	circuit.add_child(lever_target)
+	var lever := Component.new()
+	lever.component_id = "enable"
+	lever.kind = "lever"
+	lever.target_path = NodePath("../LeverTarget")
+	circuit.add_child(lever)
+	var target := Marker3D.new()
+	target.name = "ChargerTarget"
+	target.position = zone.field_corner + Vector3(24, 0, 24)
+	circuit.add_child(target)
+	var charger := Component.new()
+	charger.component_id = "charger"
+	charger.label = "Кодовый зарядник"
+	charger.kind = "property_charger"
+	charger.target_path = NodePath("../ChargerTarget")
+	charger.socket_item_id = "quest_crate"
+	charger.property_rule = {"property": "code", "value": 5}
+	circuit.add_child(charger)
+	zone.add_child(circuit)
+	zone.mechanism_circuit_paths.append(zone.get_path_to(circuit))
+	circuit.toggle_lever("enable")
+
+
+func check_multiple_mechanism_inputs() -> void:
+	var nodes := [
+		{"id": "east", "kind": "plate", "label": "East", "required_weight": 1.0, "character_weight": 1.0},
+		{"id": "west", "kind": "plate", "label": "West", "required_weight": 3.0, "character_weight": 1.0},
+		{"id": "both", "kind": "all", "label": "Both"}, {"id": "passage", "kind": "door", "label": "Passage"},
+	]
+	var links := [
+		{"from": "east", "to": "both", "port": 0},
+		{"from": "west", "to": "both", "port": 1},
+		{"from": "both", "to": "passage", "port": 0},
+	]
+	var gate := Vector2i(2, 0)
+	var battle := {"units": {"hero": {"team": "hero", "hp": 3, "cell": Vector2i.ZERO}},
+		"mechanisms": {"fixture": {"document": {"nodes": nodes, "links": links},
+			"cells": {"east": Vector2i.ZERO, "west": Vector2i.RIGHT, "passage": gate},
+			"sources": {}, "crates": {}, "timers": {}, "counters": {}, "latches": {}}}}
+	Combat.Mechanisms.advance(battle, 0.0)
+	check(battle.mechanismPassages.get(gate) == false, "one plate opened an AND passage")
+	battle.units["crate"] = {"worldItemId": "fixture", "worldItemMass": 4.0, "hp": 1, "cell": Vector2i.RIGHT}
+	Combat.Mechanisms.advance(battle, 0.0)
+	check(battle.mechanismPassages.get(gate) == true, "independent plates did not open the shared passage")
+	battle.units.hero.cell = gate
+	Combat.Mechanisms.advance(battle, 0.0)
+	check(battle.mechanismPassages.get(gate) == true, "passage closed on its occupant")
+	battle.units.hero.cell = Vector2i.DOWN
+	Combat.Mechanisms.advance(battle, 0.0)
+	check(battle.mechanismPassages.get(gate) == false, "unoccupied passage did not close")
+
+
+func check_battle_charger(scene: Node3D) -> void:
+	var item := crate(scene, "combat_sturdy", Vector3(-264, 12.25, 264), false)
+	await frames(20)
+	scene._player.global_position = item.global_position + Vector3(0, 0, 6)
+	scene._player._try_interact()
+	check(item.change_carried_parameter(scene._player, {"property": "code", "value": 2}),
+		"world did not set the initial code")
+	state.persistence_enabled = true
+	var zone := load("res://prefabs/items/shore_boar_zone.tscn").instantiate() as Node3D
+	scene.add_child(zone)
+	zone.get_node("Boar").set_physics_process(false)
+	state.set_flag("shore_shells_delivered", true, false)
+	add_charger(zone)
+	await frames(4)
+	var entry_result: Error = zone.engage("player")
+	check(entry_result == OK, "charger fixture failed to enter combat: " + zone.last_error)
+	if entry_result != OK:
+		return
+	var deadline := Time.get_ticks_msec() + 6000
+	while not zone.presentation_complete and Time.get_ticks_msec() < deadline:
+		await process_frame
+	hud = zone.battle.get_node_or_null("CombatHUDLayer/CombatHUD") if is_instance_valid(zone.battle) else null
+	check(is_instance_valid(hud) and zone.presentation_complete, "charger fixture did not open the combat HUD")
+	if not is_instance_valid(hud) or not zone.presentation_complete:
+		return
+	if hud._deployment_active:
+		check(hud._confirm_deployment(), "charge deployment failed")
+	check(hud._state.holds.get("protagonist", "") == STURDY, "battle lost the held item")
+	var charge_id := "__mechanism_charge/battle_item_fixture/charger"
+	check(hud._state.units.get(STURDY, {}).get("worldItemProperties", {}).get("code") == 2, "battle entry lost the world item parameter")
+	turn_at(Vector2i(1, 1))
+	check(charge_id in Combat.command_ids_for_current_actor(hud.state_snapshot()), "charger missing from battle actions")
+	check(resolve(charge_id, "protagonist").get("ok", false), "charger preview failed")
+	check(hud._state.units.get(STURDY, {}).get("worldItemProperties", {}).get("code") == 2, "preview changed the battle item")
+	hud._select_action(charge_id)
+	await frames(40)
+	check(hud._state.units.get(STURDY, {}).get("worldItemProperties", {}).get("code") == 5, "HUD charger did not update the held item")
+	check(item.item_parameters().get("code") == 2, "battle attempt wrote the world item early")
+	hud._retry_encounter()
+	await frames(4)
+	if hud._deployment_active:
+		check(hud._confirm_deployment(), "charge Retry deployment failed")
+	check(hud._state.units.get(STURDY, {}).get("worldItemProperties", {}).get("code") == 2, "Retry kept the changed parameter")
+	turn_at(Vector2i(1, 1))
+	hud._select_action(charge_id)
+	await frames(40)
+	hud._state.units.shore_boar.hp = 0
+	check(EmberCombatTransition.finish(self, "victory", state, hud.state_snapshot()) == OK, "charger victory failed")
+	await frames(6)
+	check(item.is_carried() and not item.combat_suspended, "victory lost the carrier connection")
+	check(item.item_parameters().get("code") == 5, "victory dropped the changed parameter")
+	var cold := EmberExploreState.new()
+	cold.storage_root = state.storage_root
+	check(cold.load_autosave() and cold.world_items.get("combat_sturdy", {}).get("properties", {}).get("code") == 5,
+		"autosave dropped the changed parameter")
+	cold.free()
+
+
 func run() -> void:
 	create_timer(85).timeout.connect(func():push_error("crate combat timeout");quit(2))
 	if setup.refused or setup.error!=OK:quit(2);return
@@ -76,6 +197,16 @@ func run() -> void:
 	var scene=Content.save_map("crate_battle_fixture",setup.directory).instantiate();root.add_child(scene);current_scene=scene
 	await frames(5);scene._player.set_physics_process(false);scene._party_followers.set_physics_process(false)
 	var floor:=StaticBody3D.new();var shape:=CollisionShape3D.new();shape.shape=BoxShape3D.new();shape.shape.size=Vector3(160,2,160);floor.position=Vector3(-264,11,296);floor.add_child(shape);scene.add_child(floor)
+	if "--shared-mechanisms" in OS.get_cmdline_user_args():
+		check_multiple_mechanism_inputs()
+		await check_battle_charger(scene)
+		state.persistence_enabled = false
+		scene.queue_free()
+		await process_frame
+		if errors.is_empty():
+			print("SHARED MECHANISMS PASS: two independent plates, HUD charger, typed parameter, Retry, victory and cold save")
+		quit(0 if errors.is_empty() else 1)
+		return
 	var gentle:=crate(scene,"gentle",Vector3(-290,12.25,275),true)
 	await frames(25);check(is_instance_valid(gentle) and state.world_items.gentle.count==1,"resting fragile crate broke")
 	gentle.global_position=Vector3(-290,72,275);gentle.sleeping=false

@@ -18,6 +18,7 @@ var library:AnimationLibrary
 var baseline:AnimationLibrary
 var history:=UndoRedo.new()
 var picked:=""
+var preview_light:DirectionalLight3D
 var stage:Preview
 var sequence: SequencePreview
 var preview_surface: PreviewSurface
@@ -39,6 +40,8 @@ var title_edit:LineEdit
 var role:OptionButton
 var slot:OptionButton
 var weapon:OptionButton
+var support_grip:OptionButton
+var support_contact:OptionButton
 var grip:OptionButton
 var holster:OptionButton
 var required_hands:Dictionary={}
@@ -169,7 +172,7 @@ func _ready():
  viewport=SubViewport.new();viewport.size=Vector2i(800,650);viewport.own_world_3d=true;viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS;box.add_child(viewport)
  var world:=Node3D.new();viewport.add_child(world)
  var env:=WorldEnvironment.new();var environment:=Environment.new();environment.background_mode=Environment.BG_COLOR;environment.background_color=Color("252b3a");environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;environment.ambient_light_color=Color.WHITE;environment.ambient_light_energy=.35;environment.tonemap_mode=Environment.TONE_MAPPER_FILMIC;env.environment=environment;world.add_child(env)
- var light:=DirectionalLight3D.new();light.rotation_degrees=Vector3(-35,-35,0);light.light_energy=.65;world.add_child(light)
+ var light:=DirectionalLight3D.new();light.rotation_degrees=Vector3(-35,-35,0);light.light_energy=.65;world.add_child(light);preview_light=light
  preview_surface=PreviewSurface.new();world.add_child(preview_surface)
  stage=Preview.new();world.add_child(stage)
  camera=Camera3D.new();camera.current=true;camera.fov=35;world.add_child(camera);_camera()
@@ -216,12 +219,14 @@ func _ready():
  label(fields,"Части тела · можно объединять")
  for key in Profile.GROUP_TITLES:masks[key]=check(fields,Profile.GROUP_TITLES[key])
  label(fields,"Предмет · необязательно");weapon=option(fields,[])
- mutation_button(fields,"Предмет из Blender-шаблона…",func():_file("item"))
+ mutation_button(fields,"Импортировать предмет GLB…",func():_file("item"))
  label(fields,"Сохранённый хват");grip=option(fields,[])
  mutation_button(fields,"Настроить точку хвата…",func():_socket_dialog("grips"))
+ label(fields,"Вторая рука");support_contact=option(fields,[])
+ label(fields,"Ладонь второй руки");support_grip=option(fields,[])
  label(fields,"Крепление убранного предмета");holster=option(fields,[])
  mutation_button(fields,"Настроить крепление на теле…",func():_socket_dialog("holsters"))
- mutation_button(fields,"Точки предмета и ношение…",_item_dialog)
+ mutation_button(fields,"Подогнать предмет и ношение…",_item_dialog)
  label(fields,"Занимаемые руки · сверх маски костей")
  for side in ["left_arm","right_arm"]:required_hands[side]=check(fields,"Левая" if side=="left_arm" else "Правая")
  label(fields,"После действия → стойка");next_stance=option(fields,[])
@@ -231,8 +236,8 @@ func _ready():
  var fades:=row(fields);label(fades,"Вход");fade_in=spin(fades,.15,10);label(fades,"Выход");fade_out=spin(fades,.2,10)
  var priorities:=row(fields);label(priorities,"Приоритет");priority=spin(priorities,10,100,1)
  label(fields,"События клипа, секунды")
- for key in ["grip","release","impact"]:
-  var event_row:=row(fields);markers[key]=[check(event_row,{"grip":"Взять","release":"Отпустить","impact":"Воздействие"}[key]),spin(event_row,0,60)]
+ for key in ["grip","release","impact","support_on","support_off"]:
+  var event_row:=row(fields);markers[key]=[check(event_row,{"grip":"Взять","release":"Отпустить","impact":"Воздействие","support_on":"Касание второй рукой","support_off":"Отпустить второй рукой"}[key]),spin(event_row,0,60)]
 
  mutation_button(fields,"Крепление по маркеру «Взять»",func():
   var result:=Import.fit_holster(library,picked,stage.skeleton)
@@ -262,7 +267,7 @@ func _ready():
  feedback=label(_content,"");feedback.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
  file_dialog=FileDialog.new();file_dialog.access=FileDialog.ACCESS_FILESYSTEM;file_dialog.file_selected.connect(_file_selected);file_dialog.dir_selected.connect(_file_selected);add_child(file_dialog)
  title_edit.text_changed.connect(_form_changed)
- for control in [role,slot,weapon,grip,holster,next_stance]:control.item_selected.connect(_form_changed)
+ for control in [role,slot,weapon,grip,support_contact,support_grip,holster,next_stance]:control.item_selected.connect(_form_changed)
  for control in masks.values()+contexts.values()+required_hands.values():control.toggled.connect(_form_changed)
  for control in [fade_in,fade_out,priority]:
   control.value_changed.connect(_form_changed);control.get_line_edit().text_changed.connect(_form_changed)
@@ -504,13 +509,18 @@ func _set_library(value:AnimationLibrary):
  if not error.is_empty():return
  stage.assignments.diagnostic.connect(_feedback)
  _refresh();_camera();_update_state()
+func _refresh_motion_contexts(preview: Preview):
+ context.clear()
+ for value in Profile.supported(preview.library):context.add_item({"stand":"Стоя","walk":"Ходьба","run":"Бег","swim":"Плавание","fall":"Воздух","seat":"Сидя","mount":"Верхом"}.get(value,value));context.set_item_metadata(context.item_count-1,value)
+ for index in context.item_count:
+  if context.get_item_metadata(index)==preview.context:context.select(index)
+
 func _refresh():
  var profile:=Profile.read(library);caption.text="%s · %d движений · изменения сохраняются в личной копии"%[profile.title,library.get_animation_list().size()];caption.tooltip_text="Костей: %d"%stage.skeleton.get_bone_count()
  if picked.is_empty() or not library.has_animation(picked):
   picked=String(library.get_animation_list()[0]) if library.get_animation_list().size()>0 else ""
  _refresh_clip_list()
- context.clear()
- for value in Profile.supported(library):context.add_item({"stand":"Стоя","walk":"Ходьба","swim":"Плавание","fall":"Воздух","seat":"Сидя","mount":"Верхом"}.get(value,value));context.set_item_metadata(context.item_count-1,value)
+ _refresh_motion_contexts(_playback_stage())
  stance.clear();stance.add_item("Без стойки");stance.set_item_metadata(0,"")
  for id in library.get_animation_list():
   var data:=Action.settings(library.get_animation(id))
@@ -556,8 +566,11 @@ func _fields():
  var item_values:={"":"Без предмета"}
  for key in profile.items:item_values[key]=profile.items[key].title
  _fill(weapon,item_values,data.get("weapon",""))
+ _fill(support_contact,{"off":"По ключам клипа","secondary":"Второй хват","draw":"Тетива"},data.get("support_contact","off"))
  var grip_values:={}
  for key in profile.grips:grip_values[key]=profile.grips[key].title
+ var palms:={"":"Автоматически"};palms.merge(grip_values)
+ _fill(support_grip,palms,data.get("support_grip",""))
  _fill(grip,grip_values,data.get("grip","right"))
  var holster_values:={}
  for key in profile.holsters:holster_values[key]=profile.holsters[key].get("title",key)
@@ -593,7 +606,7 @@ func apply_fields()->bool:
  # Preserve extension metadata and non-form fields when editing a title/mask.
  var data:=Action.settings(library.get_animation(picked)).duplicate(true)
  data.merge({"title":title_edit.text,"role":"stance" if role.selected==1 else "action","slot":slot.get_item_metadata(slot.selected),"bones":bones,"groups":selected_groups,"contexts":allowed,
-  "weapon":weapon.get_item_metadata(weapon.selected),"grip":grip.get_item_metadata(grip.selected) if grip.item_count>0 else "right","holster":holster.get_item_metadata(holster.selected) if holster.item_count>0 else "back","hands":hands,"next_stance":next_stance.get_item_metadata(next_stance.selected),"fade_in":fade_in.value,"fade_out":fade_out.value,"priority":int(priority.value)},true)
+  "support_grip":support_grip.get_item_metadata(support_grip.selected),"support_contact":support_contact.get_item_metadata(support_contact.selected),"weapon":weapon.get_item_metadata(weapon.selected),"grip":grip.get_item_metadata(grip.selected) if grip.item_count>0 else "right","holster":holster.get_item_metadata(holster.selected) if holster.item_count>0 else "back","hands":hands,"next_stance":next_stance.get_item_metadata(next_stance.selected),"fade_in":fade_in.value,"fade_out":fade_out.value,"priority":int(priority.value)},true)
  var clip:=Action.configure_general(library.get_animation(picked),data)
  for key in markers:
   if clip.has_marker(key):clip.remove_marker(key)
@@ -715,29 +728,17 @@ func _file_selected(path:String):
  if pending_file_action=="add":_new_dialog(clip)
  else:
   var next:=library.duplicate(true) as AnimationLibrary;next.add_animation(picked,clip)
-  var saved_grip:=Exchange.sidecar_grip(path,stage.skeleton)
-  if not saved_grip.is_empty():
-   var profile:=Profile.read(next);var selected:Dictionary=Action.settings(clip)
-   var grip_id:String=selected.get("weapon","")+"_"+("left" if saved_grip.bone==profile.rig.roles.get("leftHand","") else "right")
-   profile.grips[grip_id]=saved_grip
-   if profile.get("loadout",{}).has(selected.get("weapon","")):profile.loadout[selected.weapon].grip=grip_id
-   for name in next.get_animation_list():
-    var other:=next.get_animation(name);var assignment:=Action.settings(other)
-    if not selected.get("weapon","").is_empty() and assignment.get("weapon","")==selected.weapon:
-     assignment=assignment.duplicate(true);assignment.grip=grip_id;next.add_animation(name,Action.configure_general(other,assignment))
+  var assignment:=Action.settings(clip).duplicate(true)
+  var result:=Exchange.returned_item_profile(next,clip,stage.skeleton,path,library_file)
+  if result.has("error"):_feedback(result.error);return
+  if result.has("profile"):
+   var profile:Dictionary=result.profile
+   var returned:=Action.settings(clip)
+   for key in ["grip","holster"]:
+    if not returned.has(key):continue
+    var fallback:="right" if key=="grip" else "back"
+    _replace_item_socket(next,profile,returned.weapon,key,assignment.get(key,fallback),returned[key])
    next.set_meta(Profile.META,profile)
-  var saved_holster:=Exchange.sidecar_binding(path,stage.skeleton,"holster")
-  if not saved_holster.is_empty():
-   var profile:=Profile.read(next);var selected:Dictionary=Action.settings(clip)
-   var item_id:String=selected.get("weapon","")
-   if not item_id.is_empty():
-    var point_id:=item_id+"_mount";profile.holsters[point_id]=saved_holster
-    for name in next.get_animation_list():
-     var source:=next.get_animation(name);var data:=Action.settings(source)
-     if data.get("weapon","")==item_id:
-      data=data.duplicate(true);data.holster=point_id;next.add_animation(name,Action.configure_general(source,data))
-    if profile.get("loadout",{}).has(item_id):profile.loadout[item_id].holster=point_id
-    next.set_meta(Profile.META,profile)
   var error:=Profile.validate(next,stage.skeleton)
   if not error.is_empty():_feedback(error);return
   _commit(next,"Заменить клип и сохранённый хват из Blender")
@@ -748,39 +749,54 @@ func _frame_fields(box:VBoxContainer,frame:Transform3D)->Array:
   label(box,part);var line:=row(box)
   var values:Vector3=frame.origin if controls.is_empty() else frame.basis.get_euler()*180.0/PI
   for axis in 3:
-   label(line,["X","Y","Z"][axis]);var value:=spin(line,0,10000,.001 if controls.size()<3 else .1);value.min_value=-10000;value.value=values[axis];controls.append(value)
+   label(line,["X","Y","Z"][axis]);var value:=spin(line,0,10000,.001 if controls.size()<3 else .1);value.min_value=-10000;value.value=values[axis];value.update_on_text_changed=true;controls.append(value)
  return controls
 
 func _frame_value(controls:Array,flush_text:=false)->Transform3D:
  if flush_text:
   for control in controls:
-   var blocked:bool=control.is_blocking_signals();control.set_block_signals(true);control.apply();control.set_block_signals(blocked)
+   if control.get_line_edit().has_focus():control.apply()
  return Transform3D(Basis.from_euler(Vector3(controls[3].value,controls[4].value,controls[5].value)*PI/180.0),Vector3(controls[0].value,controls[1].value,controls[2].value))
+
+func _replace_item_socket(next: AnimationLibrary, profile: Dictionary, id: String, field: String, former: String, replacement: String) -> void:
+ if former == replacement or id.is_empty(): return
+ var fallback := "right" if field == "grip" else "back"
+ for key in next.get_animation_list():
+  var clip := next.get_animation(key)
+  var data := Action.settings(clip)
+  if data.get("weapon","") != id or data.get(field,fallback) != former: continue
+  var updated := data.duplicate(true)
+  updated[field] = replacement
+  next.add_animation(key, Action.configure_general(clip,updated))
+ var carry: Dictionary = profile.get("loadout",{}).get(id,{})
+ if not carry.is_empty() and carry.get(field,fallback) == former: carry[field] = replacement
+
 
 func _socket_dialog(section:String):
  if library==null or (form_dirty and not apply_fields()):return
- var profile:=Profile.read(library);var choice:OptionButton=grip if section=="grips" else holster
+ var playback:=_playback_stage()
+ var profile:=Profile.read(playback.library);var choice:OptionButton=grip if section=="grips" else holster
  var selected:String=choice.get_item_metadata(choice.selected) if choice.selected>=0 else "hand" if section=="grips" else "body"
- var default_bone:String=profile.rig.roles.get("rightHand" if section=="grips" else "hips",stage.skeleton.get_bone_name(0))
+ var default_bone:String=profile.rig.roles.get("rightHand" if section=="grips" else "hips",playback.skeleton.get_bone_name(0))
  var binding:Dictionary=profile[section].get(selected,{"title":selected,"bone":default_bone,"frame":Transform3D.IDENTITY})
  var dialog:=ConfirmationDialog.new();dialog.title="Точка хвата" if section=="grips" else "Крепление на теле";dialog.dialog_hide_on_ok=false;add_child(dialog);dialog.canceled.connect(dialog.queue_free)
  var box:=VBoxContainer.new();dialog.add_child(box)
- label(box,"ID · новый ID создаёт отдельную точку, старый меняет общую")
+ label(box,"Новый ID переносит действия этого предмета на новую точку. Прежний ID меняет общую точку.")
  var id_edit:=LineEdit.new();id_edit.text=selected;box.add_child(id_edit)
  label(box,"Название");var title:=LineEdit.new();title.text=binding.get("title",selected);box.add_child(title)
  label(box,"Кость персонажа");var bone:=option(box,[])
- for index in stage.skeleton.get_bone_count():bone.add_item(stage.skeleton.get_bone_name(index))
- bone.select(stage.skeleton.find_bone(binding.bone))
+ for index in playback.skeleton.get_bone_count():bone.add_item(playback.skeleton.get_bone_name(index))
+ bone.select(playback.skeleton.find_bone(binding.bone))
  var values:=_frame_fields(box,binding.frame)
  label(box,"Предпросмотр меняется сразу. Отмена возвращает сохранённую точку.")
  var item_id:String=weapon.get_item_metadata(weapon.selected)
- if not item_id.is_empty() and grip.selected>=0 and holster.selected>=0:stage.assignments.select_item(item_id,grip.get_item_metadata(grip.selected),holster.get_item_metadata(holster.selected))
+ if not item_id.is_empty() and grip.selected>=0 and holster.selected>=0:playback.assignments.select_item(item_id,grip.get_item_metadata(grip.selected),holster.get_item_metadata(holster.selected))
  _socket_preview=MeshInstance3D.new();var sphere:=SphereMesh.new();sphere.radius=.008;sphere.height=.016;_socket_preview.mesh=sphere
- var mat:=StandardMaterial3D.new();mat.albedo_color=Color.ORANGE;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;_socket_preview.material_override=mat;stage.add_child(_socket_preview)
+ var mat:=StandardMaterial3D.new();mat.albedo_color=Color.ORANGE;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;_socket_preview.material_override=mat;playback.add_child(_socket_preview)
  var preview:=func(_value:Variant=null):
   _preview_binding={"bone":bone.get_item_text(bone.selected),"frame":_frame_value(values)}
-  stage.assignments.profile[section][selected]=_preview_binding
-  stage.assignments._update_item()
+  playback.assignments.profile[section][selected]=_preview_binding
+  playback.assignments._update_item()
  for control in values:control.value_changed.connect(preview)
  bone.item_selected.connect(preview);preview.call()
  dialog.canceled.connect(_finish_socket_preview)
@@ -788,11 +804,10 @@ func _socket_dialog(section:String):
   var id:=id_edit.text.strip_edges()
   if not id.is_valid_identifier():_feedback("ID точки: латинские буквы, цифры и подчёркивание.");return
   var next:=library.duplicate(true) as AnimationLibrary;var p:=Profile.read(next)
-  p[section][id]={"title":title.text,"bone":bone.get_item_text(bone.selected),"frame":_frame_value(values,true)}
-  var assignment:=Action.settings(next.get_animation(picked)).duplicate(true)
-  if not assignment.is_empty():
-   assignment["grip" if section=="grips" else "holster"]=id
-   next.add_animation(picked,Action.configure_general(next.get_animation(picked),assignment))
+  p[section][id]={"authored":true,"title":title.text,"bone":bone.get_item_text(bone.selected),"frame":_frame_value(values,true)}
+  p[section][id]=Import.adapt_binding(p[section][id],playback.skeleton,stage.skeleton)
+  var field := "grip" if section=="grips" else "holster"
+  _replace_item_socket(next,p,item_id,field,selected,id)
   next.set_meta(Profile.META,p)
   var error:=Profile.validate(next,stage.skeleton)
   if not error.is_empty():_feedback(error);return
@@ -802,7 +817,8 @@ func _socket_dialog(section:String):
 func _finish_socket_preview():
  if is_instance_valid(_socket_preview):_socket_preview.queue_free()
  _socket_preview=null;_preview_binding={}
- if is_instance_valid(stage.assignments):stage.assignments.profile=Profile.read(library).duplicate(true);stage.assignments._update_item()
+ var playback:=_playback_stage()
+ if is_instance_valid(playback) and is_instance_valid(playback.assignments):playback.assignments.profile=Profile.read(playback.library).duplicate(true);playback.assignments._update_item()
 
 func _item_dialog():
  if library==null or (form_dirty and not apply_fields()):return
@@ -812,23 +828,43 @@ func _item_dialog():
  var dialog:=ConfirmationDialog.new();dialog.title="Предмет · "+item.title;dialog.dialog_hide_on_ok=false;add_child(dialog);dialog.canceled.connect(dialog.queue_free)
  var scroll:=ScrollContainer.new();scroll.custom_minimum_size=Vector2(580,500);dialog.add_child(scroll);var box:=VBoxContainer.new();box.size_flags_horizontal=SIZE_EXPAND_FILL;scroll.add_child(box)
  var visible:=check(box,"Носить на теле вместе с другими предметами");visible.button_pressed=profile.get("loadout",{}).get(id,{}).get("visible",false)
- label(box,"Используются выбранные в назначении хват и крепление.")
+ var pose:=option(box,["В ладони","На креплении"])
+ pose.tooltip_text="Где показать предмет во время подгонки"
  label(box,"ID предмета игры · пусто для независимого просмотра")
  var equipment:=LineEdit.new();equipment.text=item.get("equipment_item","");box.add_child(equipment)
  label(box,"Grip.Primary · точка предмета в ладони")
  var primary:=_frame_fields(box,item.primary)
  label(box,"Stow.Primary · точка предмета на креплении")
  var stow:=_frame_fields(box,item.get("stow",item.primary))
+ var runtime:=_playback_stage().assignments
+ var refresh:=func(_value:Variant=null):
+  if is_instance_valid(runtime):
+   var issue:=runtime.preview_item_fit(id,grip.get_item_metadata(grip.selected),holster.get_item_metadata(holster.selected),pose.selected==0,_frame_value(primary),_frame_value(stow))
+   if not issue.is_empty():_feedback(issue)
+ for field in primary+stow:field.value_changed.connect(refresh)
+ pose.item_selected.connect(refresh)
+ refresh.call()
+ var fit_owner:=weakref(runtime) as WeakRef
+ dialog.tree_exiting.connect(func():
+  var owner_runtime=fit_owner.get_ref()
+  if owner_runtime:owner_runtime.end_item_fit())
  dialog.confirmed.connect(func():
   var next:=library.duplicate(true) as AnimationLibrary;var p:=Profile.read(next)
   p.items[id].primary=_frame_value(primary,true);p.items[id].stow=_frame_value(stow,true);p.items[id].equipment_item=equipment.text.strip_edges()
   if not p.has("loadout"):p.loadout={}
-  p.loadout[id]={"visible":visible.button_pressed,"grip":grip.get_item_metadata(grip.selected),"holster":holster.get_item_metadata(holster.selected)}
+  var carry: Dictionary = p.loadout.get(id,{}).duplicate()
+  var action := Action.settings(next.get_animation(picked))
+  var hand: String = grip.get_item_metadata(grip.selected)
+  var body_point: String = holster.get_item_metadata(holster.selected)
+  _replace_item_socket(next,p,id,"grip",carry.get("grip",action.get("grip","right")),hand)
+  _replace_item_socket(next,p,id,"holster",carry.get("holster",action.get("holster","back")),body_point)
+  p.loadout[id]={"visible":visible.button_pressed,"grip":hand,"holster":body_point}
   next.set_meta(Profile.META,p)
   var error:=Profile.validate(next,stage.skeleton)
   if not error.is_empty():_feedback(error);return
   _commit(next,"Настроить точки и ношение предмета");dialog.queue_free())
- dialog.popup_centered_clamped(Vector2i(640,650),.9)
+ dialog.popup_centered_clamped(Vector2i(590,650),.9)
+ dialog.position.x=get_window().position.x+maxi(0,get_window().size.x-dialog.size.x-20)
 func _new_dialog(imported:Animation):
  if form_dirty:_request_navigation(_new_dialog.bind(imported),true);return
  if library==null:_feedback("Сначала открой библиотеку движений.");return
@@ -871,28 +907,36 @@ func _import_character(path:String):
   next.add_animation(clip_id,clip)
  Import.adapt_bindings(profile,source_profile,stage.skeleton,result.skeleton,next)
  next.set_meta(Profile.META,profile);result.character.queue_free();baseline=next.duplicate(true);library_file=Profile.USER_DIR.path_join(id+".tres");history.clear_history();_set_library(next);_sync_library_choice();_feedback("Персонаж принят. Проверь контакты при новых пропорциях и сохрани библиотеку.")
-func _blender_dir()->String:return Profile.USER_DIR.path_join("blender/"+Profile.read(library).id+"/"+picked)
+func _blender_dir()->String:
+ var directory:=Profile.USER_DIR.path_join("blender/"+Profile.read(library).id+"/"+picked)
+ return directory.path_join(Exchange.clip_revision(library.get_animation(picked),stage.skeleton,library))
+func _clip_launch_args(source:String,blend:String,output:String)->PackedStringArray:
+ return PackedStringArray([source,blend,output])
+
 func open_blender():
  if form_dirty and not apply_fields():return
  if library==null:_feedback("Сначала открой библиотеку движений.");return
  var assignment:=Action.settings(library.get_animation(picked))
  if not assignment.get("weapon","").is_empty() and stage.assignments.item_id!=assignment.weapon:
-  var error:=stage.assignments.select_item(assignment.weapon,assignment.get("grip","right"),assignment.get("holster","back"))
+  var error:=stage.assignments.select_action_item(assignment)
   if not error.is_empty():_feedback(error);return
  var directory:=_blender_dir();DirAccess.make_dir_recursive_absolute(directory)
  var source:=ProjectSettings.globalize_path(directory.path_join("source.glb"));var blend:=ProjectSettings.globalize_path(directory.path_join("clip.blend"));var output:=ProjectSettings.globalize_path(directory.path_join("return.glb"))
  if Exchange.export_clip(stage,library.get_animation(picked),picked,source)!=OK:_feedback("Не удалось подготовить клип.");return
  if not FileAccess.file_exists(blender_executable):_feedback("Выбери установленный Blender.");_file("blender_path");return
- OS.create_process(blender_executable,PackedStringArray(["--python",ProjectSettings.globalize_path(Exchange.HELPER),"--",source,blend,output]));_feedback("Открыта отдельная рабочая копия. В Blender: Animation Workshop → Вернуть клип.")
+ var args:=PackedStringArray(["--python",ProjectSettings.globalize_path(Exchange.HELPER),"--"])
+ args.append_array(_clip_launch_args(source,blend,output))
+ if OS.create_process(blender_executable,args)<=0:_feedback("Не удалось запустить Blender.");return
+ _feedback("Открыта рабочая копия. После правки нажми «Вернуть клип» в Blender.")
 func return_blender():
  if form_dirty:_request_navigation(return_blender,true);return
  if library==null:_feedback("Сначала открой библиотеку движений.");return
  pending_file_action="replace";_file_selected(ProjectSettings.globalize_path(_blender_dir().path_join("return.glb")))
 func _process(_dt):
  if not is_instance_valid(stage) or not is_instance_valid(stage.assignments):return
- if is_instance_valid(_socket_preview) and not _preview_binding.is_empty():
-  _socket_preview.global_transform=stage.skeleton.global_transform*stage.skeleton.get_bone_global_pose(stage.skeleton.find_bone(_preview_binding.bone))*_preview_binding.frame
  var playback:=_playback_stage()
+ if is_instance_valid(_socket_preview) and not _preview_binding.is_empty():
+  _socket_preview.global_transform=playback.assignments._socket_world(playback.skeleton.find_bone(_preview_binding.bone))*_preview_binding.frame
  if transition_mode.button_pressed and is_instance_valid(playback.avatar):
   preview_surface.update_stage(playback.avatar,playback.skeleton,_horizontal_root(playback))
  if is_visible_in_tree() and not _preview_center.is_equal_approx(preview_focus(playback)):_camera()

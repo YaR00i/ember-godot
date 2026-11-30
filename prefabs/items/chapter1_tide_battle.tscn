@@ -39,10 +39,9 @@ script = ExtResource("field")
 encounter_id = "tide_pressure"
 field_corner = Vector3(0, 0, 0)
 field_corner_local = true
-pressure_circuit_path = NodePath("Circuit")
+mechanism_circuit_paths = Array[NodePath]([NodePath("Circuit")])
 wet_surface_path = NodePath("Puddle")
 dry_leaves_path = NodePath("DryLeaves")
-pressure_gate_cell = Vector2i(3, 2)
 unit_visual_scenes = { "shore_boar": ExtResource("boar") }
 
 [node name="Puddle" type="MeshInstance3D" parent="."]

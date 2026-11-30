@@ -721,6 +721,19 @@ func _ensure_native_terrain()->void:
 # A Godot-authored Terrain3D scene already owns its native regions and material.
 # The compact import bridge remains the owner for converted legacy maps.
 @export var authored_terrain3d: Node3D
+var _native_cover_surface: Node3D
+
+
+func native_cover_surface() -> Node3D:
+	if is_instance_valid(_native_cover_surface): return _native_cover_surface
+	var terrain := authored_terrain3d as Terrain3D
+	if terrain == null or terrain.data == null or not is_inside_tree(): return null
+	var surface := preload("res://scripts/ember_native_cover_surface.gd").new()
+	surface.name = "DerivedNativeCoverSurface"
+	surface.terrain = terrain
+	_native_cover_surface = surface
+	add_child(surface, false, Node.INTERNAL_MODE_BACK)
+	return surface
 
 
 func native_terrain_node()->Node3D:
@@ -1200,6 +1213,7 @@ func _refresh_sky_clouds(environment: Environment, unit: float) -> void:
 
 
 var _road_finish_pending := false
+var _road_finish_full := false
 var _hedge_crowns: Node3D
 var _hedge_crowns_pending := false
 
@@ -1225,23 +1239,27 @@ func _rebuild_hedge_crowns() -> void:
 	_hedge_crowns.rebuild(props)
 
 
-func queue_native_road_finish() -> void:
-	if _road_finish_pending or not is_instance_valid(authored_terrain3d):
-		return
+func queue_native_road_finish(refresh_streets := true) -> void:
+	if not is_instance_valid(authored_terrain3d): return
+	_road_finish_full = _road_finish_full or refresh_streets
+	if _road_finish_pending: return
 	_road_finish_pending = true
 	_rebuild_native_road_finish.call_deferred()
 
 
 func _rebuild_native_road_finish() -> void:
 	_road_finish_pending = false
-	if not is_inside_tree() or not has_meta(&"_ember_terrain_plan"): return
-	var plan: Resource = get_meta(&"_ember_terrain_plan")
+	var refresh_streets := _road_finish_full
+	_road_finish_full = false
+	if not is_inside_tree(): return
+	var plan: Resource = get_meta(&"_ember_terrain_plan") if has_meta(&"_ember_terrain_plan") else null
 	var props := _content_node("Props") as Node3D
-	if plan != null and props != null:
+	if props == null: return
+	if plan != null and refresh_streets:
 		load("res://addons/ember_import/ember_native_level.gd").refresh_saved_contacts(props)
 		load("res://scripts/ember_native_road_finish.gd").rebuild(props, plan.regions)
-		if authored_terrain3d is Terrain3D and props.get_children().any(func(node: Node): return node.has_meta(&"_ember_roadside_row")):
-			load("res://addons/ember_import/ember_native_roadside.gd").rebuild_map(self, plan.regions)
+	if authored_terrain3d is Terrain3D and props.get_children().any(func(node: Node): return node.has_meta(&"_ember_roadside_row")):
+		load("res://addons/ember_import/ember_native_roadside.gd").rebuild_map(self, plan.regions if plan != null else [])
 
 
 func _apply_native_plant_defaults() -> void:
@@ -1332,6 +1350,7 @@ func _ready() -> void:
 		var props := _content_node("Props")
 		if props != null:
 			ConstructionDraw.apply_saved(props)
+			load("res://addons/ember_import/ember_plot_construction.gd").install_saved_rampart_gates(props)
 
 	preload("res://scripts/ember_startup_diagnostics.gd").span("map_ready",begin)
 

@@ -1,84 +1,29 @@
-[gd_scene format=4]
+[gd_scene format=4 uid="uid://bt25kvh0khe4m"]
 
-[ext_resource type="Script" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
-
-[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
-[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
-[ext_resource type="PackedScene" path="res://prefabs/items/chapter1_tide_cache.tscn" id="tide_cache"]
-[ext_resource type="PackedScene" path="res://prefabs/items/chapter1_tide_battle.tscn" id="tide_battle"]
-
-[ext_resource type="Script" path="res://scripts/ember_mechanism_circuit.gd" id="team_circuit"]
-[ext_resource type="Script" path="res://scripts/ember_mechanism_component.gd" id="team_component"]
-[ext_resource type="Material" path="res://materials/ember_voxel_surface_water.tres" id="team_water"]
-
-[ext_resource type="Script" path="res://scripts/world_canvas.gd" id="1_w1ix3"]
-[ext_resource type="Script" path="res://scripts/ember_map_loader.gd" id="2_5lthq"]
-[ext_resource type="Material" path="res://materials/ember_voxel_toon.tres" id="5_fwdwe"]
-[ext_resource type="Script" path="res://scripts/ember_region.gd" id="6_ysyor"]
-
-[ext_resource type="Script" path="res://scripts/ember_interact.gd" id="day2_interact"]
-[ext_resource type="Script" path="res://scripts/ember_quest_giver_interact.gd" id="day2_quest_giver"]
-[ext_resource type="Script" path="res://scripts/prototypes/ember_story_preview.gd" id="day2_presenter"]
-[ext_resource type="Script" path="res://scripts/prototypes/ember_camera_preset_rig.gd" id="day2_shot"]
-[ext_resource type="Script" path="res://scripts/ember_interaction_ui.gd" id="day2_dialogue_ui"]
-[ext_resource type="Resource" path="res://content/dialogues/chapter1_day2_crystals.tres" id="day2_crystals_talk"]
-
+[ext_resource type="Script" uid="uid://b174h8hlywqpb" path="res://scripts/world_canvas.gd" id="1_w1ix3"]
+[ext_resource type="Script" uid="uid://ctwn2o6mocfe2" path="res://scripts/ember_map_loader.gd" id="2_5lthq"]
+[ext_resource type="Shader" uid="uid://dk0jn05cx30eq" path="res://world_look/meadow/island_grass.gdshader" id="3_nvo7e"]
+[ext_resource type="Shader" uid="uid://ds8olwamvqbb4" path="res://world_look/meadow/grass_zones.gdshader" id="4_rnvft"]
+[ext_resource type="Material" uid="uid://q5tmsa8drdch" path="res://materials/ember_voxel_toon.tres" id="5_fwdwe"]
+[ext_resource type="Material" path="res://world_look/meadow/clover_material.tres" id="5_y2w8n"]
+[ext_resource type="Script" uid="uid://4lkb6w8l82y0" path="res://scripts/ember_region.gd" id="6_ysyor"]
+[ext_resource type="Shader" uid="uid://cmlhxg5ts0xcv" path="res://world_look/water.gdshader" id="chapter_native_6_nm8l8"]
 [ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="chapter_native_terrain_rock"]
 [ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="chapter_native_terrain_soil"]
-[ext_resource type="Shader" uid="uid://cmlhxg5ts0xcv" path="res://world_look/water.gdshader" id="chapter_native_6_nm8l8"]
-
-[sub_resource type="StandardMaterial3D" id="tide_gate_stone"]
-albedo_color = Color(0.32, 0.39, 0.40, 1)
-
-[sub_resource type="BoxMesh" id="tide_gate_wall_mesh"]
-material = SubResource("tide_gate_stone")
-size = Vector3(208, 40, 12)
-
-[sub_resource type="BoxShape3D" id="tide_gate_wall_shape"]
-size = Vector3(208, 40, 12)
-
-[sub_resource type="BoxMesh" id="tide_gate_door_mesh"]
-material = ExtResource("team_water")
-size = Vector3(32, 36, 9)
-
-[sub_resource type="BoxShape3D" id="tide_gate_door_shape"]
-size = Vector3(32, 36, 9)
-
-[sub_resource type="BoxShape3D" id="tide_gate_clear_shape"]
-size = Vector3(32, 42, 22)
-
-[sub_resource type="BoxMesh" id="tide_gate_lever_mesh"]
-size = Vector3(6, 12, 6)
-
-[sub_resource type="BoxShape3D" id="tide_gate_recovery_shape"]
-size = Vector3(464, 172, 372)
-
-[sub_resource type="StandardMaterial3D" id="tide_bridge_stone"]
-albedo_color = Color(0.32, 0.39, 0.40, 1)
-
-[sub_resource type="StandardMaterial3D" id="tide_bridge_bridge"]
-albedo_color = Color(0.52, 0.36, 0.22, 1)
-roughness = 0.88
-
-[sub_resource type="BoxMesh" id="tide_bridge_wall_mesh"]
-material = SubResource("tide_bridge_stone")
-size = Vector3(208, 40, 36)
-
-[sub_resource type="BoxShape3D" id="tide_bridge_wall_shape"]
-size = Vector3(208, 40, 36)
-
-[sub_resource type="BoxMesh" id="tide_bridge_slat_mesh"]
-material = SubResource("tide_bridge_bridge")
-size = Vector3(30.8, 7.4, 1.5)
-
-[sub_resource type="BoxShape3D" id="tide_bridge_deck_shape"]
-size = Vector3(32, 40, 2)
-
-[sub_resource type="BoxMesh" id="tide_bridge_lever_mesh"]
-size = Vector3(6, 12, 6)
-
-[sub_resource type="BoxShape3D" id="tide_bridge_recovery_shape"]
-size = Vector3(464, 172, 316)
+[ext_resource type="Resource" path="res://content/dialogues/chapter1_day2_crystals.tres" id="day2_crystals_talk"]
+[ext_resource type="Script" uid="uid://8xej6kf20cri" path="res://scripts/ember_interaction_ui.gd" id="day2_dialogue_ui"]
+[ext_resource type="Script" uid="uid://mwfjep0dcgyp" path="res://scripts/ember_interact.gd" id="day2_interact"]
+[ext_resource type="Script" uid="uid://bki6xudfs4sut" path="res://scripts/prototypes/ember_story_preview.gd" id="day2_presenter"]
+[ext_resource type="Script" uid="uid://d377ykydfyne2" path="res://scripts/ember_quest_giver_interact.gd" id="day2_quest_giver"]
+[ext_resource type="Script" uid="uid://y25juquybwo7" path="res://scripts/prototypes/ember_camera_preset_rig.gd" id="day2_shot"]
+[ext_resource type="Script" uid="uid://7phogkdrlcs8" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
+[ext_resource type="Script" uid="uid://18tomtwx4lbx" path="res://scripts/ember_mechanism_circuit.gd" id="team_circuit"]
+[ext_resource type="Script" uid="uid://dfrl1yp11avfk" path="res://scripts/ember_mechanism_component.gd" id="team_component"]
+[ext_resource type="Material" uid="uid://bimr0cp47se7v" path="res://materials/ember_voxel_surface_water.tres" id="team_water"]
+[ext_resource type="PackedScene" path="res://prefabs/items/chapter1_tide_battle.tscn" id="tide_battle"]
+[ext_resource type="PackedScene" path="res://prefabs/items/chapter1_tide_cache.tscn" id="tide_cache"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_ad2r4"]
 sky_top_color = Color(0.24, 0.32, 0.48, 1)
@@ -95,6 +40,340 @@ ambient_light_source = 2
 ambient_light_color = Color(0.5, 0.59, 0.78, 1)
 ambient_light_energy = 0.55
 tonemap_mode = 2
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.68235296, 0.7490196, 0.8156863, 1)
+fog_sun_scatter = 0.16
+fog_density = 0.28
+fog_aerial_perspective = 0.5
+fog_sky_affect = 0.8
+fog_depth_begin = 768.0
+fog_depth_end = 5440.0
+volumetric_fog_enabled = true
+volumetric_fog_density = 9.375e-05
+volumetric_fog_length = 1840.0
+volumetric_fog_sky_affect = 0.7
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_l0k52"]
+_shader_parameters = {
+&"bias_distance": null,
+&"blend_sharpness": null,
+&"depth_blur": null,
+&"distant_normal_scale": null,
+&"flat_terrain_normals": null,
+&"general_uniforms": null,
+&"mipmap_bias": null,
+&"mipmaps": null,
+&"private": null
+}
+world_background = 0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_fwb5i"]
+transparency = 4
+cull_mode = 2
+vertex_color_use_as_albedo = true
+backlight_enabled = true
+backlight = Color(0.5, 0.5, 0.5, 1)
+distance_fade_mode = 1
+distance_fade_min_distance = 128.0
+distance_fade_max_distance = 96.0
+metadata/terrain3d_generated_material = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_snquj"]
+generated_type = 1
+height_offset = 0.5
+density = 10.0
+material_override = SubResource("StandardMaterial3D_fwb5i")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 128.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_y6ee8"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Луговая трава"
+render_priority = 0
+shader = ExtResource("3_nvo7e")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.2, 1.75)
+shader_parameter/tuft_height = 0.27
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.0
+shader_parameter/grass_sun_sheen = 0.0
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_e5e2b"]
+name = "Луговая трава"
+id = 1
+generated_type = 1
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_y6ee8")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_il25t"]
+name = "Луговые цветы"
+id = 2
+generated_type = 1
+density = 10.0
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_444pu"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Узкая трава"
+render_priority = 0
+shader = ExtResource("3_nvo7e")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1, 1)
+shader_parameter/tuft_height = 0.27
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.0
+shader_parameter/grass_sun_sheen = 0.0
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_1vf76"]
+name = "Узкая трава"
+id = 3
+generated_type = 1
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_444pu")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_17my2"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Высокая трава"
+render_priority = 0
+shader = ExtResource("3_nvo7e")
+shader_parameter/grass_tint = Color(0.462, 0.606, 0.257, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1, 1.28)
+shader_parameter/tuft_height = 0.6439
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.23
+shader_parameter/grass_sun_sheen = 0.7
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_bftig"]
+name = "Высокая трава"
+id = 4
+generated_type = 1
+density = 6.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_17my2")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_l8sd8"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Низкий сплошной луг"
+render_priority = 0
+shader = ExtResource("4_rnvft")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.2, 1.75)
+shader_parameter/tuft_height = 0.238
+shader_parameter/grass_style = 2
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_blade_detail = 0.32
+shader_parameter/meadow_thinning_range = Vector2(36, 126)
+shader_parameter/meadow_shared_lod_light = true
+shader_parameter/meadow_tuft_transition = Vector2(39, 69)
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_ysgep"]
+name = "Низкий сплошной луг"
+id = 5
+generated_type = 1
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_l8sd8")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 154.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_w3c0i"]
+name = "Ромашки · широкие лепестки"
+id = 6
+generated_type = 1
+density = 1.35
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_tdvcy"]
+name = "Лютики · золотые чашечки"
+id = 7
+generated_type = 1
+density = 1.4
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_x4ish"]
+name = "Сиреневые соцветия"
+id = 8
+generated_type = 1
+density = 1.1
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 43.0
+lod1_range = 67.0
+fade_margin = 6.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_07o37"]
+name = "Колосья · золотистые"
+id = 9
+generated_type = 1
+density = 1.25
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5j8qw"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Трава · средняя"
+render_priority = 0
+shader = ExtResource("4_rnvft")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.05, 1.44)
+shader_parameter/tuft_height = 0.4
+shader_parameter/grass_style = 2
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_blade_detail = 0.0
+shader_parameter/meadow_thinning_range = Vector2(0, 0)
+shader_parameter/meadow_shared_lod_light = false
+shader_parameter/meadow_tuft_transition = Vector2(0, 0)
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_7rh5h"]
+name = "Трава · средняя"
+id = 10
+generated_type = 1
+density = 6.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_5j8qw")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 55.0
+fade_margin = 6.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_w6l33"]
+name = "Клевер · низкий"
+id = 11
+generated_type = 1
+density = 2.4
+cast_shadows = 0
+material_override = ExtResource("5_y2w8n")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 55.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_2ycbw"]
+name = "Пшеница · спелое поле"
+id = 12
+generated_type = 1
+density = 5.4
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 44.0
+lod1_range = 70.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_o5e6i"]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_snquj"), SubResource("Terrain3DMeshAsset_e5e2b"), SubResource("Terrain3DMeshAsset_il25t"), SubResource("Terrain3DMeshAsset_1vf76"), SubResource("Terrain3DMeshAsset_bftig"), SubResource("Terrain3DMeshAsset_ysgep"), SubResource("Terrain3DMeshAsset_w3c0i"), SubResource("Terrain3DMeshAsset_tdvcy"), SubResource("Terrain3DMeshAsset_x4ish"), SubResource("Terrain3DMeshAsset_07o37"), SubResource("Terrain3DMeshAsset_7rh5h"), SubResource("Terrain3DMeshAsset_w6l33"), SubResource("Terrain3DMeshAsset_2ycbw")])
+texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("chapter_native_terrain_rock"), ExtResource("chapter_native_terrain_soil")])
+resource_local_to_scene = true
+resource_name = "Chapter ground"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_41hp0"]
+resource_local_to_scene = true
+resource_name = "Lake Water"
+render_priority = 0
+shader = ExtResource("chapter_native_6_nm8l8")
+shader_parameter/shallow_color = Color(0.32, 0.72, 0.67, 1)
+shader_parameter/deep_color = Color(0.13, 0.45, 0.55, 1)
+shader_parameter/foam_color = Color(0.8, 0.91, 0.85, 1)
+shader_parameter/visible_depth = 5.5
+shader_parameter/shore_width = 0.42
+shader_parameter/foam_strength = 0.64
+shader_parameter/wave_height = 0.13
+shader_parameter/wave_speed = 0.82
+shader_parameter/ripple_scale = 1.0
+shader_parameter/refraction_strength = 0.01
+shader_parameter/roughness = 0.26
+shader_parameter/wave_length = 3.7
+shader_parameter/wave_direction_degrees = 34.0
+shader_parameter/wave_direction_spread = 27.0
+shader_parameter/wave_scale_variation = 0.78
+shader_parameter/wave_grouping = 0.72
+shader_parameter/wind_ripple_strength = 0.2
+shader_parameter/wave_crest_sharpness = 0.54
+shader_parameter/sea_level = 5.0
+shader_parameter/_water_center = Vector2(320, 300)
+shader_parameter/_water_half_size = Vector2(360, 330)
+shader_parameter/river_clipmap_cutout = Vector4(0, 0, 0, 0)
+shader_parameter/river_clipmap_level = 0.0
+shader_parameter/terrain_clipmap = true
+shader_parameter/_mesh_size = 32.0
+shader_parameter/_subdiv = 1.0
+shader_parameter/_vertex_spacing = 4.0
+shader_parameter/_target_pos = Vector3(0, 0, 0)
+shader_parameter/_preview_bed_bound = false
+shader_parameter/_preview_regions = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_preview_region_size = 64.0
+shader_parameter/_preview_vertex_spacing = 1.0
+shader_parameter/_water_ownership_bound = false
+shader_parameter/_receiving_river = false
+shader_parameter/_river_ownership_origin = Vector2(0, 0)
+shader_parameter/_river_ownership_span = Vector2(1, 1)
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_psuy4"]
 _surfaces = [{
@@ -180,16 +459,58 @@ size = Vector3(3, 24, 3)
 [sub_resource type="BoxShape3D" id="BoxShape3D_rnvft"]
 size = Vector3(3, 24, 3)
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_y2w8n"]
-size = Vector3(28, 48, 28)
+[sub_resource type="StandardMaterial3D" id="tide_gate_stone"]
+albedo_color = Color(0.32, 0.39, 0.4, 1)
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_fwb5i"]
-size = Vector3(28, 48, 28)
+[sub_resource type="BoxMesh" id="tide_gate_wall_mesh"]
+material = SubResource("tide_gate_stone")
+size = Vector3(208, 40, 12)
 
-[sub_resource type="BoxShape3D" id="day2_zone"]
-size = Vector3(40, 24, 54)
-[sub_resource type="BoxShape3D" id="day2_inspect"]
-size = Vector3(22, 24, 22)
+[sub_resource type="BoxShape3D" id="tide_gate_wall_shape"]
+size = Vector3(208, 40, 12)
+
+[sub_resource type="BoxMesh" id="tide_gate_door_mesh"]
+material = ExtResource("team_water")
+size = Vector3(32, 36, 9)
+
+[sub_resource type="BoxShape3D" id="tide_gate_door_shape"]
+size = Vector3(32, 36, 9)
+
+[sub_resource type="BoxShape3D" id="tide_gate_clear_shape"]
+size = Vector3(32, 42, 22)
+
+[sub_resource type="BoxMesh" id="tide_gate_lever_mesh"]
+size = Vector3(6, 12, 6)
+
+[sub_resource type="BoxShape3D" id="tide_gate_recovery_shape"]
+size = Vector3(464, 172, 372)
+
+[sub_resource type="StandardMaterial3D" id="tide_bridge_stone"]
+albedo_color = Color(0.32, 0.39, 0.4, 1)
+
+[sub_resource type="BoxMesh" id="tide_bridge_wall_mesh"]
+material = SubResource("tide_bridge_stone")
+size = Vector3(208, 40, 36)
+
+[sub_resource type="BoxShape3D" id="tide_bridge_wall_shape"]
+size = Vector3(208, 40, 36)
+
+[sub_resource type="BoxShape3D" id="tide_bridge_deck_shape"]
+size = Vector3(32, 40, 2)
+
+[sub_resource type="StandardMaterial3D" id="tide_bridge_bridge"]
+albedo_color = Color(0.52, 0.36, 0.22, 1)
+roughness = 0.88
+
+[sub_resource type="BoxMesh" id="tide_bridge_slat_mesh"]
+material = SubResource("tide_bridge_bridge")
+size = Vector3(30.8, 7.4, 1.5)
+
+[sub_resource type="BoxMesh" id="tide_bridge_lever_mesh"]
+size = Vector3(6, 12, 6)
+
+[sub_resource type="BoxShape3D" id="tide_bridge_recovery_shape"]
+size = Vector3(464, 172, 316)
 
 [sub_resource type="StandardMaterial3D" id="day2_crystal_color"]
 albedo_color = Color(0.36, 0.7, 0.83, 1)
@@ -216,58 +537,53 @@ tracks/0/enabled = true
 tracks/0/path = NodePath("Shifted:visible")
 tracks/0/interp = 1
 tracks/0/loop_wrap = false
-tracks/0/keys = {"times": PackedFloat32Array(0, 1.43, 1.62), "transitions": PackedFloat32Array(1, 1, 1), "update": 1, "values": [false, true, false]}
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 1.43, 1.62),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [false, true, false]
+}
 tracks/1/type = "value"
 tracks/1/imported = false
 tracks/1/enabled = true
 tracks/1/path = NodePath("Vein:visible")
 tracks/1/interp = 1
 tracks/1/loop_wrap = false
-tracks/1/keys = {"times": PackedFloat32Array(0, 1.43, 1.62), "transitions": PackedFloat32Array(1, 1, 1), "update": 1, "values": [true, false, true]}
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 1.43, 1.62),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [true, false, true]
+}
 tracks/2/type = "value"
 tracks/2/imported = false
 tracks/2/enabled = true
 tracks/2/path = NodePath("CrystalLight:light_energy")
 tracks/2/interp = 1
 tracks/2/loop_wrap = false
-tracks/2/keys = {"times": PackedFloat32Array(0, 1.37, 1.44, 1.54, 1.9), "transitions": PackedFloat32Array(1, 1, 1, 1, 1), "update": 0, "values": [1.5, 1.5, 3.8, 0.8, 1.5]}
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 1.37, 1.44, 1.54, 1.9),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1),
+"update": 0,
+"values": [1.5, 1.5, 3.8, 0.8, 1.5]
+}
 
 [sub_resource type="AnimationLibrary" id="day2_timeline"]
-_data = {&"story": SubResource("day2_shift")}
-
-[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_l0k52"]
-_shader_parameters = {
-&"bias_distance": null,
-&"blend_sharpness": null,
-&"depth_blur": null,
-&"distant_normal_scale": null,
-&"flat_terrain_normals": null,
-&"general_uniforms": null,
-&"mipmap_bias": null,
-&"mipmaps": null,
-&"private": null
+_data = {
+&"story": SubResource("day2_shift")
 }
-world_background = 0
 
-[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_ildyr"]
-texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("chapter_native_terrain_rock"), ExtResource("chapter_native_terrain_soil")])
-resource_name = "Chapter ground"
+[sub_resource type="BoxShape3D" id="BoxShape3D_y2w8n"]
+size = Vector3(28, 48, 28)
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_41hp0"]
-resource_local_to_scene = true
-resource_name = "Lake Water"
-render_priority = 0
-shader = ExtResource("chapter_native_6_nm8l8")
-shader_parameter/sea_level = 5.0
-shader_parameter/_water_center = Vector2(320, 300)
-shader_parameter/_water_half_size = Vector2(360, 330)
-shader_parameter/river_clipmap_cutout = Vector4(0, 0, 0, 0)
-shader_parameter/river_clipmap_level = 0.0
-shader_parameter/terrain_clipmap = true
-shader_parameter/_mesh_size = 32.0
-shader_parameter/_subdiv = 1.0
-shader_parameter/_vertex_spacing = 1.0
-shader_parameter/_target_pos = Vector3(0, 0, 0)
+[sub_resource type="BoxShape3D" id="BoxShape3D_fwb5i"]
+size = Vector3(28, 48, 28)
+
+[sub_resource type="BoxShape3D" id="day2_zone"]
+size = Vector3(40, 24, 54)
+
+[sub_resource type="BoxShape3D" id="day2_inspect"]
+size = Vector3(22, 24, 22)
 
 [node name="chapter1_tide_cave" type="Node3D" unique_id=239782474]
 script = ExtResource("1_w1ix3")
@@ -282,6 +598,8 @@ script = ExtResource("2_5lthq")
 map_id = "chapter1_tide_cave"
 authored_terrain3d = NodePath("Terrain3D")
 authored_size_blocks = Vector2i(28, 32)
+sky_cloud_highlight = Color(1, 0.9885445, 0.9690509, 1)
+sky_cloud_shade = Color(0.72202736, 0.785777, 0.8488706, 1)
 camera_distance = 170.0
 camera_polar = 0.88
 camera_yaw = 0.35
@@ -302,16 +620,16 @@ directional_shadow_max_distance = 600.0
 
 [node name="Terrain" type="Node3D" parent="Map" unique_id=1818657988]
 
-[node name="Terrain3D" type="Terrain3D" parent="Map" node_paths=PackedStringArray("light_target")]
+[node name="Terrain3D" type="Terrain3D" parent="Map" unique_id=803241788 node_paths=PackedStringArray("light_target")]
 data_directory = "res://scenes/chapter1_ground/chapter1_tide_cave"
 material = SubResource("Terrain3DMaterial_l0k52")
-assets = SubResource("Terrain3DAssets_ildyr")
+assets = SubResource("Terrain3DAssets_o5e6i")
 light_target = NodePath("../Look/Sun")
-free_editor_textures = false
-save_16_bit = false
 collision_mode = 3
+displacement_sharpness = 0.5
 ocean_enabled = true
 ocean_material = SubResource("ShaderMaterial_41hp0")
+free_editor_textures = false
 top_level = true
 metadata/_edit_lock_ = true
 
@@ -319,6 +637,7 @@ metadata/_edit_lock_ = true
 
 [node name="CaveWall0" type="MeshInstance3D" parent="Map/Props" unique_id=1227061484]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32, 22.5, 256)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_psuy4")
 
 [node name="CaveWall0Collision" type="StaticBody3D" parent="Map/Props" unique_id=476930749]
@@ -330,6 +649,7 @@ shape = SubResource("BoxShape3D_r534s")
 
 [node name="CaveWall2" type="MeshInstance3D" parent="Map/Props" unique_id=1800038513]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 416, 22.5, 256)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_psuy4")
 
 [node name="CaveWall2Collision" type="StaticBody3D" parent="Map/Props" unique_id=1345927266]
@@ -341,6 +661,7 @@ shape = SubResource("BoxShape3D_v5n1g")
 
 [node name="CaveWall4" type="MeshInstance3D" parent="Map/Props" unique_id=452515991]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 224, 22.5, 32)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_6j3es")
 
 [node name="CaveWall4Collision" type="StaticBody3D" parent="Map/Props" unique_id=1448703110]
@@ -364,6 +685,7 @@ metadata/presentation_id = "Crystal7"
 
 [node name="CrystalBlock" type="MeshInstance3D" parent="Map/Props/Crystal7" unique_id=90363699]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_pk13x")
 
 [node name="CrystalBlockCollision" type="StaticBody3D" parent="Map/Props/Crystal7" unique_id=1614456419]
@@ -379,6 +701,7 @@ metadata/presentation_id = "Crystal21"
 
 [node name="CrystalBlock" type="MeshInstance3D" parent="Map/Props/Crystal21" unique_id=1957386725]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_pk13x")
 
 [node name="CrystalBlockCollision" type="StaticBody3D" parent="Map/Props/Crystal21" unique_id=1640037706]
@@ -421,6 +744,7 @@ outline_size = 8
 
 [node name="GateLeft" type="MeshInstance3D" parent="Map/Props/ToCoast" unique_id=1440145530]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -19, 12, 0)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_pay0k")
 
 [node name="GateLeftCollision" type="StaticBody3D" parent="Map/Props/ToCoast" unique_id=530052055]
@@ -432,6 +756,7 @@ shape = SubResource("BoxShape3D_nvo7e")
 
 [node name="GateRight" type="MeshInstance3D" parent="Map/Props/ToCoast" unique_id=781330831]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19, 12, 0)
+instance_shader_parameters/ember_style_rim_master = true
 mesh = SubResource("ArrayMesh_pay0k")
 
 [node name="GateRightCollision" type="StaticBody3D" parent="Map/Props/ToCoast" unique_id=520908842]
@@ -441,79 +766,106 @@ collision_mask = 0
 [node name="Shape" type="CollisionShape3D" parent="Map/Props/ToCoast/GateRightCollision" unique_id=781338689]
 shape = SubResource("BoxShape3D_rnvft")
 
-[node name="TideTeamGate" type="Node3D" parent="Map/Props"]
-position = Vector3(224, 8, 343)
+[node name="TideTeamGate" type="Node3D" parent="Map/Props" unique_id=1962944571]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 224, 8, 343)
 script = ExtResource("team_circuit")
 circuit_id = "tide_team"
-links = Array[Dictionary]([{"from": "inside", "to": "secured", "port": 0}, {"from": "outside", "to": "either", "port": 0}, {"from": "secured", "to": "either", "port": 1}, {"from": "either", "to": "door", "port": 0}])
+links = Array[Dictionary]([{
+"from": "inside",
+"port": 0,
+"to": "secured"
+}, {
+"from": "outside",
+"port": 0,
+"to": "either"
+}, {
+"from": "secured",
+"port": 1,
+"to": "either"
+}, {
+"from": "either",
+"port": 0,
+"to": "door"
+}])
 
-[node name="LeftWall" type="StaticBody3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(-120, 20, 0)
+[node name="LeftWall" type="StaticBody3D" parent="Map/Props/TideTeamGate" unique_id=1590818985]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -120, 20, 0)
 collision_mask = 0
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/LeftWall"]
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/LeftWall" unique_id=1071340230]
 mesh = SubResource("tide_gate_wall_mesh")
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/LeftWall"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/LeftWall" unique_id=1898537872]
 shape = SubResource("tide_gate_wall_shape")
 
-[node name="RightWall" type="StaticBody3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(120, 20, 0)
+[node name="RightWall" type="StaticBody3D" parent="Map/Props/TideTeamGate" unique_id=1895776164]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 120, 20, 0)
 collision_mask = 0
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/RightWall"]
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/RightWall" unique_id=572743587]
 mesh = SubResource("tide_gate_wall_mesh")
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/RightWall"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/RightWall" unique_id=1852968666]
 shape = SubResource("tide_gate_wall_shape")
 
-[node name="Gate" type="AnimatableBody3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 18, 0)
+[node name="Gate" type="AnimatableBody3D" parent="Map/Props/TideTeamGate" unique_id=1978913968]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 18, 0)
 collision_mask = 0
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/Gate"]
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/Gate" unique_id=469137165]
 mesh = SubResource("tide_gate_door_mesh")
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/Gate"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/Gate" unique_id=1568044119]
 shape = SubResource("tide_gate_door_shape")
 
-[node name="Clearance" type="Area3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 20, 0)
+[node name="Clearance" type="Area3D" parent="Map/Props/TideTeamGate" unique_id=1666794360]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
 collision_layer = 0
 collision_mask = 6
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/Clearance"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/Clearance" unique_id=1099248078]
 shape = SubResource("tide_gate_clear_shape")
 
-[node name="OutsideLever" type="Node3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 0, 33)
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/OutsideLever"]
-position = Vector3(-5, 6, 0)
+[node name="OutsideLever" type="Node3D" parent="Map/Props/TideTeamGate" unique_id=1516656862]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 33)
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/OutsideLever" unique_id=1956769714]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 6, 0)
 mesh = SubResource("tide_gate_lever_mesh")
-[node name="Label" type="Label3D" parent="Map/Props/TideTeamGate/OutsideLever"]
-position = Vector3(0, 26, 0)
+
+[node name="Label" type="Label3D" parent="Map/Props/TideTeamGate/OutsideLever" unique_id=768967949]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 26, 0)
+pixel_size = 0.1
+billboard = 1
 text = "Поток"
-billboard = 1
-pixel_size = 0.1
 
-[node name="InsideLever" type="Node3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 0, -27)
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/InsideLever"]
-position = Vector3(5, 6, 0)
+[node name="InsideLever" type="Node3D" parent="Map/Props/TideTeamGate" unique_id=327653432]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -27)
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamGate/InsideLever" unique_id=406429938]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 6, 0)
 mesh = SubResource("tide_gate_lever_mesh")
-[node name="Label" type="Label3D" parent="Map/Props/TideTeamGate/InsideLever"]
-position = Vector3(0, 26, 0)
-text = "Закрепить заслонку"
-billboard = 1
-pixel_size = 0.1
 
-[node name="RecoveryZone" type="Area3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 0, -175)
+[node name="Label" type="Label3D" parent="Map/Props/TideTeamGate/InsideLever" unique_id=1798641713]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 26, 0)
+pixel_size = 0.1
+billboard = 1
+text = "Закрепить заслонку"
+
+[node name="RecoveryZone" type="Area3D" parent="Map/Props/TideTeamGate" unique_id=1740952691]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -175)
 collision_layer = 0
 collision_mask = 0
 monitoring = false
 monitorable = false
 
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/RecoveryZone"]
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamGate/RecoveryZone" unique_id=408138219]
 shape = SubResource("tide_gate_recovery_shape")
 
-[node name="SafeStart" type="Marker3D" parent="Map/Props/TideTeamGate"]
-position = Vector3(0, 0, 44)
+[node name="SafeStart" type="Marker3D" parent="Map/Props/TideTeamGate" unique_id=868489193]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 44)
 
-[node name="Outside" type="Node" parent="Map/Props/TideTeamGate"]
+[node name="Outside" type="Node" parent="Map/Props/TideTeamGate" unique_id=185513733]
 script = ExtResource("team_component")
 component_id = "outside"
 label = "Мира, удержи поток"
@@ -525,7 +877,7 @@ companion_recovery_area_path = NodePath("../RecoveryZone")
 companion_recovery_start_path = NodePath("../SafeStart")
 metadata/graph_position = Vector2(0, 0)
 
-[node name="Inside" type="Node" parent="Map/Props/TideTeamGate"]
+[node name="Inside" type="Node" parent="Map/Props/TideTeamGate" unique_id=884026951]
 script = ExtResource("team_component")
 component_id = "inside"
 label = "Зафиксировать заслонку"
@@ -533,122 +885,145 @@ kind = "lever"
 target_path = NodePath("../InsideLever")
 metadata/graph_position = Vector2(0, 156)
 
-[node name="Secured" type="Node" parent="Map/Props/TideTeamGate"]
+[node name="Secured" type="Node" parent="Map/Props/TideTeamGate" unique_id=967303717]
 script = ExtResource("team_component")
 component_id = "secured"
 label = "Поток перекрыт"
 kind = "latch"
 metadata/graph_position = Vector2(248, 156)
 
-[node name="Either" type="Node" parent="Map/Props/TideTeamGate"]
+[node name="Either" type="Node" parent="Map/Props/TideTeamGate" unique_id=424126774]
 script = ExtResource("team_component")
 component_id = "either"
 label = "Путь открыт"
 kind = "any"
 metadata/graph_position = Vector2(496, 0)
 
-[node name="Door" type="Node" parent="Map/Props/TideTeamGate"]
+[node name="Door" type="Node" parent="Map/Props/TideTeamGate" unique_id=946513921]
 script = ExtResource("team_component")
 component_id = "door"
 label = "Поток в проходе"
 kind = "door"
-start_closed = true
 target_path = NodePath("../Gate")
 clearance_path = NodePath("../Clearance")
 open_offset = Vector3(0, -40, 0)
+start_closed = true
 metadata/graph_position = Vector2(744, 0)
 
-[node name="TideTeamBridge" type="Node3D" parent="Map/Props"]
-position = Vector3(224, 8, 258)
+[node name="TideTeamBridge" type="Node3D" parent="Map/Props" unique_id=897151142]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 224, 8, 258)
 script = ExtResource("team_circuit")
 circuit_id = "tide_bridge"
-links = Array[Dictionary]([{"from": "inside", "to": "secured", "port": 0}, {"from": "outside", "to": "either", "port": 0}, {"from": "secured", "to": "either", "port": 1}, {"from": "either", "to": "bridge", "port": 0}])
+links = Array[Dictionary]([{
+"from": "inside",
+"port": 0,
+"to": "secured"
+}, {
+"from": "outside",
+"port": 0,
+"to": "either"
+}, {
+"from": "secured",
+"port": 1,
+"to": "either"
+}, {
+"from": "either",
+"port": 0,
+"to": "bridge"
+}])
 
-[node name="LeftWall" type="StaticBody3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(-120, 20, 0)
+[node name="LeftWall" type="StaticBody3D" parent="Map/Props/TideTeamBridge" unique_id=788710411]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -120, 20, 0)
 collision_mask = 0
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/LeftWall"]
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/LeftWall" unique_id=1179176224]
 mesh = SubResource("tide_bridge_wall_mesh")
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/LeftWall"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/LeftWall" unique_id=144485257]
 shape = SubResource("tide_bridge_wall_shape")
 
-[node name="RightWall" type="StaticBody3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(120, 20, 0)
+[node name="RightWall" type="StaticBody3D" parent="Map/Props/TideTeamBridge" unique_id=850915264]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 120, 20, 0)
 collision_mask = 0
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/RightWall"]
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/RightWall" unique_id=1995335779]
 mesh = SubResource("tide_bridge_wall_mesh")
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/RightWall"]
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/RightWall" unique_id=1750371736]
 shape = SubResource("tide_bridge_wall_shape")
 
-[node name="Drawbridge" type="AnimatableBody3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0.3, 20)
+[node name="Drawbridge" type="AnimatableBody3D" parent="Map/Props/TideTeamBridge" unique_id=831231679]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 20)
 collision_mask = 0
 sync_to_physics = false
 
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 20, 0)
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=2036329042]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
 shape = SubResource("tide_bridge_deck_shape")
 
-[node name="Plank1" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 4, 0)
+[node name="Plank1" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=1163602347]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, 0)
 mesh = SubResource("tide_bridge_slat_mesh")
 
-[node name="Plank2" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 12, 0)
+[node name="Plank2" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=1216059918]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12, 0)
 mesh = SubResource("tide_bridge_slat_mesh")
 
-[node name="Plank3" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 20, 0)
+[node name="Plank3" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=1246463862]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
 mesh = SubResource("tide_bridge_slat_mesh")
 
-[node name="Plank4" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 28, 0)
+[node name="Plank4" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=1176365218]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 28, 0)
 mesh = SubResource("tide_bridge_slat_mesh")
 
-[node name="Plank5" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge"]
-position = Vector3(0, 36, 0)
+[node name="Plank5" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/Drawbridge" unique_id=1760622851]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 36, 0)
 mesh = SubResource("tide_bridge_slat_mesh")
 
-[node name="BridgeDown" type="Marker3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0.3, 20)
-rotation = Vector3(-1.5707963, 0, 0)
+[node name="BridgeDown" type="Marker3D" parent="Map/Props/TideTeamBridge" unique_id=1435827105]
+transform = Transform3D(1, 0, 0, 0, 7.54979e-08, 1, 0, -1, 7.54979e-08, 0, 0.3, 20)
 
-[node name="OutsideLever" type="Node3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0, 31)
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/OutsideLever"]
-position = Vector3(-5, 6, 0)
+[node name="OutsideLever" type="Node3D" parent="Map/Props/TideTeamBridge" unique_id=1813555228]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 31)
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/OutsideLever" unique_id=451375420]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 6, 0)
 mesh = SubResource("tide_bridge_lever_mesh")
-[node name="Label" type="Label3D" parent="Map/Props/TideTeamBridge/OutsideLever"]
-position = Vector3(0, 26, 0)
+
+[node name="Label" type="Label3D" parent="Map/Props/TideTeamBridge/OutsideLever" unique_id=374648205]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 26, 0)
+pixel_size = 0.1
+billboard = 1
 text = "Мост · переключись на Миру (Tab)"
-billboard = 1
-pixel_size = 0.1
 
-[node name="InsideLever" type="Node3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0, -34)
-[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/InsideLever"]
-position = Vector3(5, 6, 0)
+[node name="InsideLever" type="Node3D" parent="Map/Props/TideTeamBridge" unique_id=1917933197]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -34)
+
+[node name="Visual" type="MeshInstance3D" parent="Map/Props/TideTeamBridge/InsideLever" unique_id=1160279488]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 6, 0)
 mesh = SubResource("tide_bridge_lever_mesh")
-[node name="Label" type="Label3D" parent="Map/Props/TideTeamBridge/InsideLever"]
-position = Vector3(0, 26, 0)
-text = "Закрепление моста"
-billboard = 1
-pixel_size = 0.1
 
-[node name="RecoveryZone" type="Area3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0, -131)
+[node name="Label" type="Label3D" parent="Map/Props/TideTeamBridge/InsideLever" unique_id=1060587120]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 26, 0)
+pixel_size = 0.1
+billboard = 1
+text = "Закрепление моста"
+
+[node name="RecoveryZone" type="Area3D" parent="Map/Props/TideTeamBridge" unique_id=763898165]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -131)
 collision_layer = 0
 collision_mask = 0
 monitoring = false
 monitorable = false
 
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/RecoveryZone"]
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/TideTeamBridge/RecoveryZone" unique_id=1215553382]
 shape = SubResource("tide_bridge_recovery_shape")
 
-[node name="SafeStart" type="Marker3D" parent="Map/Props/TideTeamBridge"]
-position = Vector3(0, 0, 44)
+[node name="SafeStart" type="Marker3D" parent="Map/Props/TideTeamBridge" unique_id=399428268]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 44)
 
-[node name="Outside" type="Node" parent="Map/Props/TideTeamBridge"]
+[node name="Outside" type="Node" parent="Map/Props/TideTeamBridge" unique_id=638718480]
 script = ExtResource("team_component")
 component_id = "outside"
 label = "Кай, удержи мост"
@@ -660,7 +1035,7 @@ companion_recovery_area_path = NodePath("../RecoveryZone")
 companion_recovery_start_path = NodePath("../SafeStart")
 metadata/graph_position = Vector2(0, 0)
 
-[node name="Inside" type="Node" parent="Map/Props/TideTeamBridge"]
+[node name="Inside" type="Node" parent="Map/Props/TideTeamBridge" unique_id=1433369118]
 script = ExtResource("team_component")
 component_id = "inside"
 label = "Зафиксировать мост"
@@ -668,21 +1043,21 @@ kind = "lever"
 target_path = NodePath("../InsideLever")
 metadata/graph_position = Vector2(0, 156)
 
-[node name="Secured" type="Node" parent="Map/Props/TideTeamBridge"]
+[node name="Secured" type="Node" parent="Map/Props/TideTeamBridge" unique_id=815351125]
 script = ExtResource("team_component")
 component_id = "secured"
 label = "Мост закреплён"
 kind = "latch"
 metadata/graph_position = Vector2(248, 156)
 
-[node name="Either" type="Node" parent="Map/Props/TideTeamBridge"]
+[node name="Either" type="Node" parent="Map/Props/TideTeamBridge" unique_id=1346068166]
 script = ExtResource("team_component")
 component_id = "either"
 label = "Мост опущен"
 kind = "any"
 metadata/graph_position = Vector2(496, 0)
 
-[node name="Bridge" type="Node" parent="Map/Props/TideTeamBridge"]
+[node name="Bridge" type="Node" parent="Map/Props/TideTeamBridge" unique_id=561335402]
 script = ExtResource("team_component")
 component_id = "bridge"
 label = "Поворот моста"
@@ -692,11 +1067,88 @@ stop_path = NodePath("../BridgeDown")
 move_seconds = 0.85
 metadata/graph_position = Vector2(744, 0)
 
-[node name="TideCache" parent="Map/Props" instance=ExtResource("tide_cache")]
-position = Vector3(224, 8, 128)
+[node name="TideCache" parent="Map/Props" unique_id=2093949636 instance=ExtResource("tide_cache")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 224, 8, 128)
 
-[node name="TidePressureEncounter" parent="Map/Props" instance=ExtResource("tide_battle")]
-position = Vector3(72, 8, 144)
+[node name="TidePressureEncounter" parent="Map/Props" unique_id=662418397 instance=ExtResource("tide_battle")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 72, 8, 144)
+
+[node name="GrottoShift" type="Node3D" parent="Map/Props" unique_id=857542930]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 274, 8, 136)
+metadata/ember_story_scene = true
+
+[node name="Vein" type="Node3D" parent="Map/Props/GrottoShift" unique_id=1557921942]
+
+[node name="MainCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein" unique_id=179994869]
+transform = Transform3D(0.81401527, 0.3272673, 0.47987017, -0.18858397, 0.93031394, -0.31456655, -0.5493772, 0.16556615, 0.8190071, 0, 12, 0)
+mesh = SubResource("day2_crystal_mesh")
+
+[node name="LeftCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein" unique_id=1926435148]
+transform = Transform3D(0.68646735, -0.25004494, 0.3533842, 0.40547588, 0.5588469, -0.07986674, -0.29470658, 0.18646084, 0.71326077, -11, 7, 3)
+mesh = SubResource("day2_crystal_mesh")
+
+[node name="RightCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein" unique_id=1330818521]
+transform = Transform3D(0.638384, 0.43013647, 0.16670236, -0.3898525, 0.59612393, -0.3254539, -0.2836917, 0.14872417, 0.82236856, 10, 8, 1)
+mesh = SubResource("day2_crystal_mesh")
+
+[node name="Shifted" type="Node3D" parent="Map/Props/GrottoShift" unique_id=500790374]
+visible = false
+
+[node name="BlockCore" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted" unique_id=1497482460]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 13, 1)
+mesh = SubResource("day2_block_mesh")
+
+[node name="BlockLeft" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted" unique_id=695478841]
+transform = Transform3D(0.8, 0, 0, 0, 0.6, 0, 0, 0, 1, -12, 7, 3)
+mesh = SubResource("day2_block_mesh")
+
+[node name="BlockRight" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted" unique_id=103057075]
+transform = Transform3D(0.7, 0, 0, 0, 0.5, 0, 0, 0, 1, 12, 5, 3)
+mesh = SubResource("day2_block_mesh")
+
+[node name="CrystalLight" type="OmniLight3D" parent="Map/Props/GrottoShift" unique_id=464017023]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 19, 14)
+light_color = Color(1, 0.6425, 0.28038, 1)
+light_energy = 21.249361
+shadow_caster_mask = 1
+omni_range = 112.0
+
+[node name="ShotRig" type="Node3D" parent="Map/Props/GrottoShift" unique_id=883283598]
+script = ExtResource("day2_shot")
+detail_anchor = NodePath("../Vein")
+detail_offset = Vector3(0, 12, 0)
+detail_scale = 41.0
+shot = 5
+lens_fov = 45.0
+
+[node name="Camera3D" type="Camera3D" parent="Map/Props/GrottoShift/ShotRig" unique_id=923084857]
+transform = Transform3D(0.9021343, -0.12917452, 0.4116645, 0, 0.95412993, 0.29939255, -0.43145534, -0.27009228, 0.86075336, 22.549988, 28.400002, 47.149994)
+fov = 45.0
+near = 0.13
+far = 1800.0
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Map/Props/GrottoShift" unique_id=1950137721]
+libraries/ = SubResource("day2_timeline")
+
+[node name="StoryText" type="CanvasLayer" parent="Map/Props/GrottoShift" unique_id=332848361]
+
+[node name="Caption" type="Label" parent="Map/Props/GrottoShift/StoryText" unique_id=1034649844]
+
+[node name="DialogueLayer" type="CanvasLayer" parent="Map/Props/GrottoShift" unique_id=30439629]
+layer = 30
+
+[node name="InteractionUi" type="Control" parent="Map/Props/GrottoShift/DialogueLayer" unique_id=1435470791]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("day2_dialogue_ui")
+
+[node name="Presentation" type="Node" parent="Map/Props/GrottoShift" unique_id=765332697]
+script = ExtResource("day2_presenter")
+presentation_id = "chapter1_grotto_shift"
+presentation_name = "Первый сбой формы"
+clip_name = &"story"
+dialogue = ExtResource("day2_crystals_talk")
+dialogue_time = 0.7
 
 [node name="Regions" type="Node3D" parent="Map" unique_id=1071050579]
 
@@ -722,7 +1174,6 @@ kind = "player_start"
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16, 0)
 shape = SubResource("BoxShape3D_fwb5i")
 
-
 [node name="CanvasLayer" type="CanvasLayer" parent="." unique_id=544835523]
 
 [node name="Gate" type="Label" parent="CanvasLayer" unique_id=1139048069]
@@ -740,128 +1191,53 @@ theme_override_font_sizes/font_size = 18
 text = "Приливная пещера · черновые камеры · ЧЕРНОВОЙ МАРШРУТ
 WASD — ходьба · F — дверь / разговор · Tab — лидер"
 
-[node name="AuthoredTriggers" type="Node3D" parent="."]
+[node name="AuthoredTriggers" type="Node3D" parent="." unique_id=1282088233]
 
-[node name="Day2CaveArrival" type="Area3D" parent="AuthoredTriggers"]
-position = Vector3(224, 8, 424)
+[node name="Day2CaveArrival" type="Area3D" parent="AuthoredTriggers" unique_id=219959374]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 224, 8, 424)
+collision_mask = 2
+monitoring = false
 script = ExtResource("day2_interact")
 kind = "custom"
 script_id = "chapter1_day2_cave"
 condition_flag_id = "chapter1_day2_shore"
 condition_value = true
-activation_mode = "enter"
-interaction_prompt = ""
 one_shot = true
 completion_flag_id = "chapter1_day2_cave"
+activation_mode = "enter"
 
-[node name="Shape" type="CollisionShape3D" parent="AuthoredTriggers/Day2CaveArrival"]
-position = Vector3(0, 6, 0)
+[node name="Shape" type="CollisionShape3D" parent="AuthoredTriggers/Day2CaveArrival" unique_id=1222775879]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 0)
 shape = SubResource("day2_zone")
 
-[node name="Day2Grotto" type="Area3D" parent="AuthoredTriggers"]
-position = Vector3(245, 8, 170)
+[node name="Day2Grotto" type="Area3D" parent="AuthoredTriggers" unique_id=1022468817]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 245, 8, 170)
+collision_mask = 0
+monitoring = false
 script = ExtResource("day2_quest_giver")
+objective_scripts = {
+"grotto": "chapter1_day2_grotto"
+}
 kind = "talk"
 script_id = "chapter1_day2_grotto"
 quest_id = "chapter1_day2"
-objective_scripts = {"grotto": "chapter1_day2_grotto"}
-activation_mode = "press"
-interaction_prompt = "Осмотреть кристаллы"
 one_shot = true
 completion_flag_id = "chapter1_day2_grotto"
+interaction_prompt = "Осмотреть кристаллы"
 hide_when_unavailable = true
 
-[node name="Shape" type="CollisionShape3D" parent="AuthoredTriggers/Day2Grotto"]
-position = Vector3(0, 6, 0)
+[node name="Shape" type="CollisionShape3D" parent="AuthoredTriggers/Day2Grotto" unique_id=909410016]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 0)
 shape = SubResource("day2_inspect")
 
-[node name="Label" type="Label3D" parent="AuthoredTriggers/Day2Grotto"]
-position = Vector3(0, 19, 0)
+[node name="Label" type="Label3D" parent="AuthoredTriggers/Day2Grotto" unique_id=120394728]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 19, 0)
 pixel_size = 0.08
 billboard = 1
-outline_size = 6
 text = "Осмотреть кристаллы"
+outline_size = 6
 
-[node name="GrottoShift" type="Node3D" parent="Map/Props"]
-position = Vector3(274, 8, 136)
-metadata/ember_story_scene = true
-
-[node name="Vein" type="Node3D" parent="Map/Props/GrottoShift"]
-
-[node name="MainCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein"]
-position = Vector3(0, 12, 0)
-rotation = Vector3(0.32, 0.53, -0.2)
-mesh = SubResource("day2_crystal_mesh")
-
-[node name="LeftCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein"]
-position = Vector3(-11, 7, 3)
-rotation = Vector3(0.1, 0.46, 0.5)
-scale = Vector3(0.85, 0.64, 0.8)
-mesh = SubResource("day2_crystal_mesh")
-
-[node name="RightCrystal" type="MeshInstance3D" parent="Map/Props/GrottoShift/Vein"]
-position = Vector3(10, 8, 1)
-rotation = Vector3(0.37, 0.2, -0.55)
-scale = Vector3(0.8, 0.75, 0.9)
-mesh = SubResource("day2_crystal_mesh")
-
-[node name="Shifted" type="Node3D" parent="Map/Props/GrottoShift"]
-visible = false
-
-[node name="BlockCore" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted"]
-position = Vector3(1, 13, 1)
-mesh = SubResource("day2_block_mesh")
-
-[node name="BlockLeft" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted"]
-position = Vector3(-12, 7, 3)
-scale = Vector3(0.8, 0.6, 1)
-mesh = SubResource("day2_block_mesh")
-
-[node name="BlockRight" type="MeshInstance3D" parent="Map/Props/GrottoShift/Shifted"]
-position = Vector3(12, 5, 3)
-scale = Vector3(0.7, 0.5, 1)
-mesh = SubResource("day2_block_mesh")
-
-[node name="CrystalLight" type="OmniLight3D" parent="Map/Props/GrottoShift"]
-position = Vector3(0, 19, 14)
-light_color = Color(0.48, 0.82, 0.99, 1)
-light_energy = 1.5
-omni_range = 64.0
-
-[node name="ShotRig" type="Node3D" parent="Map/Props/GrottoShift"]
-script = ExtResource("day2_shot")
-detail_anchor = NodePath("../Vein")
-detail_offset = Vector3(0, 12, 0)
-detail_scale = 41.0
-shot = 5
-lens_fov = 45.0
-
-[node name="Camera3D" type="Camera3D" parent="Map/Props/GrottoShift/ShotRig"]
-near = 0.13
-far = 1800.0
-
-[node name="AnimationPlayer" type="AnimationPlayer" parent="Map/Props/GrottoShift"]
-libraries = {&"": SubResource("day2_timeline")}
-
-[node name="StoryText" type="CanvasLayer" parent="Map/Props/GrottoShift"]
-
-[node name="Caption" type="Label" parent="Map/Props/GrottoShift/StoryText"]
-
-[node name="DialogueLayer" type="CanvasLayer" parent="Map/Props/GrottoShift"]
-layer = 30
-
-[node name="InteractionUi" type="Control" parent="Map/Props/GrottoShift/DialogueLayer"]
-script = ExtResource("day2_dialogue_ui")
-
-[node name="Presentation" type="Node" parent="Map/Props/GrottoShift"]
-script = ExtResource("day2_presenter")
-presentation_id = "chapter1_grotto_shift"
-presentation_name = "Первый сбой формы"
-clip_name = &"story"
-dialogue = ExtResource("day2_crystals_talk")
-dialogue_time = 0.7
-
-[node name="ConnectedWater" type="Node" parent="." node_paths=PackedStringArray("map")]
+[node name="ConnectedWater" type="Node" parent="." unique_id=1456311310 node_paths=PackedStringArray("map")]
 script = ExtResource("ember_connected_world_water")
 map = NodePath("../Map")
 prepared_water_path = "res://scenes/chapter1_ground/chapter1_tide_cave/prepared_water.res"

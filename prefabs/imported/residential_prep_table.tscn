@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_prep_table/source.glb" id="1_25ydb"]
+
+[node name="residential_prep_table" type="Node3D" unique_id=190130715]
+metadata/ember_import_source = "res://content/mesh_models/residential_prep_table/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "counter",
+"surface": {
+"bounds": Rect2(-0.51232535, -0.16182646, 1.0246507, 0.32365292),
+"y": 0.82
+},
+"title": "Стол для готовки"
+}
+
+[node name="Source" parent="." unique_id=1642069043 instance=ExtResource("1_25ydb")]
+
+[editable path="Source"]

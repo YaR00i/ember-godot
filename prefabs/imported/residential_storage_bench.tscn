@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_storage_bench/source.glb" id="1_ppm6s"]
+
+[node name="residential_storage_bench" type="Node3D" unique_id=235190501]
+metadata/ember_import_source = "res://content/mesh_models/residential_storage_bench/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "bench",
+"title": "Скамья с ящиком"
+}
+
+[node name="Source" parent="." unique_id=1904998255 instance=ExtResource("1_ppm6s")]
+
+[editable path="Source"]

@@ -1,22 +1,85 @@
-[gd_resource type="Resource" format=3 uid="uid://chlemjw37w438"]
+[gd_resource type="Resource" format=3 uid="uid://dgjagjfpylgt1"]
 
-[ext_resource type="Script" uid="uid://oivm4edwx2ks" path="res://scripts/ember_actor_animations.gd" id="1_uu7ve"]
+[ext_resource type="Script" uid="uid://oivm4edwx2ks" path="res://scripts/ember_actor_animations.gd" id="1_dcfxt"]
 
 [resource]
-script = ExtResource("1_uu7ve")
+script = ExtResource("1_dcfxt")
 actors = {
 "mira": {
 "idle": {
 "clip": "running",
 "family": "vroid",
-"library": "res://content/animation_workshop/variants/running-723565232.res",
+"library": "res://content/animation_workshop/variants/running-376918291.res",
 "model": "res://assets/local_characters/hoshi/mira_avatar.scn"
 },
 "walk": {
-"clip": "walk_adventure_stowed",
+"clip": "walking",
 "family": "vroid",
-"library": "res://content/animation_workshop/variants/walk_adventure_stowed-2469865258.res",
+"library": "res://content/animation_workshop/variants/walking-683508325.res",
 "model": "res://assets/local_characters/hoshi/mira_avatar.scn"
 }
+},
+"protagonist": {
+"move_25c951a777dbd6a5": {
+"clip": "kai_sword_slash",
+"family": "vroid",
+"library": "res://content/animation_workshop/variants/kai_sword_series.res",
+"model": "res://assets/local_characters/kai/avatar.scn"
+},
+"move_5d528f81993868b2": {
+"clip": "kai_sword_quick",
+"family": "vroid",
+"library": "res://content/animation_workshop/variants/kai_sword_series.res",
+"model": "res://assets/local_characters/kai/avatar.scn"
+},
+"sword_draw": {
+"clip": "sword_draw",
+"family": "vroid",
+"library": "res://content/animation_workshop/hoshi.tres",
+"model": "res://content/animation_workshop/hoshi/avatar.tscn"
 }
+}
+}
+custom_slots = {
+"protagonist": {
+"move_25c951a777dbd6a5": {
+"role": "action",
+"section": "combat",
+"title": "Размашистый удар",
+"weapon": "sword"
+},
+"move_5d528f81993868b2": {
+"role": "action",
+"section": "combat",
+"title": "Быстрый удар",
+"weapon": "sword"
+}
+}
+}
+primary_slots = {
+"protagonist": {
+"sword": PackedStringArray("move_5d528f81993868b2", "move_25c951a777dbd6a5")
+}
+}
+primary_transitions = {
+"protagonist": {
+"sword": {
+"move_5d528f81993868b2>move_25c951a777dbd6a5": {
+"phase": 0.65,
+"blend": 0.12,
+"trigger": "press"
+}
+}
+}
+}
+held_motion_fits = {
+"mira": {
+"staff_held": {
+"run": Vector3(2, 8, 70)
+}
+}
+}
+starting_actions = {
+"mira": "staff_draw",
+"protagonist": "sword_draw"
 }

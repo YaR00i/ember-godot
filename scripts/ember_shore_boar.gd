@@ -347,12 +347,6 @@ func receive_field_spell(player: EmberPlayer, attacker_id := "") -> Error:
 	direction.y = 0
 	return start_battle("rear" if _facing.dot(direction.normalized()) < -0.5 else "player", attacker_id)
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		var player := _world().get("_player") as EmberPlayer
-		if player != null and not player.uses_trial_staff() and not player._ui_blocks_movement() and strike() == OK:
-			get_viewport().set_input_as_handled()
-
 func start_battle(advantage: String, attacker_id := "") -> Error:
 	if _engaging or not _available(): return ERR_UNAVAILABLE
 	_engaging = true

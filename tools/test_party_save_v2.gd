@@ -30,9 +30,9 @@ func _run() -> void:
 	state.legacy_storage_root = root_path.path_join("v1")
 	state.reset_new_game()
 
-	var party_view := state.party_view()
-	if party_view.size() != 4:
-		errors.append("new game did not create exactly four persistent heroes")
+	if state.active_hero_ids != ["protagonist", "mira"] or state.party.size() != 4:
+		errors.append("new game did not retain four permanent heroes with Kai and Mira active")
+	state.set_active_hero_ids(EmberPartyState.HERO_IDS, false)
 	for hero_id in EmberPartyState.HERO_IDS:
 		var member := state.party_member_view(hero_id)
 		if member.is_empty() or (member.get("equipment", {}) as Dictionary).size() != 5:
@@ -210,6 +210,13 @@ func _test_active_party(root_path: String, errors: Array[String]) -> void:
 			errors.append("corrupt roster did not recover legacy four")
 		state.set_active_hero_ids(["mira"], false)
 	var legacy := state.capture_save()
+	legacy.erase("partySlotOrder")
+	legacy["activeHeroIds"] = ["sena", "mira"]
+	state._apply_v2_payload(legacy, false)
+	if state.active_hero_ids != ["sena", "mira"] or state.party_slot_order.filter(
+		func(id: String) -> bool: return id in state.active_hero_ids
+	) != state.active_hero_ids:
+		errors.append("older v2 save lost its active ordering when reconstructing slots")
 	legacy.erase("activeHeroIds")
 	state._apply_v2_payload(legacy, false)
 	if state.active_hero_ids != EmberPartyState.HERO_IDS:

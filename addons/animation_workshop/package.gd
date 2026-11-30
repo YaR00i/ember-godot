@@ -70,6 +70,7 @@ static func export_library(library:AnimationLibrary,directory:String)->String:
 		var path:String=profile.items[id].scene;var to:="items/"+String(id)+".tscn"
 		if DirAccess.copy_absolute(path,directory.path_join(to))!=OK:return "Не удалось скопировать предмет."
 		profile.items[id].scene=to
+		profile.items[id].erase("item_fit_base")
 	var document:={"format":"animation-workshop","version":1,"coordinates":"metres; Y up; quaternions xyzw; local bone transforms","profile":encode(profile),"clips":[]}
 	for id in library.get_animation_list():
 		var clip:=library.get_animation(id)

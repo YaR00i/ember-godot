@@ -283,10 +283,55 @@ func _run() -> void:
 		and clumps[2] == [Vector2i(5, 4)], "steam follows a bent patch and keeps isolated cells separate")
 	await create_timer(1.65).timeout
 	_check(not view.has_node("QuenchSteam"), "steam clears after its short lifetime")
+	_check_painted_thaw(view, map, state, drawn_ice)
 	await RenderingServer.frame_post_draw
 	await process_frame
 	print("Elemental surface failures: ", _failures)
 	quit(1 if _failures else 0)
+
+
+func _check_painted_thaw(view: EmberCombatGrid3DWorld, map: Node3D, state: Dictionary, drawn_ice: Vector2i) -> void:
+	var point := Vector3(drawn_ice.x + 0.5, 0.0, drawn_ice.y + 0.5) * 16.0
+	var source_patch: Node
+	var decal: Decal
+	for patch in get_nodes_in_group(Cover.ICE_PATCHES):
+		if not map.is_ancestor_of(patch) or patch._ice_decal_source == null:
+			continue
+		var local: Vector3 = patch._leaf_decal.to_local(point)
+		if absf(local.x) < patch._leaf_decal.size.x * 0.5 and absf(local.z) < patch._leaf_decal.size.z * 0.5:
+			source_patch = patch
+			decal = patch._leaf_decal
+			break
+	_check(source_patch != null and decal != null, "the painted ice has a native ground decal")
+	if source_patch == null or decal == null:
+		return
+	var source: Texture2D = source_patch._ice_decal_source
+	var cold := state.duplicate(true)
+	for id in cold.units:
+		cold.units[id].nextAt = 0.0 if id == "protagonist" else 100.0
+	cold.units.protagonist.cell = drawn_ice + Vector2i.LEFT
+	cold.units.protagonist.actions = ["kindle"]
+	var thaw := Combat.preview(cold, "ignite_leaves", "", Combat.INVALID_CELL, drawn_ice)
+	_check(thaw.get("ok", false) and thaw.get("cellChanges", {}).has(Terrain.cell_key(drawn_ice)),
+		"heat targets authored ice through the common command")
+	if not thaw.get("ok", false):
+		return
+	view.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (16.0 / view.CELL_SIZE)), Vector3.ZERO)
+	var wet := Combat.commit(cold, thaw)
+	view.configure(wet, "", "", Combat.INVALID_CELL, false)
+	var uv_point := decal.to_local(point)
+	var uv := Vector2(uv_point.x / decal.size.x, uv_point.z / decal.size.z) + Vector2.ONE * 0.5
+	var source_image := source.get_image()
+	var pixel := Vector2i(uv * Vector2(source_image.get_size()))
+	var masked := decal.texture_albedo.get_image()
+	_check(source_image.get_pixelv(pixel).a > 0.0 and masked.get_pixelv(pixel).a == 0.0,
+		"the thaw hides the authored ice at the affected cell using a temporary decal mask")
+	view.configure(cold, "", "", Combat.INVALID_CELL, false)
+	_check(decal.texture_albedo == source, "restoring the battle snapshot restores the authored ice")
+	view.configure(wet, "", "", Combat.INVALID_CELL, false)
+	view.free()
+	_check(decal.texture_albedo == source and not map.has_meta(Cover.THAWED_ICE),
+		"leaving the battle restores the original paint and drops the temporary mask")
 
 
 func _battle_mask(view: Node3D, name: String) -> Image:

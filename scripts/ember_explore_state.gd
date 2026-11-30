@@ -17,6 +17,9 @@ signal exploration_leader_changed(hero_id: String)
 
 const SAVE_VERSION := 2
 const LEGACY_SAVE_VERSION := 1
+# These two weapons existed as visible equipment before saves recorded them.
+const HISTORICAL_STARTING_WEAPONS := {"mira": "staff", "protagonist": "sword"}
+const LOADOUT_REVISION := 1
 const PACK_ID := "ember_p1"
 const DEFAULT_SLOT := 0
 const MANUAL_SLOT_COUNT := 3
@@ -33,7 +36,8 @@ var inventory: Dictionary = {}
 var world_items: Dictionary = {}
 var shop_stock: Dictionary = {}
 var party: Dictionary = {}
-var active_hero_ids: Array[String] = PartyState.HERO_IDS.duplicate()
+var active_hero_ids: Array[String] = PartyState.STARTING_HERO_IDS.duplicate()
+var party_slot_order: Array[String] = PartyState.HERO_IDS.duplicate()
 # Process-local transaction guard, owned/cleared by CombatTransition.
 var combat_party_locked := false
 var battle_strategy: Array[String] = []
@@ -108,7 +112,8 @@ func _initialize_new_game(recipe: Dictionary) -> void:
 	world_items = {}
 	shop_stock = {}
 	party = recipe.party
-	active_hero_ids = PartyState.HERO_IDS.duplicate()
+	active_hero_ids = PartyState.STARTING_HERO_IDS.duplicate()
+	party_slot_order = PartyState.HERO_IDS.duplicate()
 	battle_strategy = PartyState.normalize_battle_strategy([])
 	_sync_compatibility_from_party()
 	opened_chests = []
@@ -157,11 +162,21 @@ func next_exploration_leader() -> String:
 
 
 func set_active_hero_ids(raw: Variant, autosave := true) -> bool:
-	if combat_party_locked or not PartyState.valid_active_hero_ids(raw):
+	if not PartyState.valid_active_hero_ids(raw):
 		return false
 	var next := PartyState.normalize_active_hero_ids(raw)
-	if active_hero_ids != next and not can_interrupt_companion_hold():
+	return set_party_slots(PartyState.normalize_slot_order(party_slot_order, next), next, autosave)
+
+
+func set_party_slots(order: Array[String], enabled_heroes: Array[String], autosave := true) -> bool:
+	if combat_party_locked or not PartyState.valid_active_hero_ids(enabled_heroes):
 		return false
+	if not PartyState.valid_active_hero_ids(order) or order.size() != PartyState.HERO_IDS.size():
+		return false
+	var next := order.filter(func(hero_id: String) -> bool: return hero_id in enabled_heroes)
+	if (active_hero_ids != next or party_slot_order != order) and not can_interrupt_companion_hold():
+		return false
+	party_slot_order = order.duplicate()
 	active_hero_ids = next
 	_ensure_active_leader()
 	progress_changed.emit()
@@ -351,6 +366,18 @@ func apply_authored_flag(flag_id: String, value: Variant, autosave := true) -> D
 		return transition
 	transition["changed"] = set_flag(flag_id, value, autosave)
 	return transition
+
+
+func complete_mechanism_objective(quest_id: String, objective_id: String) -> bool:
+	var objective := QuestCatalog.objective_state(quest_id, objective_id, flags, inventory)
+	if not objective.get("available", false) or str(objective.get("progressMode", "flag")) != "flag":
+		return false
+	return bool(apply_authored_flag(str(objective.get("flagId", "")), true).get("changed", false))
+
+
+func notify_world_item_state_changed() -> void:
+	progress_changed.emit()
+	save_autosave()
 
 
 func clear_flags(flag_ids: Array[String], autosave := true) -> int:
@@ -912,7 +939,8 @@ func apply_combat_result(
 				row.count=0
 			elif unit.has("worldItemPosition"):
 				row.position=unit.worldItemPosition
-			else:continue
+			if unit.has("worldItemProperties"):
+				row.properties = WorldItems.Parameters.normalize(unit.worldItemProperties)
 			var valid:=WorldItems.normalize({id:row})
 			if valid.has(id):world_items[id]=valid[id]
 	_sync_compatibility_from_party()
@@ -984,6 +1012,7 @@ func adopt_loaded_save(source: EmberExploreState) -> void:
 	shop_stock = source.shop_stock.duplicate(true)
 	party = source.party.duplicate(true)
 	active_hero_ids = source.active_hero_ids.duplicate()
+	party_slot_order = source.party_slot_order.duplicate()
 	battle_strategy = source.battle_strategy.duplicate()
 	equipment = source.equipment.duplicate(true)
 	opened_chests = source.opened_chests.duplicate(true)
@@ -1067,13 +1096,22 @@ func _apply_v2_payload(data: Dictionary, pending_restore: bool) -> void:
 	party = normalized.get("party", {}).duplicate(true)
 	battle_strategy = PartyState.normalize_battle_strategy(data.get("battleStrategy", []))
 	active_hero_ids = PartyState.normalize_active_hero_ids(data.get("activeHeroIds", null))
+	party_slot_order = PartyState.normalize_slot_order(data.get("partySlotOrder", null), active_hero_ids)
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
+	if int(data.get("loadoutRevision", 0)) < LOADOUT_REVISION:
+		_restore_historical_weapons(items)
 	playtime_seconds = maxf(0.0, float(data.get("playtimeSeconds", 0.0)))
 	_sync_compatibility_from_party()
 	_remember_saved_payload(data, pending_restore)
 	_ensure_active_leader()
 	economy_changed.emit()
 	progress_changed.emit()
+
+
+func restore_location_snapshot(data: Dictionary, leader: String, follow_mode: String, restore_position: bool) -> void:
+	_apply_v2_payload(data, restore_position)
+	set_exploration_leader(leader)
+	set_party_follow_mode(follow_mode)
 
 
 func capture_world_items() -> void:
@@ -1092,6 +1130,7 @@ func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
 	var kind := "autosave" if save_kind == "autosave" else "manual"
 	var payload := {
 		"version": SAVE_VERSION,
+		"loadoutRevision": LOADOUT_REVISION,
 		"packId": PACK_ID,
 		"saveKind": kind,
 		"savedAtMs": int(Time.get_unix_time_from_system() * 1000.0),
@@ -1106,6 +1145,7 @@ func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
 		"worldItems": WorldItems.normalize(world_items),
 		"party": PartyState.serialize(party, _items()),
 		"activeHeroIds": active_hero_ids.duplicate(),
+		"partySlotOrder": party_slot_order.duplicate(),
 		"battleStrategy": PartyState.normalize_battle_strategy(battle_strategy),
 		"openedChests": _parse_string_array(opened_chests),
 		"shopStock": _parse_shop_stock(shop_stock),
@@ -1383,12 +1423,14 @@ func _migrate_legacy_slot(slot: int) -> bool:
 	party = PartyState.new_game(items)
 	battle_strategy = PartyState.normalize_battle_strategy([])
 	active_hero_ids = PartyState.HERO_IDS.duplicate()
+	party_slot_order = PartyState.HERO_IDS.duplicate()
 	var leader: Dictionary = party.get(PartyState.LEADER_ID, {})
 	leader["equipment"] = _parse_equipment(legacy.get("equipment", {}))
 	party[PartyState.LEADER_ID] = leader
 	var normalized := PartyState.normalize(party, items)
 	party = normalized.get("party", {}).duplicate(true)
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
+	_restore_historical_weapons(items)
 	leader = party.get(PartyState.LEADER_ID, {})
 	var old_max: float
 	if _is_finite_number(legacy.get("maxHp", null)) and float(legacy.get("maxHp", 0.0)) > 0.0:
@@ -1502,6 +1544,23 @@ func _sync_party_from_compatibility() -> void:
 	party = normalized.get("party", {}).duplicate(true)
 	_return_unequipped_items(normalized.get("returnedItems", []), items)
 	_sync_compatibility_from_party(PartyState._member_view_from_normalized(party, PartyState.LEADER_ID, items))
+
+
+func _restore_historical_weapons(items: Dictionary) -> void:
+	# Use the historical grant, independent of subsequent edits to the new-game recipe.
+	var owned := inventory.duplicate()
+	for member: Dictionary in party.values():
+		for item_id in member.equipment.values():
+			if item_id != null: owned[item_id] = true
+	for record: Dictionary in world_items.values():
+		if int(record.count) > 0: owned[record.itemId] = true
+	for hero: String in HISTORICAL_STARTING_WEAPONS:
+		var item_id: String = HISTORICAL_STARTING_WEAPONS[hero]
+		if not party.has(hero) or owned.has(item_id) or party[hero].equipment.weapon != null:
+			continue
+		var item: Dictionary = items.get(item_id, {})
+		if "weapon" in EmberEquipment.slots_for_item(item) and PartyState.equipment_allowed(item, hero):
+			party[hero].equipment.weapon = item_id
 
 
 func _return_unequipped_items(item_ids: Array, _catalog: Dictionary) -> void:

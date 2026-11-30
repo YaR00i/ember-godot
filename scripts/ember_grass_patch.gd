@@ -231,7 +231,7 @@ func _wake_preparation() -> void:
 	_detail_priority_pending=true
 	var map:=_map()
 	if map==null:return
-	var projection:=map.get_node_or_null("DerivedCompactWorldTerrain")
+	var projection := _detail_surface(map)
 	if projection!=null:Preparation.for_projection(projection).prioritize(self)
 
 func detail_preparation_pending() -> bool:
@@ -239,6 +239,7 @@ func detail_preparation_pending() -> bool:
 var _look := 0
 var _visual: MultiMeshInstance3D
 var _leaf_decal: Decal
+var _ice_decal_source: Texture2D
 var _moss_preview := Vector3.ZERO
 var _leaf_density_preview := -1.0
 var _leaf_layer_stamp: Array = []
@@ -375,9 +376,16 @@ func _register_detail_poll() -> void:
 	if not is_inside_tree() or (Engine.is_editor_hint() and owner == null) or not _detail_preview.is_empty(): return
 	var map := _map()
 	if map == null: return
-	var projection := map.get_node_or_null("DerivedCompactWorldTerrain")
-	if projection != null and projection.document != null and projection.ground_style == 1:
+	var projection := _detail_surface(map)
+	if projection != null and (projection == map._native_cover_surface or projection.ground_style == 1):
 		Preparation.for_projection(projection).sleep_patch(self)
+
+
+func _detail_surface(map: EmberMapLoader) -> Node3D:
+	if painted_only and _is_ground_cover() and is_instance_valid(map.authored_terrain3d):
+		return map.native_cover_surface()
+	var compact := map.get_node_or_null("DerivedCompactWorldTerrain") as Node3D
+	return compact if compact != null and compact.document != null else null
 
 func _notification(what:int)->void:
 	if what == NOTIFICATION_TRANSFORM_CHANGED and _is_ground_cover() and is_inside_tree():
@@ -551,8 +559,8 @@ func _process(_delta: float) -> void:
 	var began:=Time.get_ticks_usec()
 	var map := _map()
 	if map == null: return
-	var projection := map.get_node_or_null("DerivedCompactWorldTerrain")
-	if projection == null or projection.document == null: return
+	var projection := _detail_surface(map)
+	if projection == null: return
 	var context:RefCounted=_detail_context.get_ref() if _detail_context!=null else null
 	if context==null or context._released or _detail_context_projection_id!=projection.get_instance_id():
 		context=Preparation.for_projection(projection)
@@ -609,7 +617,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 	_watch_object_surface(map, not _is_ground_cover())
 	_update_detail_fade(projection,map)
 	if _rebuilding:return
-	if projection._live_brush_active: return
+	if projection.get("_live_brush_active") == true: return
 	if _surface_stamp.is_empty() and not _dirty and is_instance_valid(_visual):_surface_stamp=_surface_signature(projection)
 	if global_transform != _transform:_dirty=true
 	if projection.column_revision()!=_revision:
@@ -645,7 +653,7 @@ func _update_detail_patch(map:EmberMapLoader,projection:Node3D)->void:
 func _scatter_current(map: EmberMapLoader, projection: Node3D) -> bool:
 	if native_foliage_owner != null and native_foliage_owner.get_ref() != null: return false
 	if not _detail_resident:return false
-	if not is_inside_tree() or not is_instance_valid(map) or not is_instance_valid(projection) or projection.document==null or map.get_node_or_null("DerivedCompactWorldTerrain")!=projection or projection._live_brush_active or global_transform!=_transform or _dirty:return false
+	if not is_inside_tree() or not is_instance_valid(map) or not is_instance_valid(projection) or _detail_surface(map)!=projection or projection.get("_live_brush_active")==true or global_transform!=_transform or _dirty:return false
 	if projection.column_revision()!=_revision:
 		if _surface_signature(projection)!=_surface_stamp:return false
 		_revision=projection.column_revision()
@@ -687,6 +695,7 @@ func _move_detail_fade_anchor(anchor: Vector3, material: ShaderMaterial, force :
 			if material.has_meta("ember_shared_plant_material"):material.set_meta("ember_shared_fade_anchor",anchor)
 
 func _surface_signature(projection:Node3D)->Array:
+	if projection.has_method("paint_signature"): return projection.paint_signature(_world_area())
 	var source=projection.document
 	var map:=_map()
 	var unit:float=map.imported_tile_size
@@ -874,6 +883,7 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 	if snow: add_to_group(SurfaceCover.SNOW_GROUP)
 	var projected_surface := fire or crystal or smolder or snow
 	if fire: add_to_group(SurfaceCover.FIRE_PATCHES)
+	if detail_kind == SurfaceCover.ICE: add_to_group(SurfaceCover.ICE_PATCHES)
 	var tiled := moss or elemental
 	if not elemental: add_to_group(Moss.PAINTED_GROUP if moss else LeafCover.PAINTED_GROUP)
 	var cells: Dictionary = _detail_preview.get("cells", density_cells)
@@ -988,9 +998,11 @@ func _rebuild_ground_cover(map: EmberMapLoader, projection: Node3D) -> void:
 		var projected_width := width * (1.0 + 2.0 * Moss.GROUND_APRON / Moss.GROUND_TEXTURE_SIZE) if tiled else width
 		_leaf_decal.size = Vector3(projected_width, upper - lower + unit, projected_width)
 		_leaf_decal.texture_albedo = texture
+		_ice_decal_source = texture if detail_kind == SurfaceCover.ICE else null
 		_leaf_decal.albedo_mix = 0.28 if detail_kind == SurfaceCover.WET else 1.0
 		_leaf_decal.texture_orm = SurfaceCover.ground_roughness(texture, detail_kind) if elemental and not projected_surface else null
 		_leaf_decal.visible = not projected_surface
+		if _ice_decal_source != null: refresh_battle_ice()
 		if details != null and not is_instance_valid(_folded_leaves):
 			_folded_leaves = MeshInstance3D.new()
 			_folded_leaves.name = "DerivedGroundDetails"
@@ -1029,8 +1041,18 @@ func refresh_fire_battle_area() -> void:
 	_folded_leaves.material_override.set_shader_parameter("suppression", Vector4(area.position.x, area.position.y, area.end.x, area.end.y))
 
 
+func refresh_battle_ice() -> void:
+	if _ice_decal_source == null or not is_instance_valid(_leaf_decal): return
+	var map := _map()
+	if map != null:
+		_leaf_decal.texture_albedo = SurfaceCover.mask_ice_decal(
+			_ice_decal_source, _leaf_decal, map.get_meta(SurfaceCover.THAWED_ICE, {}),
+		)
+
+
 func _clear_leaf_cover() -> void:
 	_leaf_layer_stamp.clear()
+	_ice_decal_source = null
 	if is_instance_valid(_leaf_decal):
 		_leaf_decal.hide()
 		_leaf_decal.texture_albedo = null

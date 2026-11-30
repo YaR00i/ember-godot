@@ -1,10 +1,13 @@
 extends Node3D
 const FieldGeometry = preload("res://scripts/ember_field_geometry.gd")
+const MechanismGeometry = preload("res://scripts/ember_mechanism_role_geometry.gd")
 const NativeWater = preload("res://addons/ember_import/ember_native_watercourse.gd")
 const OBJECT_ENTRIES := &"ember_field_battle_entries"
 const MAX_WADING_DEPTH_M := 0.45
 ## Presentation host for the existing combat shell. The world keeps its floor;
 ## CombatTransition and ExploreState retain all results, loot and saves.
+
+signal battle_returned(victory: bool)
 
 @export var encounter_id := "shore_boar"
 @export var field_corner := Vector3(-304, 12, 256)
@@ -21,12 +24,17 @@ const MAX_WADING_DEPTH_M := 0.45
 ## Maximum floor height deviation, in cell widths, for fixed deployment.
 @export_range(0.125, 1.5, 0.025) var deployment_ground_band := 0.125
 @export var unit_visual_scenes: Dictionary = {}
-@export_node_path("Node3D") var pressure_circuit_path: NodePath
+## Authored circuits that take part in this encounter. Bind each circuit once.
+@export var mechanism_circuit_paths: Array[NodePath] = []
 @export_node_path("MeshInstance3D") var wet_surface_path: NodePath
 @export_node_path("Node3D") var dry_leaves_path: NodePath
-@export var pressure_gate_cell := Vector2i(-1, -1)
 
 var battle: Node3D
+var battle_seed := 0
+## A generated arena may project surface data without altering the shared encounter Resource.
+var battlefield_override: EmberBattlefieldResource
+var restart_battle_session: Callable
+var _battle_won := false
 var _held: Array[Dictionary] = []
 var _camera: Camera3D
 var _initiative := "player"
@@ -50,7 +58,7 @@ var _hud: Control
 var _combat_scene: PackedScene
 var _world_items: Dictionary={}
 var _item_return: Dictionary={}
-var _pressure_circuit: Node3D
+var _mechanism_circuits := {}
 var _entry_retry_at := 0
 var _spawn_zone: Area3D
 var _spawn_zone_entered := false
@@ -208,18 +216,26 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	if not roster_errors.is_empty():
 		last_error = roster_errors[0]
 		return ERR_INVALID_DATA
-	var pressure_spec := _pressure_spec(encounter)
-	if not pressure_circuit_path.is_empty() and pressure_spec.is_empty():
-		last_error = "Не настроены плита и проход боевой площадки."
+	var mechanisms := mechanism_bindings_for(self, encounter, field_corner)
+	if mechanisms.size() != mechanism_circuit_paths.size():
+		last_error = "Проверь привязки схем механизмов и положение их объектов на поле."
 		return ERR_INVALID_DATA
 	var leader := world.get("_player") as EmberPlayer
 	var footprint := (leader.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D
 	var excluded: Array[RID] = []
-	if not pressure_spec.is_empty():
-		var circuit := get_node(pressure_circuit_path)
-		var door: Node = circuit.component("door")
-		var body := door.binding(door.target_path) as CollisionObject3D
-		if body != null: excluded.append(body.get_rid())
+	for entry: Dictionary in mechanisms.values():
+		for row: Dictionary in entry.snapshot.document.nodes:
+			if row.kind != "door" or not entry.snapshot.cells.has(row.id):
+				continue
+			var door: Node = entry.circuit.component(row.id)
+			var target := door.binding(door.target_path) as Node3D
+			var body := target as CollisionObject3D
+			if body == null and target != null:
+				var helper := MechanismGeometry.helper_for(target, row.id)
+				if helper != null:
+					body = helper.get_node_or_null("Body") as CollisionObject3D
+			if body != null:
+				excluded.append(body.get_rid())
 	var initial := encounter.initial_state({}, 1, _progress().active_hero_ids)
 	var roster := encounter.enemy_instances()
 	_world_actors = world.get("_party_followers").combat_world_actors()
@@ -239,8 +255,9 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		if not initial.units.has(unit_id):
 			_world_actors.erase(unit_id)
 
-	_live_deployment = deploy_from_world_positions and pressure_spec.is_empty()
+	_live_deployment = deploy_from_world_positions and mechanisms.is_empty()
 	var space := get_world_3d().direct_space_state
+	var field := battlefield_override if battlefield_override != null else encounter.battlefield
 	var placement: Dictionary
 	if _live_deployment:
 		# Reserve the controlled hero and the engaged enemies before the followers.
@@ -252,15 +269,15 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 			positions[id] = _world_actors[id].global_position
 		if positions.size() == initial.units.size():
 			placement = FieldGeometry.find_actor_placement(
-				space, field_corner, encounter.battlefield, footprint, positions, cell_size)
+				space, field_corner, field, footprint, positions, cell_size)
 	else:
 		var enemy_cells: Array[Vector2i] = []
 		for unit: Dictionary in initial.units.values():
 			if unit.get("team") == "enemy":
 				enemy_cells.append(unit.cell)
-		placement = FieldGeometry.find_placement(space, field_corner, encounter.battlefield,
+		placement = FieldGeometry.find_placement(space, field_corner, field,
 			footprint, excluded, enemy_cells, _progress().active_hero_ids.size(),
-			not pressure_spec.is_empty(), cell_size, deployment_ground_band)
+			not mechanisms.is_empty(), cell_size, deployment_ground_band)
 	if placement.is_empty():
 		last_error = "Рядом нет свободной расстановки для боя."
 		return ERR_INVALID_DATA
@@ -278,26 +295,38 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	var party_slots: Array = placement.get("partySlots", [])
 	var actor_cells: Dictionary = placement.get("actorCells", {})
 	var ground: float = geometry.ground
-	var active_field := placement.get("battlefield", encounter.battlefield) as EmberBattlefieldResource
+	var active_field := placement.get("battlefield", field) as EmberBattlefieldResource
+	var combat_root := _combat_scene.instantiate()
+	battle = combat_root as Node3D
+	var hud := battle.get_node_or_null("CombatHUDLayer/CombatHUD") if battle != null else null
+	if hud == null:
+		if combat_root != null:
+			combat_root.free()
+		battle = null
+		last_error = "Не удалось открыть интерфейс боя."
+		return ERR_INVALID_DATA
+	battle.name = "WorldBattle"
+	battle.process_mode = Node.PROCESS_MODE_ALWAYS
 	_camera = get_viewport().get_camera_3d()
 	var occupied := actor_cells.values()
 	if occupied.is_empty():
 		for unit: Dictionary in initial.units.values():
 			occupied.append(unit.cell)
 	var item_snapshot := _capture_world_items(active_field, active_corner, geometry.blocked, occupied)
-	if not pressure_spec.is_empty():
-		item_snapshot["pressureGate"] = pressure_spec
-		_pressure_circuit = get_node(pressure_circuit_path)
+	if not mechanisms.is_empty():
+		var snapshots := {}
+		for id in mechanisms:
+			var entry: Dictionary = mechanisms[id]
+			snapshots[id] = entry.snapshot
+			_mechanism_circuits[id] = entry.circuit
+			entry.circuit.begin_battle_projection(entry.snapshot)
+		item_snapshot["mechanisms"] = snapshots
 	var held_nodes: Array = [world.get("_player"), world.get("_party_followers"), world.get_node_or_null("CanvasLayer"), world.get("_player").camera_rig]
 	held_nodes.append_array(get_tree().get_nodes_in_group("ember_field_enemies"))
 	for node in held_nodes:
 		if not is_instance_valid(node): continue
 		_held.append({"node":node, "mode":node.process_mode, "visible":node.get("visible")})
 		node.process_mode = Node.PROCESS_MODE_DISABLED
-	battle = _combat_scene.instantiate() as Node3D
-	battle.name = "WorldBattle"
-	battle.process_mode = Node.PROCESS_MODE_ALWAYS
-	var hud := battle.get_node("CombatHUDLayer/CombatHUD")
 	_hud = hud
 	hud.request_fullscreen = false
 	hud.entry_transition_active = true
@@ -325,10 +354,13 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		"dryLeavesCell": _dry_leaves_cell(active_corner),
 		"continuousEntry":true,"worldActorIds":_world_actors.keys(),"labelOffsets":label_offsets,
 		"transform":Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_factor),Vector3(active_corner.x,ground-0.32*scale_factor,active_corner.z))}
+	if _live_deployment or battlefield_override != null:
+		hud.in_place_context["battlefield"] = active_field
+	if battlefield_override != null:
+		hud.in_place_context["fieldIntro"] = active_field.preview_intro
 	if _live_deployment:
 		hud.in_place_context["entryAttacker"] = _entry_attacker_id
 		hud.in_place_context["fieldView"] = _camera
-		hud.in_place_context["battlefield"] = active_field
 		hud.in_place_context["fieldEntryImpact"] = _entry_impact
 	if leader.controlled_hero_id == "mira" and leader.uses_trial_staff():
 		hud.in_place_context["miraStaffVisual"] = leader.get("_hoshi_visual")
@@ -372,6 +404,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	return OK
 
 func _install_visible_battle() -> void:
+	if battle_seed != 0:
+		_hud.in_place_context["battleSeed"] = battle_seed
+	if restart_battle_session.is_valid():
+		_hud.in_place_context["restartBattleSession"] = restart_battle_session
 	for entry in _held:
 		if is_instance_valid(entry.node) and entry.node is CanvasLayer: entry.node.visible = false
 	battle.get_node("CombatHUDLayer").visible = false
@@ -436,8 +472,11 @@ func _process(_dt: float) -> void:
 
 func _sync_world_actors() -> void:
 	if not is_instance_valid(_arena): return
-	if is_instance_valid(_pressure_circuit):
-		_pressure_circuit.set("combat_plate_signal", preload("res://scripts/ember_combat_world_items.gd").pressure_gate_open(_hud.get("_state")))
+	var projected_mechanisms: Dictionary = _hud.get("_state").get("mechanisms", {})
+	for id in _mechanism_circuits:
+		var circuit: Node = _mechanism_circuits[id]
+		if is_instance_valid(circuit):
+			circuit.present_battle_projection(projected_mechanisms.get(id, {}))
 	for unit_id in _world_actors:
 		var actor := _world_actors[unit_id] as Node3D
 		if not is_instance_valid(actor): continue
@@ -466,7 +505,13 @@ func _impact_ring(at: Vector3) -> void:
 	tween.tween_property(material,"albedo_color:a",0.0,0.25)
 	tween.chain().tween_callback(ring.queue_free)
 
-func prepare_return(combat_state: Dictionary) -> void:
+func prepare_return(combat_state: Dictionary, victory: bool) -> void:
+	_battle_won = victory
+	if victory:
+		for id in _mechanism_circuits:
+			var circuit: Node = _mechanism_circuits[id]
+			if is_instance_valid(circuit):
+				circuit.accept_battle_projection(combat_state.get("mechanisms", {}).get(id, {}))
 	if not respawn_slot_id.is_empty():
 		for entry in _held:
 			var actor: Node = entry.node
@@ -496,9 +541,10 @@ func prepare_return(combat_state: Dictionary) -> void:
 		_item_return[id]={"position":at,"carrier":carrier}
 
 func finish_in_place() -> void:
-	if is_instance_valid(_pressure_circuit):
-		_pressure_circuit.set("combat_plate_signal", null)
-	_pressure_circuit = null
+	for circuit: Node in _mechanism_circuits.values():
+		if is_instance_valid(circuit):
+			circuit.end_battle_projection()
+	_mechanism_circuits.clear()
 	_entry_retry_at = Time.get_ticks_msec() + 1200
 	_bindings_ready = false
 	_arena = null
@@ -524,6 +570,7 @@ func finish_in_place() -> void:
 	if is_instance_valid(world):
 		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
 	if world.has_method("_resume_combat_return_action"): world._resume_combat_return_action()
+	battle_returned.emit(_battle_won)
 
 func _bind_authored_terrain_camera(camera: Camera3D) -> void:
 	var world := get_tree().current_scene
@@ -648,37 +695,28 @@ func _wet_surface_cells(field: EmberBattlefieldResource, corner: Vector3, geomet
 	return cells
 
 
-func _pressure_spec(encounter: EmberEncounterResource) -> Dictionary:
-	return pressure_spec_for(self, encounter, field_corner)
-
-
-static func pressure_spec_for(host: Node3D, encounter: EmberEncounterResource, corner: Vector3) -> Dictionary:
-	if host.pressure_circuit_path.is_empty() or encounter.battlefield == null:
+static func mechanism_bindings_for(host: Node3D, encounter: EmberEncounterResource, corner: Vector3) -> Dictionary:
+	if encounter.battlefield == null:
 		return {}
-	var circuit := host.get_node_or_null(host.pressure_circuit_path)
-	if circuit == null or not circuit.has_method("component") or not circuit.get("diagnostics").is_empty():
-		return {}
-	var plate: Node = circuit.component("plate")
-	var door: Node = circuit.component("door")
-	if plate == null or door == null or plate.kind != "plate" or door.kind != "door" or plate.required_weight <= 0:
-		return {}
-	var target := plate.get_node_or_null(plate.target_path) as Node3D
-	if target == null:
-		return {}
-	var local: Vector3 = (target.global_position - corner) / float(host.cell_size)
-	var plate_cell := Vector2i(floori(local.x), floori(local.z))
 	var bounds := Rect2i(Vector2i.ZERO, Vector2i(encounter.battlefield.width, encounter.battlefield.height))
-	var gate_cell: Vector2i = host.pressure_gate_cell
-	if not bounds.has_point(plate_cell) or not bounds.has_point(gate_cell) or plate_cell == gate_cell:
-		return {}
-	return {"plateCell": plate_cell, "gateCell": gate_cell,
-		"requiredWeight": plate.required_weight, "characterWeight": plate.character_weight}
+	var result := {}
+	for path: NodePath in host.mechanism_circuit_paths:
+		var circuit := host.get_node_or_null(path)
+		if circuit == null or not circuit.has_method("battle_snapshot") or not circuit.get("diagnostics").is_empty():
+			continue
+		var snapshot: Dictionary = circuit.battle_snapshot(corner, host.cell_size, bounds)
+		var id: String = circuit.circuit_id
+		if snapshot.is_empty() or id.is_empty() or result.has(id):
+			continue
+		result[id] = {"circuit": circuit, "snapshot": snapshot}
+	return result
 
 
 func _capture_world_items(field: EmberBattlefieldResource, corner: Vector3, blocked: Dictionary, occupied: Array) -> Dictionary:
 	var snapshot:={"units":{},"holds":{}}
 	for body in get_tree().get_nodes_in_group("ember_world_item_bodies"):
 		if body.is_queued_for_deletion() or body.progress_state!=_progress() or not body.is_item_available() or body.visual_size > cell_size:continue
+		if body.is_in_socket(): continue
 		if not body.carryable and not body.pushable: continue
 		if int(_progress().world_items.get(body.pickup_id,{}).get("count",0))<=0:continue
 		var carrier:=""

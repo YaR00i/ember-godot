@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_wall_hanging/source.glb" id="1_jmj41"]
+
+[node name="residential_wall_hanging" type="Node3D" unique_id=2024564549]
+metadata/ember_import_source = "res://content/mesh_models/residential_wall_hanging/source.glb"
+metadata/ember_facade_slot = "room_decor"
+metadata/ember_facade_authoring = {
+"room_role": "wall_hanging",
+"title": "Настенное панно"
+}
+
+[node name="Source" parent="." unique_id=485077867 instance=ExtResource("1_jmj41")]
+
+[editable path="Source"]

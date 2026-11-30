@@ -8,6 +8,19 @@ const DamageRules := preload("res://scripts/prototypes/ember_combat_damage_rules
 const INVALID_CELL := Vector2i(-999999, -999999)
 
 
+static func supports_enemy_consumable(item: Dictionary, action: Dictionary) -> bool:
+	if item.get("kind") != "consumable" or item.get("useIn") != "arena" \
+			or int(item.get("hpRestore", 0)) > 0 or int(item.get("mpRestore", 0)) > 0 or int(item.get("reviveHp", 0)) > 0 \
+			or action.get("target") != "cell" or action.get("effect") != "effect_chain" \
+			or not str(action.get("partnerId", "")).is_empty():
+		return false
+	for effect: Dictionary in action.get("effects", []):
+		var tags: Array = effect.get("addCellTags", [])
+		if effect.get("operation") == "cell_patch" and ("wet" in tags or "oil" in tags):
+			return true
+	return false
+
+
 static func set_push(
 	state: Dictionary,
 	resolved: Dictionary,
@@ -20,14 +33,19 @@ static func set_push(
 		return
 	if state.has("grid") and actor.has("cell") and target.has("cell"):
 		var target_cell: Vector2i = target.get("cell", Vector2i.ZERO)
-		var push_target := push_destination(state, actor.cell, target_cell)
-		if push_target != INVALID_CELL:
+		var path := _push_path(state, actor.cell, target_cell, not target.has("worldItemId"))
+		if path.size() > 1:
+			var target_id := str(target.get("id", ""))
 			var moves: Dictionary = resolved.get("moves", {})
-			moves[str(target.get("id", ""))] = push_target
+			moves[target_id] = path[-1]
 			resolved["moves"] = moves
-			var fall := Terrain.fall_damage(state, target_cell, push_target)
+			if path.size() > 2:
+				var slides: Dictionary = resolved.get("iceSlides", {})
+				slides[target_id] = path
+				resolved["iceSlides"] = slides
+			var fall := Terrain.path_fall_damage(state, path)
 			if fall > 0:
-				DamageRules.add_damage(resolved, str(target.get("id", "")), fall)
+				DamageRules.add_damage(resolved, target_id, fall)
 				resolved["fallDamage"] = int(resolved.get("fallDamage", 0)) + fall
 				(resolved.get("notes", []) as Array).append(
 					"Столкновение с края наносит %d HP." % fall
@@ -45,27 +63,56 @@ static func set_push(
 
 
 static func push_destination(state: Dictionary, actor_cell: Vector2i, target_cell: Vector2i) -> Vector2i:
+	var path := _push_path(state, actor_cell, target_cell, false)
+	return path[-1] if path.size() > 1 else INVALID_CELL
+
+
+static func ice_push_length(state: Dictionary, actor_cell: Vector2i, target: Dictionary, force: int) -> int:
+	if force <= int(target.get("pushResistance", 0)) or target.has("worldItemId") or not target.has("cell"):
+		return 0
+	var path := _push_path(state, actor_cell, target.cell, true, true)
+	return maxi(0, path.size() - 2)
+
+
+static func _push_path(
+	state: Dictionary, actor_cell: Vector2i, target_cell: Vector2i, slide_on_ice: bool, only_ice := false,
+) -> Array[Vector2i]:
 	var delta := target_cell - actor_cell
 	var direction := Vector2i.ZERO
 	if absi(delta.x) >= absi(delta.y) and delta.x != 0:
 		direction.x = signi(delta.x)
 	elif delta.y != 0:
 		direction.y = signi(delta.y)
-	var destination := target_cell + direction
-	if direction == Vector2i.ZERO or not _grid_inside(state, destination):
-		return INVALID_CELL
-	if bool(_grid_cell_definition(state, destination).get("blocked", true)):
-		return INVALID_CELL
-	if not Terrain.can_force_move(state, target_cell, destination) or not _grid_occupant(state, destination).is_empty():
-		return INVALID_CELL
-	return destination
+	var path: Array[Vector2i] = [target_cell]
+	if direction == Vector2i.ZERO:
+		return path
+	var entry := target_cell + direction
+	var on_ice := slide_on_ice and Terrain.is_ice(state, entry)
+	if only_ice and not on_ice:
+		return path
+	if not _grid_inside(state, entry) or _grid_cell_definition(state, entry).get("blocked", true) \
+			or not Terrain.can_force_move(state, target_cell, entry) or not _grid_occupant(state, entry).is_empty():
+		return path
+	if on_ice:
+		path.append_array(Terrain.ice_run(state, entry, direction,
+			func(cell: Vector2i) -> bool: return _grid_occupant(state, cell).is_empty()))
+	else:
+		path.append(entry)
+	return path
 
 
 static func shares_conduction_area(state: Dictionary, first: Dictionary, second: Dictionary) -> bool:
 	if state.has("grid") and first.has("cell") and second.has("cell"):
-		var first_group := str(_grid_cell_definition(state, first.get("cell", Vector2i.ZERO)).get("group", ""))
-		var second_group := str(_grid_cell_definition(state, second.get("cell", Vector2i.ZERO)).get("group", ""))
-		return not first_group.is_empty() and first_group == second_group
+		var first_cell: Vector2i = first.cell
+		var second_cell: Vector2i = second.cell
+		var first_tile := _grid_cell_definition(state, first_cell)
+		var second_tile := _grid_cell_definition(state, second_cell)
+		var first_group := str(first_tile.get("group", ""))
+		var second_group := str(second_tile.get("group", ""))
+		if not first_group.is_empty() and first_group == second_group:
+			return true
+		return "wet" in first_tile.get("tags", []) and "wet" in second_tile.get("tags", []) \
+			and second_cell in linked_surface_cells(state, first_cell)
 	return int(first.get("zone", -1)) == int(second.get("zone", -2))
 
 
@@ -88,19 +135,51 @@ static func field_power_bonus(state: Dictionary, actor: Dictionary, element: Str
 
 
 static func linked_surface_cells(state: Dictionary, origin: Vector2i) -> Array[Vector2i]:
-	var origin_group := str(_grid_cell_definition(state, origin).get("group", ""))
-	var affected: Array[Vector2i] = []
-	if origin_group.is_empty():
-		affected.append(origin)
-	else:
-		var grid: Dictionary = state.get("grid", {})
-		for raw_key in (grid.get("cells", {}) as Dictionary):
-			var definition: Dictionary = (grid.get("cells", {}) as Dictionary).get(raw_key, {})
-			if str(definition.get("group", "")) != origin_group:
+	var tags: Array = _grid_cell_definition(state, origin).get("tags", [])
+	var surface := ""
+	for tag in ["wet", "frozen", "oil", "burning_oil"]:
+		if tag in tags:
+			surface = tag
+			break
+	var cells: Dictionary = state.get("grid", {}).get("cells", {})
+	var affected: Array[Vector2i] = [origin]
+	var visited := {origin: true}
+	var visited_groups := {}
+	var index := 0
+	while index < affected.size():
+		var cell := affected[index]
+		index += 1
+		var tile := _grid_cell_definition(state, cell)
+		var group := str(tile.get("group", ""))
+		if not group.is_empty() and not visited_groups.has(group):
+			visited_groups[group] = true
+			for key: String in cells:
+				if str(cells[key].get("group", "")) != group:
+					continue
+				var parts := key.split(":")
+				if parts.size() != 2:
+					continue
+				var member := Vector2i(int(parts[0]), int(parts[1]))
+				if visited.has(member):
+					continue
+				var member_tile := _grid_cell_definition(state, member)
+				if not surface.is_empty() and (member_tile.get("blocked", true) or surface not in member_tile.get("tags", [])):
+					continue
+				visited[member] = true
+				affected.append(member)
+		if surface.is_empty() or tile.get("blocked", true):
+			continue
+		# Dynamic surface joins neighboring cells on the same level.
+		for direction in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+			var next: Vector2i = cell + direction
+			if visited.has(next) or Terrain.world_edge_blocked(state, cell, next):
 				continue
-			var parts := str(raw_key).split(":")
-			if parts.size() == 2:
-				affected.append(Vector2i(int(parts[0]), int(parts[1])))
+			var neighbor := _grid_cell_definition(state, next)
+			if neighbor.get("blocked", true) or surface not in neighbor.get("tags", []) \
+					or int(neighbor.get("elevation", 0)) != int(tile.get("elevation", 0)):
+				continue
+			visited[next] = true
+			affected.append(next)
 	return affected
 
 
@@ -138,6 +217,25 @@ static func change_linked_surface(
 ) -> void:
 	for cell in linked_surface_cells(state, origin):
 		set_cell_tags(state, resolved, cell, add_tags, remove_tags)
+
+
+static func burning_surface(tags: Array) -> bool:
+	return "burning_leaves" in tags or "burning_oil" in tags
+
+
+static func thaw_surface(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> bool:
+	if not Terrain.is_ice(state, cell):
+		return false
+	change_linked_surface(state, resolved, cell, ["wet"], ["frozen"])
+	return true
+
+
+static func ignite_oil(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> bool:
+	if "oil" not in _grid_cell_definition(state, cell).get("tags", []):
+		return false
+	change_linked_surface(state, resolved, cell, ["burning_oil"], ["oil"])
+	resolved["reaction"] = "Масло загорится"
+	return true
 
 
 static func target_conditions_met(effect: Dictionary, target: Dictionary) -> bool:
@@ -212,15 +310,7 @@ static func effect_steps_apply_to_cell(state: Dictionary, action: Dictionary, ce
 				if not has_removable:
 					return false
 			"cell_patch":
-				if _is_grid_focus_cell(state, cell):
-					return false
-				var block_mode := str(effect.get("blockMode", "keep"))
-				if block_mode == "block" and (bool(definition.get("blocked", false)) or not occupant_id.is_empty()):
-					return false
-				if block_mode == "open" and not bool(definition.get("blocked", false)):
-					return false
-				var next_elevation := int(definition.get("elevation", 0)) + int(effect.get("elevationDelta", 0))
-				if next_elevation < 0 or next_elevation > 16:
+				if not _cell_patch_available(state, cell, effect, definition, occupant_id):
 					return false
 			"spread":
 				if not _spread_source_available(state, cell, effect):
@@ -242,6 +332,22 @@ static func effect_steps_apply_to_cell(state: Dictionary, action: Dictionary, ce
 	return active or (not occupant_id.is_empty() and _has_base_effect(action, state))
 
 
+static func _cell_patch_available(state: Dictionary, cell: Vector2i, effect: Dictionary, definition: Dictionary, occupant_id: String) -> bool:
+	if _is_grid_focus_cell(state, cell):
+		return false
+	if "oil" in effect.get("addCellTags", []):
+		var tags: Array = definition.get("tags", [])
+		if definition.get("blocked", false) or "wet" in tags or "frozen" in tags or "oil" in tags or burning_surface(tags):
+			return false
+	var block_mode := str(effect.get("blockMode", "keep"))
+	if block_mode == "block" and (bool(definition.get("blocked", false)) or not occupant_id.is_empty()):
+		return false
+	if block_mode == "open" and not bool(definition.get("blocked", false)):
+		return false
+	var next_elevation := int(definition.get("elevation", 0)) + int(effect.get("elevationDelta", 0))
+	return next_elevation >= 0 and next_elevation <= 16
+
+
 static func apply_authored_effects(
 	state: Dictionary,
 	resolved: Dictionary,
@@ -249,6 +355,7 @@ static func apply_authored_effects(
 	target: Dictionary,
 	action: Dictionary,
 	target_cell: Vector2i,
+	area_contact := false,
 ) -> void:
 	var cell := target_cell
 	if cell == INVALID_CELL and not target.is_empty():
@@ -271,6 +378,8 @@ static func apply_authored_effects(
 				if not target.is_empty():
 					set_push(state, resolved, actor, target, int(effect.get("force", 0)))
 			"cell_patch":
+				if area_contact and not _cell_patch_available(state, cell, effect, _grid_cell_definition(state, cell), _grid_occupant(state, cell)):
+					continue
 				_apply_cell_patch_effect(state, resolved, cell, effect)
 			"spread":
 				_apply_spread_effect(state, resolved, cell, effect)

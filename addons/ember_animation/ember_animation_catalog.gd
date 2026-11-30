@@ -2,11 +2,17 @@
 extends "res://addons/animation_workshop/catalog.gd"
 ## Ember entry to the portable assignment catalog and the game's native clips.
 
+const HOLD_CURRENT_FRAME := 4
+const COPY_AUTHORED_POSE := 5
 const ActorAnimations = preload("res://scripts/ember_actor_animations.gd")
+const SeriesPreview = preload("res://addons/ember_animation/primary_series_preview.gd")
 const ActorDesk = preload("res://addons/ember_animation/actor_animation_desk.gd")
+const ClipPose = preload("res://addons/animation_workshop/clip_pose.gd")
 const GAME_CLIPS := "res://content/animation_workshop/review/mira.tres"
 const NativeExchange = preload("res://addons/ember_animation/native_blender_exchange.gd")
 const MiraSlots = preload("res://scripts/ember_mira_locomotion_slots.gd")
+const Clavicles = preload("res://addons/animation_workshop/humanoid_clavicles.gd")
+const WristVolume = preload("res://scripts/ember_mira_wrist_volume.gd")
 const MiraStopPose = preload("res://scripts/ember_mira_stop_pose.gd")
 const MotionControls = preload("res://scripts/ember_mira_motion_controls.gd")
 const ClipAdjustments = preload("res://addons/animation_workshop/clip_adjustments.gd")
@@ -33,6 +39,12 @@ signal mira_slots_game_requested
 signal native_clip_requested(scene: String, clip: StringName)
 signal native_blender_requested(scene: String, clip: StringName, returning: bool)
 
+const ActorItemRuntime = preload("res://addons/animation_workshop/runtime.gd")
+var _actor_item_runtime: ActorItemRuntime
+var _actor_item_source := ""
+var _actor_item_revision := ""
+var _preview_starting_item := false
+var _actor_source_model: PackedScene
 var _actor_desk: ActorDesk
 var _actor_reference: Dictionary
 var _actor_library: VBoxContainer
@@ -61,6 +73,17 @@ var _catalog_empty: Label
 var _catalog_cached: Dictionary = {}
 var _clip_blender: Button
 var _clip_return: Button
+var _pose_menu: MenuButton
+var _copied_pose: Animation
+var _pose_source: Dictionary
+var _pose_label := ""
+const ReturnSelection = preload("res://addons/animation_workshop/return_selection.gd")
+const ReturnPicker = preload("res://addons/ember_animation/return_body_picker.gd")
+var _return_picker: ReturnPicker
+
+var _pose_preview := {}
+var _pose_confirmation: HFlowContainer
+var _pose_summary: Label
 var _queue_add: Button
 var _queue_blender: Button
 var _queue_return: Button
@@ -84,6 +107,7 @@ var _review_model_id: String
 var _portable_clip: String
 var _model_editors := {}
 var _clip_exchange_jobs := {}
+var _return_in_progress := false
 var _slots_panel: VBoxContainer
 var _slots_picker: ItemList
 var _slots_blend: SpinBox
@@ -113,10 +137,21 @@ var _slot_motion: AnimationPlayer
 var _slot_skeleton: Skeleton3D
 var _arm_fit_button: Button
 var _arm_fit_bar: VBoxContainer
+const ActorArmSpacing = preload("res://scripts/ember_actor_arm_spacing.gd")
+var _actor_fit_row: HFlowContainer
+var _actor_fit_angle: SpinBox
+var _held_fit_row: Container
+var _held_choice: OptionButton
+var _held_lift: SpinBox
+var _held_spread: SpinBox
+var _held_stability: SpinBox
+var _held_slot := &""
+var _held_library: AnimationLibrary
 var _arm_fit_angle: SpinBox
 var _arm_fit_original: CheckBox
 var _arm_fit_copy: Button
 var _fit_fields: Dictionary = {}
+var _fit_reverse: CheckBox
 var _fit_mirror: CheckBox
 var _fit_in_place: CheckBox
 var _fit_refresh: Timer
@@ -273,8 +308,20 @@ func _build_workbench() -> void:
 	_clip_blender = button(actions, "Перейти в Blender", _exchange_library_clip.bind(false))
 	_clip_blender.tooltip_text = "Открыть в Blender исходный клип, выбранный в библиотеке."
 	_clip_return = button(actions, "Вернуть из Blender", _exchange_library_clip.bind(true))
+	_pose_menu = MenuButton.new()
+	_pose_menu.text = "Перенос позы ▾"
+	actions.add_child(_pose_menu)
+	_pose_menu.get_popup().about_to_popup.connect(_build_pose_menu)
+	_pose_menu.get_popup().id_pressed.connect(_choose_pose_command)
 	_queue_add = button(actions, "В очередь", _add_preview_to_queue)
 	_build_arm_fit(actions)
+
+	_pose_confirmation = flow(_preview_panel)
+	_preview_panel.move_child(_pose_confirmation, actions.get_index() + 1)
+	_pose_summary = label(_pose_confirmation, "")
+	button(_pose_confirmation, "Применить", _finish_pose_preview.bind(true))
+	button(_pose_confirmation, "Отмена", _finish_pose_preview.bind(false))
+	_pose_confirmation.hide()
 
 	var queue_header := flow(_preview_panel)
 	_preview_panel.move_child(queue_header, sequence.get_index())
@@ -390,13 +437,43 @@ func _build_arm_fit(view_bar: Control) -> void:
 	_arm_fit_bar.add_child(_fit_refresh)
 	_preview_panel.add_child(_arm_fit_bar)
 	_preview_panel.move_child(_arm_fit_bar, _slot_compare_bar.get_index() + 1)
+	_actor_fit_row = flow(_arm_fit_bar)
+	label(_actor_fit_row, "Развод рук персонажа, °")
+	_actor_fit_angle = spin(_actor_fit_row, 0.0, 30.0, 1.0)
+	_actor_fit_angle.min_value = -30.0
+	_actor_fit_angle.tooltip_text = "Поправка для свободных рук выбранного персонажа во всех движениях. Записывается кнопкой «Сохранить назначения»."
+	_actor_fit_angle.value_changed.connect(func(degrees: float): _actor_desk.edit_arm_spacing(degrees))
+	_actor_fit_row.hide()
+	_held_fit_row = flow(_arm_fit_bar)
+	label(_held_fit_row, "Хват в движении")
+	_held_choice = OptionButton.new()
+	_held_fit_row.add_child(_held_choice)
+	_held_choice.item_selected.connect(func(index: int):
+		_held_slot = StringName(_held_choice.get_item_metadata(index))
+		_sync_held_fit())
+	label(_held_fit_row, "Подъём вперёд, °")
+	_held_lift = spin(_held_fit_row, 0.0, 45.0, 1.0)
+	label(_held_fit_row, "Отведение вбок, °")
+	_held_spread = spin(_held_fit_row, 0.0, 45.0, 1.0)
+	label(_held_fit_row, "Стабилизация, %")
+	_held_stability = spin(_held_fit_row, 0.0, 100.0, 1.0)
+	_held_stability.tooltip_text = "Насколько удерживать направление руки из стойки, когда корпус наклоняется и раскачивается."
+	_held_stability.value_changed.connect(_edit_held_fit)
+	for field in [_held_lift, _held_spread]:
+		field.min_value = -45.0
+		field.tooltip_text = "Поправка ведущей руки для этого персонажа и предмета. Для ходьбы и бега сохраняется раздельно через «Сохранить назначения»."
+		field.value_changed.connect(_edit_held_fit)
+	_held_fit_row.hide()
 	var time_bar := flow(_arm_fit_bar)
 	_fit_fields.start = _fit_spin(time_bar, "Начало, %", 0.0, 0.0, 99.0, "Начало сохраняемого участка клипа.")
 	_fit_fields.end = _fit_spin(time_bar, "Конец, %", 100.0, 1.0, 100.0, "Конец сохраняемого участка клипа.")
 	_fit_fields.tempo = _fit_spin(time_bar, "Темп, %", 100.0, 50.0, 150.0, "100% — исходная скорость анимации.")
 	_fit_fields.stride = _fit_spin(time_bar, "Длина шага, %", 100.0, 75.0, 125.0, "Длина шага вперёд и назад с сохранением высоты стоп. Для ходьбы и бега.")
 	var pose_bar := flow(_arm_fit_bar)
-	_arm_fit_angle = _fit_spin(pose_bar, "Развод рук, °", 0.0, 0.0, 30.0, "Развести руки возле юбки и боков.")
+	_arm_fit_angle = _fit_spin(pose_bar, "Развод рук, °", 0.0, -30.0, 30.0, "Только для варианта этого клипа. Минус приближает руки к бокам, плюс разводит.")
+	_fit_reverse = check(pose_bar, "В обратную сторону")
+	_fit_reverse.tooltip_text = "Сохранить движение от конца к началу. Взятие предмета становится отпусканием."
+	_fit_reverse.toggled.connect(func(_value): _sync_arm_fit())
 	_fit_mirror = check(pose_bar, "Зеркало")
 	_fit_mirror.tooltip_text = "Поменять левую и правую стороны скелета."
 	_fit_mirror.toggled.connect(func(_value): _sync_arm_fit())
@@ -409,6 +486,59 @@ func _build_arm_fit(view_bar: Control) -> void:
 	_arm_fit_copy = button(pose_bar, "Сохранить вариант", _save_arm_fit_variant)
 	_arm_fit_copy.theme_type_variation = &"WorkshopPrimaryButton"
 	_arm_fit_bar.hide()
+
+
+func _sync_actor_arm_spacing() -> void:
+	if not is_instance_valid(_actor_fit_row): return
+	_actor_fit_row.visible = _actor_mode and is_instance_valid(_actor_desk) and _actor_desk.draft != null and _actor_desk.entity.get("family") == "vroid"
+	if not _actor_fit_row.visible: return
+	var degrees: float = _actor_desk.draft.arm_spacing_for(_actor_desk.entity.id)
+	_actor_fit_angle.set_value_no_signal(degrees)
+	if _actor_desk.entity.id == _preview_actor_id and is_instance_valid(_review_skeleton):
+		ActorArmSpacing.configure(_review_skeleton, _review_motion, degrees)
+
+
+func _held_context() -> String:
+	return "walk" if _actor_desk.slot == "walk" else "run"
+
+
+func _edit_held_fit(_value: float) -> void:
+	if _held_fit_row.visible and not _held_slot.is_empty():
+		_actor_desk.edit_held_fit(_held_slot, _held_context(), Vector3(_held_lift.value, _held_spread.value, _held_stability.value))
+
+
+func _sync_held_fit() -> void:
+	if not is_instance_valid(_held_fit_row): return
+	var rt := _actor_item_runtime
+	_held_fit_row.visible = _actor_mode and _preview_starting_item and is_instance_valid(rt) and _actor_desk.slot in ["walk", "jog", "run"]
+	if not _held_fit_row.visible:
+		if is_instance_valid(rt): rt.preview_motion_stance(&"")
+		_held_library = null
+		return
+	if _held_library != rt.library:
+		_held_library = rt.library
+		_held_choice.clear()
+		_held_choice.add_item("В ножнах")
+		_held_choice.set_item_metadata(0, "")
+		for id in rt.library.get_animation_list():
+			var data := Action.settings(rt.library.get_animation(id))
+			if data.get("slot") != "held": continue
+			_held_choice.add_item(String(data.get("title", id)))
+			var index := _held_choice.item_count - 1
+			_held_choice.set_item_metadata(index, id)
+			if id == _held_slot: _held_choice.select(index)
+		_held_slot = StringName(_held_choice.get_item_metadata(_held_choice.selected))
+	var ctx := _held_context()
+	rt.held_motion_fits = _actor_desk.draft.held_fits_for(_actor_desk.entity.id)
+	rt.set_context(ctx)
+	rt.preview_motion_stance(_held_slot)
+	var angles: Vector3 = rt.held_motion_fits.get(String(_held_slot), {}).get(ctx, Vector3.ZERO)
+	_held_lift.set_value_no_signal(angles.x)
+	_held_spread.set_value_no_signal(angles.y)
+	_held_stability.set_value_no_signal(angles.z)
+	_held_stability.editable = not _held_slot.is_empty()
+	_held_lift.editable = not _held_slot.is_empty()
+	_held_spread.editable = not _held_slot.is_empty()
 
 
 func _fit_spin(parent: Control, caption: String, value: float, minimum: float, maximum: float, help: String) -> SpinBox:
@@ -425,6 +555,7 @@ func _queue_clip_fit() -> void:
 
 
 func _toggle_arm_fit() -> void:
+	_sync_held_fit()
 	_arm_fit_bar.visible = not _arm_fit_bar.visible
 	_sync_arm_fit()
 
@@ -440,6 +571,7 @@ func _clear_arm_fit() -> void:
 
 
 func _reset_arm_fit() -> void:
+	_sync_actor_arm_spacing()
 	if not is_instance_valid(_arm_fit_angle): return
 	_fit_refresh.stop()
 	_clear_arm_fit()
@@ -448,6 +580,7 @@ func _reset_arm_fit() -> void:
 		_fit_fields[id].get_line_edit().text = str(FIT_DEFAULTS[id])
 	_arm_fit_angle.set_value_no_signal(0.0)
 	_arm_fit_angle.get_line_edit().text = "0"
+	_fit_reverse.set_pressed_no_signal(false)
 	_fit_mirror.set_pressed_no_signal(false)
 	_fit_in_place.set_pressed_no_signal(false)
 	_arm_fit_original.set_pressed_no_signal(false)
@@ -457,11 +590,11 @@ func _reset_arm_fit() -> void:
 func _fit_options() -> Dictionary:
 	return {"start": _fit_fields.start.value, "end": _fit_fields.end.value,
 		"tempo": _fit_fields.tempo.value, "stride": _fit_fields.stride.value,
-		"arms": _arm_fit_angle.value, "mirror": _fit_mirror.button_pressed, "in_place": _fit_in_place.button_pressed}
+		"arms": _arm_fit_angle.value, "reverse": _fit_reverse.button_pressed, "mirror": _fit_mirror.button_pressed, "in_place": _fit_in_place.button_pressed}
 
 
 func _fit_has_changes(options: Dictionary) -> bool:
-	return options.start > 0.0 or options.end < 100.0 or options.tempo != 100.0 or options.stride != 100.0 or options.arms > 0.0 or options.mirror or options.in_place
+	return options.start > 0.0 or options.end < 100.0 or options.tempo != 100.0 or options.stride != 100.0 or not is_zero_approx(options.arms) or options.get("reverse", false) or options.mirror or options.in_place
 
 
 func _flush_fit_fields() -> void:
@@ -514,6 +647,8 @@ func _sync_arm_fit() -> void:
 	var motion := source.get("motion") as AnimationPlayer
 	var play := is_instance_valid(motion) and motion.is_playing()
 	var source_time := motion.current_animation_position if is_instance_valid(motion) else 0.0
+	var was_reversed := showing and _fit_time_map.y < 0.0
+	var at_start := is_zero_approx(source_time)
 	if showing: source_time = _fit_time_map.x + source_time * _fit_time_map.y
 	var wanted := _arm_fit_bar.visible and changed and not _arm_fit_original.button_pressed and not source.is_empty()
 	if not wanted:
@@ -534,7 +669,9 @@ func _sync_arm_fit() -> void:
 	_fit_source_id = source.id
 	_fit_time_map = Vector2(result.start, result.tempo)
 	_fit_motion.add_animation_library(FIT_LIBRARY, temporary)
-	_start_raw_clip(clampf((source_time - result.start) / result.tempo, 0.0, result.clip.length), play)
+	var at := clampf((source_time - result.start) / result.tempo, 0.0, result.clip.length)
+	if at_start and was_reversed != bool(options.reverse): at = 0.0
+	_start_raw_clip(at, play)
 
 
 func _save_arm_fit_variant() -> void:
@@ -553,7 +690,7 @@ func _save_arm_fit_variant() -> void:
 		_feedback(result.error)
 		return
 	if _actor_mode:
-		_actor_desk.create_variant(fitted, _model_choice)
+		_actor_desk.create_variant(fitted, _model_choice, options.reverse)
 		return
 	if not portable:
 		_save_mira_fit_variant(source, fitted, options)
@@ -576,7 +713,8 @@ func _save_arm_fit_variant() -> void:
 
 
 func _add_fitted_variant(target: AnimationLibrary, fitted: Animation, key: String, source: Dictionary, options: Dictionary) -> String:
-	var adjustment := "руки %d°" % roundi(options.arms) if options.arms > 0.0 else "вариант"
+	var adjustment := "руки %d°" % roundi(options.arms) if not is_zero_approx(options.arms) else "вариант"
+	if options.get("reverse", false): adjustment += " · обратно"
 	var title := "%s · %s · %s" % [source.title, adjustment, source.model]
 	var id := key + "_variant"
 	var unique_id := id
@@ -801,11 +939,14 @@ func _update_transport() -> void:
 	var queue_playing := is_instance_valid(sequence.playing)
 	for mode: String in _slot_compare_tabs:
 		_slot_compare_tabs[mode].set_pressed_no_signal(not queue_playing and mode == _slot_compare_mode)
-	var editable := raw and _slot_compare_mode in ["", "candidate"] and not queue_playing
-	_arm_fit_button.disabled = clip == null or queue_playing or (_actor_mode and _actor_desk.entity.get("family") != "vroid")
+	var previewing_pose := not _pose_preview.is_empty()
+	var editable := raw and _slot_compare_mode in ["", "candidate"] and not queue_playing and not previewing_pose
+	_arm_fit_button.disabled = clip == null or queue_playing or previewing_pose or (_actor_mode and _actor_desk.entity.get("family") != "vroid")
 	_clip_blender.disabled = not editable
 	_clip_return.disabled = not editable
-	_queue_add.disabled = clip == null or queue_playing
+	_pose_menu.visible = _actor_mode
+	_pose_menu.disabled = not editable or not _slot_compare_mode.is_empty() or is_instance_valid(_fit_motion) or _actor_reference.is_empty()
+	_queue_add.disabled = clip == null or queue_playing or previewing_pose
 	var queue_index := sequence._index()
 	_queue_blender.disabled = queue_index < 0
 	_queue_return.disabled = queue_index < 0 or not sequence.entries[queue_index].has("blender")
@@ -885,7 +1026,7 @@ func _build_slot_comparison() -> void:
 		_slot_compare_tabs[mode] = tab
 	_slot_compare_tabs["current"].tooltip_text = "Последний сохранённый вариант слота."
 	_slot_compare_tabs["stock"].tooltip_text = "Посмотреть штатный вариант, сохранив назначение."
-	_slot_compare_tabs["candidate"].tooltip_text = "Примерить выбранный слева клип на Мире."
+	_slot_compare_tabs["candidate"].tooltip_text = "Посмотреть выбранный клип на персонаже."
 
 
 func _show_library_clip() -> void:
@@ -986,6 +1127,20 @@ func _slot_comparison_clip(mode: String, slot: String) -> Dictionary:
 
 
 func _show_slot_clip(mode: String) -> void:
+	if _actor_mode:
+		var desk := _actor_desk
+		var reference := {}
+		match mode:
+			"stock": reference = ActorAnimations.default_clip(desk.entity, desk.slot)
+			"current": reference = desk._effective(desk.saved, desk.slot)
+			"candidate": reference = desk.selection
+		if not reference.is_empty():
+			desk._show(reference)
+			for key in _slot_compare_tabs: _slot_compare_tabs[key].set_pressed_no_signal(key == mode)
+		else:
+			_slot_compare_tabs[mode].set_pressed_no_signal(false)
+			_feedback("Выбери клип в списке справа.")
+		return
 	_stop_sequence()
 	var play := false
 	if is_instance_valid(_slot_motion) and _slot_motion.has_animation(SLOT_PREVIEW_ID):
@@ -1278,10 +1433,54 @@ func _install_actor_desk() -> void:
 	_assignment_panel.add_child(_actor_library)
 	_actor_desk.mount_library(_actor_library)
 	_actor_desk.preview_requested.connect(_preview_actor_clip)
+	_actor_desk.primary_preview_requested.connect(_preview_primary_series)
 	_actor_desk.native_entity_selected.connect(_preview_native_actor)
 	_actor_desk.status_changed.connect(_feedback)
+	_actor_desk.starting_item_changed.connect(func():
+		if _actor_mode and _preview_starting_item and _review != null and is_instance_valid(_review_motion):
+			_refresh_native_preview(_review_motion.current_animation_position, _review_motion.is_playing()))
+	_actor_desk.arm_spacing_changed.connect(_sync_actor_arm_spacing)
+	_actor_desk.arm_spacing_changed.connect(_sync_held_fit)
 	_set_actor_mode(true)
 	_actor_desk.start.call_deferred()
+
+
+func _preview_primary_series() -> void:
+	var desk := _actor_desk
+	var dialog := SeriesPreview.new()
+	add_child(dialog)
+	dialog.title = "%s · %s" % [desk.entity.name, desk.primary_label.text]
+	dialog.build(camera, preview_light)
+	var view := (load(GAME_CLIPS) as ReviewSet).duplicate() as ReviewSet
+	view.model_catalog = view.model_catalog.duplicate()
+	view.default_model = desk.entity.name
+	view.model_catalog.entries[view.default_model] = desk.entity.model
+	view.preview_setup = null
+	var parts := _build_review_stage(view, AnimationLibrary.new(), view.default_model, dialog.world)
+	if parts.is_empty():
+		dialog.queue_free()
+		return
+	var motion: AnimationPlayer = parts.motion
+	var rig: Skeleton3D = parts.skeleton
+	var actor := str(desk.entity.id)
+	var weapon := desk.primary_weapon
+	var lib := _actor_equipment_library(preload(ActorAnimations.EQUIPMENT_LIBRARY), motion, rig, desk.entity.model)
+	var idle := ActorAnimations.clip_for(desk._effective(desk.draft, "idle"), motion, rig)
+	if lib != null and idle == null:
+		var stand := StringName(Profile.read(lib).contexts.get("stand", ""))
+		if lib.has_animation(stand): idle = lib.get_animation(stand)
+	var error := "Не удалось подготовить скелет или стойку для серии."
+	if lib != null and idle != null:
+		dialog.transitions = desk.draft.primary_transitions_for(actor).get(weapon, {}).duplicate(true)
+		dialog.transition_changed.connect(desk.edit_primary_transition.bind(actor, weapon))
+		dialog.continue_window.set_value_no_signal(desk.draft.primary_windows_for(actor).get(weapon, ActorAnimations.PrimarySeries.DEFAULT_WINDOW))
+		dialog.continue_window.value_changed.connect(desk.edit_primary_window.bind(actor, weapon))
+		error = dialog.setup(parts, lib, idle, weapon, desk._primary_sequence(), desk.draft.starting_action_for(actor))
+	if not error.is_empty():
+		dialog.queue_free()
+		_feedback(error)
+		return
+	dialog.popup_centered_clamped(Vector2i(760, 600))
 
 
 func _set_actor_mode(enabled: bool) -> void:
@@ -1307,8 +1506,20 @@ func _set_actor_mode(enabled: bool) -> void:
 
 
 func _preview_actor_clip(entity: Dictionary, reference: Dictionary) -> void:
+	if not _pose_preview.is_empty(): _finish_pose_preview(false)
 	if not _actor_mode: return
-	var source := ActorAnimations.library_for(reference)
+	if reference.is_empty():
+		_actor_reference.clear()
+		_review = null
+		_clear_native_stage()
+		_set_review_controls(false)
+		_report_preview("Выбери клип из библиотеки для этого слота.")
+		return
+	for key in _slot_compare_tabs: _slot_compare_tabs[key].set_pressed_no_signal(key == "")
+	var library_path: String = reference.get("library", "")
+	var revision := FileAccess.get_sha256(library_path) if not library_path.is_empty() else ""
+	var same_equipment := not revision.is_empty() and _actor_item_source == library_path and _actor_item_revision == revision and _review != null and _review.library_path == library_path
+	var source := _review_source if same_equipment else ActorAnimations.library_for(reference, not library_path.is_empty())
 	var id := StringName(reference.clip)
 	if source == null or not source.has_animation(id):
 		_clear_native_stage()
@@ -1330,11 +1541,23 @@ func _preview_actor_clip(entity: Dictionary, reference: Dictionary) -> void:
 	view.default_model = source_name
 	view.library_path = reference.library
 	view.default_clip = id
-	if entity.id != "mira": view.preview_setup = null
+	var item_source := ""
+	var action := Action.settings(source.get_animation(id))
+	var definition := _actor_desk.selected_definition()
+	if not str(definition.get("weapon", action.get("weapon", ""))).is_empty():
+		item_source = reference.library if not Profile.read(source).is_empty() else ActorAnimations.EQUIPMENT_LIBRARY
+	var show_carry: bool = entity.family == "vroid" and item_source.is_empty() and _actor_desk.slot in ActorAnimations.HUMAN_SLOTS
+	if show_carry: item_source = ActorAnimations.EQUIPMENT_LIBRARY
+	if not item_source.is_empty(): view.reference_pose = &"equipment_reference_pose"
+	if entity.id != "mira" or not item_source.is_empty(): view.preview_setup = null
 	_stop_sequence()
 	_reset_arm_fit()
 	if _review == null: _portable_clip = picked
-	var reuse: bool = _preview_actor_id == entity.id and not _actor_reference.is_empty() and _model_choice == entity.model and is_instance_valid(_review_motion) and is_instance_valid(_review_skeleton)
+	var item_revision := revision if item_source == library_path else (FileAccess.get_sha256(item_source) if not item_source.is_empty() else "")
+	var reuse: bool = item_revision == _actor_item_revision and _preview_starting_item == show_carry and _actor_item_source == item_source and _preview_actor_id == entity.id and not _actor_reference.is_empty() and _model_choice == entity.model and is_instance_valid(_review_motion) and is_instance_valid(_review_skeleton)
+	_preview_starting_item = show_carry
+	_actor_item_revision = item_revision
+	_actor_item_source = item_source
 	_preview_actor_id = entity.id
 	_actor_reference = reference.duplicate()
 	_model_choice = entity.model
@@ -1350,7 +1573,7 @@ func _preview_actor_clip(entity: Dictionary, reference: Dictionary) -> void:
 			loaded.add_animation(id, animation)
 			_review_motion.assigned_animation = id
 			for key in loaded.get_animation_list():
-				if key != id: loaded.remove_animation(key)
+				if key != id and key != view.reference_pose: loaded.remove_animation(key)
 			_start_review_clip(0.0, false)
 			_report_preview("")
 		else:
@@ -1415,11 +1638,33 @@ func _open_native_actor(model_only: bool) -> void:
 		EditorInterface.inspect_object(resource)
 
 
-func _actor_preview_animation(motion: AnimationPlayer, skeleton: Skeleton3D) -> Animation:
-	var clip := ActorAnimations.clip_for(_actor_reference, motion, skeleton)
-	if clip == null or _actor_desk.entity.id != "mira": return clip
+func _actor_preview_animation(motion: AnimationPlayer, skeleton: Skeleton3D, original: Animation = null, include_base := true) -> Animation:
+	if original == null and _review_source != null and _review_source.has_animation(_review_clip):
+		original = _review_source.get_animation(_review_clip)
+	var clip := ActorAnimations.clip_for(_actor_reference, motion, skeleton, original)
+	if clip == null: return null
+	var definition := _actor_desk.selected_definition()
+	if not definition.is_empty():
+		var error := ActorAnimations.configure_authored_clip(clip, definition, Profile.read(preload(ActorAnimations.EQUIPMENT_LIBRARY)), skeleton)
+		if not error.is_empty():
+			_feedback(error)
+			return null
+	if not _actor_item_source.is_empty():
+		var equipment := _review_source if _review.library_path == _actor_item_source else load(_actor_item_source) as AnimationLibrary
+		var key := ActorItemRuntime.StanceBoundaries.held_slot(equipment, Action.settings(clip))
+		var idle_ref := _actor_desk._effective(_actor_desk.saved, "idle")
+		var idle := ActorAnimations.clip_for(idle_ref, motion, skeleton) if not idle_ref.is_empty() else null
+		if not key.is_empty():
+			var held_ref := _actor_desk._effective(_actor_desk.saved, key)
+			if held_ref.is_empty() or (_actor_item_source != ActorAnimations.EQUIPMENT_LIBRARY and held_ref.library == ActorAnimations.EQUIPMENT_LIBRARY):
+				held_ref = {"library": _actor_item_source, "clip": key, "model": Profile.read(equipment).scene}
+			var held_source := equipment.get_animation(held_ref.clip) if held_ref.get("library") == _actor_item_source and equipment.has_animation(held_ref.clip) else null
+			var held := ActorAnimations.clip_for(held_ref, motion, skeleton, held_source)
+			clip = ActorItemRuntime.StanceBoundaries.resolve(clip, held, idle)
+		return ActorItemRuntime.StanceBoundaries.preview(clip, idle, skeleton) if include_base else clip
+	if not definition.is_empty() or _actor_desk.entity.id != "mira": return clip
 	if _actor_reference.library == ActorAnimations.MIRA_LIBRARY:
-		return ActorAnimations._with_game_tracks(clip, _review_source.get_animation(_review_clip), motion, skeleton)
+		return ActorAnimations._with_game_tracks(clip, original if original != null else _review_source.get_animation(_review_clip), motion, skeleton)
 	clip.set_meta(&"ember_preview_staff_stowed", true)
 	return clip
 
@@ -1598,7 +1843,7 @@ func _update_assignment_visibility() -> void:
 	else:
 		_assignment_panel.show()
 
-func _build_review_stage(review_set: ReviewSet, source: AnimationLibrary, model_id: String) -> Dictionary:
+func _build_review_stage(review_set: ReviewSet, source: AnimationLibrary, model_id: String, host: Node3D = null) -> Dictionary:
 	var scene := review_set.load_model(model_id)
 	if scene == null:
 		_feedback("Модель недоступна: " + model_id)
@@ -1613,6 +1858,10 @@ func _build_review_stage(review_set: ReviewSet, source: AnimationLibrary, model_
 		model.free()
 		_feedback("В сцене модели требуется один скелет и AnimationPlayer Motion.")
 		return {}
+	Clavicles.install(skeleton)
+	WristVolume.use_on(skeleton)
+	if _actor_mode and (review_set == _review or host != null) and _actor_desk.entity.get("family") == "vroid":
+		ActorArmSpacing.configure(skeleton, motion, _actor_desk.draft.arm_spacing_for(_actor_desk.entity.id))
 	var root_node := motion.get_node_or_null(motion.root_node)
 	var adapted: AnimationLibrary
 	if review_set == _review and not _actor_reference.is_empty() and root_node != null:
@@ -1620,6 +1869,11 @@ func _build_review_stage(review_set: ReviewSet, source: AnimationLibrary, model_
 		if animation != null:
 			adapted = AnimationLibrary.new()
 			adapted.add_animation(_review_clip, animation)
+			if not _actor_item_source.is_empty():
+				var idle_ref := _actor_desk._effective(_actor_desk.saved, "idle")
+				if not idle_ref.is_empty():
+					var idle := ActorAnimations.clip_for(idle_ref, motion, skeleton)
+					if idle != null: adapted.add_animation(review_set.reference_pose, idle)
 	elif root_node != null:
 		adapted = review_set.library_for(model_id, source, skeleton, root_node.get_path_to(skeleton))
 	if adapted == null:
@@ -1637,11 +1891,12 @@ func _build_review_stage(review_set: ReviewSet, source: AnimationLibrary, model_
 	if published != null and not ActPreview.attach(model, published, null, [], parts):
 		published.free()
 	var holder := Node3D.new()
-	stage.add_child(holder)
+	(stage if host == null else host).add_child(holder)
 	if review_set.preview_setup != null:
 		review_set.preview_setup.build_preview(holder, model, skeleton, motion)
 	else:
 		holder.add_child(model)
+	_shade_preview(model,skeleton,scene_path)
 	return {"stage": holder, "motion": motion, "skeleton": skeleton}
 
 
@@ -1724,16 +1979,19 @@ func _update_act_model() -> void:
 func _body_controls_path() -> String:
 	var config := ConfigFile.new()
 	config.load(Profile.USER_DIR.path_join("tools.cfg"))
-	var home := OS.get_environment("USERPROFILE")
-	var default := home.path_join("Documents/Codex/2026-11-06/kimodo-cpp-kimodo-blender-bridge-1/outputs/workshop_body_follow.py")
+	var default := ProjectSettings.globalize_path("res://addons/animation_workshop/pose_controls.py")
 	return config.get_value("blender", "body_controls", default)
 
-func _review_exchange_context() -> Dictionary:
+func _review_exchange_context(returning := false) -> Dictionary:
 	var root := _review_motion.get_node(_review_motion.root_node)
-	var rig := ReviewSet.skeleton_in(root)
+	var source := _review_motion.get_animation(_review_clip)
+	if returning and not _actor_reference.is_empty() and not _actor_item_source.is_empty():
+		source = _actor_preview_animation(_review_motion, _review_skeleton, null, false)
+		if source == null: return {}
+	var rig := _review_skeleton
 	var model := _review_motion.get_parent()
 	var visual := model.get_meta("act_preview_visual") as Node3D if model.has_meta("act_preview_visual") else null
-	if visual != null:
+	if visual != null and (not is_instance_valid(_actor_item_runtime) or _preview_starting_item):
 		var visible_rig := ReviewSet.skeleton_in(visual)
 		# The visible ACT rig is additional to the rig driving the game preview.
 		for candidate in root.find_children("*", "Skeleton3D", true, false):
@@ -1742,7 +2000,7 @@ func _review_exchange_context() -> Dictionary:
 				break
 		if root is Skeleton3D: rig = root
 		if rig == null or visible_rig == null: return {}
-		var clip := ReviewSet._adapt_clip(_review_motion.get_animation(_review_clip), rig, visible_rig,
+		var clip := ReviewSet._adapt_clip(source, rig, visible_rig,
 			root.get_path_to(rig), visual.get_path_to(visible_rig))
 		if clip == null: return {}
 		var player := AnimationPlayer.new()
@@ -1751,18 +2009,53 @@ func _review_exchange_context() -> Dictionary:
 		return {"player":player, "rig":visible_rig, "root":visual, "clip":clip, "temporary":player}
 	if root is Skeleton3D: rig = root
 	if rig == null: return {}
-	return {"player":_review_motion, "rig":rig, "root":root, "clip":_review_motion.get_animation(_review_clip)}
+	return {"player":_review_motion, "rig":rig, "root":root, "clip":source}
+
+func _clip_launch_args(source:String,blend:String,output:String)->PackedStringArray:
+	return NativeExchange.clip_args(source,blend,output,Characters.by_model(Profile.read(library).get("scene","")))
 
 func _open_review_clip_blender() -> void:
 	if not is_instance_valid(_review_motion): return
-	if _review.library_path.is_empty() or _review.library_path.begins_with("user://"):
-		_feedback("Для встроенного или личного клипа сначала создай отдельный вариант в проекте.")
+	if _review.library_path.get_extension() not in ["res","tres"] or not FileAccess.file_exists(_review.library_path):
+		_feedback("Сохрани библиотеку клипа в .tres или .res, чтобы вернуть в неё правку из Blender.")
 		return
+	if _actor_mode and not _actor_item_source.is_empty() and FileAccess.get_sha256(_actor_item_source) != _actor_item_revision:
+		var position := _review_motion.current_animation_position
+		_preview_actor_clip(_actor_desk.entity, _actor_reference)
+		if not is_instance_valid(_review_motion): return
+		_apply_review_pose(position, false)
 	var controls := "" if _actor_mode and _actor_desk.entity.family != "vroid" else _body_controls_path()
 	if not controls.is_empty() and not FileAccess.file_exists(controls):
 		_feedback("Модуль управления позой Body Follow недоступен.")
 		return
-	var session := _act_dir(_selected_model_path()).path_join("clip-%d" % Time.get_ticks_usec())
+	var model_path := _selected_model_path()
+	var source := _act_source(model_path)
+	var at := str(_review_motion.current_animation_position)
+	var appearance := FileAccess.get_sha256(_visual_path(model_path))
+	var signature := ActorItemRuntime.StanceBoundaries.signature(_review_motion.get_animation(_review_clip))
+	var previous := NativeExchange.load_review_job(_review_job_file())
+	if previous.get("act", false) and not controls.is_empty() and FileAccess.file_exists(source) and previous.get("appearance") == appearance and _review_clip_matches(previous, _review_source.get_animation(_review_clip)):
+		var previous_output: String = previous.path
+		var previous_input := previous_output.get_base_dir().path_join("source.glb")
+		var working := NativeExchange.saved_act_scene(previous_output.get_base_dir())
+		if not working.is_empty() and FileAccess.file_exists(previous_input) and FileAccess.file_exists(previous_input + ".json") and NativeExchange.resume_stance_job(previous, working, signature):
+			var args := PackedStringArray(["act-clip", source, _act_dir(model_path).path_join("incoming.glb"), previous_input, previous_output, controls, at, "--resume", working])
+			if is_instance_valid(_actor_item_runtime) and not _preview_starting_item:
+				var assignment := _review_assignment()
+				var contacts := Exchange.contact_frames(Profile.read(_actor_item_runtime.library), assignment, _review_skeleton, _review_motion.get_node(_review_motion.root_node))
+				var contacts_json := JSON.stringify(contacts)
+				var file := previous_output.get_base_dir().path_join("contacts-%s.json" % contacts_json.sha256_text())
+				var stream := FileAccess.open(file, FileAccess.WRITE)
+				if stream == null:
+					_feedback("Не удалось подготовить крепления для Blender.")
+					return
+				stream.store_string(contacts_json)
+				stream.close()
+				args.append_array(["--contacts", file])
+			if _launch_bridge(args) > 0:
+				_feedback("Открыта сохранённая рабочая сцена клипа. После Ctrl+S нажми «Вернуть из Blender».")
+			return
+	var session := _act_dir(model_path).path_join("clip-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(session) != OK:
 		_feedback("Не удалось подготовить обмен клипом.")
 		return
@@ -1772,56 +2065,133 @@ func _open_review_clip_blender() -> void:
 	if context.is_empty():
 		_feedback("Клип нельзя открыть на скелете выбранной модели.")
 		return
-	var error := Exchange.export_player_clip(context.player, context.rig, context.clip, _review_clip, input)
+	var assignment := _review_assignment()
+	var profile_library := _actor_item_runtime.library as AnimationLibrary if is_instance_valid(_actor_item_runtime) and not _preview_starting_item else (_review_source if not Profile.read(_review_source).is_empty() else null)
+	if not assignment.is_empty():
+		context.clip = context.clip.duplicate()
+		context.clip.set_meta(Action.META,assignment.duplicate(true))
+	var error := Exchange.export_player_clip(context.player, context.rig, context.clip, _review_clip, input, profile_library)
 	if context.has("temporary"): context.temporary.free()
 	if error != OK:
 		_feedback("Не удалось передать клип: " + error_string(error))
 		return
-	var model_path := _selected_model_path()
-	var source := _act_source(model_path)
-	var at := str(_review_motion.current_animation_position)
 	var args := PackedStringArray(["live-clip", input, output, controls, at])
-	var assignment := Action.settings(_review_source.get_animation(_review_clip))
-	var use_act := not controls.is_empty() and FileAccess.file_exists(source) and str(assignment.get("weapon", "")).is_empty()
+	var use_act := not controls.is_empty() and FileAccess.file_exists(source) and (str(assignment.get("weapon","")).is_empty() or profile_library != null)
 	if use_act:
 		args = PackedStringArray(["act-clip", source, _act_dir(model_path).path_join("incoming.glb"), input, output, controls, at])
 	if _launch_bridge(args) > 0:
-		_clip_exchange_jobs = {"path":output, "model":_selected_model_path(), "library":_review.library_path,
+		_clip_exchange_jobs = {"job_file":_review_job_file(), "path":output, "model":_selected_model_path(), "library":_review.library_path, "stance_signature":signature,
 			"clip":_review_clip, "original":_bridge_clip_state(_review_source.get_animation(_review_clip)),
-			"appearance":FileAccess.get_sha256(_visual_path(_selected_model_path()))}
+			"appearance":appearance, "act":use_act}
+		if NativeExchange.store_review_job(_review_job_file(), _clip_exchange_jobs) != OK:
+			_feedback("Blender открыт. Не удалось сохранить сеанс возврата на диск.")
+			return
 		if use_act:
-			_feedback("Blender → ACT → Персонаж → Ember. Там можно править кадр, вернуть клип или обновить модель.")
+			_feedback("Запиши позу и сохрани сцену в Blender (Ctrl+S). Здесь нажми «Вернуть из Blender».")
 		else:
-			_feedback("Blender: N → Тело → Начать правку кадра. Затем Animation Workshop → Вернуть клип.")
+			_feedback("Blender: N → Тело → Марионетка · править позу. Затем Animation Workshop → Вернуть клип.")
 
-func _bridge_clip_state(clip: Animation) -> PackedByteArray:
+func _bridge_clip_properties(clip: Animation) -> Dictionary:
 	var saved := {}
 	for property in clip.get_property_list():
 		if int(property.usage) & PROPERTY_USAGE_STORAGE:
 			saved[property.name] = clip.get(property.name)
-	return var_to_bytes(saved)
+	return saved
+
+func _bridge_clip_state(clip: Animation) -> PackedByteArray:
+	return var_to_bytes(_bridge_clip_properties(clip))
+
+func _review_assignment() -> Dictionary:
+	if _actor_mode and not _actor_desk.selected_definition().is_empty():
+		return Action.settings(_review_motion.get_animation(_review_clip))
+	return Action.settings(_review_source.get_animation(_review_clip))
+
+
+func _review_job_file() -> String:
+	var key := _review_clip
+	if _actor_mode and not _actor_desk.selected_definition().is_empty():
+		key = StringName("%s/%s/%s" % [_actor_desk.entity.id, _actor_desk.slot, _review_clip])
+	return NativeExchange.review_job_file(_act_dir(_selected_model_path()), _review.library_path, key)
+
+func _review_clip_matches(job: Dictionary, clip: Animation) -> bool:
+	if clip == null: return false
+	# Text resources can reorder nested dictionaries between the authoring session and reload.
+	var current := _bridge_clip_properties(clip)
+	for field in ["original", "original_on_disk"]:
+		var packed: Variant = job.get(field)
+		if packed is PackedByteArray and not packed.is_empty():
+			var previous: Variant = bytes_to_var(packed)
+			if previous is Dictionary and previous == current: return true
+	return false
 
 func _update_review_clip_blender() -> void:
-	if not is_instance_valid(_review_motion): return
-	if _clip_exchange_jobs.get("library") != _review.library_path or _clip_exchange_jobs.get("clip") != _review_clip or _clip_exchange_jobs.get("model") != _selected_model_path():
-		_feedback("Выбери ту же модель и тот же клип, которые открывал в Blender.")
+	if _return_in_progress or is_instance_valid(_return_picker) or not is_instance_valid(_review_motion): return
+	var job_file := _review_job_file()
+	var job := NativeExchange.load_review_job(job_file)
+	if job.is_empty() and _clip_exchange_jobs.get("job_file") == job_file: job = _clip_exchange_jobs
+	if job.get("library") != _review.library_path or job.get("clip") != _review_clip or job.get("model") != _selected_model_path():
+		_feedback("Для выбранной модели и клипа нет сохранённого сеанса Blender.")
 		return
 	var original := _review_source.get_animation(_review_clip)
-	if _bridge_clip_state(original) != _clip_exchange_jobs.original:
+	if not _review_clip_matches(job, original):
 		_feedback("Клип изменился в Ember. Открой его в Blender заново.")
 		return
-	if FileAccess.get_sha256(_visual_path(_selected_model_path())) != _clip_exchange_jobs.get("appearance", ""):
+	if FileAccess.get_sha256(_visual_path(_selected_model_path())) != job.get("appearance", ""):
 		_feedback("Модель обновилась. Открой клип в Blender заново.")
 		return
-	var context := _review_exchange_context()
+	var output: String = job.path
+	var directory := output.get_base_dir()
+	var blend := NativeExchange.saved_act_scene(directory) if job.get("act", false) else ""
+	var revision := FileAccess.get_sha256(blend) if not blend.is_empty() else ""
+	if not NativeExchange.ready_return(output, blend, revision) and not blend.is_empty():
+		output = directory.path_join("return-saved.glb")
+		if not NativeExchange.ready_return(output, blend, revision):
+			var args := PackedStringArray(["--background","--factory-startup","--disable-autoexec",blend,
+				"--python-exit-code","1","--python",ProjectSettings.globalize_path(Exchange.HELPER),
+				"--","saved-act-return",directory.path_join("source.glb"),output])
+			var pid := OS.create_process(blender_executable, args)
+			if pid <= 0:
+				_feedback("Не удалось запустить Blender для чтения сохранённой сцены.")
+				return
+			_return_in_progress = true
+			_feedback("Возвращаю сохранённую анимацию из Blender…")
+			while OS.is_process_running(pid):
+				await get_tree().create_timer(0.25).timeout
+			_return_in_progress = false
+			if OS.get_process_exit_code(pid) > 0 or not NativeExchange.ready_return(output, blend, revision) or FileAccess.get_sha256(blend) != revision:
+				_feedback("Не удалось получить клип из сохранённой сцены. Сохрани позу в Blender и повтори возврат.")
+				return
+			if _review == null or _review_job_file() != job_file or NativeExchange.load_review_job(job_file).get("path", job.path) != job.path:
+				_feedback("Возврат подготовлен. Выбери исходный клип и нажми «Вернуть из Blender».")
+				return
+			original = _review_source.get_animation(_review_clip)
+			if not _review_clip_matches(job, original) or FileAccess.get_sha256(_visual_path(_selected_model_path())) != job.appearance:
+				_feedback("Клип или модель изменились во время возврата. Рабочая сцена Blender сохранена.")
+				return
+	if not NativeExchange.ready_return(output, blend, revision):
+		_feedback("В Blender заверши правку и нажми «Вернуть клип» в панели Ember.")
+		return
+	var receipt := FileAccess.get_sha256(output) + FileAccess.get_sha256(output + ".json")
+	var mesh_file := preload("res://addons/animation_workshop/returned_item_template.gd").mesh_path(output)
+	if FileAccess.file_exists(mesh_file): receipt += FileAccess.get_sha256(mesh_file)
+	var context := _review_exchange_context(true)
 	if context.is_empty(): return
-	var selected := {"directory":_clip_exchange_jobs.path.get_base_dir(), "player":context.player, "skeleton":context.rig,
+	var selected := {"directory":directory, "returned_path":output, "player":context.player, "skeleton":context.rig,
 		"original":context.clip, "id":_review_clip}
 	var edited := NativeExchange.returned_clip(selected)
+	var sent := Exchange.import_player_clip(context.player,context.rig,Animation.new(),_review_clip,directory.path_join("source.glb"),false,true)
 	if context.has("temporary"): context.temporary.free()
-	if edited == null:
-		_feedback("В Blender нажми «Вернуть клип» в панели Ember или Animation Workshop.")
+	if edited == null or sent == null:
+		_feedback("Не удалось сравнить возвращённый клип с отправленной версией Blender.")
 		return
+	var authored := Exchange.authored_channels(output)
+	var channels := ReturnSelection.changes(sent,edited,context.rig,authored)
+	# A later Blender save can intentionally restore a previously imported channel to baseline.
+	var prior_channels: Array = job.get("returned_channels",[])
+	if not prior_channels.is_empty():
+		var current_changes := ReturnSelection.changes(context.clip,edited,context.rig,authored)
+		for key in prior_channels:
+			if current_changes.has(key): channels[key] = true
 	var packed := _review.load_model(_review.default_model)
 	if packed == null:
 		_feedback("Не найдена исходная модель библиотеки.")
@@ -1836,57 +2206,388 @@ func _update_review_clip_blender() -> void:
 		return
 	var adapted := ReviewSet._adapt_clip(edited, context.rig, base_rig,
 		context.root.get_path_to(context.rig), base_root.get_path_to(base_rig))
-	base.free()
+	var previous_profile := Profile.read(_review_source)
 	if adapted == null:
+		base.free()
 		_feedback("Правку не удалось вернуть к исходному скелету.")
 		return
-	# Keep the properties and all authored tracks on the original library clip.
-	var replacement := original.duplicate() as Animation
-	var changed := 0
-	for track in adapted.get_track_count():
-		var track_type := adapted.track_get_type(track)
-		if track_type not in Exchange.BONE_TRACKS: continue
-		var target := replacement.find_track(adapted.track_get_path(track), track_type)
-		if target < 0: continue
-		for key in range(replacement.track_get_key_count(target) - 1, -1, -1):
-			replacement.track_remove_key(target, key)
-		for key in adapted.track_get_key_count(track):
-			replacement.track_insert_key(target, adapted.track_get_key_time(track, key), adapted.track_get_key_value(track, key))
-		changed += 1
-	if changed == 0:
-		_feedback("В возвращённом клипе нет каналов выбранной библиотеки.")
+	var preview_file := Profile.USER_DIR.path_join("return-preview/library.tres")
+	var prop_result := Exchange.returned_item_profile(_review_source,adapted,base_rig,output,preview_file,context.rig)
+	var returned_profile: Dictionary = prop_result.get("profile",{})
+	var info_path := directory.path_join("source.glb.json")
+	var src_data: Variant = JSON.parse_string(FileAccess.get_file_as_string(info_path)) if FileAccess.file_exists(info_path) else {}
+	if not src_data is Dictionary:
+		base.free()
+		_feedback("Не удалось прочитать сведения об отправленном клипе.")
 		return
+	var changes_item := not returned_profile.is_empty() or ReturnSelection.marker_state(sent,true) != ReturnSelection.marker_state(edited,true)
+	var incoming_settings := Action.settings(edited)
+	for field in ["draw_keys","regrip_keys","support_contact"]:
+		var fallback: Variant = "off" if field == "support_contact" else []
+		if incoming_settings.get(field,fallback) != src_data.get(field,fallback): changes_item = true
+	if changes_item and not prop_result.has("error"): channels[ReturnSelection.ITEM] = true
+	if not is_equal_approx(sent.length,edited.length) or ReturnSelection.marker_state(sent,false) != ReturnSelection.marker_state(edited,false):
+		channels[ReturnSelection.TIMING] = true
+	if channels.is_empty():
+		_feedback(prop_result.get("error","В клипе нет изменений относительно отправленной версии."))
+		base.free()
+		return
+	var rig_path := base_root.get_path_to(base_rig)
+	var dialog := ReturnPicker.new()
+	add_child(dialog)
+	_return_picker = dialog
+	var choices_file := Profile.USER_DIR.path_join("return-selection.cfg")
+	var preferences := ConfigFile.new()
+	preferences.load(choices_file)
+	var choices_key := (_review.library_path + "::" + String(_review_clip)).sha256_text()
+	var excluded: Array = preferences.get_value(choices_key,"excluded",[])
+	var motion := _review_motion
+	var id := _review_clip
+	var loaded := motion.get_animation_library(&"")
+	var prior := loaded.get_animation(id)
+	var at := motion.current_animation_position
+	var playing := motion.is_playing()
+	var runtime := _actor_item_runtime
+	var prior_profile: Dictionary = runtime.profile if is_instance_valid(runtime) else {}
+	var preview_profile := prior_profile.duplicate(true)
+	if not returned_profile.is_empty() and is_instance_valid(runtime):
+		for section in ["items","loadout","grips","holsters"]:
+			for key in returned_profile.get(section,{}):
+				var value: Variant = returned_profile[section][key]
+				if previous_profile.get(section,{}).get(key) == value: continue
+				if section in ["grips","holsters"]:
+					value = preload("res://addons/animation_workshop/character_import.gd").adapt_binding(value,base_rig,_review_skeleton)
+				preview_profile[section][key] = value
+	var restore_prop := func(profile: Dictionary):
+		if is_instance_valid(runtime) and not is_same(runtime.profile,profile):
+			runtime.clear_items()
+			runtime.profile = profile
+	dialog.setup("%s · %s" % [_actor_desk.entity.get("name","") if _actor_mode else _review_model_id,incoming_settings.get("title",String(id))],
+		channels,base_rig,viewport.get_texture(),edited.length,at,excluded,ui_scale)
+	if prop_result.has("error"): dialog.show_issue(prop_result.error)
+	var preview_change := func(before: bool):
+		if motion != _review_motion or not is_instance_valid(motion): return
+		var time := motion.current_animation_position
+		var moving := motion.is_playing()
+		var preview_clip := prior
+		if not before:
+			var candidate := ReturnSelection.merge(original,adapted,dialog.selection)
+			if not _actor_reference.is_empty():
+				preview_clip = _actor_preview_animation(motion,_review_skeleton,candidate)
+			else:
+				preview_clip = ReviewSet._adapt_clip(candidate,base_rig,_review_skeleton,rig_path,motion.get_node(motion.root_node).get_path_to(_review_skeleton))
+		if preview_clip == null: return
+		restore_prop.call(preview_profile if not before and dialog.selection.get(ReturnSelection.ITEM,false) and not returned_profile.is_empty() else prior_profile)
+		motion.stop()
+		loaded.add_animation(id,preview_clip)
+		_apply_review_pose(time,moving)
+	dialog.view_input.connect(_view_input)
+	dialog.preview_changed.connect(preview_change)
+	dialog.seek_requested.connect(func(time): _apply_review_pose(time,false))
+	dialog.play_requested.connect(func(): _apply_review_pose(0.0 if motion.current_animation_position >= motion.current_animation_length else motion.current_animation_position,not motion.is_playing()))
+	dialog.frame_source = func(): return motion.current_animation_position if is_instance_valid(motion) else 0.
+	var disk_revision := FileAccess.get_sha256(_review.library_path)
+	dialog.popup_centered()
+	motion.pause()
+	preview_change.call(false)
+	var apply: bool = await dialog.decision
+	var chosen := dialog.selection.duplicate()
+	_return_picker = null
+	dialog.hide()
+	dialog.queue_free()
+	if is_instance_valid(motion) and motion == _review_motion and id == _review_clip:
+		restore_prop.call(prior_profile)
+		motion.stop()
+		loaded.add_animation(id,prior)
+		_apply_review_pose(at,playing)
+	if not apply or not chosen.values().has(true):
+		base.free()
+		return
+	if _review == null or _review_job_file() != job_file or FileAccess.get_sha256(_review.library_path) != disk_revision or not _review_clip_matches(job,_review_source.get_animation(id)):
+		base.free()
+		_feedback("Клип обновился во время просмотра. Повтори сравнение с Blender.")
+		return
+	var current_receipt := FileAccess.get_sha256(output) + FileAccess.get_sha256(output + ".json")
+	if FileAccess.file_exists(mesh_file): current_receipt += FileAccess.get_sha256(mesh_file)
+	if current_receipt != receipt or not is_instance_valid(context.rig) or FileAccess.get_sha256(_visual_path(_selected_model_path())) != job.get("appearance",""):
+		base.free()
+		_feedback("Исходные данные изменились во время выбора. Повтори возврат.")
+		return
+	returned_profile = {}
+	if chosen.get(ReturnSelection.ITEM,false):
+		var confirmed_prop := Exchange.returned_item_profile(_review_source,adapted,base_rig,output,_review.library_path,context.rig)
+		if confirmed_prop.has("error"):
+			base.free()
+			_feedback(confirmed_prop.error)
+			return
+		returned_profile = confirmed_prop.get("profile",{})
+	base.free()
+	var replacement := ReturnSelection.merge(original,adapted,chosen)
 	var error := NativeExchange.back_up_library(_review.library_path)
 	if not error.is_empty():
 		_feedback(error)
 		return
 	var path := _review.library_path
-	if not _save_bridge_clip(_review_source, path, _review_clip, replacement, original): return
+	var related := {}
+	var previous_related := {}
+	if not returned_profile.is_empty():
+		var old_binding := Action.settings(original)
+		var new_binding := Action.settings(replacement)
+		for name in _review_source.get_animation_list():
+			if name == _review_clip: continue
+			var other := _review_source.get_animation(name)
+			var settings := Action.settings(other)
+			if settings.get("weapon", "") != new_binding.get("weapon", ""): continue
+			var next := settings.duplicate(true)
+			for kind: String in ["grip", "holster"]:
+				var standard := "back" if kind == "holster" else "right"
+				var former: String = old_binding.get(kind, standard)
+				if settings.get(kind, standard) == former and new_binding.get(kind, former) != former:
+					next[kind] = new_binding[kind]
+			if next != settings:
+				previous_related[name] = other
+				related[name] = other.duplicate()
+				related[name].set_meta(Action.META, next)
+	if not _save_bridge_clip(_review_source, path, _review_clip, replacement, original, returned_profile, related, job): return
+	var undo_profile := previous_profile if not returned_profile.is_empty() else {}
+	var redo_args := [_review_source,path,id,replacement,original,returned_profile,related,job_file,job.path,receipt]
+	var undo_args := [_review_source,path,id,original,replacement,undo_profile,previous_related,job_file,job.path,job.get("applied","")]
 	if undo_history != null:
-		undo_history.create_action("Вернуть клип из Blender")
-		undo_history.add_do_method(self, "_save_bridge_clip", _review_source, path, _review_clip, replacement, original)
-		undo_history.add_undo_method(self, "_save_bridge_clip", _review_source, path, _review_clip, original, replacement)
+		undo_history.create_action("Вернуть выбранные части клипа из Blender")
+		undo_history.add_do_method.callv([self,"_restore_return_clip"] + redo_args)
+		undo_history.add_undo_method.callv([self,"_restore_return_clip"] + undo_args)
 		undo_history.commit_action(false)
-	var session_folder: String = _clip_exchange_jobs.path.get_base_dir()
-	for filename in ["source.glb", "source.glb.json", "return.glb", "return.glb.json"]:
-		DirAccess.remove_absolute(session_folder.path_join(filename))
-	DirAccess.remove_absolute(session_folder)
-	_clip_exchange_jobs.clear()
+	else:
+		history.create_action("Вернуть выбранные части клипа из Blender")
+		history.add_do_method(_restore_return_clip.bindv(redo_args))
+		history.add_undo_method(_restore_return_clip.bindv(undo_args))
+		history.commit_action(false)
+	for key in chosen:
+		excluded.erase(key)
+		if not chosen[key]: excluded.append(key)
+	preferences.set_value(choices_key,"excluded",excluded)
+	preferences.save(choices_file)
+	job.original = _bridge_clip_state(replacement)
+	# Text resources normalize animation metadata when the editor opens them again.
+	var persisted := ResourceLoader.load(path, "AnimationLibrary", ResourceLoader.CACHE_MODE_IGNORE) as AnimationLibrary
+	if persisted != null and persisted.has_animation(_review_clip):
+		job.original_on_disk = _bridge_clip_state(persisted.get_animation(_review_clip))
+	for key in chosen:
+		if chosen[key] and key not in prior_channels: prior_channels.append(key)
+	job.returned_channels = prior_channels
+	job.applied = receipt
+	_clip_exchange_jobs = job
+	if NativeExchange.store_review_job(job_file, job) != OK:
+		_feedback("Клип сохранён в библиотеке. Не удалось обновить запись сеанса.")
+		return
 	_feedback("Клип обновлён в той же библиотеке. Текущий кадр сохранён.")
 
-func _save_bridge_clip(source: AnimationLibrary, path: String, id: StringName, edited: Animation, fallback: Animation) -> bool:
-	source.add_animation(id, edited)
-	var pending := path.get_basename() + ".bridge-%d." % Time.get_ticks_usec() + path.get_extension()
-	var error := ResourceSaver.save(source, pending)
+func _restore_return_clip(source: AnimationLibrary, path: String, id: StringName, clip: Animation, expected: Animation, profile: Dictionary, related: Dictionary, job_file: String, output: String, receipt: String) -> void:
+	var session := NativeExchange.load_review_job(job_file)
+	var same_job: bool = session.get("path","") == output
+	var guard := {"original": _bridge_clip_state(expected)}
+	if same_job and _review_clip_matches(session,expected): guard = session
+	if not _save_bridge_clip(source,path,id,clip,expected,profile,related,guard): return
+	if same_job:
+		session.original = _bridge_clip_state(clip)
+		var disk := ResourceLoader.load(path,"AnimationLibrary",ResourceLoader.CACHE_MODE_IGNORE) as AnimationLibrary
+		session.original_on_disk = _bridge_clip_state(disk.get_animation(id))
+		session.applied = receipt
+		NativeExchange.store_review_job(job_file,session)
+		if _clip_exchange_jobs.get("path","") == output: _clip_exchange_jobs = session
+
+func _build_pose_menu() -> void:
+	var menu := _pose_menu.get_popup()
+	menu.clear()
+	var path: String = _actor_reference.get("library", "")
+	var writable := path.get_extension() in ["tres", "res"] and FileAccess.file_exists(path)
+	var is_stance: bool = Action.settings(_review_source.get_animation(_review_clip)).get("role", "") == "stance"
+	if is_stance:
+		menu.add_item("Текущий кадр → вся стойка…", HOLD_CURRENT_FRAME)
+		menu.set_item_disabled(menu.get_item_index(HOLD_CURRENT_FRAME), not writable)
+	menu.add_item("Запомнить позу на этом кадре", 0)
+	var source := _review_source.get_animation(_review_clip)
+	if Action.settings(source).get("slot") in ["equip", "unequip"]:
+		menu.add_item("Запомнить кадр исходного клипа", COPY_AUTHORED_POSE)
+		menu.set_item_tooltip(menu.get_item_index(COPY_AUTHORED_POSE), "Взять авторские ключи до подгонки перехода к текущей стойке.")
+	if _copied_pose != null:
+		menu.add_separator(_pose_label)
+		if is_stance:
+			menu.add_item("Примерить на всю стойку", 1)
+		menu.add_item("Примерить в начале клипа", 2)
+		menu.add_item("Примерить в конце клипа", 3)
+		if not writable:
+			for id in [1, 2, 3]:
+				var index := menu.get_item_index(id)
+				if index >= 0: menu.set_item_disabled(index, true)
+	if not writable and (is_stance or _copied_pose != null):
+		menu.add_separator("Для записи создай отдельный вариант клипа")
+
+
+func _choose_pose_command(id: int) -> void:
+	if not is_instance_valid(_review_motion) or _actor_reference.is_empty() or not _pose_preview.is_empty(): return
+	var sampled := _copied_pose
+	var reference := _pose_source
+	var label_text := _pose_label
+	if id in [0, COPY_AUTHORED_POSE, HOLD_CURRENT_FRAME]:
+		var seconds := _review_motion.current_animation_position
+		var authored := id == COPY_AUTHORED_POSE
+		var clip := _review_source.get_animation(_review_clip) if authored else _review_motion.get_animation(_review_clip)
+		sampled = ClipPose.capture(clip, seconds)
+		if sampled.get_track_count() == 0:
+			_feedback("На этом кадре нет доступных дорожек костей.")
+			return
+		reference = _actor_reference.duplicate()
+		if not authored: reference.model = _model_choice
+		label_text = "%s · %.2f с" % [_review_clip, seconds]
+		if id in [0, COPY_AUTHORED_POSE]:
+			_copied_pose = sampled
+			_pose_source = reference
+			_pose_label = label_text
+			_feedback("Поза запомнена. Выбери целевой клип и открой «Перенос позы».")
+			return
+	if sampled == null: return
+	var scene := _review.load_model(_review.default_model)
+	if scene == null: return
+	var pose := sampled
+	if reference.model != scene.resource_path:
+		var model := scene.instantiate()
+		var player := ActorAnimations.player_in(model)
+		var rig := ReviewSet.skeleton_in(model)
+		pose = ActorAnimations.clip_for(reference, player, rig, sampled) if player != null else null
+		model.free()
+	if pose == null:
+		_feedback("Эта поза несовместима со скелетом выбранного клипа.")
+		return
+	var original := _review_source.get_animation(_review_clip)
+	var placement := ClipPose.Placement.STANCE if id == HOLD_CURRENT_FRAME else (id - 1) as ClipPose.Placement
+	var candidate := ClipPose.apply(original, pose, placement, Profile.read(_review_source).get("grips", {}))
+	if candidate == null:
+		_feedback("У позы и целевого клипа нет общих дорожек в маске костей.")
+		return
+	var adapted := _actor_preview_animation(_review_motion, _review_skeleton, candidate)
+	if adapted == null: return
+	var path: String = _review.library_path
+	if path.get_extension() not in ["tres", "res"] or not FileAccess.file_exists(path):
+		_feedback("Для записи создай отдельный вариант клипа.")
+		return
+	var loaded := _review_motion.get_animation_library(&"")
+	var previous := loaded.get_animation(_review_clip)
+	var at := _review_motion.current_animation_position
+	var region: String = ["вся стойка", "начало клипа", "конец клипа"][placement]
+	_pose_summary.text = "%s → %s · %s" % [label_text, _review_clip, region]
+	_pose_summary.tooltip_text = "Изменится клип в библиотеке %s." % path.get_file()
+	_pose_preview = {"motion":_review_motion, "library":loaded, "previous":previous, "at":at, "playing":_review_motion.is_playing(), "id":_review_clip,
+		"path":path, "revision":FileAccess.get_sha256(path), "source":_review_source, "original":original,
+		"state":_bridge_clip_state(original), "candidate":candidate}
+	_review_motion.stop()
+	loaded.add_animation(_review_clip, adapted)
+	_apply_review_pose(original.length if placement == ClipPose.Placement.END else 0., false)
+	_pose_confirmation.show()
+
+
+func _finish_pose_preview(save: bool) -> void:
+	if _pose_preview.is_empty(): return
+	var job := _pose_preview
+	_pose_preview = {}
+	_pose_confirmation.hide()
+	var current: bool = is_instance_valid(job.motion) and job.motion == _review_motion and _review_clip == job.id and _review_source == job.source
+	if current: _review_motion.stop()
+	job.library.add_animation(job.id, job.previous)
+	if current: _apply_review_pose(job.at, job.playing)
+	if not save: return
+	if not current or FileAccess.get_sha256(job.path) != job.revision or _bridge_clip_state(_review_source.get_animation(job.id)) != job.state:
+		_feedback("Клип изменился во время примерки. Примерь позу ещё раз.")
+		return
+	var error := NativeExchange.back_up_library(job.path)
+	if not error.is_empty():
+		_feedback(error)
+		return
+	if not _save_bridge_clip(job.source, job.path, job.id, job.candidate, job.original): return
+	if undo_history != null:
+		undo_history.create_action("Перенести позу в клип")
+		undo_history.add_do_method(self, "_save_bridge_clip", job.source, job.path, job.id, job.candidate, job.original)
+		undo_history.add_undo_method(self, "_save_bridge_clip", job.source, job.path, job.id, job.original, job.candidate)
+		undo_history.commit_action(false)
+	_feedback("Поза сохранена в клипе «%s»." % job.id)
+
+
+func _save_bridge_clip(source: AnimationLibrary, path: String, id: StringName, edited: Animation, _fallback: Animation, profile: Dictionary = {}, related: Dictionary = {}, session: Dictionary = {}) -> bool:
+	var revision := FileAccess.get_sha256(path)
+	var latest := ResourceLoader.load(path, "AnimationLibrary", ResourceLoader.CACHE_MODE_IGNORE) as AnimationLibrary
+	if latest == null or not latest.has_animation(id):
+		_feedback("Не удалось прочитать текущий клип из библиотеки.")
+		return false
+	if not session.is_empty() and not _review_clip_matches(session, latest.get_animation(id)):
+		_feedback("Этот клип изменился на диске. Рабочая сцена Blender сохранена.")
+		return false
+	# A different item can be fitted in this library while Blender is open.
+	if not profile.is_empty():
+		var previous := Profile.read(source)
+		var merged := Profile.read(latest).duplicate(true)
+		for section in ["items","grips","holsters","loadout"]:
+			var before: Dictionary = previous.get(section,{})
+			var after: Dictionary = profile.get(section,{})
+			var records: Dictionary = merged.get(section,{})
+			var keys := before.keys()
+			for key in after:
+				if not before.has(key): keys.append(key)
+			for key in keys:
+				if before.get(key) == after.get(key): continue
+				if records.get(key) != before.get(key) and records.get(key) != after.get(key):
+					_feedback("Предмет или его крепление изменились в библиотеке после открытия сцены. Рабочая правка сохранена в Blender.")
+					return false
+				if after.has(key): records[key] = after[key]
+				else: records.erase(key)
+			if not records.is_empty() or merged.has(section): merged[section] = records
+		profile = merged
+	# Other clips can be edited while Blender is open. Merge into the on-disk library.
+	var rebound := {}
+	for name in related:
+		if not latest.has_animation(name) or not source.has_animation(name):
+			_feedback("Связанный клип удалён из библиотеки. Проверь назначение предмета.")
+			return false
+		var existing := latest.get_animation(name)
+		var current := Action.settings(existing).duplicate(true)
+		var original := Action.settings(source.get_animation(name))
+		var proposed := Action.settings(related[name])
+		for field in ["grip","holster"]:
+			if original.get(field) == proposed.get(field): continue
+			if current.get(field) != original.get(field) and current.get(field) != proposed.get(field):
+				_feedback("В связанном клипе изменилось крепление. Проверь сохранённое назначение.")
+				return false
+			current[field] = proposed[field]
+		var retained := existing.duplicate() as Animation
+		retained.set_meta(Action.META,current)
+		rebound[name] = retained
+		latest.add_animation(name,retained)
+	if not profile.is_empty(): latest.set_meta(Profile.META, profile)
+	latest.add_animation(id, edited)
+	var pending := path.get_basename() + ".bridge-%d-%d." % [OS.get_process_id(), Time.get_ticks_usec()] + path.get_extension()
+	var error := ResourceSaver.save(latest, pending)
+	if error == OK and FileAccess.get_sha256(path) != revision: error = ERR_BUSY
 	if error == OK: error = DirAccess.rename_absolute(pending, path)
 	if error != OK:
 		DirAccess.remove_absolute(pending)
-		source.add_animation(id, fallback)
 		_feedback("Не удалось сохранить клип: " + error_string(error))
 		return false
+	for name in rebound: source.add_animation(name, rebound[name])
+	if not profile.is_empty(): source.set_meta(Profile.META, profile)
+	source.add_animation(id, edited)
 	if source == _review_source:
 		_reload_native_model()
 	return true
+
+
+func _actor_equipment_library(source: AnimationLibrary, motion: AnimationPlayer, skeleton: Skeleton3D, model_path: String) -> AnimationLibrary:
+	var original := (load(Profile.read(source).scene) as PackedScene).instantiate()
+	var rig := ReviewSet.skeleton_in(original)
+	var player := ActorAnimations.player_in(original)
+	var view := ReviewSet.profile_for(source, rig, player.get_node(player.root_node).get_path_to(rig), model_path, motion.get_parent(), skeleton)
+	original.free()
+	if view == null: return null
+	return ActorAnimations.apply_equipment(view, motion, skeleton, _actor_desk.entity.id, _actor_desk.draft)
+
 
 func _install_review_stage(next: Dictionary, model_id: String) -> void:
 	_clear_native_stage()
@@ -1894,8 +2595,34 @@ func _install_review_stage(next: Dictionary, model_id: String) -> void:
 	_review_motion = next.motion
 	_review_skeleton = next.skeleton
 	_review_model_id = model_id
+	if _actor_mode and not _actor_item_source.is_empty():
+		var model := _review_motion.get_parent() as Node3D
+		var source := _review_source if _review.library_path == _actor_item_source else ActorAnimations.library_for({"library":_actor_item_source}, true)
+		_actor_source_model = load(Profile.read(source).scene) as PackedScene
+		var library_view := _actor_equipment_library(source, _review_motion, _review_skeleton, _model_choice)
+		if library_view != null:
+			_actor_item_runtime = ActorItemRuntime.new()
+			_review_skeleton.add_child(_actor_item_runtime)
+			_actor_item_runtime.base_stance_source = func() -> Animation:
+				return _review_motion.get_animation(_review.reference_pose) if _review_motion.has_animation(_review.reference_pose) else null
+			var initial: StringName = _actor_desk.draft.starting_action_for(_actor_desk.entity.id) if _preview_starting_item else &""
+			var error := _actor_item_runtime.configure(library_view, model, initial)
+			if not error.is_empty(): _feedback(error)
+			elif not _preview_starting_item: _review_motion.mixer_applied.connect(_sync_actor_item)
+	_sync_held_fit()
+
+func _sync_actor_item() -> void:
+	if not is_instance_valid(_actor_item_runtime) or not _review_motion.has_animation(_review_clip): return
+	var id := _review_motion.assigned_animation
+	if not _review_motion.has_animation(id): return
+	var clip := _review_motion.get_animation(id)
+	_actor_item_runtime.preview_attachment(clip, _review_motion.current_animation_position)
+
 
 func _clear_native_stage() -> void:
+	if not _pose_preview.is_empty(): _finish_pose_preview(false)
+	if is_instance_valid(_return_picker): _return_picker.decision.emit(false)
+	_actor_item_runtime = null
 	if is_instance_valid(_fit_motion) and _fit_motion == _review_motion:
 		_clear_arm_fit()
 	if is_instance_valid(_review_motion) and sequence.playing == _review_motion: sequence.stop_playback()
@@ -1955,12 +2682,13 @@ func _refresh_portable_preview(previous: Preview = null) -> void:
 	_portable_preview = null
 	var source_path: String = Profile.read(library).scene
 	var matches := _model_choice.is_empty() or _model_choice == source_path
-	if not matches or FileAccess.file_exists(_visual_path(_selected_model_path())):
+	if not matches or not Characters.by_model(source_path).is_empty() or FileAccess.file_exists(_visual_path(_selected_model_path())):
 		_portable_preview = _build_portable_preview()
 	if matches or _portable_preview != null:
 		var current := _playback_stage()
 		if is_instance_valid(previous) and current != previous:
 			current.copy_playback_from(previous)
+		_refresh_motion_contexts(current)
 		_report_preview("")
 	else:
 		_report_preview("Эта модель несовместима с выбранной библиотекой. Выбери другую библиотеку или модель.")
@@ -1979,6 +2707,11 @@ func _build_portable_preview() -> Preview:
 	if view == null:
 		model.free()
 		return null
+	var target_rig := ReviewSet.skeleton_in(model)
+	var player := model.get_node("Motion") as AnimationPlayer
+	view = preload("res://scripts/ember_actor_animations.gd").with_running_context(view,scene,target_rig,player.get_node(player.root_node).get_path_to(target_rig))
+	Clavicles.install(target_rig)
+	WristVolume.use_on(ReviewSet.skeleton_in(model))
 	var preview := Preview.new()
 	stage.add_child(preview)
 	if not preview.open(view, {"avatar":model, "error":""}).is_empty():
@@ -1990,8 +2723,39 @@ func _build_portable_preview() -> Preview:
 	var parts: Array = _act_record(model_path).get("appearance_parts", {}).keys()
 	if published != null and not ActPreview.attach(model, published, null, [], parts):
 		published.free()
+	_shade_preview(model,preview.skeleton,model_path)
 	preview.assignments.diagnostic.connect(_feedback)
 	return preview
+
+func _shade_preview(model: Node3D, rig: Skeleton3D, path: String) -> void:
+	const Visual = preload("res://scripts/ember_hoshi_visual.gd")
+	const Hair = preload("res://scripts/ember_act_hair.gd")
+	if rig.find_bone("J_Bip_C_Head") < 0: return
+	var published: Node3D = model.get_meta("act_preview_visual") if model.has_meta("act_preview_visual") else null
+	var finishes: Dictionary = Visual.CharacterOutline.read(path).finishes
+	var roots := [model]
+	if published != null: roots.append(published)
+	for root: Node3D in roots:
+		var meshes := []
+		for mesh: MeshInstance3D in root.find_children("*","MeshInstance3D",true,false):
+			if not mesh.visible or (root != published and published != null and published.is_ancestor_of(mesh)): continue
+			meshes.append(mesh)
+		if meshes.is_empty(): continue
+		var outlines := {}
+		var materials: Array[ShaderMaterial] = []
+		var faces := Visual.shade_surfaces(meshes,model.get_meta("hoshi_styling",{}),model.global_basis.y.length(),
+			path == Visual.MIRA_AVATAR_PATH,root == published,outlines,materials)
+		Visual.apply_clothing_values(materials,finishes)
+		var controller := root.get_node_or_null("ActHairHighlights") as Hair
+		if controller == null:
+			var visual_rig := rig if root == model else ReviewSet.skeleton_in(root)
+			controller = Hair.attach(root,visual_rig,path if root == model else "",outlines,materials,faces)
+		else:
+			controller.bind_faces(faces)
+		if controller != null:
+			controller.preview_sun = preview_light
+			controller.refresh_light()
+
 
 func _report_preview(message: String) -> void:
 	_preview_error = message
@@ -2060,14 +2824,22 @@ func _catalog_entries(source: AnimationLibrary, path: String, pack: String) -> A
 	var entries: Array[Dictionary] = []
 	if source == null: return entries
 	var personal := path.begins_with(Profile.USER_DIR + "/")
+	var profile := Profile.read(source)
+	var shared := preload(ActorAnimations.EQUIPMENT_LIBRARY)
+	var base_profile := Profile.read(shared)
 	for id in source.get_animation_list():
 		var clip := source.get_animation(id)
+		if id == &"RESET" or not ActorDesk._keyed(clip): continue
+		var inherited := false
+		if path == ActorAnimations.EQUIPMENT_LIBRARY: pack = "Общие движения"
+		elif not profile.is_empty() and shared.has_animation(id):
+			inherited = ActorDesk._same_pose_tracks(shared.get_animation(id), clip, base_profile.rig.rest, profile.rig.rest)
 		var title := clip_title(clip, id)
 		var original := String(clip.get_meta(FIT_VARIANT, ""))
 		# Earlier fitted clips used an ID suffix and the word «вариант» in the title.
 		var legacy := String(id).contains("_variant") and title.contains(" · вариант")
 		entries.append({"path": path, "id": String(id), "title": title, "pack": pack,
-			"variant": personal and (not original.is_empty() or legacy), "original": original})
+			"inherited": inherited, "variant": personal and (not original.is_empty() or legacy), "original": original})
 	return entries
 
 
@@ -2104,6 +2876,7 @@ func _refresh_clip_list() -> void:
 		if not pack_filter.is_empty() and path != pack_filter: continue
 		if only_variants and not path.begins_with(Profile.USER_DIR + "/"): continue
 		for entry in _catalog_pack_entries(path, libraries.get_item_text(index)):
+			if pack_filter.is_empty() and entry.inherited: continue
 			if only_variants and not entry.variant: continue
 			var haystack: String = ("%s %s %s %s" % [entry.title, entry.id, entry.pack, entry.original]).to_lower().replace("_", " ")
 			var matches := true
@@ -2161,7 +2934,8 @@ func _exchange_library_clip(returning: bool) -> void:
 		_feedback("Для правки игровой библиотеки открой вкладку «Анимации» в редакторе Godot.")
 		return
 	if is_instance_valid(_review_motion) and _review_motion.has_animation(_review_clip):
-		native_blender_requested.emit(_review.editor_scene, _review_clip, returning)
+		if returning: _update_review_clip_blender()
+		else: _open_review_clip_blender()
 
 
 func _exchange_queue_clip(returning: bool) -> void:
@@ -2171,7 +2945,7 @@ func _exchange_queue_clip(returning: bool) -> void:
 	var playback := _playback_stage()
 	var motion := _review_motion if _review != null else playback.motion
 	var skeleton := _review_skeleton if _review != null else playback.skeleton
-	var profile := null if _review != null else playback.library
+	var profile := _review_source if _review != null and not Profile.read(_review_source).is_empty() else (null if _review != null else playback.library)
 	if not is_instance_valid(motion) or not is_instance_valid(skeleton):
 		_feedback("Сначала выбери модель для этой очереди.")
 		return
@@ -2181,7 +2955,8 @@ func _exchange_queue_clip(returning: bool) -> void:
 	if not job.is_empty() and (scene != job.scene or path != job.path):
 		_feedback("Выбери модель, на которой эта строка была открыта в Blender.")
 		return
-	var selected := {"player": motion, "skeleton": skeleton, "id": &"queue_clip", "library": profile}
+	var selected := {"player": motion, "skeleton": skeleton, "id": &"queue_clip", "library": profile, "record": _act_record(scene), "model": scene,"capture":false,
+		"at": motion.current_animation_position if motion.has_animation(motion.assigned_animation) else 0.0}
 	if returning:
 		if job.is_empty(): return
 		selected.directory = job.directory
@@ -2313,6 +3088,7 @@ func _open_catalog_clip(entry: Dictionary, play: bool) -> void:
 		if library == null or not library.has_animation(id): return
 		if picked != id: _select_clip(id)
 	elif _review_source.has_animation(id) and _review_clip != StringName(id):
+		if not _pose_preview.is_empty(): _finish_pose_preview(false)
 		_reset_arm_fit()
 		_review_clip = StringName(id)
 		if is_instance_valid(_review_motion) and not is_instance_valid(sequence.playing):
@@ -2471,6 +3247,7 @@ func _shortcut_input(event: InputEvent) -> void:
 
 func _update_state() -> void:
 	super._update_state()
+	_sync_held_fit()
 	caption.visible = not _actor_mode
 	if _review != null:
 		caption.text = "%s · %d движений" % [_review.title, clips.item_count]

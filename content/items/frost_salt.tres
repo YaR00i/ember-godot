@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "frost_salt"
+definition = {
+  "combatActionId": "frost_salt_scatter",
+  "iconId": "potion",
+  "id": "frost_salt",
+  "kind": "consumable",
+  "name": "Frost salt",
+  "nameRu": "Морозная соль",
+  "notesRu": "Замораживает связанную лужу и прерывает проводимость воды.",
+  "rarity": "uncommon",
+  "sellPrice": 3,
+  "slot": "none",
+  "stackMax": 5,
+  "useIn": "arena"
+}

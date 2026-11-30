@@ -31,6 +31,7 @@ enum Mode { CABLE, VINE, PIPE, CLIMB_ROPE, ICE }
 @export_range(0.0, 400.0, 1.0) var ice_acceleration := 175.0
 @export_range(0.0, 60.0, 1.0) var ice_steering := 29.0
 @export_group("")
+@export_storage var point_widths := PackedFloat32Array()
 @export_tool_button("Редактировать точки маршрута", "Path3D") var edit_route_points := _edit_route_points
 const Obstacle := preload("res://scripts/ember_pipe_obstacle.gd")
 const RopeSpan := preload("res://scripts/ember_rope_span.gd")
@@ -50,6 +51,7 @@ var _transfer_sign: Label3D
 var _air_samples: Array[Vector3] = []
 var _air_step := 0.0
 var _preview_key: Array = []
+var _width_stations := PackedFloat32Array()
 var _climb_reverse := false
 var _rope_material: ShaderMaterial
 var _rope_load := 0.0
@@ -88,7 +90,7 @@ func _process(_dt: float) -> void:
 				set_process(false)
 		return
 	var key := [_local_point(1.0), route_mode, radius, cross_section, segment_count,
-		left_vine, right_vine, transfer_start, transfer_end, _climb_anchor(), ice_width]
+		left_vine, right_vine, transfer_start, transfer_end, _climb_anchor(), ice_width, point_widths]
 	var path := _route_path()
 	if path != null:
 		key.append_array([path.transform, path.curve.bake_interval])
@@ -166,6 +168,42 @@ func route_length() -> float:
 	if path != null:
 		return path.curve.get_baked_length()
 	return landing.position.length() if is_instance_valid(landing) else 0.0
+
+
+func default_width() -> float:
+	match route_mode:
+		Mode.PIPE: return radius * 2.0
+		Mode.ICE: return ice_width
+		Mode.VINE: return 7.0
+		Mode.CABLE: return 1.2
+	return 0.0
+
+
+func _refresh_width_stations() -> void:
+	_width_stations.clear()
+	var path := _route_path()
+	if path == null or path.curve.point_count != point_widths.size(): return
+	var curve := path.curve
+	var length := curve.get_baked_length()
+	if length <= 0.0: return
+	_width_stations.append(0.0)
+	for index in range(1, curve.point_count - 1):
+		var station := curve.get_closest_offset(curve.get_point_position(index)) / length
+		_width_stations.append(maxf(_width_stations[-1], station))
+	_width_stations.append(1.0)
+
+
+func width_at(progress: float) -> float:
+	var fallback := default_width()
+	if _width_stations.is_empty() or _width_stations.size() != point_widths.size(): return fallback
+	var at := clampf(progress, 0.0, 1.0)
+	var index := clampi(_width_stations.bsearch(at), 1, _width_stations.size() - 1)
+	var start := _width_stations[index - 1]
+	var end := _width_stations[index]
+	var left := point_widths[index - 1]
+	var right := point_widths[index]
+	return lerpf(left if left > 0.0 else fallback, right if right > 0.0 else fallback,
+		inverse_lerp(start, end, at) if end > start else 0.0)
 
 
 func _local_point(progress: float) -> Vector3:
@@ -511,7 +549,7 @@ func rider_position(elapsed: float) -> Vector3:
 		var grip := _climb_span.sample(_climb_grip_progress(progress))
 		var hanging := grip - Vector3.UP * _climb_reach + _climb_outward() * _climb_unit * 0.22
 		return baseline.lerp(hanging, _climb_contact_weight(progress))
-	return baseline + global_basis * _wall_offset(_rider_angle(elapsed), _local_right(t)) if is_pipe() else baseline
+	return baseline + global_basis * _wall_offset(_rider_angle(elapsed), _local_right(t), t) if is_pipe() else baseline
 
 
 func begin_air_exit(step: float, at: Vector3) -> void:
@@ -560,8 +598,8 @@ func _sample_angle(elapsed: float) -> float:
 	return 0.0
 
 
-func _wall_offset(angle: float, right: Vector3) -> Vector3:
-	return radius * (Vector3.UP * (1.0 - cos(angle)) + right * sin(angle))
+func _wall_offset(angle: float, right: Vector3, progress: float) -> Vector3:
+	return width_at(progress) * 0.5 * (Vector3.UP * (1.0 - cos(angle)) + right * sin(angle))
 
 
 func _place_obstacles() -> void:
@@ -572,7 +610,7 @@ func _place_obstacles() -> void:
 			var angle := deg_to_rad(child.wall_angle)
 			var forward := _local_forward(progress)
 			var right := _local_right(progress)
-			child.position = _local_point(progress) + _wall_offset(angle, right)
+			child.position = _local_point(progress) + _wall_offset(angle, right, progress)
 			if not forward.is_zero_approx():
 				var up := _surface_normal(angle, forward, right)
 				child.basis = Basis(forward, up, forward.cross(up)).orthonormalized()
@@ -591,7 +629,7 @@ func ride_camera_origin(elapsed: float, torso: Vector3) -> Vector3:
 		camera_center += pipe_forward() * (behind * route_length())
 	var right := global_basis * _local_right(maxf(behind, 0.0))
 	var lateral := right * (torso - center).dot(right)
-	return camera_center + Vector3.UP * radius + lateral * 0.4
+	return camera_center + Vector3.UP * width_at(behind) * 0.5 + lateral * 0.4
 
 
 func ride_camera_target(elapsed: float, torso: Vector3) -> Vector3:
@@ -603,10 +641,11 @@ func ride_camera_target(elapsed: float, torso: Vector3) -> Vector3:
 	var lead := route_point(ahead) - center
 	if ahead > 1.0:
 		lead += pipe_forward(duration()) * ((ahead - 1.0) * route_length())
-	return (center + Vector3.UP * radius * 0.75).lerp(torso, 0.55) + lead
+	return (center + Vector3.UP * width_at(progress) * 0.375).lerp(torso, 0.55) + lead
 
 
 func _refresh_geometry() -> void:
+	_refresh_width_stations()
 	if route_mode == Mode.ICE and route_length() >= 1.0:
 		_build_ice()
 	elif is_instance_valid(_ice_body):
@@ -653,8 +692,8 @@ func _build_ice() -> void:
 	for index in strips:
 		var t0 := float(index) / strips
 		var t1 := float(index + 1) / strips
-		var edge0 := _local_right(t0) * ice_width * 0.5
-		var edge1 := _local_right(t1) * ice_width * 0.5
+		var edge0 := _local_right(t0) * width_at(t0) * 0.5
+		var edge1 := _local_right(t1) * width_at(t1) * 0.5
 		var a := _local_point(t0) - edge0
 		var b := _local_point(t0) + edge0
 		var c := _local_point(t1) - edge1
@@ -699,7 +738,7 @@ func _build_line() -> void:
 		_rope_material = ShaderMaterial.new()
 		_rope_material.shader = RopeShader
 		material = _rope_material
-	_line.mesh = _build_sweep(material, PI, 8, 24 if _rope_material != null else 1, 3.5 if is_vine() else 0.6, _line_height())
+	_line.mesh = _build_sweep(material, PI, 8, 24 if _rope_material != null else 1, _line_height())
 	if supports_transfers() and (not left_vine.is_empty() or not right_vine.is_empty()):
 		if not is_instance_valid(_transfer_sign):
 			_transfer_sign = Label3D.new()
@@ -725,10 +764,10 @@ func _build_shell() -> void:
 		_shell = MeshInstance3D.new()
 		_shell.name = "PipeShell"
 		add_child(_shell)
-	_shell.mesh = _build_sweep(material, PI if cross_section == 1 else 1.85, 24, segment_count, radius, radius)
+	_shell.mesh = _build_sweep(material, PI if cross_section == 1 else 1.85, 24, segment_count, 0.0)
 
 
-func _build_sweep(material: Material, half_arc: float, sides: int, divisions: int, sweep_radius: float, center_height: float) -> ImmediateMesh:
+func _build_sweep(material: Material, half_arc: float, sides: int, divisions: int, center_height: float) -> ImmediateMesh:
 	var mesh := ImmediateMesh.new()
 	if _route_path() != null:
 		divisions = clampi(ceili(route_length() / 3.0), divisions, 256)
@@ -736,8 +775,10 @@ func _build_sweep(material: Material, half_arc: float, sides: int, divisions: in
 	for segment in divisions:
 		var t0 := float(segment) / divisions
 		var t1 := float(segment + 1) / divisions
-		var start := _local_point(t0) + Vector3.UP * center_height
-		var end := _local_point(t1) + Vector3.UP * center_height
+		var radius0 := width_at(t0) * 0.5
+		var radius1 := width_at(t1) * 0.5
+		var start := _local_point(t0) + Vector3.UP * (radius0 if is_pipe() else center_height)
+		var end := _local_point(t1) + Vector3.UP * (radius1 if is_pipe() else center_height)
 		var right0 := _local_right(t0)
 		var right1 := _local_right(t1)
 		var forward := _local_forward((t0 + t1) * 0.5)
@@ -746,10 +787,10 @@ func _build_sweep(material: Material, half_arc: float, sides: int, divisions: in
 		for side in sides:
 			var a := lerpf(-half_arc, half_arc, float(side) / sides)
 			var b := lerpf(-half_arc, half_arc, float(side + 1) / sides)
-			var p0 := start + sweep_radius * (-up0 * cos(a) + right0 * sin(a))
-			var p1 := end + sweep_radius * (-up1 * cos(a) + right1 * sin(a))
-			var p2 := start + sweep_radius * (-up0 * cos(b) + right0 * sin(b))
-			var p3 := end + sweep_radius * (-up1 * cos(b) + right1 * sin(b))
+			var p0 := start + radius0 * (-up0 * cos(a) + right0 * sin(a))
+			var p1 := end + radius1 * (-up1 * cos(a) + right1 * sin(a))
+			var p2 := start + radius0 * (-up0 * cos(b) + right0 * sin(b))
+			var p3 := end + radius1 * (-up1 * cos(b) + right1 * sin(b))
 			var angle := (a + b) * 0.5
 			var normal := ((up0 + up1).normalized() * sin(angle) + (right0 + right1).normalized() * cos(angle)).cross(forward).normalized()
 			var corners := [p0, p1, p2, p2, p1, p3]

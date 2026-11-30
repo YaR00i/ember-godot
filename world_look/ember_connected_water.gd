@@ -20,8 +20,12 @@ const INLET_FADE_IN := 0.55
 const INLET_FADE_OUT := 0.9
 const MarineBoundaries := preload("res://world_look/ember_marine_boundaries.gd")
 const NativeBake := preload("res://world_look/ember_native_water_bake.gd")
+const TerrainRunoff := preload("res://world_look/ember_runoff_terrain.gd")
+
+enum WaterMode { AUTHORED, OFF, GRID }
 
 @export var map: EmberMapLoader
+@export_enum("Штатная вода", "Выключена", "Сетка и глубина") var water_mode: int = WaterMode.AUTHORED
 @export var player_path: NodePath = ^"../Player"
 @export_range(0.0, 1.0, 0.01) var river_foam_strength := 0.64
 @export_range(0.0, 2.0, 0.01) var river_wave_strength := 1.0
@@ -125,13 +129,116 @@ var inlet_time := 0.0
 var inlet_turbulence := FastNoiseLite.new()
 
 @export_file("*.res") var prepared_water_path := ""
+@export_group("Сток по рельефу", "runoff_")
+## Уровень и начальный объём берутся из существующей поверхности озера.
+@export_node_path("MeshInstance3D") var runoff_source: NodePath
+@export var runoff_bounds := Rect2()
+@export_range(0.3, 4.0, 0.05, "suffix:м") var runoff_spacing := 0.5
+@export_range(0.0, 40.0, 0.5, "suffix:м³/с") var runoff_discharge := 7.0
+## Высота ветровых волн на внешней границе (Hs), 0 — штиль.
+@export_range(0.0, 1.5, 0.05, "suffix:м") var runoff_wave_height := 0.0:
+	set(value):
+		runoff_wave_height = clampf(value, 0.0, 1.5)
+		if is_instance_valid(runoff):
+			runoff.configure_waves(runoff_wave_height, runoff_wave_period, runoff_wave_edge)
+@export_range(3.0, 12.0, 0.25, "suffix:с") var runoff_wave_period := 6.0
+@export_enum("Запад", "Восток", "Север", "Юг") var runoff_wave_edge := 1
+## Производное начальное состояние. Правка высот или источника делает его неактуальным.
+@export_file("*.res") var runoff_prepared_path := ""
+## Запускает течение сразу после подключения начального состояния в игре.
+@export var runoff_flow_on_start := false
+## Только прежние поверхности воды, которые покрывает этот расчёт.
+@export var runoff_replaces: Array[NodePath] = []
+## Подвижные заслонки и другие поверхности, через которые вода может перелиться.
+@export_node_path("MeshInstance3D") var runoff_barriers: Array[NodePath] = []
+
+@export_group("Нормали воды", "runoff_normal_")
+## Выраженность наклонов поверхности, рассчитанной симуляцией.
+@export_range(0.0, 2.0, 0.05) var runoff_normal_swell := 1.0
+## Выраженность мелкой ряби, направленной по ветру.
+@export_range(0.0, 2.0, 0.05) var runoff_normal_ripples := 1.0
+## Размер мелкой ряби. Геометрия воды при этом не меняется.
+@export_range(0.5, 2.5, 0.05) var runoff_normal_ripple_size := 1.0
+## Рисунок поверхности. Бесшовная карта также следует течению в канале и реке.
+@export_enum("Ячейки", "Изогнутые гребни", "Стоячие гребни", "Бегущая рябь", "Бесшовная карта") var runoff_normal_ripple_pattern := 0
+## 0 оставляет выбранные гребни, 1 заменяет их ячейками. Работает для трёх вариантов гребней.
+@export_range(0.0, 1.0, 0.01) var runoff_normal_ripple_cell_blend := 0.0
+## Меняет местами вершины и впадины ветровой ряби.
+@export var runoff_normal_ripple_invert := false
+## Скорость анимации рисунка. 0 фиксирует фазу.
+@export_range(0.0, 2.5, 0.05) var runoff_normal_ripple_speed := 1.0
+## Ширина гребней в ячеистом рисунке.
+@export_range(0.5, 2.0, 0.01) var runoff_normal_ripple_ridge_width := 1.0
+## Округлость стыков ячеек.
+@export_range(0.0, 1.0, 0.01) var runoff_normal_ripple_corner_softness := 0.45
+## Различия в размере и форме ячеек.
+@export_range(0.0, 1.0, 0.01) var runoff_normal_ripple_shape_variation := 1.0
+## Различия в глубине соседних ячеек.
+@export_range(0.0, 1.0, 0.01) var runoff_normal_ripple_height_variation := 1.0
+
+@export_group("Прозрачность воды", "runoff_optics_")
+@export var runoff_optics_enabled := true:
+	set(value):
+		runoff_optics_enabled = value
+		if is_instance_valid(runoff): runoff.set_optics_visible(value)
+## Чем выше значение, тем дальше видно дно сквозь воду.
+@export_range(0.5, 12.0, 0.1, "suffix:м") var runoff_optics_visibility := 3.6
+## Сила смещения рисунка дна из-за наклона воды. 0 оставляет только поглощение.
+@export_range(0.0, 1.5, 0.05) var runoff_optics_refraction := 0.85
+
+@export_group("Отражение воды", "runoff_reflection_")
+@export var runoff_reflection_enabled := true:
+	set(value):
+		runoff_reflection_enabled = value
+		if is_instance_valid(runoff): runoff.set_reflection_visible(value)
+## Сила отражения неба. Угол камеры учитывается по Френелю.
+@export_range(0.0, 1.0, 0.05) var runoff_reflection_sky := 0.82
+## Яркость солнечного блика на поверхности.
+@export_range(0.0, 2.0, 0.05) var runoff_reflection_glint := 0.85
+## Шероховатость поверхности для солнечного блика. Меньше значение — уже блик.
+@export_range(0.10, 0.35, 0.01) var runoff_reflection_roughness := 0.12
+
+@export_group("Аэрация воды", "runoff_aeration_")
+@export var runoff_aeration_enabled := true:
+	set(value):
+		runoff_aeration_enabled = value
+		if is_instance_valid(runoff): runoff.set_aeration_visible(value)
+## Насколько пузырьки осветляют воду и скрывают дно после срыва волны.
+@export_range(0.0, 1.5, 0.05) var runoff_aeration_strength := 0.75
+
+@export_group("Каустики дна", "runoff_caustic_")
+## Показывает световой рисунок в режиме «Сетка и глубина» и в предпросмотре стартовой воды.
+@export var runoff_caustic_enabled := false:
+	set(value):
+		runoff_caustic_enabled = value
+		if is_instance_valid(runoff): runoff.set_caustics_visible(value)
+## Чем выше значение, тем шире светлые прожилки.
+@export_range(0.65, 1.65, 0.01) var runoff_caustic_line_width := 1.0
+## Понизь, чтобы края прожилок стали чётче. Единица оставляет мягкий переход.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_edge_softness := 1.0
+## Понизь, чтобы в рисунке появились более угловатые формы.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_roundness := 1.0
+## Чем выше значение, тем крупнее рисунок на дне.
+@export_range(0.5, 2.5, 0.01) var runoff_caustic_pattern_size := 1.0
+## Разница яркости светлых прожилок и тёмных участков.
+@export_range(0.0, 1.25, 0.01) var runoff_caustic_contrast := 1.0
+## 0 — мягкие пятна, 1 — связная сетка. Промежуточные значения смешивают оба рисунка.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_grid_blend := 0.0
+## Скругляет стыки прожилок сетки. Edge Softness смягчает переход по ширине линии.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_corner_softness := 0.45
+## Разброс формы и размера ячеек связной сетки.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_cell_shape_variation := 1.0
+## Разброс силы светового рисунка между ячейками связной сетки.
+@export_range(0.0, 1.0, 0.01) var runoff_caustic_cell_brightness_variation := 0.45
+
 var water_bake_used := false
 var water_bake_error := OK
+var runoff: Node3D
 
 
 func _ready() -> void:
 	set_physics_process(false)
-	if map != null: initialize.call_deferred()
+	if map != null and water_mode != WaterMode.OFF: initialize.call_deferred()
 
 
 func initialize() -> void:
@@ -140,6 +247,12 @@ func initialize() -> void:
 	terrain = map.authored_terrain3d as Terrain3D
 	if terrain == null: return
 	var original := terrain.ocean_material as ShaderMaterial
+	if water_mode == WaterMode.GRID:
+		terrain.ocean_enabled = false
+		_hide_replaced_water()
+		water_level = float(original.get_shader_parameter("sea_level")) if original != null and original.shader == Water.WaterShader else 0.0
+		if RenderingServer.get_rendering_device() != null: await _enable_runoff()
+		return
 	if not terrain.ocean_enabled:
 		var site := Site.new(map)
 		if Water.targets(site, "").is_empty() and Water._lake_meshes(site).is_empty(): return
@@ -178,8 +291,38 @@ func initialize() -> void:
 	RenderingServer.frame_pre_draw.connect(update_surface_contact)
 	set_physics_process(true)
 
+func _hide_replaced_water() -> void:
+	var lake := get_node_or_null(runoff_source) as MeshInstance3D
+	if lake != null: lake.hide()
+	for surface in TerrainRunoff.replaced_surfaces(Site.new(map), self, Site.Plan.read(map)):
+		surface.hide()
+
+func _enable_runoff() -> bool:
+	var solver := TerrainRunoff.build(self, map, self, Site.Plan.read(map), runoff_prepared_path)
+	if solver == null: return false
+	var deadline := Time.get_ticks_msec() + 6000
+	while not solver.initialized and solver.failure.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if not solver.initialized:
+		push_warning("Terrain runoff could not start. " + solver.failure)
+		solver.queue_free()
+		return false
+	runoff = solver
+	if runoff_flow_on_start: solver.active = true
+	if not is_instance_valid(player):
+		player = get_node_or_null(player_path) as EmberPlayer
+	if is_instance_valid(player) and terrain.get_clipmap_target() == null:
+		terrain.set_clipmap_target(player)
+	add_to_group(&"ember_terrain_water")
+	set_physics_process(true)
+	return true
 
 func battle_surface_at(point: Vector3) -> float:
+	if is_instance_valid(runoff):
+		if runoff.bounds.has_point(Vector2(point.x, point.z)): return runoff.surface_at(point)
+		var height := terrain.data.get_height(point)
+		if terrain.ocean_enabled and (not is_finite(height) or height < water_level): return water_level
+		return -INF
 	return flow.top_surface_at(point)
 
 
@@ -199,6 +342,7 @@ func sync_sea_waves() -> void:
 
 func _sync_world_light() -> void:
 	var sun := terrain.light_target as DirectionalLight3D
+	if sun == null: sun = map.world_sun_node()
 	var direction := sun.global_basis.z.normalized() if sun != null else Vector3(-0.4, 0.67, 0.63).normalized()
 	var color := sun.light_color if sun != null else Color.WHITE
 	var environment_node := map.world_environment_node()
@@ -476,6 +620,11 @@ func _update_local_observer() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player): player = get_node_or_null(player_path) as EmberPlayer
+	if is_instance_valid(runoff):
+		if is_instance_valid(player):
+			var velocity := player.get_real_velocity()
+			runoff.disturb(player.global_position, Vector2(velocity.x, velocity.z).length())
+		return
 	_update_local_observer()
 	if is_instance_valid(player): inject_contact(delta)
 	wave_elapsed += delta

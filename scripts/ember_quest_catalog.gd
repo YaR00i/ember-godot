@@ -88,6 +88,13 @@ static func matches_progress_condition(rule: Dictionary, flags: Dictionary) -> b
 	return false
 
 
+static func objective_state(quest_id: String, objective_id: String, flags: Dictionary, inventory: Dictionary = {}) -> Dictionary:
+	if quest_id.is_empty() or objective_id.is_empty(): return {}
+	for objective: Dictionary in projection(definition(quest_id), flags, inventory).objectives:
+		if str(objective.id) == objective_id: return objective
+	return {}
+
+
 static func projection(definition_value: Dictionary, flags: Dictionary, inventory: Dictionary = {}) -> Dictionary:
 	var quest_id := str(definition_value.get("id", "")).strip_edges()
 	var status_flag_id := status_flag_id_for(definition_value)

@@ -77,6 +77,19 @@ func _run() -> void:
 		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: carry / battle plate / passage / return")
 		quit(0 if errors.is_empty() else 1)
 		return
+	if "--movement-default" in OS.get_cmdline_user_args():
+		state.set_active_hero_ids(["protagonist", "mira"], false)
+		await test_movement_default()
+		if errors.is_empty(): print("CHAPTER1 MOVEMENT PASS: responsive default, Kai and Mira, F12 comparison")
+		quit(0 if errors.is_empty() else 1)
+		return
+	if "--wrist-volume" in OS.get_cmdline_user_args():
+		state.set_active_hero_ids(["protagonist", "mira"], false)
+		state.set_exploration_leader("mira")
+		await test_mira_wrist_volume()
+		if errors.is_empty(): print("CHAPTER1 WRISTS PASS: idle, draw, grip and stow use the shortest arc")
+		quit(0 if errors.is_empty() else 1)
+		return
 	if "--fishing" in OS.get_cmdline_user_args():
 		await test_coast_fishing()
 		if errors.is_empty(): print("CHAPTER1 BLOCKOUT PASS: coast fishing / cooking / Mira / cold save")
@@ -289,6 +302,82 @@ func goto_map(id: String) -> bool:
 	Transition.clear_for_test()
 	if not check(change_scene_to_file(Transition.scene_path(id)) == OK, "cannot load " + id): return false
 	return await wait_map(id)
+
+func test_movement_default() -> void:
+	if not await goto_map("chapter1_tide_cave"):
+		return
+	var player := current_scene.get_node("Player") as EmberPlayer
+	check(player.controlled_hero_id == "protagonist" and player._responsive_movement,
+		"Kai did not start in the responsive mode")
+	player.cycle_controlled_hero()
+	await physics_ticks(5)
+	check(player.controlled_hero_id == "mira" and player._responsive_movement,
+		"Mira did not retain the responsive mode")
+	check(is_instance_valid(player._hoshi_visual) and player._hoshi_visual.uses_gait_transitions(),
+		"Mira's normal exploration rig did not load")
+	check(not player._ui_blocks_movement() and player.is_processing_unhandled_input(),
+		"normal exploration is not accepting keyboard input")
+	var toggle := InputEventKey.new()
+	toggle.keycode = KEY_F12
+	toggle.physical_keycode = KEY_F12
+	toggle.pressed = true
+	Input.parse_input_event(toggle)
+	Input.flush_buffered_events()
+	await process_frame
+	check(not player._responsive_movement, "F12 did not switch ordinary play to the previous mode")
+	toggle = toggle.duplicate() as InputEventKey
+	toggle.pressed = false
+	Input.parse_input_event(toggle)
+	Input.flush_buffered_events()
+	await process_frame
+	toggle = toggle.duplicate() as InputEventKey
+	toggle.pressed = true
+	Input.parse_input_event(toggle)
+	Input.flush_buffered_events()
+	await process_frame
+	check(player._responsive_movement, "F12 did not restore the responsive mode")
+
+
+func test_mira_wrist_volume() -> void:
+	if not await goto_map("chapter1_tide_cave"):
+		return
+	var player := current_scene.get_node("Player") as EmberPlayer
+	var visual := player._hoshi_visual
+	if not check(visual != null and visual.skeleton.has_node("MiraWristVolume"), "Mira's wrist rig is missing"):
+		return
+	for frame in 90:
+		if player.is_on_floor() and not visual._falling:
+			break
+		await physics_frame
+	if not check(player.is_on_floor() and not visual._falling, "Mira did not settle on the cave floor"):
+		return
+	var rig: Skeleton3D = visual.skeleton
+	var statistics := {"samples": 0, "error": 0.0}
+	var read_pose := func():
+		statistics.samples += 1
+		for side in ["L", "R"]:
+			var hand := rig.find_bone("J_Bip_%s_Hand" % side)
+			var forearm := rig.get_bone_parent(hand)
+			var middle := rig.find_bone("MiraWrist_%s_4" % side)
+			var neutral := rig.get_bone_global_pose(forearm) * rig.get_bone_rest(hand)
+			var start := neutral.basis.orthonormalized().get_rotation_quaternion()
+			var end := rig.get_bone_global_pose(hand).basis.orthonormalized().get_rotation_quaternion()
+			var helper := rig.get_bone_global_pose(middle).basis.orthonormalized().get_rotation_quaternion()
+			var expected := start.angle_to(end) * (4.0 / 9.0)
+			statistics.error = maxf(statistics.error, absf(start.angle_to(helper) - expected))
+	rig.skeleton_updated.connect(read_pose)
+	await create_timer(0.25).timeout
+	var transition_seconds: float = visual._staff_draw_seconds() + 0.25
+	check(visual.review_staff_transition(true), "could not draw Mira's staff")
+	await create_timer(transition_seconds).timeout
+	check(not visual.staff_needs_draw(), "Mira's staff did not reach the grip")
+	check(visual.review_staff_transition(false), "could not stow Mira's staff")
+	await create_timer(transition_seconds).timeout
+	check(visual.staff_needs_draw(), "Mira's staff did not return to the holster")
+	rig.skeleton_updated.disconnect(read_pose)
+	check(statistics.samples > 20 and rad_to_deg(statistics.error) < 0.5,
+		"wrist helper exceeded the shortest arc: %.2f degrees" % rad_to_deg(statistics.error))
+
 
 func travel(row: Dictionary) -> bool:
 	var scene = current_scene
@@ -1110,6 +1199,28 @@ func test_companion_passage(path: NodePath, action: String, actor: String, compa
 	var far_position := far.global_position + Vector3(0, 0, 5)
 	var fixed_key: String = circuit.latch_flag_key("secured")
 	print("CAVE PASSAGE ", path, " / ", actor, " + ", companion)
+	if action == "door":
+		if player.controlled_hero_id != companion:
+			cave_key(KEY_TAB, &"")
+			await physics_ticks(8)
+		if not await cave_walk_to(player, near_position): return false
+		var followers := player.party_followers as EmberPartyFollowers
+		var interact := near.get_node("MechanismLeverInput") as EmberInteract
+		if not check(player._nearest() == interact and player.controlled_hero_id == companion
+				and interact.prompt_for(companion) == "Удерживать механизм", "Mira did not get a direct hold prompt"): return false
+		cave_key(KEY_F, &"interact")
+		await physics_ticks(40)
+		if not check(followers.leader_holds(near) and circuit.component(action).openness > 0.99,
+			"Mira could not hold the lever herself"): return false
+		cave_key(KEY_TAB, &"")
+		await physics_ticks(8)
+		if not check(player.controlled_hero_id == actor and followers.holding_at(near)
+				and circuit.component(action).openness > 0.99, "switching to Kai lost Mira's held lever"): return false
+		if not await cave_walk_to(player, near_position): return false
+		cave_key(KEY_F, &"interact")
+		await physics_ticks(70)
+		if not check(not followers.assigned_to(near) and circuit.component(action).openness < 0.01,
+			"recalling Mira after handoff did not close the passage"): return false
 	if not await cave_walk_to(player, near_position): return false
 	if player.controlled_hero_id != actor:
 		cave_key(KEY_TAB, &"")
@@ -1398,8 +1509,9 @@ func test_pressure_battle() -> void:
 	routing.units.protagonist.cell = Vector2i.ZERO
 	var around := Grid.movement_path(routing, "protagonist", Vector2i.RIGHT)
 	check(not around.is_empty() and around.size() > 2, "movement did not route around thin wall")
-	var gate_cell: Vector2i = snapshot.pressureGate.gateCell
-	var plate_cell: Vector2i = snapshot.pressureGate.plateCell
+	var bindings: Dictionary = snapshot.mechanisms[circuit.circuit_id].cells
+	var gate_cell: Vector2i = bindings.door
+	var plate_cell: Vector2i = bindings.plate
 	if not check(snapshot.holds.get("protagonist", "") == CRATE and crate.combat_suspended, "battle lost carried crate"): return
 	check(Grid.is_blocked(snapshot, gate_cell) and Grid.movement_path(snapshot, "protagonist", gate_cell).is_empty(), "closed gate allowed movement")
 	check(circuit.openness < 0.01, "physical gate started open")
@@ -1408,8 +1520,10 @@ func test_pressure_battle() -> void:
 		var weights := snapshot.duplicate(true)
 		var old_cell: Vector2i = weights.units[unit_id].cell
 		weights.units[unit_id].cell = plate_cell
+		Combat.Mechanisms.advance(weights, 0.0)
 		check(not Grid.is_blocked(weights, gate_cell), "%s did not activate the plate" % unit_id)
 		weights.units[unit_id].cell = old_cell
+		Combat.Mechanisms.advance(weights, 0.0)
 		check(Grid.is_blocked(weights, gate_cell), "%s left the plate active" % unit_id)
 	hud._state.units.protagonist.nextAt = 9000.0
 	hud._state.units.shore_boar.nextAt = 9000.0
@@ -1590,7 +1704,7 @@ func test_pressure_battle() -> void:
 	check(EmberCombatTransition.finish(self, "victory", state, hud.state_snapshot()) == OK, "could not return from combat")
 	await physics_ticks(55)
 	check(not state.combat_party_locked and not crate.combat_suspended and state.flags.get("chapter1_tide_pressure_defeated", false), "world did not restore after victory")
-	check(circuit.combat_plate_signal == null and circuit.pressed and circuit.openness > 0.99,
+	check(not circuit._battle_active and circuit.pressed and circuit.openness > 0.99,
 		"returned crate did not keep gate open: crate=%s plate=%s mask=%d" % [crate.global_position, circuit.get_node("WeightPlate").global_position, crate.collision_mask])
 	var cold := EmberExploreState.new()
 	cold.storage_root = state.storage_root

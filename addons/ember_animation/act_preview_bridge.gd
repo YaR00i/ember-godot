@@ -52,10 +52,35 @@ static func load_visual(path: String) -> Node3D:
 	if document.append_from_file(path, state) != OK: return null
 	var node := document.generate_scene(state) as Node3D
 	if node == null: return null
+	_restore_morph_defaults(state, node)
 	if ReviewSet.skeleton_in(node) == null:
 		node.free()
 		return null
 	return node
+
+
+static func _restore_morph_defaults(state: GLTFState, root: Node3D) -> void:
+	var instances := {}
+	for instance: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if instance.mesh == null or instance.mesh.get_blend_shape_count() == 0: continue
+		if not instances.has(instance.mesh): instances[instance.mesh] = []
+		instances[instance.mesh].append(instance)
+	var nodes := state.get_nodes()
+	var meshes := state.get_meshes()
+	var node_data: Array = state.json.get("nodes", [])
+	for index in nodes.size():
+		var node: GLTFNode = nodes[index]
+		if node.mesh < 0: continue
+		var source: GLTFMesh = meshes[node.mesh]
+		var weights: Variant = node_data[index].get("weights", source.blend_weights)
+		if weights.is_empty(): continue
+		# Godot replaces skinned import nodes. Use the final mesh and the imported node name.
+		var owners: Array = instances.get(source.mesh.get_mesh(), [])
+		for instance: MeshInstance3D in owners:
+			if owners.size() > 1 and String(instance.name) != node.resource_name: continue
+			if instance.mesh.get_blend_shape_count() != weights.size(): continue
+			for shape in weights.size():
+				instance.set_blend_shape_value(shape, weights[shape])
 
 
 static func bone_matches(source: Skeleton3D, target: Skeleton3D) -> Array:
@@ -124,20 +149,25 @@ static func attach(model: Node3D, visual: Node3D, source: Skeleton3D = null, ori
 	if matches.is_empty(): return false
 	var source_frame := _model_frame(source, model)
 	var target_frame := visual.transform * _model_frame(target, visual)
-	var originals: Dictionary = old.get("visibility", {}) if not old.is_empty() else {}
-	if old.is_empty():
-		# Runtime passes its authored render meshes before it creates equipment.
-		var meshes := original_meshes if not original_meshes.is_empty() else model.find_children("*", "MeshInstance3D", true, false)
-		for mesh: MeshInstance3D in meshes:
-			if not parts.is_empty() and String(mesh.name) not in parts: continue
-			originals[mesh] = mesh.visible
-			mesh.hide()
-	else:
+	# Keep the base render set across publications. Equipment added later has its own owner.
+	var meshes: Array = old.get("base_meshes", original_meshes)
+	if old.is_empty() and meshes.is_empty():
+		meshes = model.find_children("*", "MeshInstance3D", true, false)
+	if not old.is_empty():
+		for mesh: MeshInstance3D in old.visibility:
+			if is_instance_valid(mesh): mesh.visible = old.visibility[mesh]
 		var previous: Node3D = old.visual
 		source.skeleton_updated.disconnect(old.transfer)
 		model.remove_child(previous)
 		previous.queue_free()
+	var originals := {}
+	for mesh: MeshInstance3D in meshes:
+		if not is_instance_valid(mesh): continue
+		if not parts.is_empty() and String(mesh.name) not in parts: continue
+		originals[mesh] = mesh.visible
+		mesh.hide()
 	model.add_child(visual)
+	preload("res://addons/animation_workshop/humanoid_arm_skin.gd").install(target)
 	model.set_meta("act_preview_visual", visual)
 	if not native: Hair.attach_exported(visual, target)
 	var joints := [] if native else _joint_rules(visual, target)
@@ -145,6 +175,36 @@ static func attach(model: Node3D, visual: Node3D, source: Skeleton3D = null, ori
 	var target_to_rest := source_frame.affine_inverse() * target_frame
 	var poses: Array[Transform3D] = []
 	if native: poses.resize(matches.size())
+	# Mounts need the visible socket during IK, before skeleton_updated copies
+	# the finished pose. Evaluate only that joint's ancestors on demand.
+	var mapped := {}
+	if not native and parts.is_empty():
+		for link in matches:
+			mapped[link[0]] = link[3] * link[2].affine_inverse()
+	var chains := {}
+	if source.has_meta("workshop_socket_pose"): source.remove_meta("workshop_socket_pose")
+	if native and parts.is_empty():
+		var offsets := {}
+		for link in matches: offsets[link[0]] = link[1] * target_to_rest * link[2]
+		var native_pose := func(bone: int) -> Transform3D:
+			return source.global_transform * source.get_bone_global_pose(bone) * offsets.get(bone, Transform3D.IDENTITY)
+		source.set_meta("workshop_socket_pose", native_pose)
+	elif not mapped.is_empty():
+		var socket_pose := func(bone: int) -> Transform3D:
+			if not mapped.has(bone): return source.global_transform * source.get_bone_global_pose(bone)
+			if not chains.has(bone):
+				var chain := PackedInt32Array()
+				var cursor := bone
+				while cursor >= 0 and mapped.has(cursor):
+					chain.append(cursor)
+					cursor = source.get_bone_parent(cursor)
+				chain.reverse()
+				chains[bone] = chain
+			var result := target.global_transform
+			for joint: int in chains[bone]:
+				result = result * mapped[joint] * source.get_bone_pose(joint)
+			return result
+		source.set_meta("workshop_socket_pose", socket_pose)
 	var transfer := func():
 		if not is_instance_valid(target): return
 		if native:
@@ -165,7 +225,7 @@ static func attach(model: Node3D, visual: Node3D, source: Skeleton3D = null, ori
 			target.set_bone_pose(to, bind * change)
 		_apply_joints(target, joints)
 	source.skeleton_updated.connect(transfer)
-	model.set_meta(BINDING, {"source":source, "visual":visual, "transfer":transfer, "visibility":originals})
+	model.set_meta(BINDING, {"source":source, "visual":visual, "transfer":transfer, "visibility":originals, "base_meshes":meshes})
 	transfer.call()
 	return true
 
@@ -173,6 +233,7 @@ static func attach(model: Node3D, visual: Node3D, source: Skeleton3D = null, ori
 static func detach(model: Node3D) -> void:
 	var old: Dictionary = model.get_meta(BINDING, {})
 	if old.is_empty(): return
+	if old.source.has_meta("workshop_socket_pose"): old.source.remove_meta("workshop_socket_pose")
 	old.source.skeleton_updated.disconnect(old.transfer)
 	model.remove_child(old.visual)
 	old.visual.queue_free()

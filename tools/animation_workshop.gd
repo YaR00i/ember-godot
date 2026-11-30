@@ -73,7 +73,10 @@ func open_native_review(set_path: String, model_id: String) -> Dictionary:
 
 func open_profile_review(library: AnimationLibrary) -> Dictionary:
  if library == null: return {}
- var world := await open_review_world("profile-game-review")
+ var model: String = preload("res://addons/animation_workshop/profile.gd").read(library).get("scene","")
+ var record := preload("res://scripts/ember_character_library.gd").by_model(model)
+ var hero: String = record.id if record.get("kind","") == "hero" else "mira"
+ var world := await open_review_world("profile-game-review",hero)
  if world == null: return {}
  var player: CharacterBody3D = world.get("_player")
  if not is_instance_valid(player) or not player.apply_animation_profile(library): return {}
@@ -81,12 +84,13 @@ func open_profile_review(library: AnimationLibrary) -> Dictionary:
 
 func open_review_world(folder: String, actor := "mira") -> Node:
  var progress := root.get_node_or_null("EmberExploreProgress") as EmberExploreState
+ var lead := "protagonist" if actor == "protagonist" else "mira"
  if progress != null:
   progress.set_meta("world_canvas_storage_root", "user://animation-workshop".path_join(folder))
   progress.persistence_enabled = false
   progress.restore_enabled = false
   progress.set_active_hero_ids(["protagonist", "mira"], false)
-  progress.set_exploration_leader("protagonist" if actor == "protagonist" else "mira")
+  progress.set_exploration_leader(lead)
  var scene := load(ProjectSettings.get_setting("application/run/main_scene")) as PackedScene
  if scene == null: return null
  var world := scene.instantiate()
@@ -98,6 +102,12 @@ func open_review_world(folder: String, actor := "mira") -> Node:
   await process_frame
   var prepared: bool = not world.has_method("is_world_preparation_complete") or world.is_world_preparation_complete()
   if prepared and is_instance_valid(world.get("_player")) and (map == null or not map._native_terrain_loading):
+   # The map initializes its own starting party during loading.
+   if progress != null:
+    progress.set_active_hero_ids(["protagonist","mira"],false)
+    if not progress.set_exploration_leader(lead):return null
+    var preview_player=world.get("_player")
+    if preview_player.controlled_hero_id!=lead:preview_player._on_exploration_leader_changed(lead)
    return world
  return null
 
@@ -171,7 +181,7 @@ func show_native_review(player: CharacterBody3D, model_id: String) -> void:
   box.add_child(button)
 
 func add_shader_controls(box: VBoxContainer, player: CharacterBody3D) -> void:
- var appearance := player.get("_mira_visual") as CharacterOutlineControls.Visual
+ var appearance := player.get("_hoshi_visual") as CharacterOutlineControls.Visual
  if is_instance_valid(appearance) and appearance.can_edit_character_outline():
   var controls := CharacterOutlineControls.new()
   controls.name = "CharacterShaderControls"

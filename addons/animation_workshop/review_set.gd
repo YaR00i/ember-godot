@@ -49,8 +49,8 @@ func library_for(model_id: String, source: AnimationLibrary, skeleton: Skeleton3
 	base.free()
 	return copy
 
-static func profile_for(source: AnimationLibrary, base: Skeleton3D, base_path: NodePath, scene_path: String, model: Node3D) -> AnimationLibrary:
-	var target := skeleton_in(model)
+static func profile_for(source: AnimationLibrary, base: Skeleton3D, base_path: NodePath, scene_path: String, model: Node3D, target: Skeleton3D = null) -> AnimationLibrary:
+	if target == null: target = skeleton_in(model)
 	var motion := model.get_node_or_null("Motion") as AnimationPlayer
 	var root := motion.get_node_or_null(motion.root_node) if motion != null else null
 	if target == null or root == null:

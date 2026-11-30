@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_hook_rail/source.glb" id="1_ac1em"]
+
+[node name="residential_hook_rail" type="Node3D" unique_id=184945063]
+metadata/ember_import_source = "res://content/mesh_models/residential_hook_rail/source.glb"
+metadata/ember_facade_slot = "room_decor"
+metadata/ember_facade_authoring = {
+"room_role": "hooks",
+"title": "Настенная вешалка"
+}
+
+[node name="Source" parent="." unique_id=259575137 instance=ExtResource("1_ac1em")]
+
+[editable path="Source"]

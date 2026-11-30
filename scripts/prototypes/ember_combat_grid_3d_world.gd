@@ -9,6 +9,7 @@ signal cell_hovered(cell: Vector2i)
 signal lift_presentation_finished
 
 const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
+const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
 const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
 const Terrain = preload("res://scripts/prototypes/ember_combat_terrain.gd")
 const TileLibrary := preload("res://scripts/prototypes/ember_battlefield_tile_library.gd")
@@ -17,6 +18,7 @@ const WaterContact := preload("res://scripts/ember_water_contact_3d.gd")
 const ArcMotion := preload("res://scripts/ember_arc_motion.gd")
 const CrystalGrowth := preload("res://scripts/ember_crystal_growth.gd")
 const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
+const SurfaceCover := preload("res://scripts/ember_surface_cover.gd")
 
 const ITEM_NEUTRAL := TileLibrary.ITEM_NEUTRAL
 const ITEM_WET := TileLibrary.ITEM_WET
@@ -42,9 +44,11 @@ const THROW_DURATION := 0.38
 @export var battlefield: EmberBattlefieldResource
 
 var _state: Dictionary = {}
+var authoring_replay := false
 ## Presentation only: the existing world's physics remains the sole floor.
 var existing_world_surface := false
 var world_surface_floor: Callable
+var _painted_ice_map: Node3D
 var world_water_surface: Callable
 var field_entry_impact: Variant
 var field_hud_margin := Vector2.ZERO
@@ -97,14 +101,14 @@ func _ready() -> void:
 	if _grid_map.mesh_library == null:
 		_grid_map.mesh_library = TileLibrary.default_library()
 	set_process(true)
-	if Engine.is_editor_hint():
+	if Engine.is_editor_hint() and not authoring_replay:
 		render_editor_preview()
 	else:
 		_rebuild_projection()
 
 
 func _process(_delta: float) -> void:
-	if not Engine.is_editor_hint():
+	if not Engine.is_editor_hint() or authoring_replay:
 		_update_occlusion()
 		return
 	var signature := "%s|%d|%s|%s" % [
@@ -178,6 +182,10 @@ func tile_library_validation_errors() -> PackedStringArray:
 	return TileLibrary.validation_errors(grid_map.mesh_library if grid_map != null else null)
 
 
+func _exit_tree() -> void:
+	SurfaceCover.set_thawed_ice(_painted_ice_map, {})
+
+
 func configure(
 	state: Dictionary,
 	selected_action: String,
@@ -228,7 +236,7 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 		(child as Node3D).visible = false
 	_add_overlays()
 	var surface_changes: Dictionary = _preview.get("cellChanges", {})
-	if existing_world_surface and surface_changes != _surface_preview_changes:
+	if surface_changes != _surface_preview_changes:
 		var refresh_fire := _quench_preview(_surface_preview_changes) or _quench_preview(surface_changes)
 		_surface_preview_changes = surface_changes.duplicate(true)
 		var prior := _overlay_root.get_node_or_null("WorldSurfacePreview")
@@ -309,7 +317,7 @@ func request_camera_overview() -> void:
 
 
 func queue_action_animation(before_state: Dictionary, resolved: Dictionary) -> void:
-	if Engine.is_editor_hint() or not bool(resolved.get("ok", false)):
+	if (Engine.is_editor_hint() and not authoring_replay) or not bool(resolved.get("ok", false)):
 		return
 	_queued_action_animations.append({
 		"before": before_state.duplicate(true),
@@ -417,7 +425,10 @@ func choose_cell_at(screen_position: Vector2) -> bool:
 	var actual_occupant := Grid.occupant_id(_state, cell)
 	if _move_mode:
 		var actor_id := Combat.current_unit_id(_state)
-		if cell not in Grid.reachable_cells(_state, actor_id):
+		if _preview.has("movementCells"):
+			if cell not in _preview.movementCells and cell not in _preview.get("iceMoveCells", []):
+				return false
+		elif not Grid.action_plan(_state, "__move", cell).ok:
 			return false
 		if (
 			(not actual_occupant.is_empty() and actual_occupant != actor_id)
@@ -439,7 +450,7 @@ func _rebuild_projection() -> void:
 	var previous_positions := _capture_unit_positions()
 	var field_id := _current_field_identity()
 	var can_animate := (
-		not Engine.is_editor_hint()
+		(not Engine.is_editor_hint() or authoring_replay)
 		and not previous_positions.is_empty()
 		and field_id == _projection_field_id
 	)
@@ -459,6 +470,8 @@ func _rebuild_projection() -> void:
 	_unit_roots.clear()
 	_unit_target_positions.clear()
 	if _state.is_empty() or not _state.has("grid"):
+		SurfaceCover.set_thawed_ice(_painted_ice_map, {})
+		_painted_ice_map = null
 		_projection_field_id = field_id
 		_queued_action_animations.clear()
 		return
@@ -474,17 +487,18 @@ func _rebuild_projection() -> void:
 		_grid_map.collision_layer = 0
 		_grid_map.collision_mask = 0
 		_visual_surface_projection.visible = false
-		_add_world_surface_states()
 		_add_breakable_barriers()
-		_surface_preview_changes = (_preview.get("cellChanges", {}) as Dictionary).duplicate(true)
-		if not _surface_preview_changes.is_empty():
-			_add_world_surface_states(true)
 		if retained_grid == null:
 			_add_world_cell_edges()
+	_sync_painted_ice()
+	_add_world_surface_states()
+	_surface_preview_changes = (_preview.get("cellChanges", {}) as Dictionary).duplicate(true)
+	if not _surface_preview_changes.is_empty():
+		_add_world_surface_states(true)
 	_add_focus()
 	_add_passage_barriers()
 	_add_units(previous_positions if can_animate else {})
-	if Engine.is_editor_hint():
+	if Engine.is_editor_hint() and not authoring_replay:
 		_add_deployment_markers()
 	elif _deployment_active:
 		_add_prebattle_deployment_markers()
@@ -497,7 +511,7 @@ func _rebuild_projection() -> void:
 	_queued_action_animations.clear()
 	if existing_world_surface:
 		for packet in animations:
-			_show_quench_steam(packet.before, packet.resolved)
+			_show_surface_steam(packet.before, packet.resolved)
 	if can_animate and not animations.is_empty():
 		_play_action_animations.call_deferred(animations, generation)
 	elif can_animate:
@@ -562,10 +576,13 @@ func _add_breakable_barriers() -> void:
 			barrier.add_child(branch)
 
 
-func _show_quench_steam(before: Dictionary, resolved: Dictionary) -> void:
+func _show_surface_steam(before: Dictionary, resolved: Dictionary) -> void:
 	var cells := {}
 	for patch: Dictionary in (resolved.get("cellChanges", {}) as Dictionary).values():
-		if patch.has("cell") and "wet" in patch.get("tags", []) and "burning_leaves" in Grid.cell_definition(before, patch.cell).get("tags", []):
+		if not patch.has("cell") or "wet" not in patch.get("tags", []):
+			continue
+		var before_tags: Array = Grid.cell_definition(before, patch.cell).get("tags", [])
+		if "frozen" in before_tags or EffectRules.burning_surface(before_tags):
 			cells[patch.cell] = true
 	if cells.is_empty(): return
 	var steam := Node3D.new()
@@ -630,17 +647,36 @@ static func _quench_cloud_clumps(cells: Dictionary) -> Array[Array]:
 
 func _quench_preview(changes: Dictionary) -> bool:
 	for patch: Dictionary in changes.values():
-		if patch.has("cell") and "wet" in patch.get("tags", []) and "burning_leaves" in Grid.cell_definition(_state, patch.cell).get("tags", []):
+		if patch.has("cell") and "wet" in patch.get("tags", []) and EffectRules.burning_surface(Grid.cell_definition(_state, patch.cell).get("tags", [])):
 			return true
 	return false
+
+
+func _sync_painted_ice() -> void:
+	if not existing_world_surface or not world_surface_floor.is_valid() or not world_surface_paint.is_valid():
+		return
+	var cells := {}
+	for key: String in _state.grid.cells:
+		var cell: Dictionary = _state.grid.cells[key]
+		var tags: Array = cell.get("tags", [])
+		if str(cell.get("group", "")).begins_with("painted_frozen_") and "wet" in tags and "frozen" not in tags:
+			var parts := key.split(":")
+			cells[Vector2i(int(parts[0]), int(parts[1]))] = true
+	if cells.is_empty() and not is_instance_valid(_painted_ice_map):
+		return
+	_painted_ice_map = world_surface_floor.get_object() as Node3D
+	var grid_to_world := global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * CELL_SIZE), _world_position(Vector2i.ZERO))
+	SurfaceCover.set_thawed_ice(_painted_ice_map, cells, grid_to_world.affine_inverse())
 
 
 func _add_world_surface_states(preview_only := false) -> void:
 	const Cover := preload("res://scripts/ember_surface_cover.gd")
 	var patches := ImmediateMesh.new()
 	var growth: ArrayMesh
-	var kinds := {"wet": Cover.WET, "frozen": Cover.ICE, "burning_leaves": Cover.FIRE}
-	kinds.merge(Cover.VISUAL_COVERS)
+	var kinds := {"oil": Cover.WET, "burning_oil": Cover.FIRE}
+	if existing_world_surface:
+		kinds.merge({"wet": Cover.WET, "frozen": Cover.ICE, "burning_leaves": Cover.FIRE})
+		kinds.merge(Cover.VISUAL_COVERS)
 	for tag: String in kinds:
 		var visual_cover := Cover.VISUAL_COVERS.has(tag)
 		if preview_only and visual_cover: continue
@@ -654,7 +690,7 @@ func _add_world_surface_states(preview_only := false) -> void:
 				if preview_only and tag in actual.get("tags", []): continue
 				var has_cover: bool = definition.get("visualCover", "") == tag if visual_cover else tag in definition.get("tags", [])
 				if definition.get("blocked", false) or not has_cover: continue
-				if not preview_only and tag == "burning_leaves" and "burning_leaves" not in _projected_cell_definition(cell).get("tags", []):
+				if not preview_only and kinds[tag] == Cover.FIRE and tag not in _projected_cell_definition(cell).get("tags", []):
 					continue
 				var group := str(definition.get("group", ""))
 				if tag == "wet" and (group == "field_puddle" or group.begins_with("painted_wet_") or group.begins_with("shallow_")): continue
@@ -664,7 +700,8 @@ func _add_world_surface_states(preview_only := false) -> void:
 				else:
 					cells[cell] = Cover.FIRE if group.begins_with("painted_burning_leaves_") else group.begins_with("painted_wet_")
 		if not cells.is_empty():
-			var protrusions := _add_elemental_surface(patches, cells, kinds[tag], preview_only)
+			var liquid_tint := Vector3(1.65, 0.85, 0.26) if tag == "oil" else Vector3.ONE
+			var protrusions := _add_elemental_surface(patches, cells, kinds[tag], preview_only, false, liquid_tint)
 			if protrusions != null: growth = protrusions
 		if not over_water.is_empty():
 			_add_elemental_surface(patches, over_water, Cover.ICE, preview_only, true)
@@ -682,7 +719,10 @@ func _add_world_surface_states(preview_only := false) -> void:
 		overlay.add_child(crystals)
 
 
-func _add_elemental_surface(mesh: ImmediateMesh, cells: Dictionary, kind: int, preview_only: bool, over_water := false) -> ArrayMesh:
+func _add_elemental_surface(
+	mesh: ImmediateMesh, cells: Dictionary, kind: int, preview_only: bool,
+	over_water := false, liquid_tint := Vector3.ONE
+) -> ArrayMesh:
 	const Cover := preload("res://scripts/ember_surface_cover.gd")
 	var first: Vector2i = cells.keys()[0]
 	var bounds := Rect2i(first, Vector2i.ONE)
@@ -702,6 +742,7 @@ func _add_elemental_surface(mesh: ImmediateMesh, cells: Dictionary, kind: int, p
 	material.set_shader_parameter("frozen", kind == Cover.ICE)
 	material.set_shader_parameter("preview", preview_only)
 	material.set_shader_parameter("fire", kind == Cover.FIRE)
+	material.set_shader_parameter("liquid_tint", liquid_tint)
 	material.set_shader_parameter("crystal", kind == Cover.CRYSTAL)
 	material.set_shader_parameter("smolder", Cover.is_smolder(kind))
 	material.set_shader_parameter("pattern_unit", CELL_SIZE * global_basis.x.length())
@@ -714,12 +755,19 @@ func _add_elemental_surface(mesh: ImmediateMesh, cells: Dictionary, kind: int, p
 	var steps := Vector2i((area.size * 5.0).ceil())
 	var points := PackedVector3Array()
 	var lift := 0.055 / global_basis.y.length() if visual_cover else 0.045
+	var field_geometry: Dictionary = _state.get("fieldGeometry", {})
+	var floor_offsets: Dictionary = field_geometry.get("offsets", {})
 	for y in steps.y + 1:
 		for x in steps.x + 1:
 			var grid_point := area.position + Vector2(x, y) / Vector2(steps) * area.size
 			var nearest := Vector2i(grid_point.round()).clamp(Vector2i.ZERO, Vector2i(_state.grid.width - 1, _state.grid.height - 1))
 			var point := anchor + Vector3(grid_point.x, 0.0, grid_point.y) * CELL_SIZE
 			point.y = _world_position(nearest, lift).y
+			if existing_world_surface and field_geometry.has("ground") and floor_offsets.has(nearest):
+				# Generated rooms can have a sampled collision floor without painted terrain.
+				var support := to_global(point)
+				support.y = float(field_geometry.ground) + float(floor_offsets[nearest])
+				point.y = to_local(support).y + lift
 			if world_surface_floor.is_valid():
 				var sample: Dictionary = world_surface_floor.call(to_global(point))
 				if sample.get("solid", false):
@@ -877,6 +925,8 @@ func _add_units(previous_positions: Dictionary = {}) -> void:
 			visual.position.y = -0.36
 			visual.scale = Vector3.ONE * CELL_SIZE * (float(unit.get("worldItemSize",16.0))/16.0 if unit.has("worldItemId") else 1.0)
 			visual.name = "CombatVisual"
+			if authoring_replay:
+				visual.set_meta("combat_authoring_replay", true)
 			root.add_child(visual)
 			if visual.has_method("face_combat_direction"):
 				var facing_id := ""
@@ -890,7 +940,7 @@ func _add_units(previous_positions: Dictionary = {}) -> void:
 						nearest = distance
 						facing_id = other_id
 				var warning: Dictionary = _state.get("charges", {}).get(unit_id, {})
-				if not warning.is_empty():
+				if not warning.get("cells", []).is_empty():
 					visual.face_combat_direction(_world_position(warning.cells[-1], UNIT_Y_OFFSET) - final_position)
 				elif not facing_id.is_empty():
 					visual.face_combat_direction(_position_for_unit(_state, facing_id) - final_position)
@@ -1055,12 +1105,17 @@ func _current_field_identity() -> String:
 func _animate_changed_units(generation: int) -> void:
 	if generation != _animation_generation:
 		return
+	var active_id := Combat.current_unit_id(_state)
+	var staged_path: Array = _preview.get("stagedMovementPath", [])
 	for raw_id in _unit_roots:
 		var unit_id := str(raw_id)
 		var root := _unit_roots[raw_id] as Node3D
 		var destination: Vector3 = _unit_target_positions.get(unit_id, root.position)
 		if is_instance_valid(root) and root.position.distance_to(destination) > 0.01:
-			_arc_tween_to(root, destination, STAGED_MOVE_DURATION, 0.18)
+			if unit_id == active_id and not staged_path.is_empty():
+				_path_tween(root, staged_path)
+			else:
+				_arc_tween_to(root, destination, STAGED_MOVE_DURATION, 0.18)
 
 
 func _play_action_animations(animations: Array, generation: int) -> void:
@@ -1076,15 +1131,19 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var action_id := str(resolved.get("actionId", ""))
 		var action := Combat.command_definition(before, action_id)
 		var effect := str(action.get("effect", ""))
+		var ice_slides: Dictionary = resolved.get("iceSlides", {})
 		var actor_root := _unit_roots.get(actor_id) as Node3D
 		var visual := actor_root.get_node_or_null("CombatVisual") if is_instance_valid(actor_root) else null
 		if visual != null and resolved.has("chargeTargetCell") and visual.has_method("face_combat_direction"):
 			visual.face_combat_direction(_world_position(resolved.chargeTargetCell, UNIT_Y_OFFSET) - actor_root.position)
-		var movement_tween := _path_tween(actor_root, resolved.get("movementPath", []), bool(resolved.get("releaseCharge", false)))
+		var movement_tween := _path_tween(actor_root, resolved.get("movementPath", []),
+			bool(resolved.get("releaseCharge", false)), before)
 		if movement_tween != null:
 			await movement_tween.finished
 			if generation != _animation_generation:
 				return
+		if resolved.get("prepareCharge", {}).has("preparedAction"):
+			continue
 		if not partner_id.is_empty() and partner_id != actor_id:
 			var actor_pair_tween := _pulse_tween(actor_root, 1.12)
 			var partner_pair_tween := _pulse_tween(
@@ -1129,7 +1188,7 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 			var defend_tween := _pulse_tween(actor_root, 1.16)
 			if defend_tween != null:
 				await defend_tween.finished
-		elif effect == "item_use":
+		elif Combat.is_item_command(action_id):
 			var item_tween := _pulse_tween(_unit_roots.get(target_id) as Node3D, 1.14)
 			if item_tween != null:
 				await item_tween.finished
@@ -1167,7 +1226,7 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 					await lunge_tween.finished
 			for raw_moved_id in (resolved.get("moves", {}) as Dictionary):
 				var moved_id := str(raw_moved_id)
-				if moved_id == actor_id:
+				if moved_id == actor_id or ice_slides.has(moved_id):
 					continue
 				var moved_root := _unit_roots.get(moved_id) as Node3D
 				var moved_cell = (resolved.get("moves", {}) as Dictionary)[raw_moved_id]
@@ -1175,7 +1234,21 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 					var pushed_tween := _arc_tween_to(
 						moved_root, _world_position(moved_cell, UNIT_Y_OFFSET), 0.26, 0.32
 					)
-					await pushed_tween.finished
+					if pushed_tween != null:
+						await pushed_tween.finished
+		for unit_id: String in ice_slides:
+			if not resolved.get("moves", {}).has(unit_id):
+				continue
+			if generation != _animation_generation:
+				return
+			var sliding_root := _unit_roots.get(unit_id) as Node3D
+			if not is_instance_valid(sliding_root):
+				continue
+			var path: Array = ice_slides[unit_id]
+			var slide := sliding_root.create_tween()
+			for index in range(1, path.size()):
+				slide.tween_property(sliding_root, "position", _world_position(path[index], UNIT_Y_OFFSET), MOVE_DURATION_PER_CELL)
+			await slide.finished
 		for raw_damaged_id in (resolved.get("damage", {}) as Dictionary):
 			var hit_tween := _pulse_tween(_unit_roots.get(str(raw_damaged_id)) as Node3D, 1.2)
 			if hit_tween != null:
@@ -1186,6 +1259,8 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 	_animate_changed_units(generation)
 
 func _play_object_breaks(before: Dictionary,resolved: Dictionary) -> void:
+	if authoring_replay:
+		return
 	for id in before.get("units",{}):
 		var item: Dictionary=before.units[id]
 		if not item.has("worldItemId") or not item.get("worldItemBreakable",false) or int(item.get("hp",0))<=0:continue
@@ -1202,7 +1277,7 @@ func _play_object_breaks(before: Dictionary,resolved: Dictionary) -> void:
 		object_root.visible=false
 
 
-func _path_tween(root: Node3D, raw_path: Variant, charge := false) -> Tween:
+func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dictionary = {}) -> Tween:
 	if not is_instance_valid(root) or not (raw_path is Array):
 		return null
 	if not raw_path.is_empty() and raw_path[-1] is Vector2i:
@@ -1217,8 +1292,11 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false) -> Tween:
 	if visual != null and not visual.has_method("play_combat_clip"):
 		visual = null
 	var planned_start := root.position
+	var terrain := _state if before.is_empty() else before
 	var segment_count := 0
-	for raw_cell in raw_path:
+	var sliding := false
+	for index in raw_path.size():
+		var raw_cell: Variant = raw_path[index]
 		if not (raw_cell is Vector2i):
 			continue
 		var destination := _world_position(raw_cell, UNIT_Y_OFFSET)
@@ -1226,12 +1304,14 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false) -> Tween:
 			planned_start = destination
 			continue
 		var segment_start := planned_start
+		var glide := not charge and Terrain.is_ice_slide_step(terrain, raw_path, index)
 		if visual != null:
-			if segment_count == 0:
-				tween.tween_callback(visual.play_combat_clip.bind(&"walk"))
+			if segment_count == 0 or glide != sliding:
+				tween.tween_callback(visual.play_combat_clip.bind(&"idle" if glide else &"walk"))
 			tween.tween_callback(visual.face_combat_direction.bind(destination - segment_start))
-		if charge or visual != null:
-			var duration := 0.09 if charge else 0.22
+		sliding = glide
+		if charge or visual != null or glide:
+			var duration := 0.09 if charge else (MOVE_DURATION_PER_CELL if glide else 0.22)
 			tween.tween_property(root, "position", destination, duration).set_trans(Tween.TRANS_LINEAR)
 		else:
 			tween.tween_method(
@@ -1477,6 +1557,7 @@ func _add_overlays() -> void:
 	var reachable: Array = _preview.get("movementCells", [])
 	if not _preview.has("movementCells"):
 		reachable = Grid.reachable_cells(_state, active_id)
+	var ice_entries: Array = _preview.get("iceMoveCells", [])
 	var show_walkable: bool = (
 		surface_grid != null and surface_grid.has_terrain3d and active.get("team") == "hero"
 		and Combat.outcome(_state) == "active"
@@ -1492,6 +1573,8 @@ func _add_overlays() -> void:
 	for raw_cell in _preview.get("approachPath", []):
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
+	var ice_move_preview := _move_mode and Terrain.path_slides(_state, approach_path)
+	var thaw_preview := _selected_action == "ignite_leaves" and Terrain.is_ice(_state, _preview.get("effectCell", Combat.INVALID_CELL))
 	var secondary_cells: Array = _preview.get("secondaryCells", [])
 	if not _preview.has("secondaryCells") and str(Combat.command_definition(_state, _selected_action).get("effect", "")) == "lift_throw" and not _selected_target.is_empty():
 		secondary_cells = Grid.approach_secondary_cells(_state, _selected_action, _selected_target, _pending_cell)
@@ -1515,17 +1598,18 @@ func _add_overlays() -> void:
 					else Color(0.36, 0.92, 0.58, 0.62)
 				)
 			elif cell in approach_path:
-				color = (
-					Color(0.58, 0.52, 0.92, 0.24)
-					if approach_fallback
-					else Color(0.30, 0.78, 0.52, 0.22)
-				)
+				if ice_move_preview:
+					color = Color(0.11, 0.47, 0.92, 0.66)
+				else:
+					color = Color(0.58, 0.52, 0.92, 0.24) if approach_fallback else Color(0.30, 0.78, 0.52, 0.22)
 			elif _is_changed_cell(cell):
 				color = Color(0.58, 0.86, 1.0, 0.52)
 			elif cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
 				color = Color(1.0, 0.78, 0.25, 0.56)
 			elif (_move_mode or not _selected_action.is_empty()) and cell in reachable and not Grid.is_focus_cell(_state, cell):
 				color = walkable_color if show_walkable else Color(0.35, 0.95, 0.57, 0.36)
+			elif _move_mode and cell in ice_entries:
+				color = Color(0.32, 0.75, 1.0, 0.32)
 			elif cell in secondary_cells:
 				color = (
 					Color(1.0, 0.72, 0.20, 0.70)
@@ -1540,12 +1624,12 @@ func _add_overlays() -> void:
 				)
 			if color.a <= 0.0 and cell in _preview.get("castCells", []):
 				color = Color(0.45, 0.61, 0.90, 0.14)
-			if color.a > 0.0 and "burning_leaves" in Grid.cell_definition(_state, cell).get("tags", []):
+			if color.a > 0.0 and EffectRules.burning_surface(Grid.cell_definition(_state, cell).get("tags", [])):
 				color = Color(1.0, 0.28, 0.08, 0.62)
 			if cell in _preview.get("footprint", []):
 				color = Color(0.95, 0.69, 0.28, 0.42)
 				if _selected_action == "ignite_leaves":
-					color = Color(1.0, 0.32, 0.1, 0.65)
+					color = Color(0.15, 0.58, 1.0, 0.69) if thaw_preview else Color(1.0, 0.32, 0.1, 0.65)
 				elif _selected_action == "quench_leaves":
 					color = Color(0.18, 0.73, 1.0, 0.65)
 			if cell == _preview.get("applicationCell", Combat.INVALID_CELL) and not bool(_preview.get("ok", true)):
@@ -1556,7 +1640,8 @@ func _add_overlays() -> void:
 			var shows_surface := false
 			if existing_world_surface and _is_changed_cell(cell):
 				var projected_tags: Array = _projected_cell_definition(cell).get("tags", [])
-				shows_surface = "frozen" in projected_tags or "wet" in projected_tags or "burning_leaves" in projected_tags
+				shows_surface = "frozen" in projected_tags or "wet" in projected_tags or "oil" in projected_tags \
+					or EffectRules.burning_surface(projected_tags)
 			if show_walkable and color.a <= 0.0 and cell != active.get("cell") and cell in reachable:
 				color = walkable_color
 			if danger.has(cell):
@@ -1764,10 +1849,10 @@ func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool) -> void:
 		label.name = "CombatApproachStopLabel"
 		_overlay_root.add_child(label)
 	label.visible = true
-	label.text = "%s · СТОП %s" % [
-		"◆ ЗАЩИТА" if fallback_defend else "ДЕЙСТВИЕ",
-		Grid.cell_label(cell),
-	]
+	var stop_text := "СТОП %s" % Grid.cell_label(cell)
+	label.text = stop_text if _move_mode else ("%s · %s" % [
+		"◆ ЗАЩИТА" if fallback_defend else "ДЕЙСТВИЕ", stop_text,
+	])
 	label.position = _world_position(cell, 1.28)
 	label.font_size = 30
 	label.outline_size = 8
@@ -2038,6 +2123,8 @@ func _update_camera_context() -> void:
 	)
 	_last_active_id = active_id
 	_last_active_focus_cell = active_focus_cell
+	if authoring_replay:
+		return
 	if field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
 		_focus_active_unit(true)
 

@@ -56,5 +56,14 @@ func run():
 	player.remove_meta("ember_carried_item")
 	var before_reload:=state.combat_party_snapshot();var snapshot:=state.inventory.duplicate(true)
 	player._sync_animation_equipment();check(state.combat_party_snapshot()==before_reload and state.inventory==snapshot,"visual resync does not mutate owner")
+	rt.profile.items.staff.equipment_item = "staff"
+	visual.sync_animation_equipment({"weapon": "lamplighter_staff"})
+	check(rt.equipped_item == "lamplighter_staff" and rt.equipped_visual == "staff"
+		and rt.mounts.staff.node.visible and not rt.item_action("staff", "equip").is_empty(),
+		"new staff uses its base model and draw without replacing the gameplay ID")
+	visual.sync_animation_equipment({"weapon": "river_guard_sword"})
+	check(rt.equipped_item == "river_guard_sword" and rt.equipped_visual == "sword"
+		and rt.mounts.sword.node.visible and not rt.item_action("sword", "equip").is_empty(),
+		"new sword uses its base model and draw without replacing the gameplay ID")
 	player.free();visual.free();state.free();stage.queue_free();await process_frame
 	print("ANIMATION_EQUIPMENT_BRIDGE ","PASS" if errors.is_empty() else "FAIL",errors);quit(0 if errors.is_empty() else 1)

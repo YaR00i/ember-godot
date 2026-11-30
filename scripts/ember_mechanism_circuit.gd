@@ -13,10 +13,11 @@ var values: Dictionary = {}
 var diagnostics: Array[String] = []
 var timer_remaining: Dictionary = {}
 var counter_progress: Dictionary = {}
-## A field encounter can supply a virtual plate while its world bodies are suspended.
-var combat_plate_signal: Variant = null
+var _battle_active := false
+var _battle_entry_open := {}
 var _components: Array[Node] = []
 var _document: Dictionary = {}
+var _receiver_lamps := {}
 var _frames := 0
 const RESET_GROUP := &"ember_resettable_mechanisms"
 const COMPANION_RECOVERY_GROUP := &"ember_companion_recovery"
@@ -65,9 +66,17 @@ func snapshot() -> Dictionary:
 		if child.start_closed: row["start_closed"] = true
 		if child.kind == "door" and child.ease_door_motion: row["ease_door_motion"] = true
 		if child.kind == "socket": row["socket_item"] = child.socket_item_id
+		if child.kind in Model.Catalog.PROPERTY_KINDS:
+			row["socket_item"] = child.socket_item_id
+			row["property_rule"] = child.property_rule.duplicate(true)
+		if child.kind in Model.Catalog.QUEST_KINDS:
+			row["quest_binding"] = child.quest_binding.duplicate(true)
 		row["hold_seconds"] = child.hold_seconds
 		if child.kind == "presence": row["presence_tag"] = child.presence_tag
 		if child.kind == "counter": row["pulse_count"] = child.pulse_count
+		if child.kind in Model.VARIABLE_INPUT_KINDS: row["input_count"] = child.input_count
+		if child.kind == "threshold": row["active_required"] = child.active_required
+		if child.kind == "sequence": row["reset_on_wrong"] = child.reset_on_wrong
 		row["required_weight"] = child.required_weight
 		row["character_weight"] = child.character_weight
 		if not child.companion_hero_id.is_empty():
@@ -121,9 +130,20 @@ func document_errors(document: Dictionary, include_editor_layout := true) -> Arr
 				result.append("У наборов одинаковый ID. Удали ручную копию и создай независимый набор кнопкой редактора.")
 				break
 	var writers := {}
+	var lights := {}
+	var target_kinds := {}
+	for row in document.get("nodes", []):
+		target_kinds[str(row.id)] = row.kind
 	for row in document.get("nodes", []):
 		if row.get("pending_binding", false): continue
 		var kind := str(row.get("kind", ""))
+		var quest_settings: Variant = row.get("quest_binding", {})
+		if kind in Model.Catalog.QUEST_KINDS and quest_settings is Dictionary and not quest_settings.is_empty():
+			var binding: Dictionary = row.quest_binding
+			var objective := EmberQuestCatalog.objective_state(str(binding.get("quest", "")), str(binding.get("objective", "")), {})
+			if objective.is_empty(): result.append("Выбери существующую цель квеста.")
+			elif kind == "quest_goal" and objective.get("progressMode", "flag") != "flag":
+				result.append("Сигнал из схемы засчитывает обычную цель квеста.")
 		var path := str(row.get("target", ""))
 		var target := get_node_or_null(NodePath(path)) if not path.is_empty() else null
 		if not Geometry.valid_destruction_target(kind, target):
@@ -172,6 +192,11 @@ func document_errors(document: Dictionary, include_editor_layout := true) -> Arr
 			if not target is Node3D: result.append("Выбери объект рычага на карте.")
 			_validate_companion_lever(row, document.nodes, result)
 		if kind == "lamp" and not (target is MeshInstance3D or target is Light3D): result.append("Для лампы выбери меш или источник света.")
+		if kind == "lamp": lights[str(row.id)] = target
+		var binding_error := Model.Catalog.special_binding_error(kind, target)
+		if not binding_error.is_empty(): result.append(binding_error)
+		if kind in Model.Catalog.PROPERTY_KINDS and not EmberItemCatalog.definition(str(row.get("socket_item", ""))).get("worldCarryable", false):
+			result.append("Для станции выбери переносимый предмет.")
 		if kind == "door":
 			var helper := Geometry.helper_for(target, str(row.id)) if target is Node3D else null
 			if not target is AnimatableBody3D and (helper == null or not helper.get_node_or_null("Body") is AnimatableBody3D): result.append("Двери нужно AnimatableBody3D или автоматически созданное тело.")
@@ -206,6 +231,11 @@ func document_errors(document: Dictionary, include_editor_layout := true) -> Arr
 				result.append("Один объект нельзя назначить двум компонентам одновременно.")
 			writers[key] = breach
 			writers[host_key] = breach
+	for link in document.get("links", []):
+		var source := str(link.get("from", ""))
+		if not lights.has(source): continue
+		var error := Model.Catalog.bound_input_error(target_kinds.get(str(link.get("to", "")), ""), int(link.get("port", -1)), lights[source])
+		if not error.is_empty(): result.append(error)
 	return result
 static func _camera_sensor(kind: String, target: Node) -> bool:
 	return kind == "presence" and target != null and target.get_script() == preload("res://scripts/ember_camera_zone.gd")
@@ -218,7 +248,7 @@ func _validate_companion_lever(row: Dictionary, rows: Array, errors: Array[Strin
 	if hero.is_empty():
 		return
 	if hero not in EmberPartyState.HERO_IDS:
-		errors.append("Выбери спутника из состава партии.")
+		errors.append("Выбери героя из состава отряда.")
 	var latch := str(row.get("companion_latch", ""))
 	if not latch.is_empty() and not rows.any(func(other): return other.id == latch and other.kind == "latch"):
 		errors.append("Выбери существующий блок «Фиксация сигнала».")
@@ -262,6 +292,7 @@ func release_runtime() -> void:
 	for child in _components:
 		if is_instance_valid(child): child.release()
 	_components.clear()
+	_receiver_lamps.clear()
 func rebuild() -> void:
 	release_runtime()
 	timer_remaining.clear()
@@ -278,10 +309,108 @@ func rebuild() -> void:
 	elif is_in_group(COMPANION_RECOVERY_GROUP):
 		remove_from_group(COMPANION_RECOVERY_GROUP)
 	for child in _components: child.prepare()
+	var by_id := {}
+	for child in _components: by_id[child.component_id] = child
+	for link in _document.links:
+		var receiver: Node = by_id.get(str(link.to))
+		var lamp: Node = by_id.get(str(link.from))
+		if int(link.port) == 1 and receiver != null and receiver.kind == "light_receiver" and lamp != null and lamp.kind == "lamp":
+			_receiver_lamps[receiver.component_id] = lamp
 func _exit_tree() -> void:
 	if not Engine.is_editor_hint(): release_runtime()
 	request_ready()
+
+
+func battle_snapshot(corner: Vector3, cell_size: float, bounds: Rect2i) -> Dictionary:
+	var document := _document
+	if Engine.is_editor_hint():
+		var authored := snapshot()
+		if not document_errors(authored, false).is_empty():
+			return {}
+		document = Model.without_pending_bindings(authored)
+	var cells := {}
+	var crates := {}
+	var sources := values.duplicate()
+	var latches := {}
+	var open := {}
+	for row: Dictionary in document.nodes:
+		var child := component(row.id)
+		if row.kind == "quest_stage":
+			sources[row.id] = child._quest_stage_active
+		elif row.kind == "lever":
+			sources[row.id] = child.sense(0.0, progress_state, circuit_id)
+		if row.kind == "latch" and progress_state != null:
+			latches[row.id] = bool(progress_state.flags.get(latch_flag_key(row.id), false))
+		if row.kind not in ["plate", "door", "property_charger"]:
+			continue
+		var target := child.binding(child.target_path) as Node3D
+		if row.kind == "door":
+			target = child.binding(child.clearance_path) as Node3D
+		if target == null:
+			continue
+		var offset := (target.global_position - corner) / cell_size
+		var cell := Vector2i(floori(offset.x), floori(offset.z))
+		if not bounds.has_point(cell):
+			continue
+		cells[row.id] = cell
+		if row.kind == "door":
+			open[row.id] = child.openness >= 0.98
+		elif row.kind == "plate" and not child.crate_path.is_empty():
+			var crate: Node = child.binding(child.crate_path)
+			# A specifically bound rigid body needs a world item identity in battle.
+			crates[row.id] = str(crate.get("pickup_id")) if crate != null and crate.has_method("item_parameters") else ""
+			if crates[row.id].is_empty():
+				crates[row.id] = "[unprojected]"
+	if cells.is_empty():
+		return {}
+	return {"document": document, "cells": cells, "crates": crates, "sources": sources,
+		"timers": timer_remaining.duplicate(), "counters": counter_progress.duplicate(),
+		"latches": latches, "open": open, "values": values.duplicate()}
+
+
+func begin_battle_projection(entry: Dictionary) -> void:
+	_battle_entry_open = entry.open.duplicate()
+	_battle_active = true
+
+
+func present_battle_projection(result: Dictionary) -> void:
+	var open: Dictionary = result.get("open", {})
+	var cells: Dictionary = result.get("cells", {})
+	var projected_values: Dictionary = result.get("values", {})
+	for child in _components:
+		if not is_instance_valid(child):
+			continue
+		var id: String = child.component_id
+		if child.kind == "door" and open.has(id):
+			child.present_battle_door(open[id])
+		elif child.kind == "plate" and cells.has(id):
+			var active := bool(projected_values.get(id, false))
+			if child.value != active:
+				child.apply(active, 0.0)
+
+
+func accept_battle_projection(result: Dictionary) -> void:
+	if result.is_empty():
+		return
+	timer_remaining = result.timers.duplicate()
+	counter_progress = result.counters.duplicate()
+	var flags := {}
+	for id in result.latches:
+		flags[latch_flag_key(id)] = result.latches[id]
+	if progress_state != null and not flags.is_empty():
+		progress_state.set_flags_batch(flags, false)
+	_battle_entry_open = result.open.duplicate()
+
+
+func end_battle_projection() -> void:
+	present_battle_projection({"open": _battle_entry_open})
+	_battle_entry_open.clear()
+	_battle_active = false
+
+
 func _physics_process(delta: float) -> void:
+	if _battle_active:
+		return
 	if progress_state != null and progress_state.restore_enabled and progress_state.has_pending_spawn_restore():
 		_frames = 0
 		return # Never arm persistent memory from an outgoing/not-yet-restored world.
@@ -300,14 +429,17 @@ func _physics_process(delta: float) -> void:
 	var memory := {}
 	for child in _components:
 		if not is_instance_valid(child) or child.pending_binding: continue
-		if child.kind == "plate" and combat_plate_signal != null:
-			inputs[child.component_id] = bool(combat_plate_signal)
+		if child.kind == "light_receiver":
+			var lamp: Node = _receiver_lamps.get(child.component_id)
+			inputs[child.component_id] = (child.value and is_instance_valid(lamp) and lamp.value
+				and child.sense_spotlight(lamp._target as SpotLight3D))
 		else:
 			inputs[child.component_id] = child.sense(delta, progress_state, circuit_id)
 		if child.kind == "latch":
 			if progress_state == null: diagnostics = ["Недоступно состояние сохранения фиксации сигнала."]
 			else: memory[child.component_id] = bool(progress_state.flags.get(latch_flag_key(child.component_id), false))
-	var next := Model.advance(_document, inputs, timer_remaining, delta, memory, counter_progress) if diagnostics.is_empty() else {"values": {}, "timers": {}, "latches": {}, "counters": {}, "commands": {}}
+	var next := Model.advance(_document, inputs, timer_remaining, delta, memory, counter_progress, _frames == 3) \
+		if diagnostics.is_empty() else {"values": {}, "timers": {}, "latches": {}, "counters": {}, "commands": {}}
 	values = next.values; timer_remaining = next.timers; counter_progress = next.counters
 	var updates := {}
 	for id in next.latches:
@@ -315,9 +447,12 @@ func _physics_process(delta: float) -> void:
 	if not updates.is_empty() and progress_state != null: progress_state.set_flags_batch(updates)
 	for child in _components:
 		if is_instance_valid(child) and not child.pending_binding:
-			var movement_step := float(child.move_seconds) if child.kind == "door" and combat_plate_signal != null else delta
-			var active := bool(next.commands.get(child.component_id, false)) if child.kind in ["drive", "door"] else bool(values.get(child.component_id, false))
-			child.apply(active, movement_step)
+			if child.kind == "elemental_tray":
+				child.apply_tray(next.commands.get(child.component_id, [false, false]), delta)
+				continue
+			var output_value := bool(values.get(child.component_id, false))
+			var active := bool(next.commands.get(child.component_id, false)) if Model.has_command(child.kind) else output_value
+			child.apply(active, delta, output_value)
 func latch_flag_key(id: String) -> String:
 	return "mechanism_latch_%s_%s" % [circuit_id, id]
 
@@ -358,6 +493,11 @@ func status() -> String:
 	for child in _components:
 		if child.kind == "door": parts.append(child.label + ": " + ("открыта" if child.openness > 0.99 else "закрыта" if child.openness < 0.01 else "движется"))
 		elif child.kind == "lamp": parts.append(child.label + ": " + ("включена" if child.value else "выключена"))
+		elif child.kind == "light_receiver":
+			var received := bool(values.get(child.component_id, false))
+			parts.append(child.label + ": " + ("принял свет" if received else "ждёт свет" if child.value else "выключен"))
+		elif child.kind == "elemental_tray" and is_instance_valid(child._target):
+			parts.append(child.label + ": " + ("лёд" if child.value else "вода" if child._target.wet else "пуст"))
 		elif child.kind == "latch": parts.append(child.label + ": " + ("зафиксирован" if child.value else "сброшен"))
 		elif child.kind == "hold" and float(timer_remaining.get(child.component_id, 0.0)) > 0:
 			parts.append(child.label + ": %.1fс" % float(timer_remaining[child.component_id]))
@@ -398,12 +538,17 @@ static func make_component(row: Dictionary) -> Node:
 	child.start_closed = bool(row.get("start_closed", false))
 	child.ease_door_motion = bool(row.get("ease_door_motion", false))
 	child.settle_seconds = float(row.get("settle", 0.35))
-	child.hold_seconds = float(row.get("hold_seconds", 3.0))
+	child.hold_seconds = Model.seconds(row)
 	child.pulse_count = int(row.get("pulse_count", 3))
+	child.input_count = int(row.get("input_count", 3))
+	child.active_required = int(row.get("active_required", 2))
+	child.reset_on_wrong = bool(row.get("reset_on_wrong", true))
 	child.presence_tag = str(row.get("presence_tag", "")).strip_edges()
 	child.required_weight = float(row.get("required_weight", 0.0))
 	child.character_weight = float(row.get("character_weight", 1.0))
 	child.socket_item_id = str(row.get("socket_item", ""))
+	child.property_rule = row.get("property_rule", {}).duplicate(true)
+	child.quest_binding = row.get("quest_binding", {}).duplicate(true)
 	child.companion_hero_id = str(row.get("companion_hero_id", ""))
 	child.companion_completion_flag = str(row.get("companion_completion_flag", ""))
 	child.companion_latch_id = str(row.get("companion_latch", ""))

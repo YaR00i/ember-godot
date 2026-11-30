@@ -31,6 +31,10 @@ func run() -> void:
 	followers = player.party_followers
 	map = current_scene.get_node("Map")
 	await ticks(60)
+	if "--fox-opening" in OS.get_cmdline_user_args():
+		await test_lake_fox(true)
+		quit(1 if failed else 0)
+		return
 	if "--patrol" in OS.get_cmdline_user_args():
 		await test_lake_patrol()
 		quit(1 if failed else 0)
@@ -49,6 +53,10 @@ func run() -> void:
 		return
 	if "--tactics" in OS.get_cmdline_user_args():
 		await test_lake_tactics()
+		quit(1 if failed else 0)
+		return
+	if "--prepared-area" in OS.get_cmdline_user_args():
+		await test_lake_tactics(true)
 		quit(1 if failed else 0)
 		return
 	for arg in OS.get_cmdline_user_args():
@@ -436,6 +444,8 @@ func test_lake_beaver() -> void:
 	var arena: Node = host.battle.get_node("Arena")
 	var hint: Label = hud.find_child("CombatChargeWarning", true, false)
 	var announced: Dictionary = warning.get("prepareCharge", {})
+	var timeline_marker := "CombatTimelineThreat_lake_bank_beaver"
+	var badge := hud.find_child(timeline_marker, true, false) as Control
 	var threatened: Array = announced.get("cells", [])
 	var closing: Vector2i = threatened.front() if threatened.size() == 1 else Combat.INVALID_CELL
 	var opening: Vector2i = announced.get("openCell", Combat.INVALID_CELL)
@@ -445,6 +455,7 @@ func test_lake_beaver() -> void:
 		and Grid.is_blocked(prepared, opening) and not Grid.is_blocked(prepared, closing)
 		and Combat.charge_cells(prepared).has(closing)
 		and hint != null and hint.visible and hint.text.contains("бирюзовый")
+		and badge != null and "Перестройка запруды" in badge.tooltip_text
 		and arena.find_child(opening_marker, true, false) != null
 		and arena.find_child("CombatVisual", true, false) != null,
 		"beaver warning, visual or original dam missing: " + str(warning.get("summary", ""))): return
@@ -454,6 +465,7 @@ func test_lake_beaver() -> void:
 	if not check(shifted.get("passageSwitched", false) and Grid.is_blocked(after, closing) and not Grid.is_blocked(after, opening)
 		and arena.find_child(closing_marker, true, false) != null
 		and arena.find_child(opening_marker, true, false) == null
+		and hud.find_child(timeline_marker, true, false) == null
 		and Combat.charge_cells(after).is_empty(), "dam did not move together with walkability"): return
 	var destination := opening + Vector2i.RIGHT
 	after.units.protagonist.cell = opening + Vector2i.LEFT
@@ -487,7 +499,8 @@ func test_lake_beaver() -> void:
 	await ticks(50)
 	var interrupted: Dictionary = hud._state
 	if not check(Combat.charge_cells(interrupted).is_empty() and not Grid.is_blocked(interrupted, closing)
-		and Grid.is_blocked(interrupted, opening) and arena.find_child(opening_marker, true, false) != null,
+		and Grid.is_blocked(interrupted, opening) and arena.find_child(opening_marker, true, false) != null
+		and hud.find_child(timeline_marker, true, false) == null,
 		"Gust did not interrupt the prepared dam switch"): return
 	await capture_tactics("lake-beaver-interrupted")
 	# Stage one remaining enemy after exercising the dam and its interruption.
@@ -526,9 +539,10 @@ func test_lake_beaver() -> void:
 		print("PASS Lake beaver: Area, warning, two passage changes, traversed bypass, Gust interrupt, return")
 
 
-func test_lake_fox() -> void:
+func test_lake_fox(opening_only := false) -> void:
 	const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
 	const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
+	if opening_only and not await select_lake_pair(): return
 	var host := current_scene.get_node("Map/Props/LakeFoxCopse")
 	var entry := host.get_node("BattleEntry") as Area3D
 	var ground: Dictionary = map.surface_floor_sample(entry.global_position + Vector3.UP * 2.0)
@@ -543,6 +557,9 @@ func test_lake_fox() -> void:
 	if not start_lake_battle(hud, "fox"): return
 	var field: Dictionary = hud._state.duplicate(true)
 	if not check(field.fieldGeometry.blocked.has(Vector2i(3, 2)), "fox cover is absent from field physics"): return
+	if opening_only:
+		await check_fox_opening(hud)
+		return
 	field.units.lake_forest_fox.cell = Vector2i(5, 2)
 	field.units.mira.cell = Vector2i(1, 2)
 	field.units.orik.cell = Vector2i(1, 5)
@@ -591,6 +608,75 @@ func test_lake_fox() -> void:
 	await ticks(25)
 	if check(error == OK and host.battle == null and followers.can_process(), "fox encounter did not return to lake"):
 		print("PASS Lake fox: Area, physical detour, isolated target, warning, hit, dodge, return")
+
+
+func select_lake_pair() -> bool:
+	player.pause_ui.open_menu()
+	await process_frame
+	for slot in [3, 4]:
+		var toggle := player.pause_ui.find_child("ExplorePartySlot%dEnabled" % slot, true, false) as CheckButton
+		if not check(toggle != null and toggle.is_visible_in_tree() and toggle.button_pressed and not toggle.disabled,
+			"full-party slot %d was not available in the pause menu" % slot): return false
+		toggle.button_pressed = false
+	await capture_tactics("lake-pause-party-slots")
+	player.pause_ui.close_menu()
+	await ticks(2)
+	return check(state.active_hero_ids == ["protagonist", "mira"] and followers.view_state().count == 1,
+		"switching off optional slots did not leave Kai and a single follower")
+
+
+func check_fox_opening(hud: Node) -> void:
+	const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
+	const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
+	const FOX := "lake_forest_fox"
+	var field: Dictionary = hud.state_snapshot()
+	if not check(field.units.size() == 3 and field.units.has("protagonist") and field.units.has("mira"),
+		"battle did not inherit the two active slots"): return
+	# Area entry grants the heroes initiative. Let their first turns pass at
+	# the authored positions, through the same defend command the player uses.
+	for turn in 2:
+		if field.get("charges", {}).has(FOX): break
+		hud._select_action("defend")
+		field = hud.state_snapshot()
+	var charge: Dictionary = field.get("charges", {}).get(FOX, {})
+	if not check(charge.get("responseUnitId") == "mira" and field.units.mira.cell in charge.get("cells", []),
+		"fox did not warn at its first opportunity: " + str(field.log)): return
+	if Combat.current_unit_id(field) == "protagonist":
+		hud._select_action("defend")
+		field = hud.state_snapshot()
+	if not check(Combat.current_unit_id(field) == "mira" and field.get("charges", {}).has(FOX),
+		"Mira did not get a turn to react to the warning"): return
+	var hint := hud.find_child("CombatChargeWarning", true, false) as Label
+	if not check(hint != null and hint.is_visible_in_tree() and hint.text.contains("Лисий выпад"),
+		"opening charge warning was not visible"): return
+	await ticks(48)
+	await capture_tactics("lake-fox-natural-pair-opening")
+	var refuge := Vector2i(2, 4)
+	var dodge := Grid.command_preview(field, "defend", "mira", refuge)
+	if not check(dodge.get("ok", false) and Combat.commit(field, dodge).units.mira.cell == refuge
+		and refuge not in charge.cells, "Mira cannot step out of the opening warning"): return
+	var gust := Grid.approach_command_preview(field, "gust", FOX)
+	if not check(gust.get("ok", false), "Gust is unavailable: " + str(gust.get("error", ""))): return
+	# Verify the hit consequence independently of the live seed's miss chance.
+	var gust_state := field.duplicate(true)
+	for seed in range(1, 100):
+		gust_state.rngSeed = seed
+		gust = Grid.approach_command_preview(gust_state, "gust", FOX)
+		if gust.get("moves", {}).has(FOX): break
+	if not check(gust.get("moves", {}).has(FOX)
+		and not Combat.commit(gust_state, gust).get("charges", {}).has(FOX),
+		"Mira cannot cancel the opening charge with Gust: " + str(gust.get("summary", ""))): return
+	var copy := Combat.describe_intent(field, "gust", FOX, gust.get("approachDestination", Combat.INVALID_CELL),
+		{}, field.units[FOX].cell, gust)
+	if not check(copy.contains("При попадании") and copy.contains("сорвёт подготовку"),
+		"Gust did not explain the conditional interruption"): return
+	var result := field.duplicate(true)
+	result.units[FOX].hp = 0
+	var error := EmberCombatTransition.finish(self, "victory", state, result)
+	await ticks(25)
+	if check(error == OK and followers.can_process() and followers.view_state().count == 1,
+		"pair did not return to exploration"):
+		print("PASS Lake fox opening: slot UI, pair in battle, natural warning, dodge and Gust previews, return")
 
 
 func test_lake_beetle() -> void:
@@ -674,7 +760,7 @@ func test_lake_beetle() -> void:
 		print("PASS Lake beetle: area, rigged model, warning, marksman outside lane, shove, dodge, return")
 
 
-func test_lake_tactics() -> void:
+func test_lake_tactics(prepared_only := false) -> void:
 	const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
 	const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
 	const Terrain = preload("res://scripts/prototypes/ember_combat_terrain.gd")
@@ -696,6 +782,9 @@ func test_lake_tactics() -> void:
 		and snapshot.units.has("lake_storm_wisp"), "encounter roster did not load"): return
 	var field: Dictionary = snapshot.fieldGeometry
 	if not check(field.blocked.has(Vector2i(3, 1)), "cover did not enter physical battle geometry"): return
+	if prepared_only:
+		await test_prepared_area_on_lake(hud, snapshot)
+		return
 	# Keep the two other deployed heroes clear of the controlled firing and conduction lanes.
 	if snapshot.units.has("orik"):
 		snapshot.units.orik.cell = Vector2i(0, 0)
@@ -756,6 +845,52 @@ func test_lake_tactics() -> void:
 	await ticks(25)
 	if check(error == OK and host.battle == null and followers.can_process(), "tactics trial did not return to lake"):
 		print("PASS Lake tactics: Area entry, marksman firing line, avoided ally chain, hit both wet heroes, coordinated firing positions, return")
+
+
+func test_prepared_area_on_lake(hud: Node, field: Dictionary) -> void:
+	const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
+	const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
+	const ACTION := "frost_line"
+	const TARGET := "lake_marksman"
+	field.units.mira.merge({"cell": Vector2i(2, 1), "nextAt": 0.0, "speed": 10}, true)
+	field.units.mira.actions.append(ACTION)
+	field.units.protagonist.merge({"cell": Vector2i(3, 4), "nextAt": 5.0, "speed": 8}, true)
+	field.units.protagonist.actions.append("gust")
+	field.units[TARGET].merge({"cell": Vector2i(3, 3), "nextAt": 500.0}, true)
+	field.units.lake_storm_wisp.merge({"cell": Vector2i(6, 2), "nextAt": 500.0}, true)
+	hud._state = field
+	hud._refresh()
+	hud._select_action(ACTION)
+	var aim := Vector2i(3, 3)
+	hud._on_grid_cell_hovered(aim)
+	var announced: Array = hud._action_plan.get("footprint", [])
+	if not check(announced.size() == 3 and aim in announced and field.units.mira.cell not in announced,
+			"3D hover did not use the authored length: " + str(hud._action_plan)): return
+	hud._on_grid_cell_chosen(aim, TARGET)
+	var preparing: Dictionary = hud.state_snapshot()
+	var cast: Dictionary = preparing.get("charges", {}).get("mira", {})
+	if not check(cast.get("cells", []) == announced and Combat.current_unit_id(preparing) == "protagonist",
+			"confirm did not announce the same zone and give Kai a turn"): return
+	await ticks(24)
+	await capture_tactics("lake-prepared-frost-line")
+	var gust := {}
+	for seed in range(1, 100):
+		preparing.rngSeed = seed
+		gust = Grid.approach_command_preview(preparing, "gust", TARGET)
+		if gust.get("moves", {}).has(TARGET): break
+	if not check(gust.get("moves", {}).has(TARGET) and gust.moves[TARGET] not in announced,
+			"Kai could not clear the marked target with Gust"): return
+	hud._state = preparing
+	hud._refresh()
+	hud._select_action("gust")
+	hud._select_target(TARGET)
+	var released: Dictionary = hud.state_snapshot()
+	if check(not released.get("charges", {}).has("mira")
+			and released.units[TARGET].cell == gust.moves[TARGET]
+			and not released.units[TARGET].statuses.has("frozen")
+			and released.units.mira.mp == preparing.units.mira.mp,
+		"selected line followed the displaced marksman or charged MP again"):
+		print("PASS Lake prepared line: 3D footprint, same declared zone, intervening move and automatic release")
 
 
 func start_lake_battle(hud: Node, encounter: String) -> bool:

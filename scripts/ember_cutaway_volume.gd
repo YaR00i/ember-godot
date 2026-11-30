@@ -7,9 +7,12 @@ signal reveal_changed(revealed: bool)
 const FADE_SECONDS := 0.22
 const FloorView := preload("res://scripts/ember_basement_view.gd")
 const InteriorCamera := preload("res://scripts/ember_interior_camera.gd")
+const CONNECTED_BRANCH := InteriorCamera.CONNECTED_BRANCH
 
 @export_node_path("MeshInstance3D") var roof_path: NodePath
 @export var ceiling_paths: Array[NodePath] = []
+@export var connected_cover_paths: Array[NodePath] = []
+@export var connected_entry_outlines: Array[PackedVector2Array] = []
 @export var upper_storey_y := 0.0
 @export var interior_camera_distance := 0.0
 @export_range(0.1, 1.4, 0.01) var interior_camera_polar := 0.38
@@ -58,7 +61,7 @@ func setup(section: Dictionary, material: Material) -> void:
 func _ready() -> void:
 	if not roof_path.is_empty():
 		_roof = get_node_or_null(roof_path) as MeshInstance3D
-		for path in [roof_path] + ceiling_paths:
+		for path in [roof_path] + ceiling_paths + connected_cover_paths:
 			var part := get_node_or_null(path) as GeometryInstance3D
 			if part != null and part.visible: _authored_cover[part] = part.cast_shadow
 	elif not is_instance_valid(_roof):
@@ -70,7 +73,7 @@ func _ready() -> void:
 		for child in house.get_children():
 			if child is Node3D and child.name != &"PlotRoof" and int(child.get_meta(&"_ember_construction_level", 0)) > 0:
 				_upper_parts.append(child)
-		_upper_parts = _upper_parts.filter(func(part: Node3D): return part.visible)
+		_upper_parts = _upper_parts.filter(func(part: Node3D): return part.visible and not part.has_meta(FloorView.GALLERY_DECK_META))
 	_authored_house = not roof_path.is_empty() and get_parent().has_node("Комнаты")
 	var reveal_walls := character_wall_cutout or _authored_house
 	if _authored_house: _extend_to_basement(get_parent().get_node("Комнаты"))
@@ -89,6 +92,7 @@ func _extend_to_basement(rooms: Node3D) -> void:
 	var floor_y: float = rooms.get_meta(FloorView.FLOOR_META)
 	var lowest := to_local(rooms.to_global(Vector3.UP * floor_y)).y - 0.12
 	for sensor in get_children():
+		if sensor.has_meta(CONNECTED_BRANCH): continue
 		var half_height := 0.0
 		if sensor is CollisionPolygon3D: half_height = sensor.depth * 0.5
 		elif sensor is CollisionShape3D and sensor.shape is BoxShape3D: half_height = sensor.shape.size.y * 0.5

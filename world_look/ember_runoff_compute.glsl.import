@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dhm65rmppsv1g"
+path="res://.godot/imported/ember_runoff_compute.glsl-8912e7a6224d479fc8844e8770cd4f6b.res"
+
+[deps]
+
+source_file="res://world_look/ember_runoff_compute.glsl"
+dest_files=["res://.godot/imported/ember_runoff_compute.glsl-8912e7a6224d479fc8844e8770cd4f6b.res"]
+
+[params]
+

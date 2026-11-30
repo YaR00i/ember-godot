@@ -30,6 +30,22 @@ static func settings(clip: Animation) -> Dictionary:
 	var value: Variant = clip.get_meta(META, clip.get_meta(&"ember_action", {})) if clip != null else {}
 	return value if value is Dictionary else {}
 
+## The field primary input can invoke an action only after equipment transitions.
+## A single slot was stored as a string before ordered bindings were introduced.
+static func primary_sequence(binding: Variant) -> PackedStringArray:
+	if binding is Array or binding is PackedStringArray: return PackedStringArray(binding)
+	if binding is String or binding is StringName:
+		if not str(binding).is_empty(): return PackedStringArray([binding])
+	return PackedStringArray()
+
+
+static func primary_eligible(data: Dictionary, weapon: String) -> bool:
+	return (
+		data.get("role") == "action" and data.get("weapon", "") == weapon
+		and data.get("section", "combat") == "combat" and data.get("slot", "") not in ["equip", "unequip", "held"]
+	)
+
+
 static func validate(clip: Animation, skeleton: Skeleton3D) -> String:
 	var data := settings(clip)
 	if data.get("version") == 2:
@@ -72,7 +88,7 @@ static func configure_general(clip:Animation, data:Dictionary)->Animation:
 	var config:={"version":2,"title":"Действие","role":"action","slot":"action",
 		"bones":PackedStringArray(),"contexts":PackedStringArray(["stand","walk"]),
 		"fade_in":0.15,"fade_out":0.20,"priority":10,"weapon":"","grip":"right",
-		"holster":"back","next_stance":"","protect_support":true}
+		"support_contact":"off","holster":"back","next_stance":"","protect_support":true}
 	config.merge(data,true);config.version=2
 	if config.role=="action":result.loop_mode=Animation.LOOP_NONE
 	result.set_meta(META,config)
@@ -101,6 +117,13 @@ static func validate_general(clip:Animation,skeleton:Skeleton3D)->String:
 	if data.fade_in+data.fade_out>clip.length:return "Сумма переходов длиннее движения."
 	if not data.get("priority") is int or data.priority<0 or data.priority>100:return "Приоритет должен быть от 0 до 100."
 	if not data.get("contexts") is PackedStringArray or data.contexts.is_empty():return "Выбери хотя бы один допустимый контекст."
+	if not valid_contact_keys(data.get("draw_keys",[])): return "Повреждены ключи движения тетивы."
+	if not preload("regrip.gd").valid(data.get("regrip_keys",[])): return "Повреждены ключи перехвата предмета."
+	var support: String = data.get("support_contact","off")
+	if support not in ["off","secondary","draw"]: return "Неизвестная точка второй руки."
+	if support != "off" and str(data.get("weapon","")).is_empty(): return "Для второй руки выбери предмет."
+	if clip.has_marker(&"support_on") and clip.has_marker(&"support_off") and clip.get_marker_time(&"support_on") >= clip.get_marker_time(&"support_off"):
+		return "Отпускание второй руки должно идти после касания."
 	for hand in data.get("hands",PackedStringArray()):
 		if hand not in ["left_arm","right_arm"]:return "Неизвестная занятая рука: "+str(hand)
 	if data.get("weapon","").is_empty() and (clip.has_marker(&"grip") or clip.has_marker(&"release")):return "Для захвата или отпускания выбери предмет."
@@ -114,3 +137,34 @@ static func validate_general(clip:Animation,skeleton:Skeleton3D)->String:
 		var path:=clip.track_get_path(track)
 		if clip.track_is_enabled(track) and clip.track_get_type(track) in [Animation.TYPE_ROTATION_3D,Animation.TYPE_POSITION_3D] and path.get_subname_count()==1 and String(path.get_subname(0)) in mask:return ""
 	return "В выбранных частях тела нет анимационных ключей."
+
+static func support_weight(clip: Animation, at: float) -> float:
+	var weight: float = 1.0
+	if clip.has_marker(&"support_on"):
+		var on := clip.get_marker_time(&"support_on")
+		weight *= smoothstep(on-.08,on,at)
+	if clip.has_marker(&"support_off"):
+		var off := clip.get_marker_time(&"support_off")
+		weight *= 1.0-smoothstep(off,off+.08,at)
+	return weight
+
+# Positions are offsets in the marker parent's local axes. Keys are seconds, x, y, z.
+static func contact_offset(keys: Array, seconds: float) -> Vector3:
+	if keys.is_empty(): return Vector3.ZERO
+	var hi := keys.bsearch_custom(seconds,func(key,time): return key[0]<time)
+	var a: Array = keys[maxi(0,hi-1)]
+	var b: Array = keys[mini(hi,keys.size()-1)]
+	var start := Vector3(a[1],a[2],a[3])
+	if b[0]<=a[0]: return start
+	return start.lerp(Vector3(b[1],b[2],b[3]),clampf((seconds-a[0])/(b[0]-a[0]),0.0,1.0))
+
+static func valid_contact_keys(keys: Variant) -> bool:
+	if not keys is Array: return false
+	var previous := -1.0
+	for key in keys:
+		if not key is Array or key.size()!=4: return false
+		for number in key:
+			if not (number is float or number is int) or not is_finite(number): return false
+		if key[0]<0 or key[0]<=previous: return false
+		previous=key[0]
+	return true

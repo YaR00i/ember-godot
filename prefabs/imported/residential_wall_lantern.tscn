@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_wall_lantern/source.glb" id="1_wlnsj"]
+
+[node name="residential_wall_lantern" type="Node3D" unique_id=1211177684]
+metadata/ember_import_source = "res://content/mesh_models/residential_wall_lantern/source.glb"
+metadata/ember_facade_slot = "room_decor"
+metadata/ember_facade_authoring = {
+"room_role": "wall_lantern",
+"title": "Настенный фонарь"
+}
+
+[node name="Source" parent="." unique_id=271711994 instance=ExtResource("1_wlnsj")]
+
+[editable path="Source"]

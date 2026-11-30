@@ -27,6 +27,7 @@ static func build(base_theme: Theme = null) -> Theme:
 	_style_icon_button(result)
 	_style_swatch_button(result)
 	_style_card_button(result)
+	_style_variant_button(result)
 	_style_line_edit(result)
 	_style_tabs(result)
 	_style_sub_tabs(result)
@@ -171,6 +172,27 @@ static func _style_card_button(theme: Theme) -> void:
 	theme.set_stylebox("pressed", type_name, _box(Color("443023"), AMBER, 5, 2))
 	theme.set_stylebox("hover_pressed", type_name, _box(Color("543825"), AMBER.lightened(0.15), 5, 2))
 	theme.set_stylebox("focus", type_name, _outline(AMBER, 5, 2))
+
+
+static func _style_variant_button(theme: Theme) -> void:
+	var type_name := &"WorkshopVariantButton"
+	theme.set_type_variation(type_name, &"WorkshopCardButton")
+	theme.set_stylebox("normal", type_name, _box(SURFACE, BORDER, 6))
+	theme.set_stylebox("hover", type_name, _box(SURFACE_RAISED, HOVER, 6))
+	var selected := _box(Color("493021"), AMBER, 6, 2)
+	selected.border_width_left = 4
+	theme.set_stylebox("pressed", type_name, selected)
+	var hovered := selected.duplicate() as StyleBoxFlat
+	hovered.bg_color = Color("5a3823")
+	theme.set_stylebox("hover_pressed", type_name, hovered)
+	theme.set_stylebox("focus", type_name, _outline(Color("ffe4ae"), 6, 2))
+	theme.set_constant("h_separation", type_name, 12)
+	var preview_type := &"WorkshopVariantPreviewButton"
+	theme.set_type_variation(preview_type, type_name)
+	theme.set_constant("icon_max_width", preview_type, 96)
+	for state in ["normal", "pressed", "hover", "hover_pressed", "focus"]:
+		theme.set_color("icon_%s_color" % state, preview_type, Color.WHITE)
+	theme.set_color("icon_disabled_color", preview_type, Color(1, 1, 1, 0.45))
 
 
 static func _style_line_edit(theme: Theme) -> void:

@@ -25,6 +25,24 @@ static func helper_for(target: Node3D, id: String) -> Node3D:
 		if child.get_meta("mechanism_role_id", "") == id: return child as Node3D
 	return null
 
+static func generated_body_error(scene: Node3D, target: Node3D) -> String:
+	if target.owner == null:
+		return "Выбери исходный сохраняемый объект сцены, а не автоматически построенную часть."
+	var ancestor := target.get_parent()
+	while ancestor != null and ancestor != scene:
+		if ancestor is PhysicsBody3D or ancestor.has_meta("mechanism_role_id"):
+			return "Выбери исходный объект целиком, вне чужого физического тела или служебной зоны."
+		ancestor = ancestor.get_parent()
+	var size := bounds(target).size
+	if size.x < 0.1 or size.y < 0.1 or size.z < 0.1:
+		return "У объекта нет объёмной mesh-геометрии для расчёта зон."
+	var bodies: Array[Node] = [target]
+	bodies.append_array(target.find_children("*", "PhysicsBody3D", true, false))
+	for body in bodies:
+		if body is RigidBody3D or body is CharacterBody3D or body is AnimatableBody3D:
+			return "Выбери обычный неподвижный объект; подвижным телом уже управляет другая физика."
+	return ""
+
 static func shape(parent: Node3D, size: Vector3, center: Vector3) -> void:
 	var node := CollisionShape3D.new(); node.name = "Shape"; node.shape = BoxShape3D.new()
 	node.shape.size = size.max(Vector3.ONE * 0.1); node.position = center; parent.add_child(node)

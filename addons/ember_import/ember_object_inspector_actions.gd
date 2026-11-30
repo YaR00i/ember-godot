@@ -13,6 +13,7 @@ const StoryAuthoring = preload("res://addons/ember_import/ember_story_authoring.
 const VoxelModelStore = preload("res://addons/ember_import/ember_voxel_model_store.gd")
 
 signal scene_binding_changed
+const MechanismWire := preload("res://addons/ember_import/ember_mechanism_wire_geometry.gd")
 signal voxel_model_changed(model_id: String)
 
 var _undo_redo: Object
@@ -535,6 +536,55 @@ func create_empty_mechanism(scene: Node3D) -> Node3D:
 	_commit_action()
 	return circuit
 
+
+func connect_mechanism_objects(scene: Node3D, sources: Array[Dictionary], target: Dictionary,
+		condition: String, count: int, destination: Vector3) -> Dictionary:
+	if _undo_redo == null: return {"error": "История редактора недоступна."}
+	var planner := preload("res://addons/ember_import/ember_mechanism_link_plan.gd")
+	var plan := planner.prepare(scene, sources, target, condition, count, destination)
+	if plan.has("error"): return plan
+	var circuit: Node3D = plan.circuit
+	var created := circuit == null
+	if created:
+		circuit = planner.Circuit.new()
+		circuit.name = "Механизм_" + str(sources[0].object.name)
+		circuit.name = str(circuit.name).validate_node_name()
+		circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	var before: Array[Node] = circuit.components()
+	var after := before.duplicate()
+	var old_links: Array = circuit.links.duplicate(true)
+	var old_layout := _mechanism_layout(circuit.snapshot())
+	var helpers: Array[Node] = []
+	for row in plan.document.nodes.slice(before.size()):
+		var child := planner.Circuit.make_component(row)
+		if row.kind in ["plate", "door"]:
+			for role in plan.new_roles:
+				if role.id != row.id: continue
+				var helper := planner.Geometry.build(role.object, role.kind, role.id)
+				child.authored_helper = helper
+				child.authored_parent = role.object
+				helpers.append(helper)
+		after.append(child)
+	var marker: Marker3D
+	if plan.has("marker"):
+		marker = Marker3D.new()
+		marker.name = plan.marker
+	_create_action("Связать объекты механизма", scene)
+	if marker != null:
+		_add_do_method("_attach_quest_placement", [scene, marker, plan.destination])
+		_add_do_reference(marker)
+	_add_do_method("_assign_generated_role", [scene, circuit, created, after, plan.document.links, str(circuit.circuit_id)])
+	_add_do_method("_apply_mechanism_layout", [circuit, _mechanism_layout(plan.document)])
+	for child in after.slice(before.size()): _add_do_reference(child)
+	for helper in helpers: _add_do_reference(helper)
+	if created: _add_do_reference(circuit)
+	_add_undo_method("_apply_mechanism_layout", [circuit, old_layout])
+	_add_undo_method("_unassign_generated_role", [circuit, created, before, old_links, str(circuit.circuit_id)])
+	if marker != null: _add_undo_method("_detach_quest_npc", [marker])
+	_commit_action()
+	return {"circuit": circuit, "target": plan.target, "document": circuit.snapshot()}
+
+
 func insert_mechanism_template(scene: Node3D, template: Resource) -> Node3D:
 	if _undo_redo == null or not is_instance_valid(scene) or template == null: return null
 	var document: Dictionary = template.instantiate_document()
@@ -579,20 +629,8 @@ func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit:
 	var direct_role: bool = allow_direct and ((kind == "door" and target is AnimatableBody3D)
 		or (kind == "plate" and target is Area3D) or (kind == "shot_target" and target.get_script() == geometry.ShotTarget))
 	if kind in ["door", "plate"] and not direct_role:
-		if target.owner == null:
-			failure.error = "Выбери исходный сохраняемый объект сцены, а не автоматически построенную часть."; return failure
-		var ancestor := target.get_parent()
-		while ancestor != null and ancestor != scene:
-			if ancestor is PhysicsBody3D or ancestor.has_meta("mechanism_role_id"):
-				failure.error = "Выбери исходный объект целиком, вне чужого физического тела или служебной зоны."; return failure
-			ancestor = ancestor.get_parent()
-		var box: AABB = geometry.bounds(target)
-		if box.size.x < 0.1 or box.size.y < 0.1 or box.size.z < 0.1:
-			failure.error = "У объекта нет объёмной mesh-геометрии для расчёта зон."; return failure
-		var bodies: Array[Node] = [target]; bodies.append_array(target.find_children("*", "PhysicsBody3D", true, false))
-		for body in bodies:
-			if body is RigidBody3D or body is CharacterBody3D or body is AnimatableBody3D:
-				failure.error = "Выбери обычный неподвижный объект; подвижным телом уже управляет другая физика."; return failure
+		failure.error = geometry.generated_body_error(scene, target)
+		if not failure.error.is_empty(): return failure
 	if kind == "socket":
 		if not target is Marker3D or target.owner != scene or target.get_parent() == scene:
 			failure.error = "Выбери сохраняемый Marker3D, вложенный в объект с отверстием."; return failure
@@ -633,6 +671,9 @@ func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit:
 		failure.error = "Выбери декорацию без коллизии или AnimatableBody3D с выключенным Sync to Physics."; return failure
 	if kind == "lamp" and not (target is MeshInstance3D or target is Light3D):
 		failure.error = "Для лампы выдели MeshInstance3D или источник света."; return failure
+	var binding_error := model.Catalog.special_binding_error(kind, target)
+	if not binding_error.is_empty():
+		failure.error = binding_error; return failure
 	if target.has_method("toggle_lever"):
 		failure.error = "Выбери сам предмет, а не корень механизма."; return failure
 	if circuit != null and (not scene.is_ancestor_of(circuit) or circuit.binding_scene() != scene): return failure
@@ -790,6 +831,29 @@ func _unassign_generated_role(circuit: Node3D, created: bool, children: Array, l
 	_replace_mechanism(circuit, circuit.get_script(), children, links_value, id, {})
 	if created: _detach_quest_npc(circuit)
 
+func set_mechanism_wire_route(circuit: Node3D, link: Dictionary, route: Array) -> bool:
+	if _undo_redo == null or not is_instance_valid(circuit) or not MechanismWire.valid_route(route):
+		return false
+	var id := MechanismWire.key(link)
+	if not circuit.links.any(func(existing: Dictionary): return MechanismWire.key(existing) == id):
+		return false
+	var scene: Node = circuit.binding_scene()
+	for point in route:
+		var host := circuit.get_node_or_null(point.host) as Node3D
+		if host == null or (host != scene and not scene.is_ancestor_of(host)):
+			return false
+	var before: Dictionary = circuit.get_meta(MechanismWire.METADATA, {})
+	var after := before.duplicate(true)
+	if route.is_empty(): after.erase(id)
+	else: after[id] = route.duplicate(true)
+	if before == after: return true
+	_create_action("Проложить провод", circuit)
+	_add_do_method("_apply_mechanism_layout", [circuit, {"wire_routes": after}])
+	_add_undo_method("_apply_mechanism_layout", [circuit, {"wire_routes": before.duplicate(true)}])
+	_commit_action()
+	return true
+
+
 func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictionary:
 	var errors: Array[String] = circuit.document_errors(document)
 	if not errors.is_empty(): return {"ok": false, "error": errors[0]}
@@ -798,6 +862,13 @@ func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictiona
 	var next_logic := document.duplicate(true)
 	var old_layout := _mechanism_layout(previous_logic)
 	var next_layout := _mechanism_layout(next_logic)
+	var routes: Dictionary = circuit.get_meta(MechanismWire.METADATA, {})
+	if not routes.is_empty():
+		old_layout.wire_routes = routes.duplicate(true)
+		next_layout.wire_routes = {}
+		for link in next_logic.links:
+			var key := MechanismWire.key(link)
+			if routes.has(key): next_layout.wire_routes[key] = routes[key].duplicate(true)
 	for key in old_layout:
 		previous_logic.erase(key)
 		next_logic.erase(key)
@@ -945,6 +1016,13 @@ func place_mechanism_detail(scene: Node3D, at: Vector3, kind: String, item_id :=
 		"camera_zone":
 			detail = _new_camera_zone(map.imported_tile_size)
 			title = "Поставить зону камеры"
+		"elemental_tray":
+			detail = preload("res://prefabs/items/elemental_tray.tscn").instantiate()
+			title = "Поставить лоток для воды"
+		"property_station":
+			detail = preload("res://prefabs/items/parameter_station.tscn").instantiate()
+			at += Vector3.UP * 0.66
+			title = "Поставить станцию шара"
 		"route_cable", "route_vine", "route_pipe", "route_ice":
 			detail = _new_traversal_route(map, at, kind)
 			title = "Поставить маршрут"
@@ -1039,9 +1117,14 @@ func place_traversal_path(scene: Node3D, kind: String, points: PackedVector3Arra
 
 
 
-func replace_traversal_curve(scene: Node3D, path: Path3D, curve: Curve3D) -> bool:
+func replace_traversal_curve(scene: Node3D, path: Path3D, curve: Curve3D, widths := PackedFloat32Array()) -> bool:
 	if _undo_redo == null or not is_instance_valid(path) or not scene.is_ancestor_of(path) or curve.point_count < 2:
 		return false
+	var route := path.get_parent()
+	if not widths.is_empty():
+		if widths.size() != curve.point_count or route.get_script() != preload("res://scripts/ember_traversal_route.gd"): return false
+		for width in widths:
+			if not is_finite(width) or width < 0.0: return false
 	for index in curve.point_count:
 		var point := curve.get_point_position(index)
 		if not point.is_finite() or (index > 0 and point.distance_to(curve.get_point_position(index - 1)) < 1.0):
@@ -1049,6 +1132,9 @@ func replace_traversal_curve(scene: Node3D, path: Path3D, curve: Curve3D) -> boo
 	_create_action("Изменить точки трассы", scene)
 	_add_do_property(path, &"curve", curve)
 	_add_undo_property(path, &"curve", path.curve)
+	if not widths.is_empty():
+		_add_do_property(route, &"point_widths", widths)
+		_add_undo_property(route, &"point_widths", route.point_widths)
 	_commit_action()
 	return true
 

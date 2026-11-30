@@ -64,6 +64,32 @@ static func stage_new(terrain: Terrain3D, frame: Transform3D, outlines: Array[Pa
 	return {"close": {}, "open": open, "next": next, "spacing": terrain.vertex_spacing}
 
 
+static func relocate(terrain: Terrain3D, source: Transform3D, target: Transform3D,
+		outlines: Array[PackedVector2Array], saved: PackedVector2Array) -> Dictionary:
+	var previous := stage(terrain, source, outlines, saved, Vector2i.ZERO)
+	if previous.has("error"): return previous
+	var cells := _outline_cells(terrain, target, outlines)
+	if cells.is_empty(): return {"error": "Подвал слишком мал для сетки Terrain3D."}
+	var data := terrain.data
+	var spacing := terrain.vertex_spacing
+	var old: Dictionary = previous.before
+	var close := {}
+	var open := {}
+	var next := PackedVector2Array()
+	for cell: Vector2i in cells:
+		var at := point(cell, spacing)
+		if data.get_region(data.get_region_location(at)) == null:
+			return {"error": "Подвал выходит за пределы Terrain3D."}
+		for vertex: Vector2i in [cell, cell + Vector2i.LEFT, cell + Vector2i.RIGHT, cell + Vector2i.UP, cell + Vector2i.DOWN]:
+			if not old.has(vertex) and _hole(data, point(vertex, spacing)):
+				return {"error": "Оставьте место между подвалом и другой выемкой Terrain3D."}
+		if not old.has(cell): open[cell] = true
+		next.append(Vector2(cell))
+	for cell: Vector2i in old:
+		if not cells.has(cell): close[cell] = true
+	return {"before": old, "close": close, "open": open, "next": next, "spacing": spacing}
+
+
 static func _existing_cells(terrain: Terrain3D, frame: Transform3D, outlines: Array[PackedVector2Array]) -> Dictionary:
 	var cells := _outline_cells(terrain, frame, outlines)
 	for cell: Vector2i in cells.keys():
@@ -123,7 +149,9 @@ static func apply(terrain: Terrain3D, patch: Dictionary, forward: bool) -> void:
 		region.modified = true
 		region.edited = true
 	data.update_maps(Terrain3DRegion.TYPE_CONTROL, false, false)
-	terrain.collision.update(Vector2i(2147483647, 2147483647), true)
+	var collision := terrain.collision
+	if collision != null and collision.is_enabled() and (not Engine.is_editor_hint() or collision.is_editor_mode()):
+		collision.update(Vector2i(2147483647, 2147483647), true)
 	for key: Vector2i in touched:
 		data.get_region(key).edited = false
 

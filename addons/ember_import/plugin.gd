@@ -19,6 +19,9 @@ var _editor_preparation
 const ObjectBrush = preload("res://addons/ember_import/ember_voxel_object_brush.gd")
 const DetailBrush = preload("res://addons/ember_import/ember_detail_brush.gd")
 var _detail_brush: Node
+var _detail_bottom: PanelContainer
+var _detail_bottom_tab: Button
+var _detail_workspace_parent: Control
 var _object_brush: Node
 var _object_brush_button: Button
 const EmberVoxelPropGizmo = preload("res://addons/ember_import/ember_voxel_prop_gizmo.gd")
@@ -56,6 +59,8 @@ var _mechanism_inspector: VBoxContainer
 var _mechanism_dock: EditorDock
 var _mechanism_dock_added := false
 var _mechanism_tools: VBoxContainer
+var _mechanism_link_tool: VBoxContainer
+var _mechanism_wire_tool: VBoxContainer
 var _mechanism_parts: VBoxContainer
 var _mechanism_select_tool := Callable()
 var _mechanism_detail_kind := ""
@@ -233,6 +238,12 @@ func _enter_tree() -> void:
 	terrain_button.tooltip_text = "Выбрать Terrain3D и открыть штатные кисти."
 	terrain_button.pressed.connect(_select_native_terrain)
 	_native_location_toolbar.add_child(terrain_button)
+	var cover_button := Button.new()
+	cover_button.name = "OpenNativeCoverBrush"
+	cover_button.text = "Покрытия"
+	cover_button.tooltip_text = "Рисовать листья, мох и другие покрытия по земле и объектам."
+	cover_button.pressed.connect(_activate_detail_brush)
+	_native_location_toolbar.add_child(cover_button)
 	var assets_button := Button.new()
 	assets_button.name = "OpenSceneAssets"
 	assets_button.text = "Ассеты"
@@ -249,6 +260,7 @@ func _enter_tree() -> void:
 	_native_construction.name = "EmberNativeConstruction"
 	add_child(_native_construction)
 	construction_button.pressed.connect(func() -> void:
+		_close_detail_brush()
 		if is_instance_valid(_quest_point_tool) and _quest_point_tool.active():
 			_quest_point_tool.close()
 		if is_instance_valid(_native_actors): _native_actors.close()
@@ -446,6 +458,11 @@ func _enter_tree() -> void:
 	_world_editor_toolbar.add_child(extend_compact_map)
 	_add_spatial_toolbar(_world_editor_toolbar)
 	_world_editor_sidebar = _world_editor.build_sidebar()
+	_detail_workspace_parent = _world_editor._detail_brush_workspace.get_parent()
+	_detail_bottom = PanelContainer.new()
+	_detail_bottom.custom_minimum_size.y = 160
+	_detail_bottom_tab = add_control_to_bottom_panel(_detail_bottom, "Покрытия")
+	_detail_bottom_tab.hide()
 	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT,_world_editor_sidebar)
 	_world_editor_dock = EditorDock.new()
 	_world_editor_dock.title = "Ember · Мир"
@@ -541,6 +558,7 @@ func _configure_fullscreen_playtest() -> void:
 
 func _set_world_editor_dock_active(value: bool) -> void:
 	value = value or (is_instance_valid(_world_editor) and _world_editor._panel_host.any_active())
+	if is_instance_valid(_detail_bottom) and _detail_bottom.get_child_count() > 0: value = false
 	if is_instance_valid(_world_editor) and _world_editor._uses_compact_workspace(): value = false
 	if not is_instance_valid(_world_editor_dock) or value == _world_editor_dock_added: return
 	if value:
@@ -617,6 +635,7 @@ func _authored_location_terrain(root: Node) -> Node3D:
 
 
 func _select_native_terrain() -> void:
+	_close_detail_brush()
 	if is_instance_valid(_quest_point_tool) and _quest_point_tool.active(): _quest_point_tool.close()
 	if is_instance_valid(_native_construction): _native_construction.close()
 	if is_instance_valid(_native_actors): _native_actors.close()
@@ -632,6 +651,7 @@ func _select_native_terrain() -> void:
 
 func _toggle_native_actors() -> void:
 	if not _native_actors.active():
+		_close_detail_brush()
 		if is_instance_valid(_quest_point_tool): _quest_point_tool.close()
 		if is_instance_valid(_native_construction): _native_construction.close()
 		if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
@@ -660,6 +680,7 @@ func _refresh_location_toolbar(root: Node) -> void:
 	var terrain := is_instance_valid(_authored_location_terrain(root))
 	var native := terrain or NativeConstruction.Rooms.find_map(root) != null
 	_native_location_toolbar.get_node("SelectNativeTerrain").visible = terrain
+	_native_location_toolbar.get_node("OpenNativeCoverBrush").visible = terrain
 	_native_location_toolbar.get_node("OpenNativeActors").visible = terrain
 	_native_location_toolbar.visible = native
 	_world_editor_toolbar.visible = not native
@@ -755,6 +776,10 @@ func _exit_tree() -> void:
 	if _water_preview_debugger != null:
 		remove_debugger_plugin(_water_preview_debugger)
 		_water_preview_debugger = null
+	_close_detail_brush()
+	if is_instance_valid(_detail_bottom):
+		remove_control_from_bottom_panel(_detail_bottom)
+		_detail_bottom.free()
 	if is_instance_valid(_world_editor): _world_editor._panel_host.release()
 	if is_instance_valid(_compact_map_panel):
 		_compact_map_panel.free()
@@ -1274,6 +1299,10 @@ func _forward_3d_gui_input(viewport_camera: Camera3D, event: InputEvent) -> int:
 		return _native_construction.forward_input(viewport_camera, event)
 	if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
 		_stop_scene_object_brush()
+		if is_instance_valid(_mechanism_wire_tool) and _mechanism_wire_tool.editing():
+			return _mechanism_wire_tool.forward_input(viewport_camera, event)
+		if is_instance_valid(_mechanism_link_tool) and _mechanism_link_tool.visible:
+			return _mechanism_link_tool.forward_input(viewport_camera, event)
 		_mechanism_world_wires._camera = viewport_camera
 		if not _mechanism_detail_kind.is_empty():
 			var placement := _forward_mechanism_detail_input(viewport_camera, event)
@@ -1284,7 +1313,9 @@ func _forward_3d_gui_input(viewport_camera: Camera3D, event: InputEvent) -> int:
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	if is_instance_valid(_detail_brush) and _detail_brush.active:
-		return _detail_brush.forward_input(viewport_camera, event)
+		var result: int = _detail_brush.forward_input(viewport_camera, event)
+		if not _detail_brush.active: _close_detail_brush()
+		return result
 	if is_instance_valid(_generation_panel) and _generation_panel.context.get("root") == EditorInterface.get_edited_scene_root():
 		if _generation_panel.forward_branch_input(viewport_camera, event):
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -1327,6 +1358,11 @@ func _forward_3d_force_draw_over_viewport(overlay: Control) -> void:
 		_native_construction.draw(overlay)
 		return
 	if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
+		if is_instance_valid(_mechanism_wire_tool) and _mechanism_wire_tool.editing():
+			return
+		if is_instance_valid(_mechanism_link_tool) and _mechanism_link_tool.visible:
+			_mechanism_link_tool.draw_overlay(overlay)
+			return
 		var camera: Camera3D = _mechanism_world_wires._camera
 		if not is_instance_valid(camera):
 			camera = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
@@ -1545,6 +1581,7 @@ func _begin_graph_quest_point(objective_id: String, document: Dictionary) -> voi
 	if terrain == null:
 		_create_graph_quest_reach_zone(NodePath(), objective_id, document)
 		return
+	_close_detail_brush()
 	_stop_scene_object_brush()
 	if is_instance_valid(_native_construction): _native_construction.close()
 	if is_instance_valid(_native_actors): _native_actors.close()
@@ -1681,6 +1718,7 @@ func _create_pressure_gate() -> void:
 	EditorInterface.set_main_screen_editor("3D")
 	_mechanism_world_wires._toggle.button_pressed = true
 	_set_mechanism_editing(true)
+	if _mechanism_select_tool.is_valid(): _mechanism_select_tool.call("Схема")
 
 func _register_mechanism_dock() -> void:
 	# Register before native scene layout restore; replace only scene-bound controls.
@@ -1729,6 +1767,9 @@ func _place_mechanism_detail(scene: Node3D, at: Vector3) -> Node3D:
 func _clear_mechanism_inspector() -> void:
 	_cache_mechanism_forms()
 	_mechanism_select_tool = Callable()
+	if is_instance_valid(_mechanism_wire_tool): _mechanism_wire_tool.enabled = false
+	_mechanism_wire_tool = null
+	_mechanism_link_tool = null
 	_mechanism_detail_kind = ""
 	_mechanism_detail_hint = null
 	if is_instance_valid(_mechanism_parts):
@@ -1753,13 +1794,20 @@ func _clear_mechanism_inspector() -> void:
 
 func _refresh_mechanism_selection() -> void:
 	if is_instance_valid(_mechanism_inspector) and is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
+		if is_instance_valid(_mechanism_wire_tool) and _mechanism_wire_tool.editing():
+			return
+		if is_instance_valid(_mechanism_link_tool) and _mechanism_link_tool.visible:
+			_mechanism_link_tool.choose_tree_selection()
+			return
 		_mechanism_inspector.select_native_object()
 		_mechanism_dock.call_deferred("make_visible")
 
 func _set_mechanism_editing(enabled: bool) -> void:
+	if enabled: _close_detail_brush()
 	if enabled and is_instance_valid(_native_actors): _native_actors.close()
 	if not enabled:
 		_mechanism_detail_kind = ""
+		if is_instance_valid(_mechanism_wire_tool): _mechanism_wire_tool.enabled = false
 		_cache_mechanism_forms()
 		_rope_route.clear()
 		if is_instance_valid(_rope_preview): _rope_preview.mesh = null
@@ -1768,7 +1816,9 @@ func _set_mechanism_editing(enabled: bool) -> void:
 			if _mechanism_parts.visible: hide_bottom_panel()
 			_mechanism_parts_tab.hide()
 		if is_instance_valid(_mechanism_dock): _mechanism_dock.close()
-		if is_instance_valid(_mechanism_workspace): _mechanism_workspace.hide()
+		if is_instance_valid(_mechanism_workspace):
+			_mechanism_workspace.collapse_graph_window()
+			_mechanism_workspace.hide()
 		return
 	var scene := EditorInterface.get_edited_scene_root() as Node3D
 	if scene == null:
@@ -1777,8 +1827,8 @@ func _set_mechanism_editing(enabled: bool) -> void:
 	if is_instance_valid(_mechanism_inspector):
 		_mechanism_tools.show()
 		_mechanism_parts_tab.show()
-		if _mechanism_select_tool.is_valid(): _mechanism_select_tool.call("Схема")
-		_mechanism_dock.make_visible(); _refresh_mechanism_selection(); return
+		if _mechanism_select_tool.is_valid(): _mechanism_select_tool.call("Связать")
+		return
 	_register_mechanism_dock()
 	_mechanism_workspace = load("res://addons/ember_import/ember_mechanism_workspace.gd").new()
 	EditorInterface.get_base_control().add_child(_mechanism_workspace)
@@ -1820,7 +1870,6 @@ func _set_mechanism_editing(enabled: bool) -> void:
 	)
 	_mechanism_workspace.import_form_state(_mechanism_scene_states.get(scene.get_instance_id(), {}).get("state", {}))
 	_build_mechanism_tools(scene)
-	_mechanism_dock.make_visible()
 
 
 func _build_mechanism_tools(scene: Node3D) -> void:
@@ -1828,6 +1877,24 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 	add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, _mechanism_tools)
 	_mechanism_parts = VBoxContainer.new()
 	_mechanism_parts_tab = add_control_to_bottom_panel(_mechanism_parts, "Механизм")
+	_mechanism_link_tool = preload("res://addons/ember_import/ember_mechanism_link_tool.gd").new()
+	_mechanism_link_tool.name = "MechanismLink"
+	_mechanism_parts.add_child(_mechanism_link_tool)
+	_mechanism_link_tool.setup(scene, _interact_actions, update_overlays)
+	_mechanism_wire_tool = preload("res://addons/ember_import/ember_mechanism_wire_tool.gd").new()
+	_mechanism_wire_tool.name = "MechanismWireRoutes"
+	_mechanism_parts.add_child(_mechanism_wire_tool)
+	_mechanism_wire_tool.setup(scene, _interact_actions, func():
+		var circuit: Node3D = _mechanism_workspace.root_circuit()
+		return circuit if is_instance_valid(circuit) else _mechanism_world_wires.circuit(),
+		func(): return _mechanism_link_tool.draft_wires(),
+		func(circuit: Node3D):
+			if _mechanism_workspace.root_circuit() == circuit and _mechanism_workspace._preview_toggle.button_pressed:
+				return _mechanism_workspace._preview.frame.get("values", {})
+			return {})
+	_mechanism_link_tool.applied.connect(func(circuit: Node3D, id: String):
+		_mechanism_world_wires.refresh_circuits()
+		_mechanism_inspector.focus_component(circuit, id))
 	var shelf := HFlowContainer.new()
 	shelf.name = "MechanismShelf"
 	_mechanism_parts.add_child(shelf)
@@ -1842,6 +1909,8 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 		["interest", "Точка интереса", "PlaceMechanismInterest"],
 		["fruit_tree", "Яблоня", "PlaceMechanismAppleTree"],
 		["camera_zone", "Зона камеры", "PlaceCameraZone"],
+		["elemental_tray", "Лоток для воды", "PlaceElementalTray"],
+		["property_station", "Станция шара", "PlacePropertyStation"],
 	]:
 		var button := Button.new()
 		button.text = entry[1]
@@ -1928,8 +1997,18 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 	var tool_buttons := {}
 	var select_tool := func(tool: String) -> void:
 		var graph := tool == "Схема"
+		var linking := tool == "Связать"
+		if not graph: _mechanism_workspace.collapse_graph_window()
 		tool_buttons[tool].button_pressed = true
-		shelf.visible = not graph
+		shelf.visible = not graph and not linking
+		_mechanism_link_tool.visible = linking
+		_mechanism_wire_tool.visible = linking or graph
+		_mechanism_wire_tool.enabled = linking or graph
+		if linking:
+			_mechanism_link_tool.reset()
+			_mechanism_dock.close()
+		else:
+			_mechanism_dock.make_visible()
 		_mechanism_workspace._editor_body.visible = graph
 		var rope := tool == "Верёвка"
 		_mechanism_detail_kind = ""
@@ -1955,9 +2034,10 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 		guide.disabled = true
 		palette.set_meta("mechanism_tool_hidden", tool != "Роли")
 		_mechanism_inspector.placing_parts = tool == "Разместить"
-		if not graph: _mechanism_inspector.select_native_object()
+		if not graph and not linking: _mechanism_inspector.select_native_object()
 		_mechanism_world_wires.set_ports_visible(false)
 		instruction.text = {
+			"Связать": "",
 			"Разместить": "Выбери деталь для размещения.",
 			"Роли": "Выбери объект или маркер гнезда",
 			"Схема": "",
@@ -1967,7 +2047,7 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 		if graph: _mechanism_workspace.reveal_graph()
 	_mechanism_select_tool = select_tool
 	_mechanism_inspector.graph_requested.connect(select_tool.bind("Схема"))
-	for tool in ["Схема", "Разместить", "Роли", "Верёвка"]:
+	for tool in ["Связать", "Разместить", "Роли", "Схема", "Верёвка"]:
 		var button := Button.new()
 		button.text = tool
 		button.toggle_mode = true
@@ -2047,7 +2127,7 @@ func _build_mechanism_tools(scene: Node3D) -> void:
 		select_tool.call("Верёвка")
 		instruction.text = "Верёвка проложена"
 	)
-	select_tool.call("Схема")
+	select_tool.call("Связать")
 
 
 func _fill_mechanism_world_items(picker: OptionButton) -> void:
@@ -2308,7 +2388,7 @@ func _new_voxel_shape() -> void:
 	_world_editor.show_shape_panel()
 
 
-func _new_compact_map() -> void:
+func _new_compact_map(on_created := Callable()) -> void:
 	if is_instance_valid(_world_editor) and _world_editor._panel_host.is_active("map"):
 		_world_editor._panel_host.reveal()
 		return
@@ -2320,6 +2400,7 @@ func _new_compact_map() -> void:
 		panel.created.connect(func(path: String) -> void:
 			_cancel_compact_map_creation()
 			preload("res://addons/ember_import/ember_editor_filesystem.gd").request()
+			if on_created.is_valid(): on_created.call(path)
 			EditorInterface.open_scene_from_path(path)
 		)
 		panel.cancel_requested.connect(_cancel_compact_map_creation)
@@ -2606,8 +2687,17 @@ func _stop_scene_object_brush() -> void:
 func _activate_detail_brush(kind_index := -1) -> void:
 	if not is_instance_valid(_world_editor) or not _world_editor.can_leave_panel(): return
 	var scene := EditorInterface.get_edited_scene_root() as Node3D
-	var map := scene.find_child("Map", true, false) as EmberMapLoader if scene != null else null
+	var map := scene as EmberMapLoader
+	if map == null and scene != null: map = scene.find_child("Map", true, false) as EmberMapLoader
 	if map == null: return
+	if is_instance_valid(_quest_point_tool): _quest_point_tool.close()
+	if is_instance_valid(_native_construction): _native_construction.close()
+	if is_instance_valid(_native_actors): _native_actors.close()
+	if is_instance_valid(_mechanism_world_wires) and _mechanism_world_wires.is_editing():
+		_mechanism_world_wires._toggle.button_pressed = false
+	if is_instance_valid(map.authored_terrain3d):
+		EditorInterface.get_selection().remove_node(map.authored_terrain3d)
+		EditorInterface.set_main_screen_editor("3D")
 	_stop_scene_object_brush()
 	if _world_surface_selector != null: _world_surface_selector.get("_select_button").button_pressed = false
 	if _battlefield_painter != null: _battlefield_painter.get("_enabled").button_pressed = false
@@ -2615,9 +2705,28 @@ func _activate_detail_brush(kind_index := -1) -> void:
 	if not _world_editor._panel_host.open("details"): return
 	if _detail_brush.activate_details(scene, map, get_undo_redo()):
 		if kind_index >= 0:
-			_detail_brush.controls.kind.select(kind_index)
-			_detail_brush.select_kind(kind_index)
-		if _world_editor_dock_added: _world_editor_dock.make_visible()
+			_detail_brush.choose_kind(kind_index)
+		if is_instance_valid(map.authored_terrain3d):
+			var workspace: Control = _world_editor._detail_brush_workspace
+			workspace.reparent(_detail_bottom)
+			_set_world_editor_dock_active(false)
+			_detail_bottom_tab.show()
+			make_bottom_panel_item_visible(_detail_bottom)
+		elif _world_editor_dock_added:
+			_world_editor_dock.make_visible()
+	else:
+		_close_detail_brush()
+
+
+func _close_detail_brush() -> void:
+	if is_instance_valid(_world_editor): _world_editor._panel_host.close("details")
+
+
+func _restore_detail_workspace() -> void:
+	if not is_instance_valid(_detail_bottom) or _detail_bottom.get_child_count() == 0: return
+	if _detail_bottom_tab.button_pressed: hide_bottom_panel()
+	_detail_bottom_tab.hide()
+	_world_editor._detail_brush_workspace.reparent(_detail_workspace_parent)
 
 
 func _activate_object_brush(model_id: String) -> void:

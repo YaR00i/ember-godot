@@ -17,13 +17,37 @@ const Buildings = preload("res://addons/ember_import/ember_voxel_building_genera
 const HeroScale = preload("res://scripts/ember_exploration_hero_scale.gd")
 const ORIGIN := &"_ember_construction_origin"
 const HOUSE := &"_ember_construction_house"
+const COMPOUND := &"compound"
+const COMPOUND_ROOT := &"КорпусаИПереходы"
+const COMPOUND_PORT := &"_ember_compound_port"
+const COMPOUND_LINK_DECK_M := 0.20
+const COMPOUND_LINK_HEAD_M := 2.40
+const COMPOUND_LINK_TOP_M := 2.58
+const COMPOUND_LINK_WALL_MIN_M := 0.01
+const COMPOUND_UPPER_MIN_M := 2.5
+const COMPOUND_ROUND_PROFILE := "round_tower"
+const TOWER_LEVELS := "tower_levels"
+const TOWER_SPIRAL := "tower_spiral"
+const ROOF_LANDING := "roof_landing"
+const ROOF_LANDING_EDGE := "roof_landing_edge"
+const ROOF_RAMPART_PORTS := "rampart_ports"
+const RAMPART := Plot.RAMPART_META
+const RAMPART_GATE := "rampart_gate"
+const COMPOUND_FOOTPRINT := &"_ember_compound_footprint"
 const SECONDARY_DOOR := &"_ember_construction_secondary_door"
 const ROAD := &"_ember_construction_road"
 const MEDIAN := &"РазделительнаяПолоса"
 const STYLES := &"_ember_construction_styles"
+const HOUSE_PHASE := "house_phase"
+enum HousePhase { FLOOR, WALLS, ROOF }
 const CONTOUR := "building_contour"
 const UPPER_CONTOUR := "upper"
 const UPPER_FLOOR := "upper_floor"
+const UPPER_FLOOR_ENABLED := "upper_floor_enabled"
+const UPPER_FLOOR_FINISH := "upper_floor_finish"
+const FLOOR_OPENING := "floor_opening"
+const THIRD_STOREY := "third_storey"
+const FLOOR_FINISH_THICKNESS := Rooms.FLOOR_FINISH_THICKNESS
 const CONTOUR_DECK := &"_ember_contour_deck"
 const CONTOUR_WALL_CUT := &"_ember_contour_wall_cut"
 const CONTOUR_CORNER := &"_ember_contour_corner"
@@ -61,6 +85,8 @@ const PORTICO_COLORS := [Color("e1ccaa"), Color("b2a798"), Color("9e846e")]
 const PORTICO_COLOR_NAMES := ["Песочный", "Светло-серый", "Тёплый бежевый"]
 const STEP_RISE_LIMIT := EmberPlayer.STEP_VOXELS / 16.0 * 0.72
 const GRIDS := [Vector2i(6, 7), Vector2i(9, 8)]
+const LOT_MIN_SIZE := 4
+const LOT_MAX_SIZE := 40
 const WIDTHS := [3.5, 6.0]
 const HOUSE_MAX_SIZE := 8.0
 const COLORS := [Color("ecdab5"), Color("c68d70"), Color("b2bd9d")]
@@ -181,24 +207,25 @@ func _sea_level() -> float:
 	return -INF
 
 
-func surface_height(at: Vector3) -> float:
+func surface_height(at: Vector3, draft := {}) -> float:
 	var base := terrain.data.get_surface_height(at)
-	if terrain_draft.is_empty() or not is_finite(base): return base
+	var heights := terrain_draft if draft.is_empty() else draft
+	if heights.is_empty() or not is_finite(base): return base
 	# Add the draft's interpolated height delta over the native surface.
 	var grid := Vector2(at.x, at.z) / terrain.vertex_spacing
 	if grid.distance_squared_to(grid.round()) * terrain.vertex_spacing ** 2 < 0.0001:
-		return base + _draft_delta(Vector2i(grid.round()))
+		return base + _draft_delta(Vector2i(grid.round()), heights)
 	var first := Vector2i(grid.floor())
 	var fraction := grid - Vector2(first)
-	var top := lerpf(_draft_delta(first), _draft_delta(first + Vector2i.RIGHT), fraction.x)
-	var bottom := lerpf(_draft_delta(first + Vector2i.DOWN), _draft_delta(first + Vector2i.ONE), fraction.x)
+	var top := lerpf(_draft_delta(first, heights), _draft_delta(first + Vector2i.RIGHT, heights), fraction.x)
+	var bottom := lerpf(_draft_delta(first + Vector2i.DOWN, heights), _draft_delta(first + Vector2i.ONE, heights), fraction.x)
 	return base + lerpf(top, bottom, fraction.y)
 
 
-func _draft_delta(cell: Vector2i) -> float:
-	if not terrain_draft.has(cell): return 0.0
+func _draft_delta(cell: Vector2i, heights: Dictionary) -> float:
+	if not heights.has(cell): return 0.0
 	var world := Vector2(cell) * terrain.vertex_spacing
-	return float(terrain_draft[cell]) - terrain.data.get_height(Vector3(world.x, 0, world.y))
+	return float(heights[cell]) - terrain.data.get_height(Vector3(world.x, 0, world.y))
 
 
 func dry(point: Vector2) -> Vector3:
@@ -257,7 +284,7 @@ func construction_global_surface(point: Vector2) -> Vector3:
 
 func make_road(id: String, points: PackedVector2Array, style: int, join := {},
 		radii := PackedFloat32Array(), host := {}, loop := false, finish := {}, lifts := PackedFloat32Array(), structure := {},
-		finish_host := {}, collision := true, saved_width := 0.0, widths := PackedFloat32Array()) -> Dictionary:
+		finish_host := {}, collision := true, saved_width := 0.0, widths := PackedFloat32Array(), validate_only := false) -> Dictionary:
 	var quay_entry: Dictionary = structure.get("quay_entry", {})
 	if not quay_entry.is_empty():
 		var end := 0 if quay_entry.end == 0 else -1
@@ -338,11 +365,12 @@ func make_road(id: String, points: PackedVector2Array, style: int, join := {},
 		var hit := crossing_sample(point)
 		diagnostics.water = diagnostics.water or hit.get("local_water", false)
 		return hit
-	var output := Plot.make_surface_road(region, support, 1.0, place, false, 96.0, profile)
+	var output := Plot.make_surface_road(region, support, 1.0, place, false, 96.0, profile, validate_only)
 	if output.has("error"):
 		if diagnostics.water and not structure.get("span", false):
 			output.error = "Дорога пересекает воду. Выберите мост или проведите дорогу по суше."
 		return output
+	if validate_only: return {"region": region}
 	var node: MeshInstance3D = output.node
 	node.name = region.name.replace(" ", "")
 	node.set_meta(ROAD, id)
@@ -707,7 +735,7 @@ func road_grade(road: Dictionary) -> Dictionary:
 func _road_grade_support(point: Vector2, deck: Dictionary, wet_points: PackedVector2Array) -> Vector3:
 	if not deck.is_empty(): return deck_position(point, deck)
 	var hit := crossing_sample(point)
-	if hit.get("local_water", false) and not wet_points.has(point): wet_points.append(point)
+	if hit.get("submerged", false) and not wet_points.has(point): wet_points.append(point)
 	return hit.position if hit.get("solid", false) and not hit.get("submerged", false) else Vector3.INF
 
 
@@ -740,11 +768,11 @@ func road_endpoint(regions: Array, point: Vector2) -> Dictionary:
 
 
 func road_for_lot(regions: Array, lot: Dictionary) -> Dictionary:
-	if lot.get("free_placement", false): return {}
 	var road_id: String = lot.get("frontage_road", "")
 	if not road_id.is_empty():
 		for road: Dictionary in regions:
 			if road.id == road_id and road.get("enabled", true): return road
+	if lot.get("free_placement", false): return {}
 	return closest_road(regions, Math.plot_frame(lot) * Math.plot_rect(lot).get_center())
 
 
@@ -1034,13 +1062,18 @@ func _turn_stair_profile(first: Vector2, landing: Vector2, last: Vector2, width:
 		"landing": deck, "outline": outline, "angle": rad_to_deg(angle)}
 
 
-func _stair_profile(first: Vector2, last: Vector2, length: float, width: float, exit_length := 0.0) -> Dictionary:
+func _stair_profile(first: Vector2, last: Vector2, length: float, width: float, exit_length := 0.0,
+		levels := Vector2.INF) -> Dictionary:
 	var low := dry(first)
 	var high := dry(last)
 	if not low.is_finite() or not high.is_finite():
 		return {"error": "Оба конца лестницы должны быть на сухих площадках."}
+	var authored := levels.is_finite()
+	if authored:
+		low.y = levels.x
+		high.y = levels.y
 	if low.y > high.y:
-		return _stair_profile(last, first, length, width, exit_length)
+		return _stair_profile(last, first, length, width, exit_length, Vector2(levels.y, levels.x))
 	var height := high.y - low.y
 	if height < 0.10:
 		return {"error": "Между площадками почти нет перепада."}
@@ -1064,12 +1097,110 @@ func _stair_profile(first: Vector2, last: Vector2, length: float, width: float, 
 				var ground := dry(first + forward * station + across * cross)
 				if not ground.is_finite() or ground.y >= top - 0.005:
 					return {"error": "Ступени упираются в землю или воду. Передвиньте точки или поправьте склон."}
-				if (index == 0 and row == 0 and absf(ground.y - low.y) > 0.08) or (index == count - 1 and row == samples and absf(ground.y - high.y) > 0.08):
+				if not authored and ((index == 0 and row == 0 and absf(ground.y - low.y) > 0.08) \
+						or (index == count - 1 and row == samples and absf(ground.y - high.y) > 0.08)):
 					return {"error": "На обоих концах нужна ровная опора по всей ширине лестницы."}
 				bottom = minf(bottom, ground.y - 0.09)
 		bottoms.append(bottom)
 	return {"edge": PackedVector3Array([low + Vector3.UP * 0.04, high + Vector3.UP * 0.04]),
 		"bottoms": bottoms, "width": width, "forward": forward, "rise": rise, "tread": tread, "exit_length": exit_length}
+
+
+func stair_route_profile(points: PackedVector2Array, lifts: PackedFloat32Array, variant: int) -> Dictionary:
+	var width: float = TERRACE_WIDTHS.stairs[variant]
+	if points.size() != lifts.size() or points.size() < 2 or points.size() > 16:
+		return {"error": "Поставьте от двух до шестнадцати точек лестницы."}
+	var edge := PackedVector3Array()
+	var spans := PackedFloat32Array()
+	var flights: Array[Dictionary] = []
+	var decks: Array[Dictionary] = []
+	for index in points.size():
+		if index > 0 and points[index].distance_to(points[index - 1]) < 1.0:
+			return {"error": "Разнесите соседние точки лестницы хотя бы на 1 м.", "point": points[index]}
+		var point := dry(points[index])
+		if not point.is_finite() or not is_finite(lifts[index]) or lifts[index] < 0.0 or lifts[index] > 12.0:
+			return {"error": "Точкам лестницы нужна сухая опора и подъём от 0 до 12 м.", "point": points[index]}
+		edge.append(point + Vector3.UP * (lifts[index] + 0.04))
+		var setback := 0.0
+		if index > 0 and index < points.size() - 1:
+			var incoming := points[index - 1].direction_to(points[index])
+			var outgoing := points[index].direction_to(points[index + 1])
+			var angle := absf(incoming.angle_to(outgoing))
+			if angle > deg_to_rad(135.0):
+				return {"error": "У поворота лестницы нужен угол не больше 135°.", "point": points[index]}
+			setback = width * 0.5 * maxf(1.0, tan(angle * 0.5))
+			var landing := _stair_route_deck(_stair_deck_outline(points[index], incoming, outgoing, width, setback), edge[index].y)
+			if landing.has("error"): return landing
+			decks.append(landing)
+		spans.append(setback)
+	for index in range(1, points.size()):
+		var direction := points[index - 1].direction_to(points[index])
+		var start := points[index - 1] + direction * spans[index - 1]
+		var end := points[index] - direction * spans[index]
+		var length := points[index - 1].distance_to(points[index]) - spans[index - 1] - spans[index]
+		if length < 1.0 or length > 32.0:
+			return {"error": "Оставьте от 1 до 32 м между площадками лестницы.", "point": points[index]}
+		if absf(edge[index].y - edge[index - 1].y) < 0.005:
+			var across := direction.orthogonal() * width * 0.5
+			var deck := _stair_route_deck(PackedVector2Array([start + across, start - across, end - across, end + across]), edge[index].y)
+			if deck.has("error"): return deck
+			decks.append(deck)
+		else:
+			var flight := _stair_profile(start, end, length, width, 0.0, Vector2(edge[index - 1].y, edge[index].y) - Vector2.ONE * 0.04)
+			if flight.has("error"): return flight.merged({"point": points[index]})
+			flights.append(flight)
+	if flights.is_empty(): return {"error": "Поднимите одну или несколько точек, чтобы появились ступени."}
+	return {"kind": "stairs", "points": points.duplicate(), "point_lifts": lifts.duplicate(),
+		"edge": edge, "width": width, "variant": variant, "flights": flights, "platforms": decks}
+
+
+func _stair_deck_outline(point: Vector2, incoming: Vector2, outgoing: Vector2, width: float, setback: float) -> PackedVector2Array:
+	var a := incoming.orthogonal() * width * 0.5
+	var b := outgoing.orthogonal() * width * 0.5
+	var start := point - incoming * setback
+	var end := point + outgoing * setback
+	var outline := Geometry2D.convex_hull(PackedVector2Array([start - a, start + a, end - b, end + b]))
+	outline.resize(outline.size() - 1)
+	return outline
+
+
+func _stair_route_deck(outline: PackedVector2Array, top: float) -> Dictionary:
+	var rect := Math.outline_rect(outline)
+	var bottom := top - 0.1
+	var spacing := minf(0.5, terrain.vertex_spacing * 0.5)
+	var probes := outline.duplicate()
+	for x in range(ceili(rect.size.x / spacing) + 1):
+		for z in range(ceili(rect.size.y / spacing) + 1):
+			var point := rect.position + Vector2(x, z) * spacing
+			if Geometry2D.is_point_in_polygon(point, outline): probes.append(point)
+	for point in probes:
+		var ground := dry(point)
+		if not ground.is_finite() or ground.y >= top - 0.005:
+			return {"error": "Площадка лестницы упирается в землю или воду.", "point": point}
+		bottom = minf(bottom, ground.y - 0.08)
+	return {"outline": outline, "top": top, "bottom": bottom}
+
+
+func make_stair_route(profile: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "ЛестницаМеждуУровнями"
+	var count := 0
+	for flight: Dictionary in profile.flights:
+		_append_steps(root, flight.edge[0], flight.forward, flight.rise, flight.tread,
+			flight.tread, flight.width, flight.bottoms)
+		count += flight.bottoms.size()
+	for platform: Dictionary in profile.platforms:
+		var body := StaticBody3D.new()
+		body.position.y = platform.top
+		root.add_child(body)
+		var outline: PackedVector2Array = platform.outline
+		for index in outline.size(): outline[index] += origin - Vector2(props.global_position.x, props.global_position.z)
+		var thickness: float = platform.top - platform.bottom
+		Plot.add_convex_prism(body, outline, Vector3.DOWN * thickness, thickness,
+			Plot.wall_finish(Color("b6a68f"), 0, 1.0), "Площадка")
+	root.set_meta("step_count", count)
+	root.set_meta(TERRACE, profile.duplicate(true))
+	return root
 
 
 func _retaining_profile(first: Vector2, last: Vector2, length: float, width: float) -> Dictionary:
@@ -1139,12 +1270,49 @@ func make_terrace_piece(kind: String, first: Vector2, last: Vector2, variant: in
 	return {"node": root}
 
 
+func retaining_path(points: PackedVector2Array, variant: int, height: float, closed := false) -> Dictionary:
+	var error := Math.path_error(points, extent, closed)
+	if not error.is_empty(): return {"error": error}
+	if not is_finite(height) or height < 0.35 or height > 5.0:
+		return {"error": "Задайте высоту стены от 0,35 до 5 м."}
+	var axis := Math.path_curve(points, closed)
+	var length := axis.get_baked_length()
+	var count := maxi(2, ceili(length / minf(0.4, terrain.vertex_spacing)))
+	var width: float = TERRACE_WIDTHS.retaining_wall[variant]
+	var tops := PackedVector3Array()
+	var bottoms := PackedFloat32Array()
+	var sides := PackedVector3Array()
+	for index in range(count + 1):
+		var frame := Math.road_frame(axis, length * float(index) / count)
+		var across := frame.x * width * 0.5
+		var left := dry(frame.origin - across)
+		var right := dry(frame.origin + across)
+		if not left.is_finite() or not right.is_finite():
+			return {"error": "Под обеими сторонами кладки нужна сухая земля.", "point": frame.origin}
+		var world := frame.origin + origin
+		var top := maxf(left.y, right.y) + height
+		tops.append(props.to_local(Vector3(world.x, props.global_position.y, world.y)) + Vector3.UP * top)
+		bottoms.append(minf(left.y, right.y) - 0.12)
+		sides.append(Vector3(-across.x, 0.0, -across.y))
+	return {"kind": "retaining_wall", "points": points.duplicate(), "edge": tops, "bottoms": bottoms,
+		"width": width, "variant": variant, "wall_height_m": height, "closed": closed, "sides": sides}
+
+
+func make_retaining_path(profile: Dictionary) -> Node3D:
+	var wall := Node3D.new()
+	wall.name = "ПодпорнаяСтена"
+	_append_retaining_wall(wall, profile)
+	wall.set_meta(TERRACE, profile)
+	return wall
+
+
 func _append_retaining_wall(root: Node3D, profile: Dictionary) -> void:
 	var edge: PackedVector3Array = profile.edge
 	var bottoms: PackedFloat32Array = profile.bottoms
 	var axis := edge[-1] - edge[0]
 	axis.y = 0.0
 	var side := axis.normalized().cross(Vector3.UP) * float(profile.width) * 0.5
+	var sides: PackedVector3Array = profile.get("sides", PackedVector3Array())
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	mesh.set_material(Plot.wall_finish(Color("a39a83"), profile.get("finish", 2), 1.0))
@@ -1153,14 +1321,16 @@ func _append_retaining_wall(root: Node3D, profile: Dictionary) -> void:
 		var b := edge[index + 1]
 		var bottom_a := Vector3(a.x, bottoms[index], a.z)
 		var bottom_b := Vector3(b.x, bottoms[index + 1], b.z)
-		_wall_face(mesh, a + side, b + side, bottom_b + side, bottom_a + side)
-		_wall_face(mesh, b - side, a - side, bottom_a - side, bottom_b - side)
-		_wall_face(mesh, a - side, b - side, b + side, a + side)
-		_wall_face(mesh, bottom_a + side, bottom_b + side, bottom_b - side, bottom_a - side)
-		if index == 0:
-			_wall_face(mesh, a + side, bottom_a + side, bottom_a - side, a - side)
-		if index == edge.size() - 2:
-			_wall_face(mesh, b - side, bottom_b - side, bottom_b + side, b + side)
+		var start := sides[index] if not sides.is_empty() else side
+		var finish := sides[index + 1] if not sides.is_empty() else side
+		_wall_face(mesh, a + start, b + finish, bottom_b + finish, bottom_a + start)
+		_wall_face(mesh, b - finish, a - start, bottom_a - start, bottom_b - finish)
+		_wall_face(mesh, a - start, b - finish, b + finish, a + start)
+		_wall_face(mesh, bottom_a + start, bottom_b + finish, bottom_b - finish, bottom_a - start)
+		if index == 0 and not profile.get("closed", false):
+			_wall_face(mesh, a + start, bottom_a + start, bottom_a - start, a - start)
+		if index == edge.size() - 2 and not profile.get("closed", false):
+			_wall_face(mesh, b - finish, bottom_b - finish, bottom_b + finish, b + finish)
 	mesh.generate_normals()
 	var visual := MeshInstance3D.new()
 	visual.name = "Кладка"
@@ -1208,11 +1378,45 @@ func make_lot(id: String, regions: Array, point: Vector2, style: int, custom := 
 	return {"region": lot}
 
 
+func make_lot_from_corners(id: String, regions: Array, first: Vector2, last: Vector2, turn: int) -> Dictionary:
+	var span := (last - first).abs().round()
+	var size := Vector2i(span if posmod(turn, 2) == 0 else Vector2(span.y, span.x))
+	if mini(size.x, size.y) < LOT_MIN_SIZE or maxi(size.x, size.y) > LOT_MAX_SIZE:
+		return {"error": "Ширина и глубина участка должны быть от %d до %d м." % [LOT_MIN_SIZE, LOT_MAX_SIZE]}
+	return _make_free_lot(id, regions, (first + last) * 0.5, GRIDS.size(), size, turn)
+
+
+func make_lot_from_outline(id: String, regions: Array, outline: PackedVector2Array) -> Dictionary:
+	if Geometry2D.is_polygon_clockwise(outline):
+		outline = outline.duplicate()
+		outline.reverse()
+	var error := Math.plot_outline_error(outline)
+	if not error.is_empty(): return {"error": error}
+	var direction := outline[0].direction_to(outline[1])
+	var frame := Transform2D(direction, -direction.orthogonal(), outline[0])
+	var local := frame.affine_inverse() * outline
+	var rect := Math.outline_rect(local)
+	var size := Vector2i(rect.size.ceil())
+	if mini(size.x, size.y) < LOT_MIN_SIZE or maxi(size.x, size.y) > LOT_MAX_SIZE:
+		return {"error": "Контур участка должен занимать от %d до %d м по каждой оси." % [LOT_MIN_SIZE, LOT_MAX_SIZE]}
+	frame.origin = frame * rect.position
+	for index in local.size(): local[index] -= rect.position
+	var lot := {"plot_frame": frame, "plot_size_m": size, "free_placement": true}
+	Math.set_plot_outline(lot, local)
+	return _finish_free_lot(id, regions, lot, GRIDS.size())
+
+
 func _make_free_lot(id: String, regions: Array, center: Vector2, style: int, size: Vector2i, turn: int) -> Dictionary:
-	var frame := Transform2D(posmod(turn, 4) * PI * 0.5, center)
+	var width_axis: Vector2 = [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP][posmod(turn, 4)]
+	var frame := Transform2D(width_axis, Vector2(-width_axis.y, width_axis.x), center)
 	frame.origin = (frame * (-Vector2(size) * 0.5)).snapped(Vector2.ONE * 0.5)
 	var bounds := Math.plot_bounds(frame, size)
 	var lot := {"bounds": bounds, "plot_frame": frame, "plot_size_m": size, "free_placement": true}
+	return _finish_free_lot(id, regions, lot, style)
+
+
+func _finish_free_lot(id: String, regions: Array, lot: Dictionary, style: int) -> Dictionary:
+	var bounds: Rect2i = lot.bounds
 	if not Rect2i(Vector2i.ZERO, extent).encloses(bounds) or not _quarter_lot_available(lot, _quarter_obstacles()):
 		return {"error": "Поставьте участок на свободную сухую поверхность целиком."}
 	var footprint := Math.plan_controls(lot)
@@ -1234,6 +1438,20 @@ func _make_free_lot(id: String, regions: Array, center: Vector2, style: int, siz
 		if not Geometry2D.intersect_polygons(footprint, outline).is_empty():
 			return {"error": "Участок пересекает «%s»." % region.name}
 	_name_lot(lot, id, "", style)
+	var center := Math.plot_frame(lot) * Math.plot_rect(lot).get_center()
+	var road := closest_road(regions, center)
+	if not road.is_empty():
+		var line := Math.road_curve(road)
+		var entry := Math.free_entrance_at(lot, line.get_closest_point(center))
+		var candidate := lot.merged(entry, true)
+		var frontage := Math.street_frontage(road, candidate)
+		if not entry.is_empty() and not frontage.is_empty():
+			var gate: Vector2 = frontage.approach[0]
+			var to_street := line.get_closest_point(gate) - gate
+			if to_street.length() <= float(road.parameters.width_m) * 0.5 + 2.0 \
+					and to_street.normalized().dot(frontage.gate_axis) > 0.45:
+				lot.merge(entry, true)
+				lot.frontage_road = road.id
 	return {"region": lot}
 
 
@@ -1262,7 +1480,7 @@ func propose_quarter(selected_id: String, plan: Resource, style: int, network: b
 
 func _lot_size(style: int, custom: Vector2i) -> Vector2i:
 	if style >= 0 and style < GRIDS.size(): return GRIDS[style]
-	return custom.clamp(Vector2i.ONE * 4, Vector2i.ONE * 24)
+	return custom.clamp(Vector2i.ONE * LOT_MIN_SIZE, Vector2i.ONE * LOT_MAX_SIZE)
 
 
 func _quarter_lot_available(lot: Dictionary, obstacles: Array[Rect2]) -> bool:
@@ -1272,15 +1490,18 @@ func _quarter_lot_available(lot: Dictionary, obstacles: Array[Rect2]) -> bool:
 		if bounds.intersects(occupied) and not Geometry2D.intersect_polygons(shape, Math.rectangle_points(occupied)).is_empty():
 			return false
 	var frame := Math.plot_frame(lot)
-	var size: Vector2i = lot.plot_size_m
+	var local := Math.plot_outline(lot)
+	var rectangle := Math.outline_rect(local)
 	if not _dry_lot(lot): return false
-	for x in range(size.x + 1):
-		for z in range(size.y + 1):
-			if not construction_floor(frame * Vector2(x, z)).is_finite(): return false
+	for x in range(floori(rectangle.position.x), ceili(rectangle.end.x) + 1):
+		for z in range(floori(rectangle.position.y), ceili(rectangle.end.y) + 1):
+			var point := Vector2(x, z)
+			if lot.has("plot_outline_m") and not Geometry2D.is_point_in_polygon(point, local): continue
+			if not construction_floor(frame * point).is_finite(): return false
 	return true
 
 
-func _quarter_obstacles(except_lot := "") -> Array[Rect2]:
+func _quarter_obstacles(except_lot := "", moving := false) -> Array[Rect2]:
 	var obstacles: Array[Rect2] = []
 	for node in props.get_children():
 		var root := node as Node3D
@@ -1289,6 +1510,7 @@ func _quarter_obstacles(except_lot := "") -> Array[Rect2]:
 		var level: Variant = root.get_meta(Plan.LEVEL_META, {})
 		if level is Dictionary and level.has("quay"): continue
 		if not except_lot.is_empty() and root.get_meta(LOT_FENCE, "") == except_lot: continue
+		if moving and root.get_meta(OPEN_CONTOUR, {}).get("lot_id", "") == except_lot: continue
 		var meshes := root.find_children("*", "MeshInstance3D", true, false)
 		if root is MeshInstance3D: meshes.append(root)
 		for mesh: MeshInstance3D in meshes:
@@ -1316,6 +1538,14 @@ func _dry_lot(lot: Dictionary) -> bool:
 		if not Geometry2D.clip_polygons(shape, deck.points).is_empty(): return false
 	for corner in shape:
 		if not construction_floor(corner).is_finite(): return false
+	if lot.has("plot_outline_m"):
+		for i in shape.size():
+			var a := shape[i]
+			var b := shape[(i + 1) % shape.size()]
+			var steps := ceili(a.distance_to(b))
+			for step in range(1, steps):
+				if not construction_floor(a.lerp(b, float(step) / steps)).is_finite(): return false
+		return true
 	return construction_floor(Math.plot_frame(lot) * Math.plot_rect(lot).get_center()).is_finite()
 
 
@@ -1337,8 +1567,31 @@ static func authored_fence(path: String) -> Dictionary:
 func make_lot_fence(lot: Dictionary, road: Dictionary, style := 0, gate := 0, asset := "") -> Dictionary:
 	var section := authored_fence(asset)
 	if not asset.is_empty() and section.is_empty(): return {"error": "Секция ограды не найдена в библиотеке."}
+	var fence: Node3D
+	if lot.get("free_placement", false) and lot.has("free_gates"):
+		var perimeter := Math.free_fence_layout(lot, Math.STREET_GATE_WIDTH_M * 0.5 + (0.25 if gate == 2 else 0.16))
+		if perimeter.has("error"): return perimeter
+		fence = Plot.make_plot_fence(perimeter, construction_floor, 1.0, style, gate, section)
+	else:
+		var layout := _lot_fence_layout(lot, road)
+		if layout.is_empty(): return {"error": "Ограда с проходом не помещается у выбранного входа."}
+		fence = Plot.make_street_front(layout, construction_floor, 1.0, style, gate, lot.get("free_placement", false), section)
+	if fence == null:
+		return {"error": "Для ограды и прохода нужна сухая опора." if section.is_empty()
+			else "Секция не помещается на коротком пролёте, крутом склоне или неровной поверхности."}
+	fence.name = "ОградаУчастка"
+	fence.set_meta(LOT_FENCE, lot.id)
+	fence.set_meta(LOT_FENCE_STYLE, style)
+	fence.set_meta(LOT_GATE_STYLE, gate)
+	if not asset.is_empty(): fence.set_meta(LOT_FENCE_ASSET, asset)
+	var approach := fence.get_node_or_null("Approach") as MeshInstance3D
+	if approach != null: approach.create_trimesh_collision()
+	return {"node": fence}
+
+
+func _lot_fence_layout(lot: Dictionary, road: Dictionary) -> Dictionary:
 	var layout := Math.street_frontage(road, lot)
-	if layout.is_empty(): return {"error": "Ограда с проходом не помещается у выбранного входа."}
+	if layout.is_empty(): return {}
 	var corners := Math.plan_controls(lot)
 	var first: Vector2 = layout.runs[0][0]
 	var last: Vector2 = layout.runs[1][-1]
@@ -1353,22 +1606,162 @@ func make_lot_fence(lot: Dictionary, road: Dictionary, style := 0, gate := 0, as
 	if corners[(corner_index + 1) % corners.size()].distance_to(first) < 0.1:
 		direction = -1
 	var perimeter := PackedVector2Array([last])
-	for offset in [1, 2]:
+	for offset in range(1, corners.size() - 1):
 		perimeter.append(corners[posmod(corner_index + direction * offset, corners.size())])
 	perimeter.append(first)
 	layout.runs.append(perimeter)
-	var fence := Plot.make_street_front(layout, construction_floor, 1.0, style, gate, lot.get("free_placement", false), section)
-	if fence == null:
-		return {"error": "Для ограды и прохода нужна сухая опора." if section.is_empty()
-			else "Секция не помещается на коротком пролёте, крутом склоне или неровной поверхности."}
-	fence.name = "ОградаУчастка"
-	fence.set_meta(LOT_FENCE, lot.id)
-	fence.set_meta(LOT_FENCE_STYLE, style)
-	fence.set_meta(LOT_GATE_STYLE, gate)
-	if not asset.is_empty(): fence.set_meta(LOT_FENCE_ASSET, asset)
-	var approach := fence.get_node_or_null("Approach") as MeshInstance3D
-	if approach != null: approach.create_trimesh_collision()
-	return {"node": fence}
+	return layout
+
+
+func lot_house_outline(lot: Dictionary, house: Node3D) -> PackedVector2Array:
+	var styles: Dictionary = house.get_meta(STYLES)
+	if styles.has(CONTOUR):
+		var contour: Dictionary = styles[CONTOUR]
+		var frame: Transform2D = contour.frame
+		return frame * contour_geometry(contour).get("outline", contour.points)
+	if house.has_meta(Rooms.SHELL_META):
+		var outline := PackedVector2Array()
+		for point: Vector2 in house.get_meta(Rooms.SHELL_META):
+			outline.append(coords(house.to_global(Vector3(point.x, 0.0, point.y))))
+		return outline
+	var settings := house_settings(styles)
+	var placement := house_placement(lot, settings, styles.get("rotation_deg", 0.0), styles.get("offset_m", Vector2.ZERO))
+	var pose: Transform2D = placement.pose
+	if Layout.has_wing(settings): return pose * Layout.outline(settings)
+	var size := Vector2(settings.width_m, settings.depth_m)
+	var corners := house_corners(size, settings.corner_offsets_m)
+	return pose * (Transform2D(0.0, -size * 0.5) * corners)
+
+
+func _lot_pose_in_props(motion: Transform2D) -> Transform3D:
+	var offset := origin + motion * (-origin)
+	var axes := Basis(Vector3(motion.x.x, 0.0, motion.x.y), Vector3.UP, Vector3(motion.y.x, 0.0, motion.y.y))
+	var world := Transform3D(axes, Vector3(offset.x, 0.0, offset.y))
+	return props.global_transform.affine_inverse() * world * props.global_transform
+
+
+func lot_motion_support(saved: Dictionary, draft: Dictionary, motion: Transform2D) -> Dictionary:
+	var pose := _lot_pose_in_props(motion)
+	var house := find_piece(HOUSE, saved.id)
+	var patch := {}
+	if house != null and house_has_basement(house):
+		var shapes: Array[PackedVector2Array] = []
+		for room: Dictionary in Rooms.read(house):
+			if int(room.get("level", 0)) < 0: shapes.append(Rooms.outline(room))
+		var target_frame := props.global_transform * pose * house.transform
+		patch = BasementGround.relocate(terrain, house.global_transform, target_frame, shapes,
+			house.get_meta(BasementGround.CELLS_META, PackedVector2Array()))
+		if patch.has("error"): return patch
+		for cell: Vector2 in patch.next:
+			if not Math.plot_has_point(draft, cell * terrain.vertex_spacing - origin, 0.001):
+				return {"error": "Выемка подвала выходит за границу участка."}
+	var walls := open_contour_outlines(saved.id)
+	if house == null and walls.is_empty(): return {"pose": pose, "patch": patch, "lift": 0.0}
+	var base := lot_house_outline(saved, house) if house != null else walls[0]
+	if base.size() < 3: return {"error": "У перенесённых построек не найден контур опоры."}
+	restored_basement_ground = patch.get("before", {})
+	var source := _contour_foundation(base)
+	var target := _contour_foundation(motion * base)
+	restored_basement_ground = {}
+	if source.is_empty() or target.is_empty():
+		return {"error": "Для переноса нужна сухая площадка с перепадом до 1 м под домом и стенами."}
+	var lift := float(target.high - source.high)
+	if float(source.low) + lift - float(target.low) > 0.1:
+		return {"error": "На новом склоне часть цоколя останется без опоры."}
+	pose.origin.y += lift
+	return {"pose": pose, "patch": patch, "lift": lift}
+
+
+func lot_route_supported(points: PackedVector2Array, motion: Transform2D, lift: float) -> bool:
+	for i in range(1, points.size()):
+		var steps := maxi(1, ceili(points[i - 1].distance_to(points[i]) * 2.0))
+		for j in steps + 1:
+			var at := points[i - 1].lerp(points[i], float(j) / steps)
+			var before := construction_floor(at)
+			var after := construction_floor(motion * at)
+			if not before.is_finite() or not after.is_finite() or absf(after.y - before.y - lift) > 0.12:
+				return false
+	return true
+
+
+func lot_motion_ground_error(lot_id: String, motion: Transform2D, lift: float) -> String:
+	for outline in open_contour_outlines(lot_id):
+		if not lot_route_supported(outline + PackedVector2Array([outline[0]]), motion, lift):
+			return "На новом рельефе отдельно стоящая стена потеряет опору."
+	var house := find_piece(HOUSE, lot_id)
+	if house != null:
+		for wall: Node3D in house.get_children().filter(func(node: Node): return node.has_meta(YARD_WALL)):
+			var line := PackedVector2Array([coords(wall.global_position),
+				coords(wall.to_global(Vector3(Plot.wall_end(wall), 0.0, 0.0)))])
+			if not lot_route_supported(line, motion, lift): return "На новом рельефе дворовая стена потеряет опору."
+	return ""
+
+
+func stage_lot_approach(house: Node3D, lot: Dictionary, road: Dictionary, motion: Transform2D,
+		support: Dictionary, changes: Array[Dictionary]) -> String:
+	var pose: Transform3D = support.pose
+	var preview := house.duplicate() as Node3D
+	preview.transform = pose * house.transform
+	var walls: Array[PackedVector2Array] = []
+	for outline in open_contour_outlines(lot.id): walls.append(motion * outline)
+	var approach := build_approach(preview, road, lot, Transform3D.IDENTITY, {}, false, walls)
+	if approach == null:
+		preview.free()
+		return "От нового входа не получается провести сухой подход к двери."
+	var old := house.get_node_or_null(NodePath(Apron.NAME))
+	if old != null and old.has_meta(Apron.PROFILE):
+		var profile: Dictionary = _moved_apron_profile(old, pose, support.lift)
+		var apron := make_house_apron(preview, lot, profile.points, profile.floor_y, Transform3D.IDENTITY, approach)
+		if apron == null:
+			approach.free()
+			preview.free()
+			return "В новом месте не хватает сухой земли под каменную отмостку."
+		changes.append({"parent": house, "added": apron, "removed": old})
+	changes.append({"parent": house, "added": approach, "removed": house.get_node_or_null("Подход")})
+	preview.free()
+	support.approach_replaced = true
+	return ""
+
+
+func _moved_apron_profile(apron: Node, pose: Transform3D, lift: float) -> Dictionary:
+	var profile: Dictionary = apron.get_meta(Apron.PROFILE).duplicate(true)
+	var corners := PackedVector2Array()
+	for point: Vector2 in profile.points:
+		var at := pose * Vector3(point.x, 0.0, point.y)
+		corners.append(Vector2(at.x, at.z))
+	profile.points = corners
+	profile.floor_y += lift
+	return profile
+
+
+func lot_motion_records(lot_id: String, motion: Transform2D, support: Dictionary) -> Dictionary:
+	var pose: Transform3D = support.pose
+	var properties: Array = []
+	var metadata: Array[Dictionary] = []
+	var house := find_piece(HOUSE, lot_id)
+	if house != null:
+		properties.append({"node": house, "property": &"transform", "value": pose * house.transform})
+		var styles: Dictionary = house.get_meta(STYLES).duplicate(true)
+		if styles.has(CONTOUR):
+			var contour: Dictionary = styles[CONTOUR]
+			contour.frame = motion * contour.frame
+			metadata.append({"node": house, "key": STYLES, "value": styles})
+		if not support.patch.is_empty():
+			metadata.append({"node": house, "key": BasementGround.CELLS_META, "value": support.patch.next})
+		if not support.get("approach_replaced", false):
+			var approach := house.get_node_or_null("Подход")
+			if approach != null and approach.has_meta("walk_points_m"):
+				metadata.append({"node": approach, "key": &"walk_points_m", "value": motion * approach.get_meta("walk_points_m")})
+			var apron := house.get_node_or_null(NodePath(Apron.NAME))
+			if apron != null and apron.has_meta(Apron.PROFILE):
+				metadata.append({"node": apron, "key": Apron.PROFILE, "value": _moved_apron_profile(apron, pose, support.lift)})
+	for wall: Node3D in props.get_children().filter(func(node: Node): return node.get_meta(OPEN_CONTOUR, {}).get("lot_id", "") == lot_id):
+		var data: Dictionary = wall.get_meta(OPEN_CONTOUR).duplicate(true)
+		data.frame = motion * data.frame
+		if data.has("level"): data.level += (props.global_basis * Vector3.UP * float(support.lift)).y
+		properties.append({"node": wall, "property": &"transform", "value": pose * wall.transform})
+		metadata.append({"node": wall, "key": OPEN_CONTOUR, "value": data})
+	return {"properties": properties, "metadata": metadata}
 
 
 func house_placement(lot: Dictionary, settings: Dictionary, angle: float, offset := Vector2.ZERO) -> Dictionary:
@@ -1383,27 +1776,21 @@ func house_placement(lot: Dictionary, settings: Dictionary, angle: float, offset
 	if not settings.get("corner_offsets_m", PackedVector2Array()).is_empty():
 		for i in outline.size():
 			outline[i] = _contour_point(outline[i] + size * 0.5, size, corners) - size * 0.5
-	var checks := turn * outline
+	var fits := _convex_house_corners(corners) and Math.plot_encloses(lot, (frame * turn) * outline)
 	if Layout.has_wing(settings):
 		var wing_frame := Transform2D(-Layout.wing_turn(settings) * PI * 0.5, Vector2.ZERO)
 		var wing := Layout.wing_plan(settings)
 		var cover := _wing_cover(Layout.wing_rect(wing), int(wing.wing_side) == 1)
 		var wing_outline := Math.rectangle_points(cover, wing_frame)
-		checks.append_array(turn * wing_outline)
+		fits = fits and settings.corner_offsets_m.is_empty() and Math.plot_encloses(lot, (frame * turn) * wing_outline)
 		var union := Geometry2D.merge_polygons(outline, wing_outline)
 		outline = union[0] if union.size() == 1 else Layout.outline(settings)
-	var fits: bool = _convex_house_corners(corners) and (not Layout.has_wing(settings) or settings.corner_offsets_m.is_empty())
-	for point in checks:
-		if not rect.grow(0.001).has_point(point):
-			fits = false
-			break
 	return {"pose": frame * turn, "outline": (frame * turn) * outline, "fits": fits}
 
 
 func house_move_preview(lot: Dictionary, house: Node3D, pointer: Vector2) -> Dictionary:
 	var styles: Dictionary = house.get_meta(STYLES)
 	var plot_frame := Math.plot_frame(lot)
-	var plot_bounds := Math.plot_rect(lot).grow(0.001)
 	if house_has_basement(house) and not house.has_node("PlotFloor"):
 		var shell: PackedVector2Array = house.get_meta(Rooms.SHELL_META)
 		var center := _house_footprint(house.transform, shell).get_center()
@@ -1415,8 +1802,7 @@ func house_move_preview(lot: Dictionary, house: Node3D, pointer: Vector2) -> Dic
 			roof_outline = Math.rectangle_points(Rect2(Vector2(box.position.x, box.position.z), Vector2(box.size.x, box.size.z)))
 		var outline := PackedVector2Array()
 		for vertex in roof_outline: outline.append(coords(props.to_global(house.transform * Vector3(vertex.x, 0, vertex.y))) + delta)
-		var inverse := plot_frame.affine_inverse()
-		var fits := outline.size() >= 3 and not Array(outline).any(func(at: Vector2): return not plot_bounds.has_point(inverse * at))
+		var fits := outline.size() >= 3 and Math.plot_encloses(lot, outline)
 		var preview := {"outline": outline, "fits": fits, "changed": not delta.is_zero_approx(), "draft": {}}
 		return _shared_move_preview(lot, house, preview, delta)
 	if styles.has(CONTOUR):
@@ -1431,16 +1817,15 @@ func house_move_preview(lot: Dictionary, house: Node3D, pointer: Vector2) -> Dic
 		contour.frame = frame
 		var roof := contour_roof_outline(styles)
 		var outline: PackedVector2Array = frame * (walls_outline if roof.is_empty() else roof)
-		var inverse := plot_frame.affine_inverse()
 		var fits := not roof.is_empty()
 		for boundary: PackedVector2Array in [outline, frame * walls_outline]:
-			if Array(boundary).any(func(point: Vector2): return not plot_bounds.has_point(inverse * point)): fits = false
+			if not Math.plot_encloses(lot, boundary): fits = false
 		var preview := {"outline": outline, "fits": fits, "changed": not delta.is_zero_approx(), "draft": {CONTOUR: contour}}
 		var attachments: Array[PackedVector2Array] = []
 		if contour.has(UPPER_FLOOR):
 			var deck: PackedVector2Array = frame * contour[UPPER_FLOOR]
 			attachments.append(deck)
-			if Array(deck).any(func(at: Vector2): return not plot_bounds.has_point(inverse * at)):
+			if not Math.plot_encloses(lot, deck):
 				preview.fits = false
 		for part: Node3D in house.get_children().filter(func(child: Node): return child.has_meta(ROUND_PART)):
 			var profile: Dictionary = part.get_meta(ROUND_PART)
@@ -1450,7 +1835,7 @@ func house_move_preview(lot: Dictionary, house: Node3D, pointer: Vector2) -> Dic
 			var cover := part.get_node("PlotRoundRoof") as Node3D
 			var edge := Plot.radial_path(float(profile.radius) + Plot.ROOF_OVERHANG, 0.0, TAU)
 			var cover_plan := shift * _round_part_plan(house.transform * part.transform * cover.transform, edge)
-			if Array(shape + cover_plan).any(func(point: Vector2): return not plot_bounds.has_point(inverse * point)):
+			if not Math.plot_encloses(lot, shape) or not Math.plot_encloses(lot, cover_plan):
 				preview.fits = false
 		var wing := _contour_wing_layout(styles.merged({CONTOUR: contour}, true))
 		if wing.has("error"):
@@ -1458,10 +1843,11 @@ func house_move_preview(lot: Dictionary, house: Node3D, pointer: Vector2) -> Dic
 			preview.error = wing.error
 		elif not wing.is_empty():
 			attachments.append(wing.cover)
-			if Array(wing.cover).any(func(at: Vector2): return not plot_bounds.has_point(inverse * at)):
+			if not Math.plot_encloses(lot, wing.cover):
 				preview.fits = false
 		preview.attachments = attachments
-		return _shared_move_preview(lot, house, preview, delta)
+		preview = _shared_move_preview(lot, house, preview, delta)
+		return _compound_move_preview(lot, house, preview, frame)
 	var settings := house_settings(styles)
 	var angle: float = styles.get("rotation_deg", 0.0)
 	var plot_center := Math.plot_rect(lot).get_center()
@@ -1526,6 +1912,23 @@ func _shared_move_preview(lot: Dictionary, house: Node3D, preview: Dictionary, d
 	return preview
 
 
+func _compound_move_preview(lot: Dictionary, house: Node3D, preview: Dictionary, frame: Transform2D) -> Dictionary:
+	var root := house.get_node_or_null(NodePath(COMPOUND_ROOT))
+	if root == null or not preview.fits or not preview.changed or not preview.has("transform"): return preview
+	for piece in root.get_children():
+		var outline: PackedVector2Array = piece.get_meta(COMPOUND_FOOTPRINT, piece.get_meta(Rooms.SHELL_META, PackedVector2Array()))
+		if outline.is_empty(): continue
+		var plot_outline := frame * outline
+		preview.attachments.append(plot_outline)
+		if not Math.plot_encloses(lot, plot_outline):
+			return preview.merged({"fits": false, "error": "Корпус или переход выйдет за пределы участка."}, true)
+		if int(piece.get_meta(Plot.LEVEL_META, 0)) > 0: continue
+		var support := _contour_foundation(plot_outline)
+		if support.is_empty() or float(support.high) > preview.transform.origin.y - 0.02:
+			return preview.merged({"fits": false, "error": "Под корпусом или переходом нужна сухая опора."}, true)
+	return preview
+
+
 func _basement_move_preview(lot: Dictionary, house: Node3D, preview: Dictionary, delta: Vector2, frame: Transform3D,
 		apron: PackedVector2Array, footprint: PackedVector2Array) -> Dictionary:
 	var outlines: Array[PackedVector2Array] = []
@@ -1535,10 +1938,8 @@ func _basement_move_preview(lot: Dictionary, house: Node3D, preview: Dictionary,
 	var patch := BasementGround.stage(terrain, house.global_transform, outlines, saved,
 		Vector2i((delta / terrain.vertex_spacing).round()))
 	if patch.has("error"): return preview.merged({"fits": false, "error": patch.error}, true)
-	var inverse := Math.plot_frame(lot).affine_inverse()
-	var bounds := Math.plot_rect(lot).grow(0.001)
 	for cell: Vector2 in patch.next:
-		if not bounds.has_point(inverse * (cell * terrain.vertex_spacing - origin)):
+		if not Math.plot_has_point(lot, cell * terrain.vertex_spacing - origin, 0.001):
 			return preview.merged({"fits": false, "error": "Выемка подвала выходит за границу участка."}, true)
 	restored_basement_ground = patch.before
 	var old_site := footprint.duplicate()
@@ -1599,7 +2000,7 @@ func _build_moved_house(lot: Dictionary, road: Dictionary, existing: Node3D, pre
 		house.set_meta(BasementGround.CELLS_META, patch.next)
 	var error := _inherit_yard_walls(lot, existing, house)
 	if error.is_empty(): error = rebuild_house_balconies(lot, house, existing)
-	if error.is_empty() and (not road.is_empty() or lot.get("free_placement", false)):
+	if error.is_empty() and entrance_wall(house) != null and (not road.is_empty() or lot.get("free_placement", false)):
 		var approach := build_approach(house, road, lot)
 		if approach == null: error = "К новой двери не получается провести сухой подход."
 		else: house.add_child(approach)
@@ -1612,6 +2013,14 @@ func _build_moved_house(lot: Dictionary, road: Dictionary, existing: Node3D, pre
 	elif existing.has_node(NodePath(Apron.NAME)) and styles.get("stone_apron", true):
 		house.free()
 		return {"error": "В новом месте не хватает сухой земли под каменную отмостку."}
+	var compound := house.get_node_or_null(NodePath(COMPOUND_ROOT))
+	if compound != null:
+		compound.free()
+		for wall in house.get_children():
+			if wall.has_meta(COMPOUND_PORT) and not _replace_compound_wall(wall, Plot.WALL_SOLID, {}):
+				house.free()
+				return {"error": "Не удалось перенести проём перехода."}
+		return _complete_compound(lot, {"node": house})
 	return {"node": house}
 
 
@@ -1861,6 +2270,7 @@ static func contour_ids(contour: Dictionary) -> PackedInt32Array:
 
 
 static func contour_wall_name(id: int, level := 0) -> StringName:
+	if level >= 2: return StringName("ContourWall%d_%d" % [level + 1, id])
 	return StringName(("ContourWall%d" if level == 0 else "ContourWallUpper%d") % id)
 
 
@@ -1878,10 +2288,11 @@ static func contour_wall_point(points: PackedVector2Array, index: int, station: 
 
 func edit_contour(lot: Dictionary, road: Dictionary, house: Node3D, index: int,
 		inserted := Vector2.INF, level := 0) -> Dictionary:
-	if house.has_meta(Rooms.SHELL_META): return {"error": "Согласуйте новый контур с планом комнат."}
+	var shared := house.has_meta(Rooms.SHELL_META)
+	if shared and level < 2 and not inserted.is_finite():
+		return {"error": "Согласуйте новый контур с планом комнат."}
 	var styles: Dictionary = house.get_meta(STYLES).duplicate(true)
-	var base: Dictionary = styles[CONTOUR]
-	var contour: Dictionary = base if level == 0 else base.get(UPPER_CONTOUR, {})
+	var contour := contour_storey(styles[CONTOUR], level)
 	if contour.is_empty() or index < 0 or index >= contour.points.size():
 		return {"error": "Выберите угол или стену выбранного этажа."}
 	var points: PackedVector2Array = contour.points.duplicate()
@@ -1932,7 +2343,12 @@ func edit_contour(lot: Dictionary, road: Dictionary, house: Node3D, index: int,
 	if Geometry2D.is_polygon_clockwise(points) != clockwise: return {"error": "Правка переворачивает контур."}
 	contour.points = points
 	contour.ids = ids
-	return _make_contour_house(lot, road, styles, house, remap, removed, level)
+	var built := _make_contour_house(lot, road, styles, house, remap, removed, level, house.position.y if shared else NAN)
+	if not shared or built.has("error"): return built
+	var shell := built.node as Node3D
+	var result := with_shared_interior(shell, house)
+	shell.free()
+	return _complete_compound(lot, result)
 
 
 static func _contour_wall_has_details(wall: Node3D) -> bool:
@@ -2053,8 +2469,6 @@ func make_open_contour(lot: Dictionary, data: Dictionary, existing := "", host_o
 	if spans.is_empty(): return {"error": "Скругление не помещается. Уменьшите радиус или раздвиньте точки."}
 	var rounded := spans.any(func(span: Dictionary): return span.curved)
 	var line := open_contour_line(data)
-	var rect := Math.plot_rect(lot).grow(0.001)
-	var inverse := Math.plot_frame(lot).affine_inverse()
 	var timber: bool = data.get("timber", false)
 	var half := _open_contour_half_depth(data)
 	var house := find_piece(HOUSE, lot.id)
@@ -2106,9 +2520,7 @@ func make_open_contour(lot: Dictionary, data: Dictionary, existing := "", host_o
 	for i in spans.size():
 		var span := spans[i]
 		var boundary := _open_span_outline(span)
-		for point in boundary:
-			if not rect.has_point(inverse * point):
-				return {"error": "Оставьте место для толщины стены внутри участка."}
+		if not Math.plot_encloses(lot, boundary): return {"error": "Оставьте место для толщины стены внутри участка."}
 		if not footprint.is_empty() and not Geometry2D.intersect_polygons(footprint, boundary).is_empty():
 			return {"error": "Линия заходит в дом."}
 		if _wall_blocks_path(boundary, path): return {"error": "Линия перекрывает подход к двери."}
@@ -2230,14 +2642,46 @@ static func contour_geometry(contour: Dictionary) -> Dictionary:
 
 static func _contour_top_profile(styles: Dictionary) -> Dictionary:
 	var base: Dictionary = styles[CONTOUR]
-	var upper: Dictionary = base.get(UPPER_CONTOUR, {})
-	return base if upper.is_empty() else upper
+	return contour_storey(base, contour_wall_storeys(styles) - 1)
+
+
+static func contour_storey(base: Dictionary, level: int) -> Dictionary:
+	if level >= 1 and level < int(base.get(TOWER_LEVELS, 0)):
+		return base.get(UPPER_CONTOUR, {})
+	match level:
+		0: return base
+		1: return base.get(UPPER_CONTOUR, {})
+		2: return base.get(THIRD_STOREY, {}).get("walls", {})
+	return {}
+
+
+static func contour_wall_storeys(styles: Dictionary) -> int:
+	var base: Dictionary = styles[CONTOUR]
+	if base.has(TOWER_LEVELS): return int(base[TOWER_LEVELS])
+	if not contour_storey(base, 2).is_empty(): return 3
+	return 1 if contour_storey(base, 1).is_empty() else 2
+
+
+static func contour_storeys(styles: Dictionary) -> int:
+	if styles[CONTOUR].has(TOWER_LEVELS): return int(styles[CONTOUR][TOWER_LEVELS])
+	if styles[CONTOUR].has(THIRD_STOREY): return 3
+	return 2 if has_upper_floor(styles) else 1
+
+
+static func third_storey_from_second(styles: Dictionary) -> Dictionary:
+	var base: Dictionary = styles[CONTOUR]
+	var second := contour_storey(base, 1)
+	if base.has(THIRD_STOREY) or second.is_empty() or not styles.has(HOUSE_PHASE):
+		return {}
+	var deck: PackedVector2Array = second.points
+	return {"deck": deck.duplicate(), "walls": second.duplicate(true)}
 
 
 static func contour_uses_rounded_roof(styles: Dictionary) -> bool:
 	var profile: Dictionary = styles.get(CONTOUR_ROOF, {})
 	if not profile.get("points", PackedVector2Array()).is_empty(): return false
-	return not contour_geometry(_contour_top_profile(styles)).get("corners", {}).is_empty()
+	var top := _contour_top_profile(styles)
+	return top.has(COMPOUND_ROUND_PROFILE) or not contour_geometry(top).get("corners", {}).is_empty()
 
 
 static func _contour_top_points(styles: Dictionary) -> PackedVector2Array:
@@ -2288,26 +2732,68 @@ static func contour_house_dimensions(styles: Dictionary, dimensions: Vector2, an
 			contour[UPPER_CONTOUR].points = stretch * contour[UPPER_CONTOUR].points
 		if contour.has(UPPER_FLOOR):
 			contour[UPPER_FLOOR] = stretch * contour[UPPER_FLOOR]
+		var floor_finish: Dictionary = contour.get(UPPER_FLOOR_FINISH, {})
+		if floor_finish.has("points"):
+			floor_finish.points = stretch * floor_finish.points
+		if contour.has(FLOOR_OPENING):
+			contour[FLOOR_OPENING] = stretch * contour[FLOOR_OPENING]
+		if contour.has(THIRD_STOREY):
+			var third: Dictionary = contour[THIRD_STOREY]
+			third.deck = stretch * third.deck
+			third.walls.points = stretch * third.walls.points
 		for key in ["points", "canopy_supports"]:
 			if profile.has(key): profile[key] = stretch * profile[key]
 	return {CONTOUR: contour, CONTOUR_ROOF: profile}
 
 
-static func upper_floor_outline(styles: Dictionary) -> PackedVector2Array:
+static func upper_floor_outline(styles: Dictionary, level := 1) -> PackedVector2Array:
 	var contour: Dictionary = styles[CONTOUR]
+	if level == 2 and not contour.has(TOWER_LEVELS):
+		return contour.get(THIRD_STOREY, {}).get("deck", PackedVector2Array())
 	if contour.has(UPPER_FLOOR): return contour[UPPER_FLOOR]
 	return contour_geometry(contour).get("outline", PackedVector2Array())
 
 
-static func upper_floor_error(lot: Dictionary, styles: Dictionary, outline: PackedVector2Array) -> String:
+static func has_upper_floor(styles: Dictionary) -> bool:
+	var contour: Dictionary = styles[CONTOUR]
+	return contour.has(UPPER_FLOOR) or not contour.get(UPPER_CONTOUR, {}).is_empty() or contour.get(UPPER_FLOOR_ENABLED, false)
+
+
+static func roof_waits_for_upper_walls(styles: Dictionary) -> bool:
+	return styles.has(HOUSE_PHASE) and contour_storeys(styles) > contour_wall_storeys(styles)
+
+
+static func upper_floor_materials() -> Array:
+	return Rooms.upper_floor_materials()
+
+
+static func upper_floor_regions(deck: PackedVector2Array, rooms: PackedVector2Array,
+		patch := PackedVector2Array()) -> Dictionary:
+	return Rooms.upper_floor_regions(deck, rooms, patch)
+
+
+func make_upper_floor_slab(styles: Dictionary, deck: PackedVector2Array, rooms: PackedVector2Array,
+		height: float, level := 1) -> Node3D:
+	var contour: Dictionary = styles[CONTOUR]
+	var finish: Dictionary = contour.get(UPPER_FLOOR_FINISH, {}) if level == 1 else {}
+	return Rooms.make_upper_floor_slab("PlotFloor%d" % (level + 1), deck, rooms, finish,
+		height, _contour_props_frame(contour.frame))
+
+
+static func upper_floor_error(lot: Dictionary, styles: Dictionary, outline: PackedVector2Array, level := 1) -> String:
 	var error := Layout.contour_error(outline, true, 0.05, CONTOUR_SAMPLE_LIMIT)
 	if not error.is_empty(): return error.replace("Стены контура", "Края пола").replace("Стена должна", "Край пола должен")
 	var base: Dictionary = styles[CONTOUR]
-	var local: Transform2D = Math.plot_frame(lot).affine_inverse() * base.frame
-	var bounds := Math.plot_rect(lot).grow(0.001)
-	for point in outline:
-		if not bounds.has_point(local * point): return "Пол второго этажа выходит за пределы участка."
-	var ground: PackedVector2Array = contour_geometry(base).get("outline", PackedVector2Array())
+	var frame: Transform2D = base.frame
+	if not Math.plot_encloses(lot, frame * outline):
+		return "Пол третьего этажа выходит за пределы участка." if level == 2 else "Пол второго этажа выходит за пределы участка."
+	var lower := contour_storey(base, level - 1)
+	if lower.is_empty(): return "Сначала замкните стены нижнего этажа."
+	var ground: PackedVector2Array = contour_geometry(lower).get("outline", PackedVector2Array())
+	if level >= 2:
+		if ground.is_empty() or not Geometry2D.clip_polygons(outline, ground).is_empty():
+			return "Пол третьего этажа должен опираться на контур второго."
+		return ""
 	if Geometry2D.intersect_polygons(outline, ground).is_empty():
 		return "Пол второго этажа должен примыкать к нижнему этажу."
 	if Geometry2D.clip_polygons(outline, ground).is_empty(): return ""
@@ -2322,8 +2808,7 @@ static func contour_floor_lift(styles: Dictionary) -> float:
 
 
 static func contour_roof_base(styles: Dictionary, floor_y: float) -> float:
-	var upper: Dictionary = styles[CONTOUR].get(UPPER_CONTOUR, {})
-	return floor_y + Plot.storey_height(styles, 0) + (Plot.storey_height(styles, 1) if not upper.is_empty() else 0.0)
+	return floor_y + Plot.storey_elevation(styles, contour_wall_storeys(styles))
 
 
 static func contour_roof_error(lot: Dictionary, styles: Dictionary, outline: PackedVector2Array, edited := false) -> String:
@@ -2339,10 +2824,8 @@ static func contour_roof_error(lot: Dictionary, styles: Dictionary, outline: Pac
 	var base: Dictionary = styles[CONTOUR]
 	if not Geometry2D.clip_polygons(_contour_top_points(styles), outline).is_empty():
 		return "Закройте крышей весь контур верхних стен."
-	var frame: Transform2D = Math.plot_frame(lot).affine_inverse() * base.frame
-	var bounds := Math.plot_rect(lot).grow(0.001)
-	for point in outline:
-		if not bounds.has_point(frame * point): return "Край крыши выходит за пределы участка."
+	var frame: Transform2D = base.frame
+	if not Math.plot_encloses(lot, frame * outline): return "Край крыши выходит за пределы участка."
 	var anchors: PackedVector2Array = profile.get("canopy_supports", PackedVector2Array())
 	if not anchors.is_empty():
 		var ground_outline: PackedVector2Array = contour_geometry(base).get("outline", PackedVector2Array())
@@ -2437,6 +2920,67 @@ static func contour_roof_texture(styles: Dictionary) -> int:
 	return clampi(int(styles.get("roof_texture", ROOF_TEXTURES.size() - 1)), 0, ROOF_TEXTURES.size() - 1)
 
 
+static func contour_roof_uses_fixed_details(styles: Dictionary, form: int) -> bool:
+	return form == Plot.ContourRoof.GABLE and (bool(styles.get("chimney", false))
+		or bool(styles.get("gable_window", false)) or int(styles.get("dormer", 0)) > 0
+		or int(styles.get("roof_eave_profile", 0)) > 0 or int(styles.get("roof_ridge", 0)) > 0)
+
+
+static func _contour_slope_settings(outline: PackedVector2Array, profile: Dictionary, form: int) -> Dictionary:
+	var pitch := tan(deg_to_rad(clampf(float(profile.get("pitch_deg", 35.0)), 15.0, 70.0)))
+	var rise := clampf(float(profile.get("rise_m", 0.0)), 0.0, CONTOUR_ROOF_MAX_RISE_M)
+	var cut := clampf(float(profile.get("cut_m", 0.0)), 0.0, CONTOUR_ROOF_MAX_RISE_M)
+	var shared: bool = form == Plot.ContourRoof.HIPPED and profile.get("shared_ridge", false)
+	if shared and rise <= 0.0:
+		var standard := Plot.ContourRoof.plan(outline, form, false)
+		rise = minf(CONTOUR_ROOF_MAX_RISE_M, Plot.ContourRoof.peak_run(standard.faces) * pitch)
+	return {"pitch": pitch, "rise": rise, "cut": cut if cut > 0.0 else INF, "shared": shared}
+
+
+func contour_dormer_target(body: Node3D) -> Dictionary:
+	var roof := body.get_node_or_null("PlotRoof") as Node3D
+	var styles: Dictionary = body.get_meta(STYLES)
+	var profile: Dictionary = styles.get(CONTOUR_ROOF, {})
+	var form := int(profile.get("form", Plot.ContourRoof.FLAT))
+	if roof == null or form == Plot.ContourRoof.FLAT:
+		return {"error": "Выбери крышу со скатами."}
+	if contour_roof_uses_fixed_details(styles, form):
+		return {"error": "Сейчас у крыши включены готовые детали. Их можно снять в «Деталях крыши», чтобы выбрать место окна по скату."}
+	var outline := contour_roof_outline(styles)
+	var settings := _contour_slope_settings(outline, profile, form)
+	var surface := Plot.ContourRoof.slopes(outline, form, profile.get("across_x", false),
+		settings.pitch, settings.rise, settings.cut, settings.shared)
+	if surface.is_empty(): return {"error": "У этой крыши нет ската для окна."}
+	surface["roof"] = roof
+	surface["frame"] = _contour_props_frame(styles[CONTOUR].frame)
+	surface["eave"] = contour_roof_base(styles, props.to_local(body.global_position).y) \
+		+ float(profile.get("eave_height_m", CONTOUR_ROOF_THICKNESS))
+	surface["cut"] = settings.cut
+	return surface
+
+
+static func pick_contour_dormer(target: Dictionary, eye: Vector3, direction: Vector3, far: float) -> Dictionary:
+	var roof: Node3D = target.roof
+	var frame: Transform2D = target.frame
+	var inverse := frame.affine_inverse()
+	var local := roof.to_local(eye)
+	var local_direction := roof.to_local(eye + direction) - local
+	var at := inverse * Vector2(local.x, local.z)
+	var step := inverse.basis_xform(Vector2(local_direction.x, local_direction.z))
+	var layout := Plot.ContourRoof.pick_dormer(target, Vector3(at.x, local.y, at.y),
+		Vector3(step.x, local_direction.y, step.y), far)
+	if layout.is_empty(): return {}
+	var world_at := func(point: Vector2) -> Vector3:
+		var props_at := frame * point
+		var elevation: float = target.eave + Plot.ContourRoof.height(layout.plane, point) * target.pitch
+		return roof.to_global(Vector3(props_at.x, elevation, props_at.y))
+	if layout.has("blocked"): return {"blocked": world_at.call(layout.blocked)}
+	var outline := PackedVector3Array()
+	for point in Plot.ContourRoof.dormer_outline(layout):
+		outline.append(world_at.call(point))
+	return {"center": layout.center, "points": outline}
+
+
 func make_contour_roof(lot: Dictionary, styles: Dictionary, floor_y: float) -> Dictionary:
 	var outline := contour_roof_outline(styles)
 	if outline.is_empty(): return {"error": "Для этого контура не получается собрать свес крыши."}
@@ -2450,9 +2994,16 @@ func make_contour_roof(lot: Dictionary, styles: Dictionary, floor_y: float) -> D
 	if form == Plot.ContourRoof.FLAT:
 		top = bottom + float(profile.get("deck_height_m", CONTOUR_ROOF_THICKNESS))
 	var color: Color = ROOF_COLORS[roof_color_index(styles)]
-	var detailed_gable := form == Plot.ContourRoof.GABLE and (bool(styles.get("chimney", false))
-		or bool(styles.get("gable_window", false)) or int(styles.get("dormer", 0)) > 0
-		or int(styles.get("roof_eave_profile", 0)) > 0 or int(styles.get("roof_ridge", 0)) > 0)
+	var dormer: Vector2 = profile.get("dormer_at", Vector2.INF)
+	var detailed_gable := contour_roof_uses_fixed_details(styles, form)
+	if dormer.is_finite() and (form == Plot.ContourRoof.FLAT or detailed_gable):
+		return {"error": "Сначала убери слуховое окно с крыши."}
+	if profile.get(ROOF_LANDING, false):
+		var spiral: Dictionary = styles[CONTOUR].get(TOWER_SPIRAL, {})
+		if form != Plot.ContourRoof.FLAT or spiral.is_empty():
+			return {"error": "Для выхода на крышу нужны плоская кровля и винтовая лестница."}
+		return _make_roof_landing(outline, _contour_props_frame(frame), bottom, top, color, spiral,
+			int(profile.get(ROOF_LANDING_EDGE, Plot.RAIL_METAL)), profile.get(ROOF_RAMPART_PORTS, []))
 	if detailed_gable:
 		return _contour_roof_with_openings(styles, outline, bottom, color)
 	var points := PackedVector2Array()
@@ -2463,29 +3014,23 @@ func make_contour_roof(lot: Dictionary, styles: Dictionary, floor_y: float) -> D
 	if roof == null: return {"error": "Не удалось собрать крышу по этому контуру."}
 	if form != Plot.ContourRoof.FLAT:
 		var to_props := _contour_props_frame(frame)
-		var pitch := tan(deg_to_rad(clampf(float(profile.get("pitch_deg", 35.0)), 15.0, 70.0)))
-		var rise := clampf(float(profile.get("rise_m", 0.0)), 0.0, CONTOUR_ROOF_MAX_RISE_M)
-		var cut := clampf(float(profile.get("cut_m", 0.0)), 0.0, CONTOUR_ROOF_MAX_RISE_M)
-		var shared: bool = form == Plot.ContourRoof.HIPPED and profile.get("shared_ridge", false)
-		if shared and rise <= 0.0:
-			var standard := Plot.ContourRoof.plan(outline, form, false)
-			rise = minf(CONTOUR_ROOF_MAX_RISE_M, Plot.ContourRoof.peak_run(standard.faces) * pitch)
+		var slope := _contour_slope_settings(outline, profile, form)
 		var texture: int = ROOF_TEXTURES[contour_roof_texture(styles)]
 		var finish := Plot.wall_finish(Color.WHITE.lerp(color, 0.65) if texture > 0 else color, texture, 1.0)
 		finish.uv1_triplanar = false
 		finish.uv1_world_triplanar = false
-		var gable := {}
 		var style := house_settings(styles)
+		var gable := {"wall": style.wall_color, "finish": style.get("wall_finish", 0), "timber": style.timber_color}
 		var fascia_color: Color = style.roof_detail_colors.get("eave_color", color.darkened(0.18))
 		if form == Plot.ContourRoof.GABLE:
-			gable = {"outline": _contour_top_points(styles), "base": bottom,
-				"wall": style.wall_color, "finish": style.get("wall_finish", 0), "timber": style.timber_color,
-				"trim": style.gable_timbers, "braces": bool(styles.get("braces", true))}
+			gable.merge({"outline": _contour_top_points(styles), "base": bottom,
+				"trim": style.gable_timbers, "braces": bool(styles.get("braces", true))})
 			gable.merge(style.roof_detail_colors, true)
-		if not Plot.add_contour_roof_slopes(roof, outline, to_props, top, pitch, form, profile.get("across_x", false),
-				finish, Plot.wall_finish(fascia_color, 0, 1.0), rise, cut if cut > 0.0 else INF, shared, gable):
+		if not Plot.add_contour_roof_slopes(roof, outline, to_props, top, slope.pitch, form, profile.get("across_x", false),
+				finish, Plot.wall_finish(fascia_color, 0, 1.0), slope.rise, slope.cut, slope.shared, gable, dormer):
 			roof.free()
-			if shared: return {"error": "На этом контуре коньки крыльев не образуют одну линию. Поправьте контур или выберите обычную кровлю."}
+			if dormer.is_finite(): return {"error": "Слуховому окну нужно целиком помещаться на одном скате. Сними окно перед этой правкой крыши."}
+			if slope.shared: return {"error": "На этом контуре коньки крыльев не образуют одну линию. Поправьте контур или выберите обычную кровлю."}
 			return {"error": "Скаты этого контура не сошлись. Проверьте углы и короткие стороны крыши."}
 		var covering: String = Plot.WALL_FINISHES[texture].get("roof_edge", "")
 		if not covering.is_empty():
@@ -2537,6 +3082,89 @@ func make_contour_roof(lot: Dictionary, styles: Dictionary, floor_y: float) -> D
 				return {"error": "У ограждения крыши слишком короткая или длинная сторона."}
 			roof.add_child(rail, true)
 	return {"node": roof}
+
+
+static func _make_roof_landing(outline: PackedVector2Array, frame: Transform2D, bottom: float,
+		top: float, color: Color, spiral: Dictionary, edge_style: int, ports: Array) -> Dictionary:
+	var shaft := Rooms.TowerStair.opening(spiral)
+	if not Geometry2D.clip_polygons(shaft, outline).is_empty():
+		return {"error": "Проём винтовой лестницы должен целиком помещаться на крыше."}
+	var crenel := edge_style == Plot.RAIL_CRENEL
+	var inner := PackedVector2Array()
+	if crenel:
+		inner = Plot.inset_parapet_outline(outline)
+		# Reserve a walkable strip inside the parapet, measured from the stair guard.
+		var clearance := Geometry2D.offset_polygon(shaft, 0.75, Geometry2D.JOIN_ROUND)
+		if inner.is_empty() or clearance.size() != 1 or not Geometry2D.clip_polygons(clearance[0], inner).is_empty():
+			return {"error": "Для зубчатого парапета нужно больше места между краем крыши и лестницей."}
+	var openings: Array[Vector2] = []
+	for port: Dictionary in ports:
+		var span := _roof_port_span(outline, spiral.center, port.direction, port.width)
+		if not span.is_finite(): return {"error": "Выход крепостной стены не помещается по краю крыши."}
+		openings.append(span)
+	openings.sort_custom(func(a: Vector2, b: Vector2): return a.x < b.x)
+	for i in openings.size():
+		var next := openings[(i + 1) % openings.size()].x + (outline.size() if i == openings.size() - 1 else 0)
+		if next - openings[i].y < 0.01:
+			return {"error": "Выходы крепостных стен на крышу перекрываются."}
+	var roof := Node3D.new()
+	roof.name = "PlotRoof"
+	var material := Plot.wall_finish(color, 0, 1.0)
+	for part in Rooms.TowerStair.floor_parts(outline, spiral):
+		var slab := Plot.make_polygon_slab("Настил", frame * part, bottom, top, material)
+		if slab == null:
+			roof.free()
+			return {"error": "Не удалось собрать настил вокруг выхода на крышу."}
+		roof.add_child(slab, true)
+	if openings.is_empty():
+		var perimeter := frame * outline
+		if crenel: Plot.add_perimeter_parapet(roof, perimeter, frame * inner, top)
+		else:
+			perimeter.append(perimeter[0])
+			Plot.add_rounded_railing(roof, perimeter, top)
+	for i in openings.size():
+		var next := openings[(i + 1) % openings.size()].x + (outline.size() if i == openings.size() - 1 else 0)
+		var outer_run := frame * _roof_edge_run(outline, openings[i].y, next)
+		if crenel:
+			Plot.add_perimeter_parapet(roof, outer_run, frame * _roof_edge_run(inner, openings[i].y, next), top, false)
+		else:
+			Plot.add_rounded_railing(roof, outer_run, top)
+	Plot.add_rounded_railing(roof, frame * Rooms.TowerStair.landing_edge(spiral), top)
+	return {"node": roof}
+
+
+static func _roof_edge_run(outline: PackedVector2Array, from: float, to: float) -> PackedVector2Array:
+	var first := floori(from)
+	var last := floori(to)
+	var count := outline.size()
+	var result := PackedVector2Array([outline[first % count].lerp(outline[(first + 1) % count], from - first)])
+	for station in range(first + 1, ceili(to)):
+		result.append(outline[station % count])
+	result.append(outline[last % count].lerp(outline[(last + 1) % count], to - last))
+	return result
+
+
+static func _roof_rim_hit(outline: PackedVector2Array, origin: Vector2, direction: Vector2) -> Dictionary:
+	var best := -INF
+	var result := {}
+	for i in outline.size():
+		var a := outline[i]
+		var b := outline[(i + 1) % outline.size()]
+		var hit: Variant = Geometry2D.segment_intersects_segment(origin, origin + direction * 64.0, a, b)
+		if hit is Vector2 and (hit - origin).dot(direction) > best:
+			best = (hit - origin).dot(direction)
+			result = {"point": hit, "station": float(i) + a.distance_to(hit) / a.distance_to(b)}
+	return result
+
+
+static func _roof_port_span(outline: PackedVector2Array, center: Vector2, direction: Vector2, width: float) -> Vector2:
+	var offset := direction.orthogonal() * (width * 0.5 - Plot.CRENEL_WIDTH_M)
+	var a := _roof_rim_hit(outline, center - offset, direction)
+	var b := _roof_rim_hit(outline, center + offset, direction)
+	var middle := _roof_rim_hit(outline, center, direction)
+	if a.is_empty() or b.is_empty() or middle.is_empty(): return Vector2.INF
+	var span := Vector2(minf(a.station, b.station), maxf(a.station, b.station))
+	return span if middle.station >= span.x and middle.station <= span.y else Vector2(span.y, span.x + outline.size())
 
 
 func _contour_props_frame(frame: Transform2D) -> Transform2D:
@@ -2602,30 +3230,30 @@ func _make_contour_house(lot: Dictionary, road: Dictionary, styles: Dictionary, 
 	var base := _validate_contour_geometry(contour)
 	if base.has("error"): return base
 	var points: PackedVector2Array = base.outline
-	var upper: Dictionary = contour.get(UPPER_CONTOUR, {})
-	var deck_outline := upper_floor_outline(styles) if contour.has(UPPER_FLOOR) else points
-	if contour.has(UPPER_FLOOR):
-		var deck_error := upper_floor_error(lot, styles, deck_outline)
-		if not deck_error.is_empty(): return {"error": deck_error}
-	var top := {}
-	if not upper.is_empty():
-		top = _validate_contour_geometry(upper)
-		if top.has("error"): return top
-		if not Geometry2D.clip_polygons(top.outline, deck_outline).is_empty():
-			return {"error": "Стены второго этажа должны опираться на его пол."}
+	var upper_levels: Array[Dictionary] = []
+	for level in range(1, contour_storeys(styles)):
+		var walls := contour_storey(contour, level)
+		var explicit := level >= 2 or contour.has(UPPER_FLOOR)
+		var deck_outline := upper_floor_outline(styles, level) if explicit else points
+		if explicit:
+			var deck_error := upper_floor_error(lot, styles, deck_outline, level)
+			if not deck_error.is_empty(): return {"error": deck_error}
+		var geometry := {}
+		if not walls.is_empty():
+			geometry = _validate_contour_geometry(walls)
+			if geometry.has("error"): return geometry
+			if not Geometry2D.clip_polygons(geometry.outline, deck_outline).is_empty():
+				return {"error": "Стены этажа должны опираться на его пол."}
+		upper_levels.append({"walls": walls, "geometry": geometry, "deck": deck_outline,
+			"rounded_deck": not explicit and not base.corners.is_empty()})
 	var error := ""
 	var frame: Transform2D = contour.frame
-	var plot_inverse := Math.plot_frame(lot).affine_inverse()
-	var bounds := Math.plot_rect(lot).grow(0.001)
-	for point in points:
-		if not bounds.has_point(plot_inverse * (frame * point)):
-			return {"error": "Контур первого этажа выходит за пределы участка."}
 	var footprint: PackedVector2Array = frame * points
+	if not Math.plot_encloses(lot, footprint): return {"error": "Контур первого этажа выходит за пределы участка."}
 	var wing := _contour_wing_layout(styles)
 	if wing.has("error"): return wing
 	if not wing.is_empty():
-		for point: Vector2 in wing.cover:
-			if not bounds.has_point(plot_inverse * point): return {"error": "Свес крыши крыла выходит за пределы участка."}
+		if not Math.plot_encloses(lot, wing.cover): return {"error": "Свес крыши крыла выходит за пределы участка."}
 		var joined := Geometry2D.merge_polygons(footprint, wing.footprint)
 		if joined.size() != 1: return {"error": "Крыло должно примыкать к стене корпуса."}
 		footprint = joined[0]
@@ -2639,9 +3267,12 @@ func _make_contour_house(lot: Dictionary, road: Dictionary, styles: Dictionary, 
 		if float(support.high) > saved_floor - 0.02:
 			return {"error": "Земля под новой стеной выше существующего пола."}
 		floor_y = saved_floor
-	var roof_result := make_contour_roof(lot, styles, floor_y)
-	if roof_result.has("error"): return roof_result
-	var roof := roof_result.node as Node3D
+	var phase := int(styles.get(HOUSE_PHASE, HousePhase.ROOF))
+	var roof: Node3D
+	if phase == HousePhase.ROOF and not roof_waits_for_upper_walls(styles):
+		var roof_result := make_contour_roof(lot, styles, floor_y)
+		if roof_result.has("error"): return roof_result
+		roof = roof_result.node
 	var height := Plot.storey_height(styles, 0)
 	var plane := func(point: Vector2) -> Vector3:
 		var world := frame * point + origin
@@ -2659,50 +3290,52 @@ func _make_contour_house(lot: Dictionary, road: Dictionary, styles: Dictionary, 
 	var finish: Dictionary = house_settings(styles).editable_finish
 	var floor := Plot.make_polygon_slab("PlotFloor", floor_points, support.low - 0.12 - floor_y, 0.0,
 		Plot.wall_finish(finish.get("plinth_color", Color("b9ac92")), int(finish.get("plinth_finish", 0)), 1.0))
-	var upper_floor_y := floor_y + height
-	var upper_height := Plot.storey_height(styles, 1)
 	if floor == null:
 		house.free()
-		roof.free()
+		if roof != null: roof.free()
 		return {"error": "Не удалось собрать перекрытия по этому контуру."}
 	house.add_child(floor)
-	house.add_child(roof)
+	floor.position.y = floor_y
+	if phase == HousePhase.FLOOR: return {"node": house}
+	if roof != null: house.add_child(roof)
 	var canopy := make_canopy_supports(styles, floor_y)
 	if canopy.has("error"):
 		house.free()
 		return canopy
 	if canopy.has("node"): house.add_child(canopy.node)
-	floor.position.y = floor_y
 	error = _build_contour_walls(house, existing, contour, base.corners, plane, floor_y, height, 0, remap if remap_level == 0 else {})
-	if error.is_empty() and (not upper.is_empty() or contour.has(UPPER_FLOOR)):
+	for i in upper_levels.size():
+		if not error.is_empty(): break
+		var level := i + 1
+		var upper := upper_levels[i]
+		var upper_floor_y := floor_y + Plot.storey_elevation(styles, level)
+		var upper_height := Plot.storey_height(styles, level)
 		var upper_outline := PackedVector2Array()
-		for point: Vector2 in top.get("outline", PackedVector2Array()):
+		for point: Vector2 in upper.geometry.get("outline", PackedVector2Array()):
 			upper_outline.append(_plot_point_to_props(frame * point))
 		var deck_points := PackedVector2Array()
-		for point in deck_outline: deck_points.append(_plot_point_to_props(frame * point))
-		var deck := Plot.make_polygon_slab("PlotFloor2", deck_points, upper_floor_y - Plot.FLOOR_TOP_M,
-			upper_floor_y, Plot.wall_finish(Color("beb29a"), 0, 1.0))
+		for point: Vector2 in upper.deck: deck_points.append(_plot_point_to_props(frame * point))
+		var deck := make_upper_floor_slab(styles, deck_points, upper_outline, upper_floor_y, level)
 		if deck == null:
-			error = "Не удалось собрать перекрытие второго этажа."
+			error = "Не удалось собрать перекрытие этажа."
 		else:
-			deck.set_meta(Plot.LEVEL_META, 1)
+			deck.set_meta(Plot.LEVEL_META, level)
 			deck.set_meta(CONTOUR_DECK, {"floor": deck_points, "upper": upper_outline})
 			house.add_child(deck)
-			_add_contour_terrace_rails(deck, deck_points, upper_outline, upper_floor_y,
-				not contour.has(UPPER_FLOOR) and not base.corners.is_empty())
-			if not upper.is_empty():
+			_add_contour_terrace_rails(deck, deck_points, upper_outline, upper_floor_y, upper.rounded_deck)
+			if not upper.walls.is_empty():
 				var upper_plane := func(point: Vector2) -> Vector3:
 					var at: Vector3 = plane.call(point)
 					at.y = upper_floor_y
 					return at
-				error = _build_contour_walls(house, existing, upper, top.corners, upper_plane, upper_floor_y, upper_height, 1,
-					remap if remap_level == 1 else {})
+				error = _build_contour_walls(house, existing, upper.walls, upper.geometry.corners, upper_plane,
+					upper_floor_y, upper_height, level, remap if remap_level == level else {})
+				if error.is_empty():
+					_add_contour_facade_trim(house, styles, upper.walls, upper.geometry, plane, upper_floor_y, upper_height, level)
 	if not error.is_empty():
 		house.free()
 		return {"error": error}
 	_add_contour_facade_trim(house, styles, contour, base, plane, floor_y, height, 0)
-	if not upper.is_empty():
-		_add_contour_facade_trim(house, styles, upper, top, plane, upper_floor_y, upper_height, 1)
 	if not wing.is_empty():
 		error = _append_house_wing(house, existing, wing.settings, wing.pose,
 			func(point: Vector2): return plane.call(frame.affine_inverse() * point), float(support.low), floor_y)
@@ -2748,9 +3381,9 @@ func _make_contour_house(lot: Dictionary, road: Dictionary, styles: Dictionary, 
 	var apron := make_house_apron(house, lot, apron_outline, floor_y)
 	if apron != null: house.add_child(apron)
 	var result := _finish_house_balconies(lot, house, existing)
-	if result.has("error") or upper.is_empty(): return result
+	if result.has("error") or upper_levels.is_empty(): return result
 	for wall in house.get_children():
-		if wall.get_meta(Plot.LEVEL_META, 0) != 1 or Plot.placed_opening_kind(wall) != Plot.WALL_DOOR: continue
+		if wall.get_meta(Plot.LEVEL_META, 0) <= 0 or Plot.placed_opening_kind(wall) != Plot.WALL_DOOR: continue
 		var opening := Plot.placed_opening_options(wall, 1.0)
 		var balcony := house_balcony(house, wall.name)
 		if contour_terrace_fits(wall, opening) or (balcony != null and balcony_door_fits(wall, balcony.get_meta(BALCONY), opening)):
@@ -2774,10 +3407,11 @@ func _keep_room_entrance_approach(old: Node3D, house: Node3D, footprint: PackedV
 	return approach
 
 
-func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: int, offset: float) -> Dictionary:
+func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: int, offset: float,
+		section_only := false) -> Dictionary:
 	var styles: Dictionary = old.get_meta(STYLES).duplicate(true)
 	var contour: Dictionary = styles[CONTOUR]
-	var move := Rooms.slide_shell_wall(contour.points, edge, offset)
+	var move := Rooms.slide_shell_wall(contour.points, edge, offset, section_only)
 	if move.has("error"): return move
 	var upper: Dictionary = contour.get(UPPER_CONTOUR, {})
 	if float(contour.get("corner_radius", 0.0)) > 0.0 or float(upper.get("corner_radius", 0.0)) > 0.0:
@@ -2802,14 +3436,21 @@ func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: 
 	var plan := Rooms.reshape_shell_rooms(Rooms.read(old), local_move, shell, upper_layout)
 	if plan.has("error"): return plan
 	var rooms: Array = plan.rooms
+	if styles.get(HOUSE_PHASE, -1) == HousePhase.FLOOR:
+		var floor := _make_contour_house(lot, road, styles, old, {}, [], 0, old.position.y)
+		if floor.has("error"): return floor
+		var slab := floor.node as Node3D
+		var result := with_shared_interior(slab, old, rooms)
+		slab.free()
+		return result
 	var stair := Rooms.read_stair(old)
 	var basement := Rooms.read_basement(old)
 	var storeys: PackedFloat32Array = old.get_meta(Rooms.SHELL_STOREYS_META, PackedFloat32Array())
 	var stairs := Rooms.stair_profiles(rooms, stair, basement, storeys)
 	if stairs.has("error"): return stairs
 	var room_depth := float(basement.get("depth", Rooms.STOREY_HEIGHT))
-	for issue in [Rooms.window_layout_error(rooms, room_depth), Rooms.wall_items_error(rooms, room_depth),
-			Rooms.balcony_exit_error(rooms, stairs.get(0, {})), Rooms.basement_exit_error(rooms, stairs)]:
+	for issue in [Rooms.window_layout_error(rooms, room_depth, storeys), Rooms.wall_items_error(rooms, room_depth),
+			Rooms.balcony_exit_error(rooms, stairs), Rooms.basement_exit_error(rooms, stairs)]:
 		if not String(issue).is_empty(): return {"error": issue}
 	var cut := _basement_after_wall_slide(old, rooms, shell)
 	if cut.has("error"): return cut
@@ -2822,12 +3463,14 @@ func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: 
 	var entry := to_room * entrance_frame(house)
 	var inside := entry.origin - entry.basis.z * 0.45
 	var point := Vector2(inside.x, inside.z)
-	if entrance_wall(house) == null or Rooms.room_at(rooms, point) < 0 \
-			or Geometry2D.is_point_in_polygon(point, stairs.get(0, {}).get("bottom", PackedVector2Array())) \
-			or Geometry2D.is_point_in_polygon(point, stairs.get(Rooms.BASEMENT, {}).get("top", PackedVector2Array())):
+	var has_entry := entrance_wall(house) != null
+	var blocked_entry := Rooms.all_stair_profiles(stairs).any(func(profile: Dictionary):
+		if profile.level == 0: return Geometry2D.is_point_in_polygon(point, profile.bottom)
+		return profile.level == Rooms.BASEMENT and Geometry2D.is_point_in_polygon(point, profile.top))
+	if (not has_entry and not styles.has(HOUSE_PHASE)) or (has_entry and (Rooms.room_at(rooms, point) < 0 or blocked_entry)):
 		house.free()
 		return {"error": "Перед входной дверью должно остаться свободное место внутри комнаты."}
-	var room_nodes := Rooms.build(rooms, stair, basement, shell, storeys, upper_layout)
+	var room_nodes := Rooms.build(rooms, stair, basement, shell, storeys, upper_layout, not house.has_node("PlotRoof"))
 	if room_nodes == null:
 		house.free()
 		return {"error": "Не удалось перестроить перекрытия и перегородки комнат."}
@@ -2845,7 +3488,7 @@ func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: 
 	for child in house.get_children():
 		if child is Node3D: child.transform = to_room * child.transform
 	house.set_meta(Rooms.SHELL_META, shell)
-	house.set_meta(Rooms.SHELL_ENTRY_META, point)
+	if has_entry: house.set_meta(Rooms.SHELL_ENTRY_META, point)
 	var previous_floor := old.get_node_or_null("PlotFloor") as Node3D
 	if not cut.is_empty():
 		house.set_meta(BasementGround.CELLS_META, cut.next)
@@ -2853,7 +3496,8 @@ func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: 
 			var rim := house.get_node_or_null("Цоколь")
 			if rim != null: rim.free()
 			previous_floor = old.get_node_or_null("Цоколь") as Node3D
-	var floor_hole: Rect2 = stairs.get(Rooms.BASEMENT, {}).get("hole", Rect2())
+	var holes := Rooms.stair_holes(stairs, Rooms.BASEMENT)
+	var floor_hole := holes[0] if not holes.is_empty() else Rect2()
 	var foundation := _moved_house_foundation(house, previous_floor, low, floor_hole)
 	if foundation == null:
 		room_nodes.free()
@@ -2880,10 +3524,10 @@ func move_room_house_wall(lot: Dictionary, road: Dictionary, old: Node3D, edge: 
 		if child is CollisionShape3D or child is CollisionPolygon3D: child.free()
 	house.add_child(cutaway)
 	_add_shell_room_sensors(cutaway, shell, int(house.get_meta(Rooms.SHELL_FLOORS_META, 1)), room_depth, storeys, upper_layout)
-	var cover := room_cover_paths(house.get_node("PlotRoof"), cutaway, room_nodes)
+	var cover := room_cover_paths(house.get_node_or_null("PlotRoof"), cutaway, room_nodes)
 	cutaway.roof_path = cover.roof_path
 	cutaway.ceiling_paths = cover.ceiling_paths
-	return {"node": house}
+	return _complete_compound(lot, {"node": house})
 
 
 func _basement_after_wall_slide(house: Node3D, rooms: Array, shell: PackedVector2Array) -> Dictionary:
@@ -2954,6 +3598,9 @@ func _add_contour_facade_trim(house: Node3D, styles: Dictionary, contour: Dictio
 
 static func _validate_contour_geometry(contour: Dictionary) -> Dictionary:
 	var points: PackedVector2Array = contour.points
+	if contour.has(COMPOUND_ROUND_PROFILE):
+		var issue := Layout.contour_error(points, true, 0.05, CONTOUR_SAMPLE_LIMIT)
+		return {"outline": points, "corners": {}} if issue.is_empty() else {"error": issue}
 	var error := contour_error(points, true)
 	if not error.is_empty(): return {"error": error}
 	var shape := contour_geometry(contour)
@@ -2964,6 +3611,8 @@ static func _validate_contour_geometry(contour: Dictionary) -> Dictionary:
 
 func _build_contour_walls(house: Node3D, existing: Node3D, contour: Dictionary, corners: Dictionary, plane: Callable,
 		floor_y: float, height: float, level: int, remap: Dictionary) -> String:
+	if contour.has(COMPOUND_ROUND_PROFILE):
+		return _build_round_tower_walls(house, contour, plane, floor_y, height, level)
 	var walls: Array[Node3D] = []
 	var ids := contour_ids(contour)
 	var points: PackedVector2Array = contour.points
@@ -3010,6 +3659,35 @@ func _build_contour_walls(house: Node3D, existing: Node3D, contour: Dictionary, 
 	return ""
 
 
+static func _build_round_tower_walls(house: Node3D, contour: Dictionary, plane: Callable,
+		floor_y: float, height: float, level: int) -> String:
+	var points: PackedVector2Array = contour.points
+	var neighbors: Array[Node3D] = []
+	var dock := Plot.make_wall(points[0], points[-1], Plot.WALL_SOLID, plane, 1.0, floor_y, false,
+		neighbors, {}, COLORS[0], 0, Plot.WALL_DEPTH_M, null, CONTOUR_MIN_EDGE, height)
+	if dock == null: return "Не удалось собрать стену под проём круглой башни."
+	dock.name = contour_wall_name(0, level)
+	dock.set_meta(Plot.META, house.get_meta(HOUSE))
+	dock.set_meta(Plot.LEVEL_META, level)
+	dock.set_meta(Facade.WALL_SECTION, true)
+	house.add_child(dock)
+	neighbors.append(dock)
+	var profile: Dictionary = contour[COMPOUND_ROUND_PROFILE]
+	var anchor: Vector3 = plane.call(profile.center)
+	for arc in _round_tower_arcs(profile):
+		for key in ["start_direction", "end_direction"]:
+			var direction: Vector3 = plane.call(profile.center + arc[key]) - anchor
+			arc[key] = Vector2(direction.x, direction.z).normalized()
+		var wall := Plot.make_arc_wall(arc, plane, 1.0, floor_y, false, neighbors, COLORS[0], 0, 0.0, height)
+		if wall == null: return "Не удалось собрать дугу стены круглой башни."
+		wall.name = "ContourCorner%d_%d" % [level, neighbors.size()]
+		wall.set_meta(CONTOUR_CORNER, true)
+		wall.set_meta(Plot.LEVEL_META, level)
+		house.add_child(wall)
+		neighbors.append(wall)
+	return ""
+
+
 func _add_contour_terrace_rails(deck: Node3D, outline: PackedVector2Array,
 		upper: PackedVector2Array, height: float, round_edges: bool) -> void:
 	var rounded_runs: Array[PackedVector2Array] = []
@@ -3045,7 +3723,8 @@ func _add_contour_terrace_rails(deck: Node3D, outline: PackedVector2Array,
 
 
 static func contour_terrace_fits(wall: Node3D, opening: Dictionary) -> bool:
-	var deck := wall.get_parent().get_node_or_null("PlotFloor2") as Node3D
+	var level := int(wall.get_meta(Plot.LEVEL_META, 1))
+	var deck := wall.get_parent().get_node_or_null("PlotFloor%d" % (level + 1)) as Node3D
 	if deck == null or not deck.has_meta(CONTOUR_DECK) or absf(float(opening.get("bottom", 0.0))) > 0.01: return false
 	var plan: Dictionary = deck.get_meta(CONTOUR_DECK)
 	var half := float(opening.width) * 0.5 + 0.10
@@ -3133,8 +3812,6 @@ func _place_variant_rooms(source: Node3D, lot: Dictionary, road: Dictionary, sty
 		var at := frame * Vector3(point.x, 0, point.y)
 		apron.append(Vector2(at.x, at.z))
 		footprint.append(coords(props.to_global(at)))
-	var plot_inverse := Math.plot_frame(lot).affine_inverse()
-	var rect := Math.plot_rect(lot).grow(0.001)
 	var roof := source.get_node_or_null("PlotRoof") as Node3D
 	var cover := footprint
 	if roof != null and styles.has(CONTOUR):
@@ -3147,14 +3824,14 @@ func _place_variant_rooms(source: Node3D, lot: Dictionary, road: Dictionary, sty
 			for point in Math.rectangle_points(Rect2(Vector2(roof_bounds.position.x, roof_bounds.position.z),
 					Vector2(roof_bounds.size.x, roof_bounds.size.z))):
 				cover.append(coords(props.to_global(frame * roof.transform * Vector3(point.x, 0, point.y))))
-	for point in cover:
-		if not rect.has_point(plot_inverse * point): return {"error": "Дом со свесами не помещается на участке."}
+	if not Math.plot_encloses(lot, cover): return {"error": "Дом со свесами не помещается на участке."}
 	var upper_layout := shared_room_layout(styles)
 	if not upper_layout.is_empty():
+		var deck := PackedVector2Array()
 		for local: Vector2 in upper_layout.deck:
 			var point := frame * Vector3(local.x, 0.0, local.y)
-			if not rect.has_point(plot_inverse * coords(props.to_global(point))):
-				return {"error": "Пол второго этажа выходит за пределы участка."}
+			deck.append(coords(props.to_global(point)))
+		if not Math.plot_encloses(lot, deck): return {"error": "Пол второго этажа выходит за пределы участка."}
 	for wall in open_contour_outlines(lot.id):
 		if not Geometry2D.intersect_polygons(wall, footprint).is_empty():
 			return {"error": "Дом заходит на стену или ограду участка."}
@@ -3170,7 +3847,7 @@ func _place_variant_rooms(source: Node3D, lot: Dictionary, road: Dictionary, sty
 		if patch.has("error"): return patch
 		for cell: Vector2 in patch.next:
 			var at := cell * terrain.vertex_spacing - origin
-			if not rect.has_point(plot_inverse * at) or not construction_deck(at).is_empty():
+			if not Math.plot_has_point(lot, at, 0.001) or not construction_deck(at).is_empty():
 				return {"error": "Для выемки подвалу нужна земля внутри участка."}
 		preview.basement_patch = patch
 	return move_shared_house(lot, road, source, preview)
@@ -3304,8 +3981,29 @@ func _existing_wall_loop(house: Node3D, level: int, frame_inverse: Transform2D) 
 
 func make_house(lot: Dictionary, road: Dictionary, styles: Dictionary, existing: Node3D = null) -> Dictionary:
 	if existing != null and existing.has_meta(Rooms.SHELL_META):
+		if styles.has(HOUSE_PHASE):
+			var saved: Dictionary = existing.get_meta(STYLES)
+			var preserve_basement := house_has_basement(existing) and styles.has("floor_heights_m") \
+				and styles == saved.merged({"floor_heights_m": styles.floor_heights_m}, true)
+			if preserve_basement:
+				var cut := _basement_after_wall_slide(existing, Rooms.read(existing), existing.get_meta(Rooms.SHELL_META))
+				if cut.has("error"): return cut
+				restored_basement_ground = cut.get("before", {})
+			var rebuilt := _make_contour_house(lot, road, styles, existing, {}, [], 0, existing.position.y)
+			if preserve_basement: restored_basement_ground = {}
+			if rebuilt.has("error"): return rebuilt
+			var shell := rebuilt.node as Node3D
+			var shared := with_shared_interior(shell, existing, null, preserve_basement)
+			shell.free()
+			return _complete_compound(lot, shared)
 		return {"error": "Сначала согласуйте новый контур с комнатами проходного дома."}
-	if styles.has(CONTOUR): return _make_contour_house(lot, road, styles, existing)
+	if styles.has(CONTOUR):
+		var built := _make_contour_house(lot, road, styles, existing)
+		if styles.get(HOUSE_PHASE, -1) != HousePhase.FLOOR or built.has("error"): return built
+		var slab := built.node as Node3D
+		var shared := with_shared_interior(slab)
+		slab.free()
+		return shared
 	var settings := house_settings(styles)
 	var size := Vector2(settings.width_m, settings.depth_m)
 	var corners := house_corners(size, settings.corner_offsets_m)
@@ -3384,6 +4082,692 @@ func make_house(lot: Dictionary, road: Dictionary, styles: Dictionary, existing:
 	return _finish_house_balconies(lot, house, existing)
 
 
+static func compound_plan(house: Node3D) -> Dictionary:
+	var saved: Dictionary = house.get_meta(STYLES, {}).get(COMPOUND, {})
+	return {"volumes": saved.get("volumes", {}).duplicate(true), "links": saved.get("links", []).duplicate(true),
+		"next_id": saved.get("next_id", 1)}
+
+
+static func compound_outline(volume: Dictionary) -> PackedVector2Array:
+	var box: Rect2 = volume.rect
+	if volume.has("round_facing"):
+		var outline := PackedVector2Array()
+		for arc in _round_tower_arcs(_round_tower_profile(volume)):
+			for i in range(0 if outline.is_empty() else 1, arc.left.size()):
+				outline.append((arc.left[i] + arc.right[i]) * 0.5)
+		return outline
+	if not volume.tower: return Math.rectangle_points(box)
+	var a := box.position
+	var b := box.end
+	var cut := minf(box.size.x, box.size.y) * 0.19
+	return PackedVector2Array([a + Vector2(cut, 0), Vector2(b.x - cut, a.y), Vector2(b.x, a.y + cut),
+		b - Vector2(0, cut), b - Vector2(cut, 0), Vector2(a.x + cut, b.y),
+		Vector2(a.x, b.y - cut), a + Vector2(0, cut)])
+
+
+static func _round_tower_profile(volume: Dictionary) -> Dictionary:
+	var box: Rect2 = volume.rect
+	var facing: Vector2 = volume.round_facing
+	return {"center": box.get_center(), "radius": box.size.x * 0.5, "angle": facing.angle()}
+
+
+static func _round_tower_arcs(profile: Dictionary) -> Array[Dictionary]:
+	var center: Vector2 = profile.center
+	var radius: float = profile.radius
+	# A single chord leaves room for jambs while the rest of the wall follows the circle.
+	var half_chord := clampf(radius * 0.58, 1.25, 1.55)
+	if radius <= half_chord or not is_finite(float(profile.angle)): return []
+	var jamb_angle := asin(half_chord / radius)
+	var sweep := (TAU - 2.0 * jamb_angle) * 0.25
+	var bearing: float = profile.angle
+	var start := bearing + jamb_angle
+	var first := center + Vector2.from_angle(start) * radius
+	var arcs: Array[Dictionary] = []
+	for i in range(1, 5):
+		var last := center + Vector2.from_angle(start + sweep * i) * radius
+		var arc := Plot.sample_wall_arc(first, last, center, radius, sweep)
+		if arc.is_empty(): return []
+		arcs.append(arc)
+		first = last
+	return arcs
+
+
+func compound_volume_error(lot: Dictionary, house: Node3D, volume: Dictionary) -> String:
+	var box: Rect2 = volume.rect
+	if minf(box.size.x, box.size.y) < 4.0 or maxf(box.size.x, box.size.y) > 16.0:
+		return "Ширина и глубина корпуса должны быть от 4 до 16 м."
+	var shape := compound_outline(volume)
+	if shape.is_empty() or (volume.has("round_facing") and not is_equal_approx(box.size.x, box.size.y)):
+		return "Для круглой башни выбери центр, радиус и сторону входа."
+	if not Geometry2D.intersect_polygons(shape, house.get_meta(Rooms.SHELL_META)).is_empty():
+		return "Корпус пересекает основной дом."
+	for other: Dictionary in compound_plan(house).volumes.values():
+		if other.id != volume.id and not Geometry2D.intersect_polygons(shape, compound_outline(other)).is_empty():
+			return "Корпуса пересекаются."
+	var styles: Dictionary = house.get_meta(STYLES)
+	var frame: Transform2D = styles[CONTOUR].frame
+	var ground_outline := frame * shape
+	if not Math.plot_encloses(lot, ground_outline): return "Корпус выходит за пределы участка."
+	for fence in open_contour_outlines(lot.id):
+		if not Geometry2D.intersect_polygons(ground_outline, fence).is_empty(): return "Корпус пересекает ограду."
+	var support := _contour_foundation(ground_outline)
+	if support.is_empty() or float(support.high) > house.position.y - 0.02:
+		return "Для корпуса нужна сухая опора ниже уровня пола дома."
+	return ""
+
+
+static func compound_body(house: Node3D, id: int) -> Node3D:
+	if id == 0: return house
+	return house.get_node_or_null(NodePath(str(COMPOUND_ROOT) + "/Корпус%d" % id)) as Node3D
+
+
+static func compound_room_host(body: Node3D) -> Node3D:
+	var root := body.get_parent()
+	if root == null or root.name != COMPOUND_ROOT: return null
+	return root.get_parent() as Node3D
+
+
+static func compound_room_landings(body: Node3D) -> Dictionary:
+	var result := {}
+	for wall in body.get_children():
+		if not wall.has_meta(COMPOUND_PORT): continue
+		var level := int(wall.get_meta(Plot.LEVEL_META, 0))
+		var edge := _compound_wall_outline(body, wall)
+		var heading := edge[0].direction_to(edge[1])
+		var inward := -_compound_wall_outward(edge, _compound_storey_outline(body, level))
+		var opening := Plot.placed_opening_options(wall, 1.0)
+		var center := edge[0] + heading * float(opening.center)
+		if not result.has(level): result[level] = []
+		result[level].append(Rooms.stair_strip(center + inward * 0.08, center + inward * 0.85,
+			heading * float(opening.width) * 0.5))
+	return result
+
+
+static func compound_volume_height(volume: Dictionary) -> float:
+	return float(volume.get("height_m", 5.5 if volume.tower else 3.0))
+
+
+static func compound_volume_levels(volume: Dictionary) -> int:
+	return int(volume.get(TOWER_LEVELS, 2)) if volume.has("upper_floor_m") else 1
+
+
+static func compound_min_height(volume: Dictionary) -> float:
+	if not volume.has("upper_floor_m"): return COMPOUND_UPPER_MIN_M
+	return float(volume.upper_floor_m) + (compound_volume_levels(volume) - 1) * COMPOUND_UPPER_MIN_M
+
+
+static func compound_spiral_profile(volume: Dictionary, radius: float) -> Dictionary:
+	var box: Rect2 = volume.rect
+	var facing: Vector2 = volume.round_facing
+	return {"center": box.get_center(), "radius": radius, "facing": facing.normalized()}
+
+
+static func compound_spiral_error(volume: Dictionary, radius: float) -> String:
+	var profile := compound_spiral_profile(volume, radius)
+	if not is_finite(radius) or radius <= Rooms.TowerStair.WIDTH:
+		return "Укажи радиус винтовой лестницы."
+	var outer := Transform2D(0.0, profile.center) * Plot.floor_outline(
+		{"radius": radius + 0.40, "angle": 0.0, "half": false})
+	if not Geometry2D.clip_polygons(outer, compound_outline(volume)).is_empty():
+		return "Оставь место между лестницей и стенами башни или уменьши радиус лестницы."
+	var levels := compound_volume_levels(volume)
+	if levels < 2: return "Сначала добавь второй этаж башни."
+	var upper: float = volume.upper_floor_m
+	var last_rise := (compound_volume_height(volume) - upper) / (levels - 1)
+	var rise := maxf(upper, last_rise) if levels > 2 else upper
+	var roof: Dictionary = volume.get("roof", {})
+	if roof.get(ROOF_LANDING, false):
+		rise = maxf(rise, last_rise + float(roof.get("deck_height_m", CONTOUR_ROOF_THICKNESS)))
+	if rise > (radius - Rooms.TowerStair.WIDTH + 0.26) * Rooms.TowerStair.SWEEP * 0.88:
+		return "Для такого подъёма увеличь радиус лестницы или уменьши высоту этажа."
+	return ""
+
+
+func rampart_layout(a: Vector2, b: Vector2, width: float, height: float,
+		frame := Transform2D.IDENTITY, deck := INF) -> Dictionary:
+	var strip := Plot.rampart_strip(a, b, width)
+	if strip.is_empty(): return {"error": "Для стены нужны две точки на расстоянии от 1,5 до 48 м."}
+	var outline := PackedVector2Array([strip.left[0], strip.left[1], strip.right[1], strip.right[0]])
+	var result := {"strip": strip, "outline": outline}
+	var low := INF
+	var high := -INF
+	var steps := ceili(a.distance_to(b) * 2.0)
+	for i in steps + 1:
+		var t := float(i) / steps
+		var left: Vector2 = strip.left[0].lerp(strip.left[1], t)
+		var right: Vector2 = strip.right[0].lerp(strip.right[1], t)
+		for across: float in [0.0, 0.5, 1.0]:
+			var ground := construction_floor(frame * left.lerp(right, across))
+			if not ground.is_finite():
+				return result.merged({"error": "Крепостной стене нужна сухая опора по всей длине."})
+			low = minf(low, ground.y)
+			high = maxf(high, ground.y)
+	result.base = low - 0.12
+	result.deck = deck if is_finite(deck) else high + height
+	if result.deck < high + 0.5:
+		result.error = "Земля поднимается слишком близко к настилу стены."
+	return result
+
+
+func make_free_rampart(layout: Dictionary, gate := {}, opening := {}) -> Node3D:
+	var strip: Dictionary = layout.strip.duplicate()
+	var frame := _contour_props_frame(Transform2D.IDENTITY)
+	for key in ["left", "right"]: strip[key] = frame * strip[key]
+	var wall := Plot.make_rampart(strip, layout.base, layout.deck, true, opening)
+	if wall != null and not gate.is_empty(): wall.set_meta(RAMPART_GATE, gate.duplicate())
+	return wall
+
+
+func existing_rampart_layout(wall: Node3D) -> Dictionary:
+	var ends: PackedVector3Array = wall.get_meta(Plot.ARC_ENDS_META, PackedVector3Array())
+	if ends.size() != 4: return {}
+	var a := coords(wall.to_global(ends[0]))
+	var b := coords(wall.to_global(ends[2]))
+	var strip := Plot.rampart_strip(a, b, float(wall.get_meta(Plot.WALK_WIDTH_META)))
+	if strip.is_empty(): return {}
+	var base := props.to_local(wall.global_position).y
+	var height := float(wall.get_meta(Plot.RAMPART_DECK_META, 0.0))
+	if height <= 0.0:
+		var slab := wall.get_node_or_null("Wall/ArcSurface") as MeshInstance3D
+		if slab == null: return {}
+		height = slab.get_aabb().end.y + 0.002
+	return {"base": base, "deck": base + height, "strip": strip, "span": a.distance_to(b)}
+
+
+func rampart_gate_opening(layout: Dictionary, gate: Dictionary, frame := Transform2D.IDENTITY) -> Dictionary:
+	var strip: Dictionary = layout.strip
+	var a: Vector2 = strip.left[0].lerp(strip.right[0], 0.5)
+	var b: Vector2 = strip.left[1].lerp(strip.right[1], 0.5)
+	var across: Vector2 = strip.left[0] - a
+	var span := a.distance_to(b)
+	var width := float(gate.get("width", 0.0))
+	var height := float(gate.get("height", 0.0))
+	var center := float(gate.get("center", INF))
+	var opening := {"center": center, "width": width, "height": height, "bottom": 0.0,
+		"top_shape": Plot.TOP_ARCH, "stone_frame": true}
+	if not is_finite(center) or not is_finite(width) or not is_finite(height) or width < 1.5 or height < 2.3:
+		return {"error": "Для ворот укажи ширину от 1,5 м и высоту от 2,3 м."}
+	if not Plot.opening_position_fits(opening, span) or width + 1.0 > span or minf(center, span - center) < width * 0.5 + 0.5:
+		return {"error": "Оставь не меньше полуметра кладки с каждой стороны ворот."}
+	var direction := a.direction_to(b)
+	var side := across.normalized()
+	var high := -INF
+	var low := INF
+	var reach := across.length() + 0.55
+	var steps := ceili(reach * 4.0)
+	for i in range(-steps, steps + 1):
+		var across_gate := side * (reach * float(i) / steps)
+		for along: float in [-0.5, 0.0, 0.5]:
+			var ground := construction_floor(frame * (a + direction * (center + width * along) + across_gate))
+			if not ground.is_finite(): return {"error": "Под воротами и у обоих входов нужна сухая поверхность."}
+			high = maxf(high, ground.y)
+			low = minf(low, ground.y)
+	if high - low > 0.48: return {"error": "Выровняй землю у ворот, чтобы через них можно было пройти."}
+	opening.height = height + high - float(layout.base)
+	if not Plot.opening_fits(opening, float(layout.deck) - float(layout.base) - 0.002):
+		return {"error": "Ворота слишком высокие. Над аркой нужно оставить кладку под настилом."}
+	return opening
+
+
+static func compound_roof_dock(body: Node3D) -> Dictionary:
+	if body == null: return {}
+	var styles: Dictionary = body.get_meta(STYLES, {})
+	var roof: Dictionary = styles.get(CONTOUR_ROOF, {})
+	if not roof.get(ROOF_LANDING, false): return {}
+	var spiral: Dictionary = styles[CONTOUR][TOWER_SPIRAL]
+	return {"outline": contour_roof_outline(styles), "center": spiral.center, "shaft": Rooms.TowerStair.opening(spiral),
+		"y": body.position.y + contour_roof_base(styles, 0.0) + float(roof.get("deck_height_m", CONTOUR_ROOF_THICKNESS))}
+
+
+static func _rampart_roof_end(dock: Dictionary, direction: Vector2, width: float) -> Vector2:
+	var center: Vector2 = dock.center
+	var side := direction.orthogonal() * width * 0.5
+	var left := _roof_rim_hit(dock.outline, center - side, direction)
+	var right := _roof_rim_hit(dock.outline, center + side, direction)
+	if left.is_empty() or right.is_empty(): return Vector2.INF
+	var reach := minf((Vector2(left.point) - center).dot(direction), (Vector2(right.point) - center).dot(direction))
+	# The wall ends under the overhang, so its deck and side parapets meet the roof through the whole opening.
+	return center + direction * (reach - 0.025)
+
+
+func compound_rampart_layout(lot: Dictionary, house: Node3D, link: Dictionary) -> Dictionary:
+	var first := compound_roof_dock(compound_body(house, link.from.id))
+	var last := compound_roof_dock(compound_body(house, link.to.id))
+	if first.is_empty() or last.is_empty() or link.from.id == link.to.id:
+		return {"error": "Выбери открытые площадки двух разных башен."}
+	var direction := Vector2(first.center).direction_to(last.center)
+	var a := _rampart_roof_end(first, direction, link.width)
+	var b := _rampart_roof_end(last, -direction, link.width)
+	if not a.is_finite() or not b.is_finite() or (b - a).dot(direction) < 1.5:
+		return {"error": "Для стены нужно свободное место между площадками."}
+	var frame: Transform2D = house.get_meta(STYLES)[CONTOUR].frame
+	var layout := rampart_layout(a, b, link.width, 0.0, frame, house.position.y + float(first.y))
+	layout.elevation = first.y
+	if absf(float(first.y) - float(last.y)) > 0.015:
+		layout.error = "Выровняй высоту площадок башен, чтобы соединить их стеной."
+	if layout.has("error"): return layout
+	var landing_side := direction.orthogonal() * 0.4
+	if (not Geometry2D.intersect_polygons(Rooms.stair_strip(a, a - direction * 0.65, landing_side), first.shaft).is_empty()
+			or not Geometry2D.intersect_polygons(Rooms.stair_strip(b, b + direction * 0.65, landing_side), last.shaft).is_empty()):
+		layout.error = "Перед выходом на стену нужно свободное место между лестницей и краем крыши."
+	if not Math.plot_encloses(lot, frame * PackedVector2Array(layout.outline)):
+		layout.error = "Крепостная стена выходит за границу участка."
+	var plan := compound_plan(house)
+	for id: int in [0] + plan.volumes.keys():
+		if id in [link.from.id, link.to.id]: continue
+		var body := compound_body(house, id)
+		if not Geometry2D.intersect_polygons(layout.outline, body.get_meta(Rooms.SHELL_META)).is_empty():
+			layout.error = "Стена пересекает корпус."
+	for piece in house.get_node(NodePath(COMPOUND_ROOT)).get_children():
+		if piece.has_meta(COMPOUND_FOOTPRINT) and not Geometry2D.intersect_polygons(layout.outline, piece.get_meta(COMPOUND_FOOTPRINT)).is_empty():
+			layout.error = "Стена пересекает уже построенный переход."
+	return layout
+
+
+static func _compound_rampart_ports(plan: Dictionary, id: int) -> Array:
+	var ports := []
+	for link: Dictionary in plan.links:
+		if link.get("kind", "") != RAMPART or id not in [link.from.id, link.to.id]: continue
+		var other: int = link.to.id if link.from.id == id else link.from.id
+		if not plan.volumes.has(other): continue
+		var first: Rect2 = plan.volumes[id].rect
+		var last: Rect2 = plan.volumes[other].rect
+		ports.append({"direction": first.get_center().direction_to(last.get_center()), "width": link.width})
+	return ports
+
+
+static func _compound_storey_outline(body: Node3D, level: int) -> PackedVector2Array:
+	var base: PackedVector2Array = body.get_meta(Rooms.SHELL_META)
+	if level == 0: return base
+	return Rooms.shell_at(level, base, shared_room_layout(body.get_meta(STYLES)))
+
+
+static func compound_wall(house: Node3D, end: Dictionary) -> Node3D:
+	var body := compound_body(house, end.id)
+	return body.get_node_or_null(NodePath(end.wall)) as Node3D if body != null else null
+
+
+static func _compound_wall_outline(house: Node3D, wall: Node3D) -> PackedVector2Array:
+	var pose := Rooms.node_under(wall, house)
+	var a := pose.origin
+	var b := pose * Vector3(Plot.wall_end(wall), 0, 0)
+	return PackedVector2Array([Vector2(a.x, a.z), Vector2(b.x, b.z)])
+
+
+func compound_link_layout(lot: Dictionary, house: Node3D, link: Dictionary) -> Dictionary:
+	var first := compound_wall(house, link.from)
+	var last := compound_wall(house, link.to)
+	if first == null or last == null or link.from.id == link.to.id:
+		return {"error": "Выберите стены двух разных корпусов."}
+	var level := int(link.get("level", 0))
+	for wall in [first, last]:
+		if int(wall.get_meta(Plot.LEVEL_META, 0)) != level or _contour_wall_has_details(wall):
+			return {"error": "Для перехода нужны две свободные стены выбранного этажа."}
+	var a := _compound_wall_outline(house, first)
+	var b := _compound_wall_outline(house, last)
+	var heading := a[0].direction_to(a[1])
+	var other_heading := b[0].direction_to(b[1])
+	var start := a[0] + heading * float(link.from.station)
+	var bend: bool = link.to.has("station")
+	if not bend and absf(heading.dot(other_heading)) < 0.999:
+		return {"error": "Выбери «С поворотом», чтобы соединить стены под углом."}
+	var last_station: float = link.to.get("station", (start - b[0]).dot(other_heading))
+	var end := b[0] + other_heading * last_station
+	var width: float = link.width
+	var elevation := Rooms.node_under(first, house).origin.y
+	var first_body := first.get_parent() as Node3D
+	var last_body := last.get_parent() as Node3D
+	var first_out := _compound_wall_outward(a, _compound_storey_outline(first_body, level))
+	var last_out := _compound_wall_outward(b, _compound_storey_outline(last_body, level))
+	var route := _compound_route(start, end, first_out, last_out, width, bend)
+	if route.has("error"): return route
+	var path: PackedVector2Array = route.path
+	var outline := _compound_passage_outline(path, width)
+	if outline.is_empty(): return {"error": "Поворот слишком тесный для этой ширины перехода."}
+	var layout := {"path": path, "outline": outline, "level": level, "elevation": elevation}
+	var walls := _compound_passage_walls(path, outline)
+	if walls.is_empty():
+		return layout.merged({"error": "Не помещаются боковые стены перехода. Сдвинь проёмы или измени ширину."})
+	if absf(elevation - Rooms.node_under(last, house).origin.y) > 0.015:
+		return layout.merged({"error": "У стен разная высота пола. Для перехода выровняй этажи."})
+	var limit := width * 0.5 + 0.25
+	if float(link.from.station) < limit or float(link.from.station) > a[0].distance_to(a[1]) - limit \
+			or last_station < limit or last_station > b[0].distance_to(b[1]) - limit:
+		return layout.merged({"error": "Сдвинь проём: по краям нужно 25 см стены. Для смещённых стен выбери «С поворотом»."
+			if not bend else "Сдвинь проём: по краям нужно 25 см стены."})
+	if level > 0 and (not _compound_has_landing(first_body, level, start, -first_out, heading * (width * 0.5)) \
+			or not _compound_has_landing(last_body, level, end, -last_out, other_heading * (width * 0.5))):
+		return layout.merged({"error": "В обоих концах перехода нужен свободный пол. Сдвинь проём от края галереи или лестницы."})
+	var clear := _compound_passage_outline(path, width, -0.05)
+	var entry := _compound_passage_outline(path, width, 0.22)
+	if clear.is_empty() or entry.is_empty():
+		return layout.merged({"error": "Поворот слишком тесный для этой ширины перехода."})
+	var styles: Dictionary = house.get_meta(STYLES)
+	var frame: Transform2D = styles[CONTOUR].frame
+	var plot_path: PackedVector2Array = frame * layout.outline
+	if not Math.plot_encloses(lot, plot_path):
+		return layout.merged({"error": "Переход выходит за пределы участка."})
+	for id: int in [0] + compound_plan(house).volumes.keys():
+		var body := compound_body(house, id)
+		if body == null: continue
+		var check_level := level if body in [first_body, last_body] else 0
+		if not Geometry2D.intersect_polygons(clear, _compound_storey_outline(body, check_level)).is_empty():
+			return layout.merged({"error": "Переход пересекает корпус."})
+	var root := house.get_node_or_null(NodePath(COMPOUND_ROOT))
+	if root != null:
+		for piece in root.get_children():
+			if not piece.has_meta(COMPOUND_FOOTPRINT): continue
+			if not piece.has_meta(RAMPART) and absf(piece.position.y - elevation) >= COMPOUND_LINK_TOP_M + COMPOUND_LINK_DECK_M:
+				continue
+			if not Geometry2D.intersect_polygons(clear, piece.get_meta(COMPOUND_FOOTPRINT)).is_empty():
+				return layout.merged({"error": "Переход пересекает существующий переход."})
+	layout.merge({"first": first, "last": last, "last_station": last_station, "entry": entry, "walls": walls})
+	if level > 0: return layout
+	for fence in open_contour_outlines(lot.id):
+		if not Geometry2D.intersect_polygons(plot_path, fence).is_empty():
+			return layout.merged({"error": "Переход пересекает ограду участка."})
+	var support := _contour_foundation(plot_path)
+	if support.is_empty() or float(support.high) > house.position.y - 0.02:
+		return layout.merged({"error": "Для перехода нужна сухая опора ниже уровня пола."})
+	layout["ground"] = support.low
+	return layout
+
+
+static func _compound_wall_outward(edge: PackedVector2Array, shell: PackedVector2Array) -> Vector2:
+	var normal := edge[0].direction_to(edge[1]).orthogonal()
+	var center := edge[0].lerp(edge[1], 0.5)
+	return -normal if Geometry2D.is_point_in_polygon(center + normal * 0.05, shell) else normal
+
+
+static func _compound_route(start: Vector2, end: Vector2, first_out: Vector2, last_out: Vector2,
+		width: float, bend: bool) -> Dictionary:
+	var path := PackedVector2Array([start, end])
+	var delta := end - start
+	if not bend or (absf(delta.cross(first_out)) < 0.001 and first_out.dot(last_out) < -0.9999):
+		if delta.dot(first_out) < 0.6 or delta.dot(last_out) > -0.6:
+			return {"error": "Между наружными стенами нужно свободное место для перехода."}
+		return {"path": path}
+	var run := width * 0.5 + 0.10
+	if first_out.dot(last_out) < -0.9999:
+		var lead := delta.dot(first_out) * 0.5
+		if lead >= run:
+			return {"path": PackedVector2Array([start, start + first_out * lead, end + last_out * lead, end])}
+	else:
+		var corner: Variant = Geometry2D.line_intersects_line(start, first_out, end, last_out)
+		if corner != null and (Vector2(corner) - start).dot(first_out) >= run \
+				and (Vector2(corner) - end).dot(last_out) >= run:
+			return {"path": PackedVector2Array([start, corner, end])}
+	return {"error": "Перед проёмами мало места для поворота. Выбери другие точки или уменьши ширину."}
+
+
+static func _compound_passage_outline(centerline: PackedVector2Array, width: float, extend := 0.0) -> PackedVector2Array:
+	var path := centerline.duplicate()
+	path[0] += path[1].direction_to(path[0]) * extend
+	path[-1] += path[-2].direction_to(path[-1]) * extend
+	# One continuous polygon keeps the floor and roof closed at each corner.
+	var polygons := Geometry2D.offset_polyline(path, width * 0.5, Geometry2D.JOIN_MITER, Geometry2D.END_BUTT)
+	return polygons[0] if polygons.size() == 1 else PackedVector2Array()
+
+
+static func _compound_passage_walls(path: PackedVector2Array, shape: PackedVector2Array) -> Array[PackedVector2Array]:
+	var walls: Array[PackedVector2Array] = []
+	var start_dir := path[0].direction_to(path[1])
+	var end_dir := path[-2].direction_to(path[-1])
+	for i in shape.size():
+		var a := shape[i]
+		var b := shape[(i + 1) % shape.size()]
+		# End caps are the thresholds. Only the corridor sides get walls.
+		if (absf((a - path[0]).dot(start_dir)) < 0.002 and absf((b - path[0]).dot(start_dir)) < 0.002) \
+				or (absf((a - path[-1]).dot(end_dir)) < 0.002 and absf((b - path[-1]).dot(end_dir)) < 0.002):
+			continue
+		var length := a.distance_to(b)
+		if length < COMPOUND_LINK_WALL_MIN_M or length > Plot.MAX_FENCE_M: return []
+		walls.append(PackedVector2Array([a, b]))
+	return walls
+
+
+static func _compound_has_landing(body: Node3D, level: int, center: Vector2, inward: Vector2, side: Vector2) -> bool:
+	var upper := shared_room_layout(body.get_meta(STYLES))
+	var layout := Rooms.storey_layout(upper, level)
+	if upper.has(TOWER_SPIRAL):
+		layout = layout.merged({"opening": Rooms.TowerStair.opening(upper[TOWER_SPIRAL])}, true)
+	var profiles := Rooms.stair_profiles(Rooms.read(body), Rooms.read_stair(body), Rooms.read_basement(body),
+		body.get_meta(Rooms.SHELL_STOREYS_META))
+	return _compound_deck_supports(layout, profiles.get(level - 1, []), center, inward, side)
+
+
+static func _compound_deck_supports(layout: Dictionary, stairs: Array, center: Vector2, inward: Vector2,
+		side: Vector2) -> bool:
+	var landing := Rooms.stair_strip(center + inward * 0.08, center + inward * 0.68, side)
+	if layout.is_empty() or not Geometry2D.clip_polygons(landing, layout.deck).is_empty(): return false
+	var opening: PackedVector2Array = layout.get("opening", PackedVector2Array())
+	if not opening.is_empty() and not Geometry2D.intersect_polygons(landing, opening).is_empty(): return false
+	for flight: Dictionary in stairs:
+		if not Geometry2D.intersect_polygons(landing, Math.rectangle_points(flight.hole)).is_empty(): return false
+	return true
+
+
+static func compound_gallery_error(house: Node3D, upper_layout: Dictionary, profiles: Dictionary) -> String:
+	for link: Dictionary in compound_plan(house).links:
+		var level := int(link.get("level", 0))
+		if level == 0 or (link.from.id != 0 and link.to.id != 0): continue
+		var first := compound_wall(house, link.from)
+		var last := compound_wall(house, link.to)
+		if first == null or last == null: continue
+		var a := _compound_wall_outline(house, first)
+		var b := _compound_wall_outline(house, last)
+		var along := a[0].direction_to(a[1])
+		var start := a[0] + along * float(link.from.station)
+		var other := b[0].direction_to(b[1])
+		var end := b[0] + other * float(link.to.get("station", (start - b[0]).dot(other)))
+		var at_start: bool = link.from.id == 0
+		var center := start if at_start else end
+		var edge := a if at_start else b
+		var inward := -_compound_wall_outward(edge, _compound_storey_outline(house, level))
+		if not _compound_deck_supports(Rooms.storey_layout(upper_layout, level),
+				profiles.get(level - 1, []), center, inward, inward.orthogonal() * float(link.width) * 0.5):
+			return "Оставь свободный пол перед проёмом перехода."
+	return ""
+
+
+func _complete_compound(lot: Dictionary, result: Dictionary) -> Dictionary:
+	if not result.has("node") or not result.node.get_meta(STYLES, {}).has(COMPOUND): return result
+	var issue := _build_compound(lot, result.node)
+	if issue.is_empty(): return result
+	result.node.free()
+	return {"error": issue}
+
+
+func _build_compound(lot: Dictionary, house: Node3D) -> String:
+	var plan := compound_plan(house)
+	var root := Node3D.new()
+	root.name = COMPOUND_ROOT
+	house.add_child(root)
+	var host_styles: Dictionary = house.get_meta(STYLES)
+	for volume: Dictionary in plan.volumes.values():
+		var issue := compound_volume_error(lot, house, volume)
+		if not issue.is_empty(): return issue
+		var height := compound_volume_height(volume)
+		var points := compound_outline(volume)
+		var contour := {"frame": host_styles[CONTOUR].frame, "points": points}
+		var interior: Dictionary = volume.get("interior", {})
+		var opening: PackedVector2Array = interior.get("opening", PackedVector2Array())
+		if not opening.is_empty(): contour[FLOOR_OPENING] = opening
+		if volume.has("round_facing"): contour[COMPOUND_ROUND_PROFILE] = _round_tower_profile(volume)
+		var styles := {HOUSE_PHASE: HousePhase.ROOF, "floor_heights_m": PackedFloat32Array([height]),
+			"stone_apron": false, CONTOUR: contour}
+		if volume.has("upper_floor_m"):
+			var upper: float = volume.upper_floor_m
+			var levels := compound_volume_levels(volume)
+			if height < compound_min_height(volume) - 0.001: return "Для каждого верхнего этажа нужно не меньше 2,5 м высоты."
+			var heights := PackedFloat32Array([upper])
+			for level in range(1, levels): heights.append((height - upper) / (levels - 1))
+			styles.floor_heights_m = heights
+			contour[UPPER_CONTOUR] = {"points": points}
+			if contour.has(COMPOUND_ROUND_PROFILE):
+				contour[UPPER_CONTOUR][COMPOUND_ROUND_PROFILE] = contour[COMPOUND_ROUND_PROFILE]
+				contour[TOWER_LEVELS] = levels
+			contour[UPPER_FLOOR] = points
+		var room_plan: Variant = interior.get("rooms")
+		if volume.has("round_facing"):
+			var radius := float(volume.get("spiral_radius", Rooms.TowerStair.DEFAULT_RADIUS))
+			var spiral := compound_spiral_profile(volume, radius)
+			if volume.has("spiral_radius"):
+				var stairs_error := compound_spiral_error(volume, radius)
+				if not stairs_error.is_empty(): return stairs_error
+				contour[TOWER_SPIRAL] = spiral
+			var rooms_style := int(volume.get("tower_rooms", 0))
+			if rooms_style > 0 and room_plan == null:
+				var half_hall := radius + 0.55
+				if float(contour[COMPOUND_ROUND_PROFILE].radius) < half_hall + 2.5:
+					return "Увеличь башню, чтобы с обеих сторон лестницы поместились комнаты."
+				var layout := Rooms.round_tower_room_plan(points, spiral.center, spiral.facing,
+					half_hall, styles.floor_heights_m, rooms_style == 2)
+				if layout.has("error"): return layout.error
+				room_plan = layout.rooms
+		var profile: Dictionary = volume.get("roof", {"guardrail": true} if volume.tower else {}).duplicate()
+		profile.erase(ROOF_RAMPART_PORTS)
+		var rampart_ports := _compound_rampart_ports(plan, volume.id)
+		if not rampart_ports.is_empty(): profile[ROOF_RAMPART_PORTS] = rampart_ports
+		styles[CONTOUR_ROOF] = profile
+		var shell := _make_contour_house(lot, {}, styles, null, {}, [], 0, house.position.y)
+		if shell.has("error"): return shell.error
+		var linked := with_shared_interior(shell.node, null, room_plan, false, interior)
+		shell.node.free()
+		if linked.has("error"): return linked.error
+		var part: Node3D = linked.node
+		part.name = "Корпус%d" % volume.id
+		part.transform = house.transform.affine_inverse() * part.transform
+		root.add_child(part)
+	var entries := {}
+	for link: Dictionary in plan.links:
+		if link.get("kind", "") == RAMPART:
+			var rampart := compound_rampart_layout(lot, house, link)
+			if rampart.has("error"): return rampart.error
+			var gate: Dictionary = link.get(RAMPART_GATE, {})
+			var opening := {}
+			if not gate.is_empty():
+				opening = rampart_gate_opening(rampart, gate, house.get_meta(STYLES)[CONTOUR].frame)
+				if opening.has("error"): return opening.error
+			var wall := Plot.make_rampart(rampart.strip, float(rampart.base) - house.position.y, rampart.elevation, false, opening)
+			if wall == null: return "Не удалось собрать настил крепостной стены."
+			wall.set_meta(RAMPART, true)
+			wall.set_meta(COMPOUND_FOOTPRINT, rampart.outline)
+			root.add_child(wall, true)
+			continue
+		var layout := compound_link_layout(lot, house, link)
+		if layout.has("error"): return layout.error
+		var corridor := _make_compound_link(layout, house.position.y)
+		if corridor == null: return "Не удалось собрать настил перехода."
+		root.add_child(corridor, true)
+		entries[corridor] = layout.entry
+		if not _make_compound_port(layout.first, link.from.station, link.width) \
+				or not _make_compound_port(layout.last, layout.last_station, link.width):
+			return "Не удалось открыть проход в стене."
+	for volume: Dictionary in plan.volumes.values():
+		if not volume.has("interior"): continue
+		var part := compound_body(house, volume.id)
+		var issue := Rooms.room_access_error(Rooms.read(part), part.get_meta(Rooms.SHELL_META),
+			shared_room_layout(part.get_meta(STYLES)), compound_room_landings(part))
+		if not issue.is_empty(): return issue
+	_configure_compound_cutaway(house, root, entries)
+	return ""
+
+
+func _configure_compound_cutaway(house: Node3D, root: Node3D, entries: Dictionary) -> void:
+	var cutaway := house.get_node_or_null("ВнутриДома") as EmberCutawayVolume
+	if cutaway == null: return
+	cutaway.connected_cover_paths.clear()
+	cutaway.connected_entry_outlines.clear()
+	for sensor in cutaway.get_children():
+		if sensor.has_meta(EmberCutawayVolume.CONNECTED_BRANCH): sensor.free()
+	if root.get_child_count() == 0: return
+	root.set_meta(EmberCutawayVolume.CONNECTED_BRANCH, true)
+	var outlines: Array[PackedVector2Array] = [house.get_meta(Rooms.SHELL_META)]
+	for part in root.get_children():
+		if part.has_meta(Rooms.SHELL_META):
+			var outline: PackedVector2Array = part.get_meta(Rooms.SHELL_META)
+			outlines.append(outline)
+			var old := part.get_node_or_null("ВнутриДома") as EmberCutawayVolume
+			if old != null: old.free()
+			var storeys: PackedFloat32Array = part.get_meta(Rooms.SHELL_STOREYS_META)
+			var elevation := 0.0
+			for level in storeys.size():
+				_add_room_sensors(cutaway, _compound_storey_outline(part, level), storeys[level], elevation, true)
+				elevation += storeys[level]
+			_append_connected_cover(cutaway, part.get_node_or_null("PlotRoof"))
+			for mesh in part.find_children("Потолок*", "MeshInstance3D", true, false):
+				cutaway.connected_cover_paths.append(cutaway.get_path_to(mesh))
+			continue
+		if not entries.has(part): continue
+		var expanded: PackedVector2Array = entries[part]
+		_add_room_sensors(cutaway, expanded, COMPOUND_LINK_HEAD_M, part.position.y, true)
+		_append_connected_cover(cutaway, part.get_node_or_null("КрышаПерехода"))
+		for i in range(outlines.size() - 1, -1, -1):
+			var merged := Geometry2D.merge_polygons(expanded, outlines[i])
+			if merged.size() != 1: continue
+			expanded = merged[0]
+			outlines.remove_at(i)
+		outlines.append(expanded)
+	cutaway.connected_entry_outlines = outlines
+
+
+static func _append_connected_cover(cutaway: EmberCutawayVolume, cover: Node) -> void:
+	if cover == null: return
+	for mesh in cover.find_children("*", "MeshInstance3D", true, false):
+		cutaway.connected_cover_paths.append(cutaway.get_path_to(mesh))
+
+
+func _make_compound_port(wall: Node3D, station: float, width: float) -> bool:
+	var options := {"center": station, "width": width, "height": 2.18, "bottom": 0.0}
+	return _replace_compound_wall(wall, Plot.WALL_PASSAGE, options)
+
+
+func _replace_compound_wall(wall: Node3D, kind: int, options: Dictionary) -> bool:
+	var material := Plot.window_wall_finish(wall)
+	var fresh := Plot.remake_opening_wall(wall, options, material.color, material.finish, 1.0, null, kind)
+	if fresh == null: return false
+	for key in wall.get_meta_list():
+		if key not in [Plot.OPENING_META, COMPOUND_PORT]: fresh.set_meta(key, wall.get_meta(key))
+	if kind == Plot.WALL_PASSAGE: fresh.set_meta(COMPOUND_PORT, true)
+	_copy_house_wall_sides(wall, fresh)
+	var parent := wall.get_parent()
+	wall.free()
+	parent.add_child(fresh)
+	return true
+
+
+static func _make_compound_link(layout: Dictionary, floor_height: float) -> Node3D:
+	var shape: PackedVector2Array = layout.outline
+	var stone := Plot.wall_finish(Color("b7aa96"), 2, 1.0)
+	var root := Node3D.new()
+	root.name = "Переход"
+	root.position.y = layout.elevation
+	root.set_meta(Plot.LEVEL_META, layout.level)
+	root.set_meta(COMPOUND_FOOTPRINT, shape)
+	var base := float(layout.ground) - floor_height - 0.12 if layout.level == 0 else -COMPOUND_LINK_DECK_M
+	var deck := Plot.make_polygon_slab("Настил", shape, base, 0.0, stone)
+	var roof := Plot.make_polygon_slab("КрышаПерехода", shape, COMPOUND_LINK_HEAD_M, COMPOUND_LINK_TOP_M, stone)
+	if deck == null or roof == null:
+		if deck != null: deck.free()
+		if roof != null: roof.free()
+		root.free()
+		return null
+	root.add_child(deck)
+	root.add_child(roof)
+	var flat := func(point: Vector2): return Vector3(point.x, 0.0, point.y)
+	var neighbors: Array[Node3D] = []
+	for edge: PackedVector2Array in layout.walls:
+		var wall := Plot.make_wall(edge[0], edge[1], Plot.WALL_SOLID, flat, 1.0, 0.0, false,
+			neighbors, {}, Color("b7aa96"), 2, 0.16, null, COMPOUND_LINK_WALL_MIN_M, COMPOUND_LINK_HEAD_M)
+		if wall == null:
+			root.free()
+			return null
+		root.add_child(wall, true)
+		neighbors.append(wall)
+	return root
+
+
 func _plot_point_to_props(at: Vector2) -> Vector2:
 	var world := at + origin
 	var local := props.to_local(Vector3(world.x, 0, world.y))
@@ -3395,7 +4779,7 @@ func make_house_apron(house: Node3D, lot: Dictionary, outline: PackedVector2Arra
 	var styles: Dictionary = house.get_meta(STYLES, {})
 	if not styles.get("stone_apron", true): return null
 	var bounds := PackedVector2Array()
-	for point in Math.rectangle_points(Math.plot_rect(lot), Math.plot_frame(lot)):
+	for point in Math.plan_controls(lot):
 		bounds.append(_plot_point_to_props(point))
 	var grade := func(at: Vector2) -> Vector3: return construction_floor(coords(props.to_global(Vector3(at.x, 0, at.y))))
 	if entry == Transform3D.IDENTITY: entry = entrance_frame(house)
@@ -3420,27 +4804,31 @@ func stage_apron_connection(house: Node3D, lot: Dictionary, approach: Node3D, ch
 	if apron != null: changes.append({"parent": house, "added": apron, "removed": old})
 
 
-func with_shared_interior(old: Node3D) -> Dictionary:
+func with_shared_interior(old: Node3D, previous: Node3D = null, plan_override: Variant = null,
+		preserve_basement := false, interior := {}) -> Dictionary:
 	for child in old.get_children():
 		if child.has_meta(ROUND_PART): return {"error": "Подключение комнат к отдельному корпусу ещё не доступно."}
 		if child is Node3D and Facade.wall_module(child) != null and Plot.placed_opening_kind(child) != Plot.WALL_SOLID:
 			return {"error": "Перед разметкой комнат согласуй проходы авторских секций."}
 	var styles: Dictionary = old.get_meta(STYLES)
+	var phased := styles.has(HOUSE_PHASE)
+	var floor_only: bool = styles.get(HOUSE_PHASE, -1) == HousePhase.FLOOR
 	var settings := house_settings(styles)
 	var floor := old.get_node_or_null("PlotFloor") as Node3D
-	if floor == null or not old.has_node("PlotRoof"):
+	if floor == null or (not phased and not old.has_node("PlotRoof")):
 		return {"error": "Для комнат нужны пол и крыша корпуса."}
 	if Layout.has_wing(settings):
 		return {"error": "Общий интерьер с пристройкой пока не поддерживается."}
 	if old.has_node(NodePath(Rooms.ENTRY)):
 		return {"error": "У этого дома уже есть сохранённый интерьер в отдельной сцене."}
-	if old.has_meta(Rooms.SHELL_META):
+	if old.has_meta(Rooms.SHELL_META) and previous == null:
 		return {"error": "У этого дома уже есть комнаты."}
 	var contour: Dictionary = styles.get(CONTOUR, {})
-	var upper: Dictionary = contour.get(UPPER_CONTOUR, {})
-	if float(contour.get("corner_radius", 0.0)) > 0.0 or float(upper.get("corner_radius", 0.0)) > 0.0:
-		return {"error": "Комнаты по скруглённым стенам пока недоступны."}
-	if contour.has(UPPER_FLOOR) and upper.is_empty():
+	if not contour.is_empty():
+		for level in contour_wall_storeys(styles):
+			if float(contour_storey(contour, level).get("corner_radius", 0.0)) > 0.0:
+				return {"error": "Комнаты по скруглённым стенам пока недоступны."}
+	if not phased and styles.has(CONTOUR) and has_upper_floor(styles) and contour_storey(contour, 1).is_empty():
 		return {"error": "Сначала замкните наружные стены второго этажа."}
 	var upper_layout := shared_room_layout(styles)
 	var size := Vector2(settings.width_m, settings.depth_m)
@@ -3449,7 +4837,7 @@ func with_shared_interior(old: Node3D) -> Dictionary:
 	var levels := int(settings.floors)
 	if not contour.is_empty():
 		outline = contour.points
-		levels = 1 if upper.is_empty() else 2
+		levels = contour_storeys(styles)
 		# Contour coordinates are authored in the plot frame, while the slab is built in Props.
 		var grid: Transform2D = contour.frame
 		var anchor := _plot_point_to_props(grid.origin)
@@ -3466,34 +4854,89 @@ func with_shared_interior(old: Node3D) -> Dictionary:
 	# Meet the underside of the finished room floor; both slabs previously occupied the same space.
 	house.get_node("PlotFloor").position.y -= Rooms.FLOOR_THICKNESS_M
 	var wall := entrance_wall(house)
-	if wall == null or (not wall.has_node("НаружнаяДверь/SwingLeaf/DoorPanelShape")
+	if (wall == null and not phased) or (wall != null and not wall.has_node("НаружнаяДверь/SwingLeaf/DoorPanelShape")
 			and not Rooms.animate_facade_door(wall, Plot.placed_opening_options(wall, 1.0))):
 		house.free()
 		return {"error": "Для прохода нужна обычная одностворчатая входная дверь."}
-	var entrance := house.transform.affine_inverse() * entrance_frame(house)
-	var inside := entrance.origin - entrance.basis.z * 0.45
-	var entry := Vector2(inside.x, inside.z)
-	if not Geometry2D.is_point_in_polygon(entry, outline):
-		house.free()
-		return {"error": "У входной двери должно быть место внутри контура дома."}
+	if wall != null:
+		var entrance := house.transform.affine_inverse() * entrance_frame(house)
+		var inside := entrance.origin - entrance.basis.z * 0.45
+		var entry := Vector2(inside.x, inside.z)
+		if not Geometry2D.is_point_in_polygon(entry, outline):
+			house.free()
+			return {"error": "У входной двери должно быть место внутри контура дома."}
+		house.set_meta(Rooms.SHELL_ENTRY_META, entry)
 	var storeys := PackedFloat32Array()
 	for level in levels:
-		storeys.append(Plot.wall_height(wall) if level == 0 else Plot.storey_height(settings, level))
-	var plan: Array = []
-	var preset_levels := levels if upper_layout.is_empty() else 1
-	for level in preset_levels:
-		plan.append({"points": outline.duplicate(), "level": level,
+		storeys.append(Plot.wall_height(wall) if level == 0 and wall != null else Plot.storey_height(styles, level))
+	var plan: Array = Rooms.read(previous) if previous != null else []
+	if plan_override != null: plan = plan_override.duplicate(true)
+	if floor_only and plan.size() == 1: plan[0].points = outline.duplicate()
+	if previous != null and plan_override == null and levels >= 3:
+		_align_third_storey_room(plan, previous, contour_storey(contour, 2).points)
+	for level in levels:
+		var layout := Rooms.storey_layout(upper_layout, level)
+		if not layout.is_empty() and (not phased or layout.walls.is_empty()): continue
+		if plan.any(func(room: Dictionary): return int(room.level) == level): continue
+		var boundary := Rooms.shell_at(level, outline, upper_layout)
+		plan.append({"points": boundary.duplicate(), "level": level,
 			"height_m": Rooms.room_height(level, Rooms.STOREY_HEIGHT, storeys), "floor": 0, "ceiling": 0, "items": []})
-	var rooms := Rooms.build(plan, {}, {}, outline, storeys, upper_layout)
+	for room: Dictionary in plan:
+		var level: int = room.get("level", 0)
+		if level >= 0 and not Geometry2D.clip_polygons(Rooms.outline(room), Rooms.shell_at(level, outline, upper_layout)).is_empty():
+			house.free()
+			return {"error": "В новом контуре этажа не помещается существующая комната."}
+	var stair: Dictionary = Rooms.read_stair(previous) if previous != null else interior.get("stair", {})
+	var basement: Dictionary = Rooms.read_basement(previous) if previous != null else interior.get("basement", {})
+	var changed_heights: bool = not interior.is_empty() or (
+		previous != null and storeys != previous.get_meta(Rooms.SHELL_STOREYS_META, storeys))
+	var depth := float(basement.get("depth", Rooms.STOREY_HEIGHT))
+	var profiles := {}
+	if changed_heights:
+		Rooms.update_storey_room_heights(plan, storeys)
+		profiles = Rooms.stair_profiles(plan, stair, basement, storeys)
+		var issue: String = profiles.get("error", "")
+		if issue.is_empty(): issue = Rooms.window_layout_error(plan, depth, storeys)
+		if issue.is_empty(): issue = Rooms.wall_items_error(plan, depth)
+		if not issue.is_empty():
+			house.free()
+			return {"error": issue}
+	var rooms := Rooms.build(plan, stair, basement, outline, storeys, upper_layout, not house.has_node("PlotRoof"), floor_only)
 	if rooms == null:
 		house.free()
 		return {"error": "Не удалось подогнать план комнат под фасад."}
+	if previous != null:
+		var hatch_error := Rooms.keep_basement_hatches(previous.get_node_or_null(NodePath(Rooms.NAME)), rooms, plan)
+		if not hatch_error.is_empty():
+			rooms.free()
+			house.free()
+			return {"error": hatch_error}
 	house.add_child(rooms)
 	house.set_meta(Rooms.SHELL_META, outline)
 	house.set_meta(Rooms.SHELL_FLOORS_META, levels)
 	house.set_meta(Rooms.SHELL_STOREYS_META, storeys)
-	house.set_meta(Rooms.SHELL_ENTRY_META, entry)
+	if preserve_basement:
+		var slab := previous.get_node_or_null("PlotFloor")
+		if slab == null: slab = previous.get_node_or_null("Цоколь")
+		if slab != null:
+			house.get_node("PlotFloor").free()
+			var inherited := house.get_node_or_null(NodePath(slab.name))
+			if inherited != null: inherited.free()
+			house.add_child(slab.duplicate())
 	close_house_plinth_joint(house)
+	if floor_only: return {"node": house}
+
+	if changed_heights:
+		var roof := house.get_node_or_null("PlotRoof") as Node3D
+		var chimney := Rooms.flues(plan, roof, profiles, depth, storeys, Rooms.flue_facade_openings(house))
+		if chimney.has("error"):
+			house.free()
+			return chimney
+		var inherited := house.get_node_or_null(NodePath(Rooms.FLUES))
+		if inherited != null: inherited.free()
+		if chimney.node != null:
+			house.add_child(chimney.node)
+			for detail in Rooms.decorative_chimney(roof): detail.visible = false
 
 	var cutaway := EmberCutawayVolume.new()
 	cutaway.name = "ВнутриДома"
@@ -3512,7 +4955,7 @@ func with_shared_interior(old: Node3D) -> Dictionary:
 		cutaway.add_child(sensor)
 	else:
 		_add_shell_room_sensors(cutaway, outline, levels, Rooms.STOREY_HEIGHT, storeys, upper_layout)
-	var cover := room_cover_paths(house.get_node("PlotRoof"), cutaway, rooms)
+	var cover := room_cover_paths(house.get_node_or_null("PlotRoof"), cutaway, rooms)
 	cutaway.roof_path = cover.roof_path
 	cutaway.ceiling_paths = cover.ceiling_paths
 	return {"node": house}
@@ -3521,6 +4964,23 @@ func with_shared_interior(old: Node3D) -> Dictionary:
 static func shared_room_layout(styles: Dictionary) -> Dictionary:
 	var contour: Dictionary = styles.get(CONTOUR, {})
 	var upper: PackedVector2Array = contour.get(UPPER_CONTOUR, {}).get("points", PackedVector2Array())
+	if styles.has(HOUSE_PHASE) and has_upper_floor(styles):
+		var layout := {"walls": upper, "deck": upper_floor_outline(styles),
+			"finish": contour.get(UPPER_FLOOR_FINISH, {})}
+		if contour.has(FLOOR_OPENING): layout.opening = contour[FLOOR_OPENING]
+		if contour.has(TOWER_SPIRAL): layout[TOWER_SPIRAL] = contour[TOWER_SPIRAL]
+		var roof: Dictionary = styles.get(CONTOUR_ROOF, {})
+		if roof.get(ROOF_LANDING, false) and layout.has(TOWER_SPIRAL):
+			layout[ROOF_LANDING] = float(roof.get("deck_height_m", CONTOUR_ROOF_THICKNESS))
+		if contour.has(TOWER_LEVELS):
+			var higher := {}
+			for level in range(2, int(contour[TOWER_LEVELS])):
+				higher[level] = {"walls": upper, "deck": layout.deck}
+			layout["higher_storeys"] = higher
+		if contour.has(THIRD_STOREY):
+			var third: Dictionary = contour[THIRD_STOREY]
+			layout.higher_storeys = {2: {"walls": third.walls.points, "deck": third.deck}}
+		return layout
 	if upper.is_empty(): return {}
 	if not contour.has(UPPER_FLOOR) and (upper == contour.points or (
 			Geometry2D.clip_polygons(contour.points, upper).is_empty()
@@ -3530,14 +4990,33 @@ static func shared_room_layout(styles: Dictionary) -> Dictionary:
 
 
 static func _replace_room_deck(house: Node3D, upper_layout: Dictionary) -> void:
-	var deck := house.get_node_or_null("PlotFloor2")
-	if deck == null: return
-	if upper_layout.is_empty():
-		deck.free()
-	else:
-		# Interior generation owns the slab with the stair opening. Keep the terrace rails.
-		deck.get_node("Surface").free()
-		deck.get_node("SurfaceShape").free()
+	var styles: Dictionary = house.get_meta(STYLES, {})
+	var levels := contour_storeys(styles) if styles.has(CONTOUR) else 3
+	for level in range(1, levels):
+		var deck := house.get_node_or_null("PlotFloor%d" % (level + 1))
+		if deck == null: continue
+		if Rooms.storey_layout(upper_layout, level).is_empty():
+			deck.free()
+		else:
+			# Interior generation owns the slab with the stair opening. Keep the terrace rails.
+			deck.get_node("Surface").free()
+			deck.get_node("SurfaceShape").free()
+
+
+static func _align_third_storey_room(plan: Array, previous: Node3D, outline: PackedVector2Array) -> void:
+	var saved: Dictionary = previous.get_meta(STYLES).get(CONTOUR, {})
+	var walls := contour_storey(saved, 2)
+	if walls.is_empty() or walls.points == outline: return
+	var rooms := plan.filter(func(room: Dictionary): return room.level == 2)
+	if rooms.size() != 1: return
+	var room: Dictionary = rooms[0]
+	for key in ["items", "wall_items", "passages", "wall_finishes", "windows", "railings", "balcony_exit"]:
+		if room.has(key) and not room[key].is_empty(): return
+	var before := Rooms.outline(room)
+	if not Geometry2D.clip_polygons(before, walls.points).is_empty() or not Geometry2D.clip_polygons(walls.points, before).is_empty():
+		return
+	if not room.has("floor_origin"): room.floor_origin = Rooms.bounds(before).position
+	room.points = outline.duplicate()
 
 
 static func _add_shell_room_sensors(cutaway: EmberCutawayVolume, outline: PackedVector2Array,
@@ -3548,11 +5027,12 @@ static func _add_shell_room_sensors(cutaway: EmberCutawayVolume, outline: Packed
 	for level in levels:
 		var low := Rooms.level_height(level, depth, storeys)
 		var high := Rooms.level_height(level + 1, depth, storeys)
-		_add_room_sensors(cutaway, Rooms.shell_at(level, outline, upper_layout), high - low, low)
+		var shell := Rooms.shell_at(level, outline, upper_layout)
+		if not shell.is_empty(): _add_room_sensors(cutaway, shell, high - low, low)
 
 
 static func _add_room_sensors(cutaway: EmberCutawayVolume, outline: PackedVector2Array,
-		height: float, low := 0.0) -> void:
+		height: float, low := 0.0, connected := false) -> void:
 	var inset := Geometry2D.offset_polygon(outline, -0.08, Geometry2D.JOIN_MITER)
 	for polygon in inset if not inset.is_empty() else [outline]:
 		var sensor := CollisionPolygon3D.new()
@@ -3560,16 +5040,17 @@ static func _add_room_sensors(cutaway: EmberCutawayVolume, outline: PackedVector
 		sensor.depth = height
 		sensor.rotation.x = PI * 0.5
 		sensor.position.y = low + height * 0.5
+		if connected: sensor.set_meta(EmberCutawayVolume.CONNECTED_BRANCH, true)
 		cutaway.add_child(sensor)
 
 
 static func room_cover_paths(roof: Node3D, cutaway: EmberCutawayVolume, rooms: Node3D) -> Dictionary:
 	var roof_path := NodePath()
 	var ceiling_paths: Array[NodePath] = []
-	var meshes := roof.find_children("*", "MeshInstance3D", true, false)
-	# Reveal finds the rest of PlotRoof at runtime, including generated trim.
-	if not meshes.is_empty():
-		roof_path = NodePath("../PlotRoof/" + str(roof.get_path_to(meshes[0])))
+	if roof != null:
+		var meshes := roof.find_children("*", "MeshInstance3D", true, false)
+		# Reveal finds the rest of PlotRoof at runtime, including generated trim.
+		if not meshes.is_empty(): roof_path = NodePath("../PlotRoof/" + str(roof.get_path_to(meshes[0])))
 	for piece in rooms.find_children("Потолок*", "MeshInstance3D", true, false):
 		ceiling_paths.append(cutaway.get_path_to(piece))
 	return {"roof_path": roof_path, "ceiling_paths": ceiling_paths}
@@ -3829,10 +5310,7 @@ func make_house_balcony(lot: Dictionary, wall: Node3D, settings: Dictionary) -> 
 		var strip := _contour_strip(wall_start, wall_end, Plot.wall_depth(other) * 0.5)
 		if not Geometry2D.intersect_polygons(exposed, strip).is_empty():
 			return {"error": "Балкон упирается в соседнюю стену."}
-	var inverse := Math.plot_frame(lot).affine_inverse()
-	var bounds := Math.plot_rect(lot).grow(0.001)
-	for point in outline:
-		if not bounds.has_point(inverse * point): return {"error": "Балкон выходит за границу участка."}
+	if not Math.plot_encloses(lot, outline): return {"error": "Балкон выходит за границу участка."}
 	if settings.columns:
 		var approach := house.get_node_or_null("Подход")
 		var path: PackedVector2Array = approach.get_meta("walk_points_m", PackedVector2Array()) if approach != null else PackedVector2Array()
@@ -3927,10 +5405,7 @@ func yard_wall_profile(lot: Dictionary, host: Node3D, attachment: Dictionary, ex
 	# Recess the whole end face so an angled wall also meets the façade at both edges.
 	start -= direction * absf(side.dot(outward)) / direction.dot(outward)
 	var outline := PackedVector2Array([start - side, finish - side, finish + side, start + side])
-	var inverse := Math.plot_frame(lot).affine_inverse()
-	var rect := Math.plot_rect(lot).grow(0.001)
-	for point in outline:
-		if not rect.has_point(inverse * point): return {"error": "Стена выходит за границу участка.", "outline": outline}
+	if not Math.plot_encloses(lot, outline): return {"error": "Стена выходит за границу участка.", "outline": outline}
 	var low := INF
 	var high := -INF
 	var steps := ceili(vector.length() * 4.0)
@@ -4265,7 +5740,9 @@ func _inherit_house_details(old: Node3D, house: Node3D, movement: Transform3D, r
 	var before := entrance_frame(old)
 	var after := entrance_frame(house)
 	for child in old.get_children():
+		if child.name == COMPOUND_ROOT: continue
 		if old.has_meta(Rooms.SHELL_META) and child.name in [Rooms.NAME, &"ВнутриДома"]: continue
+		if child.name == &"PlotRoof" and house.get_meta(STYLES, {}).has(HOUSE_PHASE): continue
 		if house.get_meta(STYLES, {}).has(CONTOUR) and (child.has_meta(CONTOUR_TRIM)
 				or child.has_node("Column/CornerReturn") or child.has_node("Cornice/Band")): continue
 		if child.name in [&"Подход", Apron.NAME, CANOPY_SUPPORTS] or child.name in removed or child.has_meta(WING_PART) or child.has_meta(YARD_WALL) \
@@ -4321,8 +5798,9 @@ func _reshape_house_wall(wall: Node3D, start: Vector3, end: Vector3, neighbors: 
 	var slice := interval.is_finite()
 	var factor := 1.0 if slice or keep_wall_distances else wall_size / previous_size
 	var shift := -interval.x if slice else join_shift
-	var kind := Plot.placed_opening_kind(wall)
-	var options := Plot.placed_opening_options(wall, 1.0)
+	var compound_port := wall.has_meta(COMPOUND_PORT)
+	var kind := Plot.WALL_SOLID if compound_port else Plot.placed_opening_kind(wall)
+	var options := {} if compound_port else Plot.placed_opening_options(wall, 1.0)
 	var offset := 0.0
 	var module := Facade.wall_module(wall)
 	var profile := {}
@@ -4432,13 +5910,11 @@ func _approach_portico(house: Node3D, lot: Dictionary, entry: Transform3D, porch
 	var depth: float = porch.depth
 	var lip := Plot.PORTICO_LIP
 	var outline := PackedVector2Array()
-	var inverse := Math.plot_frame(lot).affine_inverse()
-	var bounds := Math.plot_rect(lot).grow(0.001)
 	for corner: Vector2 in [Vector2(-half - lip, 0), Vector2(half + lip, 0),
 			Vector2(half + lip, depth + lip), Vector2(-half - lip, depth + lip)]:
 		var point := coords(props.to_global(entry * Vector3(corner.x, 0.0, corner.y)))
-		if not bounds.has_point(inverse * point): return null
 		outline.append(point)
+	if not Math.plot_encloses(lot, outline): return null
 	for wall in open_contour_outlines(lot.id):
 		if not Geometry2D.intersect_polygons(outline, wall).is_empty(): return null
 	var front := Rect2(-half - lip, porch.height, 2.0 * (half + lip), Plot.PORTICO_ROOF_THICKNESS)
@@ -4475,7 +5951,7 @@ func _approach_portico(house: Node3D, lot: Dictionary, entry: Transform3D, porch
 
 
 func build_approach(house: Node3D, road: Dictionary, lot := {}, entrance := Transform3D.IDENTITY,
-		porch_override := {}, via_gate := false) -> Node3D:
+		porch_override := {}, via_gate := false, walls_override: Variant = null) -> Node3D:
 	var free: bool = lot.get("free_placement", false)
 	if road.is_empty() and not free: return null
 	if entrance == Transform3D.IDENTITY: entrance = entrance_frame(house)
@@ -4545,7 +6021,8 @@ func build_approach(house: Node3D, road: Dictionary, lot := {}, entrance := Tran
 				if _wall_blocks_path(PackedVector2Array([wall_start - edge, wall_end - edge, wall_end + edge, wall_start + edge]), protected_path):
 					approach.free()
 					return null
-			for outline in open_contour_outlines(house.get_meta(HOUSE)):
+			var lot_walls: Array = open_contour_outlines(house.get_meta(HOUSE)) if walls_override == null else walls_override
+			for outline in lot_walls:
 				if _wall_blocks_path(outline, protected_path):
 					approach.free()
 					return null

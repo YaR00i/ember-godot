@@ -30,6 +30,7 @@ var _glint_strength := 1.0
 var _lamp_band_strength := 1.0
 var _original_visibility: Dictionary = {}
 var _rig: Skeleton3D
+var preview_sun: DirectionalLight3D
 var _head := -1
 var _last_frame: Array[Vector4] = []
 
@@ -266,6 +267,12 @@ static func _make_material(surface: Dictionary, original: Material) -> ShaderMat
 	return result
 
 
+func bind_faces(faces: Array[MeshInstance3D]) -> void:
+	_face_meshes.assign(faces)
+	_last_frame.clear()
+	refresh_light()
+
+
 func _update_camera_bounds() -> void:
 	var avatar := get_parent() as Node3D
 	var first := true
@@ -308,9 +315,9 @@ func refresh_light() -> void:
 	if avatar == null or not avatar.is_visible_in_tree():
 		return
 	var scene := get_tree().current_scene
-	var sun: DirectionalLight3D
+	var sun: DirectionalLight3D = preview_sun
 	var moon: DirectionalLight3D
-	if scene != null:
+	if sun == null and scene != null:
 		var map := scene.get_node_or_null("Map") as EmberMapLoader
 		if map != null:
 			sun = map.world_sun_node()

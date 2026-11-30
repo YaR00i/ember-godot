@@ -152,8 +152,17 @@ func _exchange_clip(motion: AnimationPlayer, returning: bool) -> void:
 	if not error.is_empty():
 		_selection_error(error)
 		return
+	var previous_profile := NativeExchange.Profile.read(selected.library)
+	var result := NativeExchange.Exchange.returned_item_profile(selected.library,clip,selected.skeleton,selected.directory.path_join("return.glb"),selected.file)
+	if result.has("error"):
+		_selection_error(result.error)
+		return
+	var profile: Dictionary = result.get("profile",{})
 	var history := get_undo_redo()
 	history.create_action("Вернуть клип из Blender", UndoRedo.MERGE_DISABLE, selected.player)
+	if not profile.is_empty():
+		history.add_do_method(selected.library,"set_meta",NativeExchange.Profile.META,profile)
+		history.add_undo_method(selected.library,"set_meta",NativeExchange.Profile.META,previous_profile)
 	history.add_do_method(selected.library, "add_animation", selected.id, clip)
 	history.add_undo_method(selected.library, "add_animation", selected.id, selected.original)
 	history.add_do_method(_catalog, "refresh_review_preview")

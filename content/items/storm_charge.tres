@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "storm_charge"
+definition = {
+  "combatActionId": "storm_charge_discharge",
+  "iconId": "charm",
+  "id": "storm_charge",
+  "kind": "consumable",
+  "name": "Storm charge",
+  "nameRu": "Грозовой заряд",
+  "notesRu": "Одноразовый разряд по мокрой клетке или мокрому врагу. Цепь может задеть мокрых союзников.",
+  "rarity": "uncommon",
+  "sellPrice": 3,
+  "slot": "none",
+  "stackMax": 5,
+  "useIn": "arena"
+}

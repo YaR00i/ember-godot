@@ -6,16 +6,20 @@ extends Resource
 
 enum Element { PHYSICAL, WATER, COLD, LIGHTNING, FIRE, AIR, SUPPORT, DUO, EARTH }
 enum Target { ENEMY, ALLY, SELF, UNIT, CELL }
-enum Effect { DAMAGE, DOUSE, CHILL, SPARK, KINDLE, GUST, GUARD, DEFEND, DUO_PULSE, LIFT_THROW, STEAM_BREACH, EFFECT_CHAIN }
+enum Effect { DAMAGE, DOUSE, CHILL, SPARK, KINDLE, GUST, GUARD, DEFEND, DUO_PULSE, LIFT_THROW, STEAM_BREACH, EFFECT_CHAIN, FREEZE_SURFACE }
 enum Scaling { NONE, STRENGTH, MAGIC }
 enum MenuGroup { BASIC, SKILL, MAGIC }
+enum AreaShape { LEGACY, POINT, LINE, RADIUS }
+enum AreaAnchor { AIM, TARGET, ACTOR }
+enum AreaWalls { STOP, AROUND, THROUGH, BREAK }
+enum AreaTeams { ALL, ENEMIES, ALLIES }
 
 const ELEMENT_IDS := ["physical", "water", "cold", "lightning", "fire", "air", "support", "duo", "earth"]
 const TARGET_IDS := ["enemy", "ally", "self", "unit", "cell"]
-const EFFECT_IDS := ["damage", "douse", "chill", "spark", "kindle", "gust", "guard", "defend", "duo_pulse", "lift_throw", "steam_breach", "effect_chain"]
+const EFFECT_IDS := ["damage", "douse", "chill", "spark", "kindle", "gust", "guard", "defend", "duo_pulse", "lift_throw", "steam_breach", "effect_chain", "freeze_surface"]
 const ELEMENT_LABELS := ["Физический", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля"]
 const TARGET_LABELS := ["Враг", "Союзник", "На себя", "Любой боец", "Клетка"]
-const EFFECT_LABELS := ["Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов"]
+const EFFECT_LABELS := ["Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов", "Заморозить поверхность"]
 const SCALING_IDS := ["none", "strength", "magic"]
 const SCALING_LABELS := ["Без характеристики", "Сила", "Магия"]
 const MENU_GROUP_IDS := ["basic", "skill", "magic"]
@@ -32,7 +36,7 @@ const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditi
 @export_group("Правила")
 @export_enum("Физический", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля") var element: int = Element.PHYSICAL
 @export_enum("Враг", "Союзник", "На себя", "Любой боец", "Клетка") var target: int = Target.ENEMY
-@export_enum("Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов") var effect: int = Effect.DAMAGE
+@export_enum("Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов", "Заморозить поверхность") var effect: int = Effect.DAMAGE
 @export_range(0, 999, 1) var power := 0
 @export_range(0, 999, 1) var mp_cost := 0
 @export_range(-50, 50, 1) var accuracy_modifier := 0
@@ -44,6 +48,15 @@ const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditi
 ## Authored deterministic force. A push happens only when this value is greater
 ## than the target's push resistance.
 @export_range(0, 3, 1) var force := 0
+
+@export_group("Подготовка и зона")
+@export_enum("По базовому действию", "Одна клетка", "Линия от исполнителя", "Радиус по клеткам") var area_shape: int = AreaShape.LEGACY
+@export_enum("Фиксированная точка", "Следует за бойцом", "Вокруг исполнителя") var area_anchor: int = AreaAnchor.AIM
+@export_range(1, 12, 1) var area_size := 3
+@export_enum("Стоп у стены", "Обход по клеткам", "Сквозь стену", "Пробой и остановка") var area_walls: int = AreaWalls.STOP
+@export var aim_needs_sight := true
+@export_enum("Все в зоне", "Только враги", "Только союзники") var area_teams: int = AreaTeams.ALL
+@export_range(0, 999, 1) var windup := 0
 
 @export_group("Проверяемые условия")
 @export var actor_required_status_ids := PackedStringArray()
@@ -121,7 +134,7 @@ func to_definition() -> Dictionary:
 	for step in effect_steps:
 		if step != null:
 			step_definitions.append(step.call("to_definition") as Dictionary)
-	return {
+	var definition := {
 		"id": action_id.strip_edges(),
 		"name": display_name.strip_edges(),
 		"element": element_id(),
@@ -142,6 +155,13 @@ func to_definition() -> Dictionary:
 		"menuGroupLabel": menu_group_label(),
 		"force": force,
 		"effects": step_definitions,
+		"areaShape": ["legacy", "point", "line", "radius"][clampi(area_shape, 0, AreaShape.RADIUS)],
+		"areaAnchor": ["aim", "target", "actor"][clampi(area_anchor, 0, AreaAnchor.ACTOR)],
+		"areaSize": area_size,
+		"areaWalls": ["stop", "around", "through", "break"][clampi(area_walls, 0, AreaWalls.BREAK)],
+		"aimNeedsSight": area_shape == AreaShape.LEGACY or aim_needs_sight,
+		"areaTeams": ["all", "enemies", "allies"][clampi(area_teams, 0, AreaTeams.ALLIES)],
+		"windup": windup,
 		"partnerId": partner_unit_id.strip_edges(),
 		"partnerRange": partner_range_cells,
 		"partnerMpCost": partner_mp_cost,
@@ -150,6 +170,9 @@ func to_definition() -> Dictionary:
 		"icon": icon,
 		"iconPath": icon.resource_path if icon != null else "",
 	}
+	if effect == Effect.FREEZE_SURFACE:
+		definition["surfaceTag"] = "wet"
+	return definition
 
 
 func application_conditions() -> Dictionary:
@@ -182,6 +205,7 @@ func validation_errors() -> Array[String]:
 	var expected_element: int = int({
 		Effect.DOUSE: Element.WATER,
 		Effect.CHILL: Element.COLD,
+		Effect.FREEZE_SURFACE: Element.COLD,
 		Effect.SPARK: Element.LIGHTNING,
 		Effect.KINDLE: Element.FIRE,
 		Effect.GUST: Element.AIR,
@@ -192,11 +216,17 @@ func validation_errors() -> Array[String]:
 	}.get(effect, -1))
 	if expected_element >= 0 and element != expected_element:
 		errors.append("Стихия не соответствует выбранному эффекту.")
+	var custom_area := area_shape != AreaShape.LEGACY
+	if area_shape < 0 or area_shape > AreaShape.RADIUS or area_anchor < 0 or area_anchor > AreaAnchor.ACTOR \
+		or area_walls < 0 or area_walls > AreaWalls.BREAK or area_teams < 0 or area_teams > AreaTeams.ALLIES:
+		errors.append("Выберите допустимые форму, привязку, правило стен и стороны зоны.")
+	var ground_spark := effect == Effect.SPARK and target == Target.CELL and not custom_area
 	var expected_target: int = int({
 		Effect.GUARD: Target.ALLY,
 		Effect.DEFEND: Target.SELF,
 		Effect.LIFT_THROW: Target.UNIT,
-	}.get(effect, -1 if effect == Effect.EFFECT_CHAIN else Target.ENEMY))
+		Effect.FREEZE_SURFACE: Target.CELL,
+	}.get(effect, -1 if ground_spark or effect == Effect.EFFECT_CHAIN or (custom_area and effect == Effect.DAMAGE) else Target.ENEMY))
 	if expected_target >= 0 and target != expected_target:
 		errors.append("Тип цели не соответствует выбранному эффекту.")
 	if effect == Effect.LIFT_THROW:
@@ -210,6 +240,19 @@ func validation_errors() -> Array[String]:
 		errors.append("Сила отбрасывания используется только Порывом, Угольком и Паровым пробоем.")
 	if effect == Effect.EFFECT_CHAIN and effect_steps.is_empty():
 		errors.append("Для цепочки добавьте хотя бы один эффект из библиотеки.")
+	if windup < 0 or windup > 999:
+		errors.append("Подготовка должна быть от 0 до 999.")
+	if custom_area:
+		if not effect in [Effect.DAMAGE, Effect.EFFECT_CHAIN]:
+			errors.append("Настраиваемая зона работает с прямым уроном и цепочкой эффектов.")
+		if area_size < 1 or area_size > 12:
+			errors.append("Размер зоны должен быть от 1 до 12 клеток.")
+		if area_anchor == AreaAnchor.TARGET and target in [Target.CELL, Target.SELF]:
+			errors.append("Следящему приёму нужна цель-боец. Для клетки выберите точку прицеливания, для себя — исполнителя.")
+		if area_shape == AreaShape.LINE and (target == Target.SELF or area_anchor == AreaAnchor.ACTOR):
+			errors.append("Линия начинается у исполнителя. Выберите клетку или бойца, чтобы задать направление.")
+		if area_anchor == AreaAnchor.ACTOR and target != Target.SELF:
+			errors.append("Для зоны вокруг исполнителя выберите тип цели «На себя».")
 	var seen_steps := {}
 	for step in effect_steps:
 		if step == null:
@@ -218,14 +261,20 @@ func validation_errors() -> Array[String]:
 		for step_error in step.call("validation_errors"):
 			errors.append("Эффект %s: %s" % [str(step.get("display_name")), step_error])
 		var step_id := str(step.get("effect_id"))
+		if custom_area and not step.call("operation_id") in ["apply_status", "remove_status", "restore_hp", "push", "cell_patch"]:
+			errors.append("Эффект %s требует собственной цели и не применяется по настраиваемой зоне." % str(step.get("display_name")))
 		if seen_steps.has(step_id):
 			errors.append("Эффект %s добавлен в действие дважды." % step_id)
 		seen_steps[step_id] = true
-	if target == Target.CELL:
-		if effect_steps.is_empty():
+	if effect == Effect.FREEZE_SURFACE and power != 0:
+		errors.append("Заморозка поверхности не наносит прямой урон.")
+	if target == Target.CELL and not ground_spark and effect != Effect.FREEZE_SURFACE:
+		if effect_steps.is_empty() and not custom_area:
 			errors.append("Действию по клетке нужен эффект из библиотеки.")
-		if power != 0:
+		if power != 0 and not custom_area:
 			errors.append("Прямой урон по клетке пока не поддерживается; используйте шаг эффекта.")
+	if custom_area and power == 0 and effect_steps.is_empty() and area_walls != AreaWalls.BREAK:
+		errors.append("У зоны должно быть действие: урон, шаг из библиотеки или пробой стены.")
 	var is_duo := effect in [Effect.DUO_PULSE, Effect.STEAM_BREACH]
 	if is_duo:
 		if not _valid_id(partner_unit_id):
@@ -259,6 +308,7 @@ func content_signature() -> String:
 		str(partner_mp_cost), str(partner_delay), ui_color.to_html(true),
 		icon.resource_path if icon != null else "", "||".join(step_signatures),
 		str(application_conditions()),
+		str([area_shape, area_anchor, area_size, area_walls, aim_needs_sight, area_teams, windup]),
 	])
 
 
@@ -266,6 +316,10 @@ func behavior_summary() -> String:
 	var lines: Array[String] = ["%s · %s · %s. Стоимость %d MP, задержка %d, дальность %d." % [menu_group_label(), element_label(), target_label(), mp_cost, delay, range_cells],
 		"Базовое действие: %s." % effect_label()]
 	if power > 0: lines.append("Сила %d, характеристика: %s. Попадание и итоговый урон рассчитывает бой." % [power, scaling_label()])
+	if windup > 0:
+		lines.append("Время подготовки %d · восстановление %d." % [windup, delay])
+	if area_shape != AreaShape.LEGACY:
+		lines.append("Форма и преграды определяют клетки, куда дойдёт эффект.")
 	if effect == Effect.LIFT_THROW: lines.append("Бросок: дальность %d, допустимый вес %d." % [throw_range_cells, max_lift_weight])
 	if effect in [Effect.DUO_PULSE, Effect.STEAM_BREACH]: lines.append("Партнёр %s: радиус %d, %d MP, задержка %d." % [partner_unit_id, partner_range_cells, partner_mp_cost, partner_delay])
 	lines.append("Общих шагов: %d. Выполняются по порядку после базового действия; настройки шагов принадлежат библиотеке эффектов." % effect_steps.size())

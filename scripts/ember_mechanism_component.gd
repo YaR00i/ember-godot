@@ -3,9 +3,12 @@ extends Node
 ## One authored scene component; transforms/items remain owned by the bound object.
 @export var component_id := ""
 @export var label := "Компонент"
-@export_enum("plate", "lever", "all", "any", "not", "door", "lamp", "hold", "latch", "shot_target", "socket", "presence", "delay", "counter", "impact", "drive", "stop", "destroyed", "release_rope", "attract", "camera") var kind := "all"
+@export_enum("plate", "lever", "all", "any", "not", "door", "lamp", "hold", "latch", "shot_target", "socket", "presence", "delay", "counter", "impact", "drive", "stop", "destroyed", "release_rope", "attract", "camera", "threshold", "sequence", "pulse", "light_receiver", "elemental_tray", "property_charger", "property_socket", "quest_stage", "quest_goal") var kind := "all"
 @export_range(0.05, 120.0, 0.05) var hold_seconds := 3.0
 @export_range(1, 999) var pulse_count := 3
+@export_range(2, 8) var input_count := 3
+@export_range(1, 8) var active_required := 2
+@export var reset_on_wrong := true
 ## Optional Godot group on the detected body.
 @export var presence_tag := ""
 @export_node_path("Node3D") var target_path := NodePath("")
@@ -31,6 +34,8 @@ extends Node
 @export_node_path("Area3D") var companion_recovery_area_path := NodePath("")
 @export_node_path("Marker3D") var companion_recovery_start_path := NodePath("")
 @export var socket_item_id := ""
+@export var property_rule: Dictionary = {}
+@export var quest_binding: Dictionary = {}
 var sensed_weight := 0.0
 var value := false
 var blocked := false
@@ -48,6 +53,8 @@ var _adapter: Area3D
 var _material: StandardMaterial3D
 var _original_material: Material
 var _original_visible := true
+var _quest_state: EmberExploreState
+var _quest_stage_active := false
 const Rules = preload("res://scripts/ember_object_zone_rules.gd")
 const Socket = preload("res://scripts/ember_mechanism_socket.gd")
 const ShotTarget = preload("res://scripts/ember_mechanism_shot_target.gd")
@@ -65,6 +72,11 @@ func companion_completion_key() -> String:
 	return companion_completion_flag
 
 func prepare() -> void:
+	if kind == "quest_stage":
+		_quest_state = get_parent().progress_state
+		if is_instance_valid(_quest_state):
+			_quest_state.progress_changed.connect(_update_quest_stage)
+			_update_quest_stage()
 	_target = binding(target_path) as Node3D
 	if _target == null or kind in ["presence", "impact", "stop", "destroyed", "release_rope", "attract", "camera"]: return
 	if kind == "drive":
@@ -77,6 +89,8 @@ func prepare() -> void:
 		openness = 0.0
 		return
 	_original_visible = _target.visible
+	if kind == "lamp" and _target is Light3D:
+		_target.hide()
 	var helper := Geometry.helper_for(_target, component_id)
 	if helper != null and kind in ["door", "plate"]:
 		var object := Geometry.object_for(_target)
@@ -105,6 +119,12 @@ func prepare() -> void:
 		socket.component = self
 		_adapter = socket
 		_target.add_child(socket)
+	elif kind in ["property_charger", "property_socket"] and _target is Marker3D:
+		_adapter = preload("res://scripts/ember_property_station.gd").new()
+		_adapter.name = "PropertyStation"
+		_adapter.kind = "custom"
+		_adapter.component = self
+		_target.add_child(_adapter)
 	elif kind == "shot_target" and _target.get_script() == ShotTarget:
 		_target.component = self
 		_target.add_to_group("ember_mechanism_shot_targets")
@@ -134,6 +154,10 @@ func prepare() -> void:
 			_material = _original_material.duplicate() as StandardMaterial3D if _original_material is StandardMaterial3D else StandardMaterial3D.new()
 			visual.material_override = _material
 func release() -> void:
+	if is_instance_valid(_quest_state):
+		_quest_state.progress_changed.disconnect(_update_quest_stage)
+	_quest_state = null
+	_quest_stage_active = false
 	if kind == "camera" and is_instance_valid(_target):
 		_target.apply_signal(self, false)
 		value = false
@@ -153,6 +177,7 @@ func release() -> void:
 		_adapter.get_parent().remove_child(_adapter)
 		_adapter.free()
 	_adapter = null
+	if kind == "elemental_tray" and is_instance_valid(_target): _target.apply_supply(false, false, 0.0)
 	if not is_instance_valid(_target) or kind in ["presence", "impact", "stop", "destroyed", "release_rope", "attract", "camera"]: return
 	if kind == "drive":
 		_target.transform = _drive_start
@@ -174,9 +199,13 @@ func receive_projectile() -> bool:
 	return true
 
 func sense(delta: float, state: EmberExploreState, circuit_id: String) -> bool:
+	if kind == "quest_stage":
+		return state != null and not state.combat_party_locked and _quest_stage_active
+	if kind == "elemental_tray":
+		return is_instance_valid(_target) and _target.frozen
 	if kind == "destroyed":
 		return is_instance_valid(_target) and _target.is_destroyed()
-	if kind == "socket":
+	if kind in ["socket", "property_socket"]:
 		if not is_instance_valid(_adapter) or state == null:
 			return false
 		return _adapter.sync_inserted_item()
@@ -221,10 +250,51 @@ func sense(delta: float, state: EmberExploreState, circuit_id: String) -> bool:
 	if crate != null:
 		for body in _target.get_overlapping_bodies():
 			if body == crate and Rules.accepts_rigid_body(_target, crate): sensed_weight = crate.mass; valid = true; break
-	if required_weight > 0.0: valid = valid and sensed_weight + 0.0001 >= required_weight
+	valid = preload("res://scripts/ember_mechanism_graph.gd").plate_weight_met(valid, sensed_weight, required_weight)
 	_settled = _settled + delta if valid else 0.0
 	return valid and _settled >= settle_seconds
-func apply(next_value: bool, delta: float) -> void:
+func _update_quest_stage() -> void:
+	var objective := EmberQuestCatalog.objective_state(quest_binding.get("quest", ""), quest_binding.get("objective", ""),
+		_quest_state.flags, _quest_state.inventory)
+	_quest_stage_active = bool(objective.get("available", false))
+
+
+func sense_spotlight(light: SpotLight3D) -> bool:
+	if not is_instance_valid(light) or not light.is_visible_in_tree() or not is_instance_valid(_target) or not _target.is_visible_in_tree():
+		return false
+	if light.light_energy <= 0.0:
+		return false
+	var mesh := _target as MeshInstance3D
+	var point := mesh.to_global(mesh.get_aabb().get_center())
+	var origin := light.global_position
+	var offset := point - origin
+	var distance := offset.length()
+	if distance < 0.01 or distance > light.spot_range:
+		return false
+	if (-light.global_basis.z.normalized()).dot(offset / distance) < cos(deg_to_rad(light.spot_angle)):
+		return false
+	var query := PhysicsRayQueryParameters3D.create(origin, point)
+	query.hit_from_inside = true
+	var hit := light.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty(): return true
+	var body := hit.collider as Node
+	return body != null and (body.is_ancestor_of(mesh) or mesh.is_ancestor_of(body))
+
+
+func apply_tray(actions: Array, delta: float) -> void:
+	if not is_instance_valid(_target): return
+	_target.apply_supply(bool(actions[0]), bool(actions[1]), delta)
+	value = _target.frozen
+
+
+func apply(next_value: bool, delta: float, output_value := false) -> void:
+	if kind == "quest_goal":
+		var rising := next_value and not value
+		value = next_value
+		var state: EmberExploreState = get_parent().progress_state
+		if rising and state != null and not state.combat_party_locked:
+			state.complete_mechanism_objective(quest_binding.get("quest", ""), quest_binding.get("objective", ""))
+		return
 	if kind == "camera":
 		if value != next_value and is_instance_valid(_target):
 			_target.apply_signal(self, next_value)
@@ -249,13 +319,33 @@ func apply(next_value: bool, delta: float) -> void:
 			for body in clearance.get_overlapping_bodies():
 				if body != _target and not _target.is_ancestor_of(body): blocked = true; break
 		openness = move_toward(openness, 1.0 if value or blocked else 0.0, delta / maxf(0.1, move_seconds))
-		var travel := smoothstep(0.0, 1.0, openness) if ease_door_motion else openness
-		_target.position = _closed + open_offset * travel
+		_update_door_pose()
 	elif kind == "lamp" and _target is Light3D: _target.visible = value
 	if _material:
+		if kind == "light_receiver":
+			var glow := Color("ffda85") if output_value else Color("67d6bd")
+			_material.albedo_color = glow if value else Color("46515f")
+			_material.emission_enabled = value
+			_material.emission = glow
+			return
 		_material.albedo_color = Color("67d6bd") if value else Color("c79746") if kind == "plate" else Color("46515f")
 		_material.emission_enabled = kind == "lamp" and value
 		_material.emission = Color("67d6bd") if value else Color.BLACK
+
+
+func present_battle_door(open: bool) -> void:
+	if kind != "door" or not is_instance_valid(_target):
+		return
+	var target_openness := 1.0 if open else 0.0
+	if openness == target_openness:
+		return
+	openness = target_openness
+	_update_door_pose()
+
+
+func _update_door_pose() -> void:
+	var travel := smoothstep(0.0, 1.0, openness) if ease_door_motion else openness
+	_target.position = _closed + open_offset * travel
 
 
 func drive_path_available() -> bool:

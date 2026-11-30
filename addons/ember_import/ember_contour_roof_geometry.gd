@@ -5,6 +5,25 @@ const FLAT := 0
 const GABLE := 1
 const HIPPED := 2
 const AREA_EPSILON := 0.000001
+const DORMER_SIZE := Vector2(1.16, 1.34)
+const DORMER_CLEARANCE := 0.12
+
+
+static func slopes(outline: PackedVector2Array, form: int, across_x: bool, pitch: float,
+		rise: float, cut: float, shared: bool) -> Dictionary:
+	var roof := plan(outline, form, across_x, shared)
+	var top: Array[PackedVector2Array] = []
+	if rise > 0.0:
+		var peak := peak_run(roof.faces)
+		if peak <= 0.001: return {}
+		pitch = rise / peak
+	if is_finite(cut):
+		var sections := cut_faces(roof.faces, cut / pitch)
+		roof.faces = sections.sides
+		top = sections.top
+	roof["top"] = top
+	roof["pitch"] = pitch
+	return roof
 
 
 static func plan(outline: PackedVector2Array, form: int, across_x: bool, shared_ridge := false) -> Dictionary:
@@ -256,12 +275,94 @@ static func height(plane: Vector3, point: Vector2) -> float:
 	return plane.x * point.x + plane.y * point.y + plane.z
 
 
+static func pick_dormer(surface: Dictionary, origin: Vector3, direction: Vector3, far: float) -> Dictionary:
+	var at := Vector2(origin.x, origin.z)
+	var step := Vector2(direction.x, direction.z)
+	var pitch: float = surface.pitch
+	var eave: float = surface.eave
+	var cut: float = surface.cut
+	var center := Vector2.INF
+	var hit_plane := Vector3.ZERO
+	for face: Dictionary in surface.faces:
+		var plane: Vector3 = face.plane
+		var approach := direction.y - pitch * Vector2(plane.x, plane.y).dot(step)
+		if approach >= -0.0001: continue
+		var travel := (eave + pitch * height(plane, at) - origin.y) / approach
+		if travel <= 0.0 or travel >= far: continue
+		var point := at + step * travel
+		if not Geometry2D.is_point_in_polygon(point, face.points): continue
+		far = travel
+		center = point
+		hit_plane = plane
+	if not center.is_finite(): return {}
+	if is_finite(cut) and direction.y < -0.0001:
+		var travel := (eave + cut - origin.y) / direction.y
+		if travel > 0.0 and travel < far:
+			for cap: PackedVector2Array in surface.top:
+				if Geometry2D.is_point_in_polygon(at + step * travel, cap): return {}
+	var layout := dormer_layout(surface.faces, center)
+	return {"blocked": center, "plane": hit_plane} if layout.is_empty() else layout
+
+
+static func dormer_outline(layout: Dictionary) -> PackedVector2Array:
+	var center: Vector2 = layout.center
+	var side: Vector2 = layout.side * DORMER_SIZE.x * 0.5
+	var uphill: Vector2 = layout.uphill * DORMER_SIZE.y * 0.5
+	return PackedVector2Array([center - side - uphill, center + side - uphill,
+		center + side + uphill, center - side + uphill])
+
+
+static func dormer_layout(faces: Array[Dictionary], center: Vector2) -> Dictionary:
+	for face in faces:
+		if not Geometry2D.is_point_in_polygon(center, face.points): continue
+		var plane: Vector3 = face.plane
+		var uphill := Vector2(plane.x, plane.y).normalized()
+		if uphill.is_zero_approx(): return {}
+		var side := uphill.orthogonal()
+		var half := DORMER_SIZE * 0.5 + Vector2.ONE * DORMER_CLEARANCE
+		var width := _dormer_band(side, center, half.x)
+		var depth := _dormer_band(uphill, center, half.y)
+		var area := 0.0
+		for section in faces:
+			if not plane.is_equal_approx(section.plane): continue
+			var clipped := _clip(_clip(_clip(_clip(section.points, width[0]), width[1]), depth[0]), depth[1])
+			area += _area_twice(clipped)
+		if absf(area - 8.0 * half.x * half.y) > 0.002: return {}
+		return {"center": center, "plane": plane, "uphill": uphill, "side": side}
+	return {}
+
+
+static func cut_dormer(faces: Array[Dictionary], layout: Dictionary) -> Array[Dictionary]:
+	var width := _dormer_band(layout.side, layout.center, DORMER_SIZE.x * 0.5)
+	var depth := _dormer_band(layout.uphill, layout.center, DORMER_SIZE.y * 0.5)
+	var plane: Vector3 = layout.plane
+	var result: Array[Dictionary] = []
+	for face in faces:
+		if not plane.is_equal_approx(face.plane):
+			result.append(face)
+			continue
+		var points: PackedVector2Array = face.points
+		for limit in width: _add_face(result, _clip(points, -limit), plane)
+		var middle := _clip(_clip(points, width[0]), width[1])
+		for limit in depth: _add_face(result, _clip(middle, -limit), plane)
+	return result
+
+
+static func _dormer_band(axis: Vector2, center: Vector2, half: float) -> PackedVector3Array:
+	var station := axis.dot(center)
+	return PackedVector3Array([Vector3(axis.x, axis.y, half - station), Vector3(-axis.x, -axis.y, half + station)])
+
+
 static func _has_area(polygon: PackedVector2Array) -> bool:
-	if polygon.size() < 3: return false
+	return _area_twice(polygon) > AREA_EPSILON
+
+
+static func _area_twice(polygon: PackedVector2Array) -> float:
+	if polygon.size() < 3: return 0.0
 	var area := 0.0
 	var first := polygon[0]
 	for i in range(1, polygon.size() - 1): area += (polygon[i] - first).cross(polygon[i + 1] - first)
-	return absf(area) > AREA_EPSILON
+	return absf(area)
 
 
 static func _add_face(faces: Array[Dictionary], polygon: PackedVector2Array, plane: Vector3) -> void:

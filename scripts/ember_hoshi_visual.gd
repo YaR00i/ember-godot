@@ -19,13 +19,15 @@ const MIRA_BACK_WEAPON_SOCKET_PATH := "res://scenes/props/mira_back_weapon_socke
 const ActorAnimations = preload("res://scripts/ember_actor_animations.gd")
 const MotionControls = preload("res://scripts/ember_mira_motion_controls.gd")
 const StaffPoses = preload("res://scripts/ember_mira_staff_poses.gd")
-const WorkshopCast = preload("res://scripts/ember_mira_workshop_cast.gd")
-const CastHandModifier = preload("res://scripts/ember_mira_cast_hand_modifier.gd")
 const AnimationAction = preload("res://scripts/ember_animation_action.gd")
 const ActionModifier = preload("res://scripts/ember_animation_action_modifier.gd")
 const StaffProfile = preload("res://scripts/ember_staff_profile.gd")
 const StairFlight = preload("res://scripts/ember_stair_flight.gd")
 const MiraSlots = preload("res://scripts/ember_mira_locomotion_slots.gd")
+const StockLocomotion = preload("res://addons/animation_workshop/stock_locomotion.gd")
+var _grounded_stock := {}
+const Clavicles = preload("res://addons/animation_workshop/humanoid_clavicles.gd")
+const WristVolume = preload("res://scripts/ember_mira_wrist_volume.gd")
 const MixamoStopPose := preload("res://scripts/ember_mira_stop_pose.gd")
 const MIXAMO_START := "mixamo_first_step_stowed"
 const MIXAMO_EXIT_BLEND := 0.22
@@ -78,6 +80,7 @@ var _run_clip_speed := 3.0
 var _use_alt_idle := false
 var _use_original_walk := false
 var _staff_ready := false
+var _weapon_animation_item_id := ""
 var _staff_hand_bone := -1
 var _staff_palm_weight := 0.0
 var _staff_native_release_time := -1.0
@@ -114,7 +117,7 @@ var _crate_push_normal := Vector3.ZERO
 var _crate_push_left := 0.0
 var _crate_push_contacts: Dictionary[float, Vector3] = {}
 var _crate_magic_weight := 0.0
-var _crate_magic_pose := Transform3D.IDENTITY
+var _crate_aim_at := Vector3.INF
 var _crate_magic_points: Array[MeshInstance3D] = []
 var _crate_crouch := 0.0
 var _crate_lean := 0.0
@@ -138,18 +141,7 @@ var _terrain_step_has_support := Vector2.ZERO
 var _terrain_step_weight := Vector2.ZERO
 var _staff_idle_left := 0.0
 var _staff_overlay_time := -1.0
-var _workshop_cast_time := -1.0
-var _workshop_cast: Dictionary = {}
-var _workshop_authored_grip := Quaternion.IDENTITY
-var _workshop_authored := false
-var _workshop_cast_base: Dictionary = {}
-var _workshop_right_arm: Dictionary = {}
-var _workshop_ready_arm: Dictionary = {}
-var _workshop_entry_arm: Dictionary = {}
 var _workshop_ready_wrist: Marker3D
-var _workshop_palm: Marker3D
-var _workshop_staff_contact: Marker3D
-var _workshop_hand_drives_staff := false
 var _staff_drawing := false
 var _strike_after_staff_draw := false
 var _gait_braking := false
@@ -345,9 +337,17 @@ func waterline_rig_segments() -> Array[Vector4]:
 static func _act_surface_role(name: String) -> int:
 	if "_face_00_skin" in name: return 2
 	if "_skin" in name: return 1
-	if "_eye" in name or "facebrow" in name or "facemouth" in name: return 3
+	if "_eye" in name or "faceeye" in name or "facebrow" in name or "facemouth" in name: return 3
 	if "_hair" in name: return 4
 	return 0
+
+
+static func party_avatar(hero_id: String) -> PackedScene:
+	if hero_id == EmberPartyState.LEADER_ID: return kai_avatar()
+	var record := CharacterLibrary.read(hero_id)
+	if record.get("kind") != "hero" or record.get("rig") != "vroid": return null
+	var path: String = record.get("model", "")
+	return load(path) as PackedScene if not path.is_empty() and ResourceLoader.exists(path) else null
 
 
 static func kai_avatar() -> PackedScene:
@@ -375,7 +375,11 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 		var mira_avatar := load(MIRA_AVATAR_PATH) as PackedScene
 		if mira_avatar != null:
 			avatar_scene = mira_avatar
-	avatar=avatar_scene.instantiate();add_child(avatar)
+	avatar = avatar_scene.instantiate()
+	skeleton = avatar.find_children("*", "Skeleton3D", true, false)[0]
+	Clavicles.install(skeleton)
+	WristVolume.use_on(skeleton)
+	add_child(avatar)
 	_act_path = appearance
 	if _act_path.is_empty():
 		var published := CharacterLibrary.publication(animation_actor, avatar_scene.resource_path)
@@ -391,11 +395,17 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	avatar.position=-avatar.get_meta("hoshi_center",Vector3.ZERO)-Vector3.UP*float(avatar.get_meta("hoshi_floor",0.0))
 	_avatar_base_y = avatar.position.y
 	scale=Vector3.ONE*unit
-	motion=avatar.get_node("Motion");skeleton=avatar.find_children("*","Skeleton3D",true,false)[0]
+	motion = avatar.get_node("Motion")
 	motion.remove_animation_library("")
-	var selected_library := _motion_library
+	var rig_path := motion.get_node(motion.root_node).get_path_to(skeleton)
+	var stock := _motion_library
+	if animation_profile.is_empty() or CharacterLibrary.by_model(avatar_scene.resource_path).get("rig","") == "vroid":
+		stock = StockLocomotion.adapt(_motion_library, _avatar_scene, avatar_scene, skeleton, rig_path)
+	var gameplay_staff := animation_actor == "mira" and animation_profile.is_empty()
+	var selected_library := stock
 	if not animation_profile.is_empty():
-		selected_library=trial_clips.duplicate() as AnimationLibrary
+		selected_library=ActorAnimations.with_running_context(trial_clips,avatar_scene,skeleton,rig_path).duplicate() as AnimationLibrary
+		animation_profile=AnimationProfile.read(selected_library)
 		for context in animation_profile.contexts:
 			var alias:String={"stand":"idle","walk":"walk","swim":"swim","fall":"fall"}.get(context,"")
 			var source:String=animation_profile.contexts[context]
@@ -403,8 +413,8 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 		_walk_clip_speed=float(animation_profile.get("walk_speed_mps",1.2))
 	elif trial_clips != null:
 		selected_library = AnimationLibrary.new()
-		for local_name in _motion_library.get_animation_list():
-			var clip := _motion_library.get_animation(local_name)
+		for local_name in stock.get_animation_list():
+			var clip := stock.get_animation(local_name)
 			if trial_clips.has_animation(local_name):
 				var candidate := trial_clips.get_animation(local_name)
 				if candidate.loop_mode == Animation.LOOP_LINEAR:
@@ -420,7 +430,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 				if candidate.loop_mode == Animation.LOOP_LINEAR:
 					selected_library.add_animation(local_name, candidate)
 		_jog_clip_speed = maxf(0.1, float(trial_clips.get_meta("jog_speed_mps", 3.0)))
-		if trial_clips.has_animation(&"staff_strike") and ResourceLoader.exists(MIRA_STAFF_PATH):
+		if not gameplay_staff and trial_clips.has_animation(&"staff_strike") and ResourceLoader.exists(MIRA_STAFF_PATH):
 			var strike := trial_clips.get_animation(&"staff_strike")
 			if strike.loop_mode == Animation.LOOP_NONE:
 				var staff_scene := load(MIRA_STAFF_PATH) as PackedScene
@@ -453,7 +463,10 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 						&"fall_stowed", &"land_stowed", &"roll_stowed", &"swim_stowed", &"swim_idle_stowed"]:
 					if trial_clips.has_animation(local_name):
 						selected_library.add_animation(local_name, trial_clips.get_animation(local_name))
-	if is_instance_valid(_back_weapon):
+	if gameplay_staff and trial_clips != null:
+		for id in trial_clips.get_animation_list():
+			if String(id).ends_with("_stowed"): selected_library.add_animation(id,trial_clips.get_animation(id))
+	if is_instance_valid(_back_weapon) or (gameplay_staff and trial_clips != null):
 		_staff_poses = load(StaffPoses.PATH) as StaffPoses if ResourceLoader.exists(StaffPoses.PATH) else StaffPoses.new()
 		var controls := MotionControls.new()
 		controls.name = String(MotionControls.CHANNELS)
@@ -469,15 +482,35 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 				selected_library.add_animation(local_name, action_clip)
 	if use_mira_outfit and avatar_scene.resource_path == MIRA_AVATAR_PATH and animation_profile.is_empty() and actor.has_method("install_mira_review_model"):
 		_mira_slots = MiraSlots.read()
-		if selected_library == _motion_library:
-			selected_library = _motion_library.duplicate() as AnimationLibrary
+		if selected_library == stock:
+			selected_library = stock.duplicate() as AnimationLibrary
 		MiraSlots.apply_loops(_mira_slots, selected_library)
 		var start := MiraSlots.clip(_mira_slots, "start")
 		if start != null:
 			selected_library.add_animation(MIXAMO_START, start)
 			_custom_start = true
 			_mixamo_start_enabled = true
-	selected_library = ActorAnimations.apply_human(selected_library, motion, skeleton, animation_actor)
+	var assigned_clips := ActorAnimations.read() if not animation_actor.is_empty() else null
+	selected_library = ActorAnimations.apply_human(selected_library, motion, skeleton, animation_actor, assigned_clips)
+	if assigned_clips != null:
+		preload("res://scripts/ember_actor_arm_spacing.gd").configure(skeleton, motion, assigned_clips.arm_spacing_for(animation_actor))
+	if gameplay_staff:
+		selected_library = selected_library.duplicate() as AnimationLibrary
+		for id in selected_library.get_animation_list():
+			var clip := selected_library.get_animation(id)
+			var filtered := clip
+			for track in range(clip.get_track_count()-1,-1,-1):
+				var path := String(clip.track_get_path(track).get_concatenated_names())
+				if path.get_slice("/",0) in ["MiraStaff","RightElbowHint","LeftElbowHint"] or path in [
+						"Skeleton3D/RightGripIK","Skeleton3D/RightGripRotation","Skeleton3D/LeftGripIK","Skeleton3D/LeftGripRotation"]:
+					if filtered == clip: filtered = clip.duplicate()
+					filtered.remove_track(track)
+			if filtered != clip: selected_library.add_animation(id,filtered)
+	_grounded_stock.clear()
+	for id in StockLocomotion.GROUNDED:
+		if selected_library.has_animation(id) and stock.has_animation(id) and selected_library.get_animation(id) == stock.get_animation(id):
+			_grounded_stock[id] = stock.get_animation(id)
+	if not _grounded_stock.is_empty(): selected_library = selected_library.duplicate() as AnimationLibrary
 	motion.add_animation_library("",selected_library)
 	if motion.has_animation(&"idle_stowed") or actor.has_method("carried_crate"):
 		_install_stop_ik()
@@ -495,12 +528,34 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 		_act_base_style = {"toon":toon.duplicate(), "outlines":_outline_passes.duplicate(),
 			"shadows":_shadow_meshes.duplicate(), "blink":blink_targets.duplicate(), "hair":_hair_controller}
 		_refresh_act_appearance()
+	_fit_grounded_stock()
 	preview_character_outline(CharacterOutline.read(_outline_model_path))
 	if is_instance_valid(_back_weapon):
-		_install_workshop_hand_attachment()
-	if not animation_profile.is_empty():
+		_install_legacy_staff_contact()
+	var item_library := selected_library
+	var use_shared_items: bool = animation_profile.is_empty() and assigned_clips != null and (
+		CharacterLibrary.read(animation_actor).get("kind") == "hero" or assigned_clips.has_equipment_choices(animation_actor))
+	if use_shared_items:
+		var source := load(ActorAnimations.EQUIPMENT_LIBRARY) as AnimationLibrary
+		var review := preload("res://addons/animation_workshop/review_set.gd")
+		var base := (load(AnimationProfile.read(source).scene) as PackedScene).instantiate()
+		var source_rig := review.skeleton_in(base)
+		var player := base.get_node("Motion") as AnimationPlayer
+		item_library = review.profile_for(source,source_rig,player.get_node(player.root_node).get_path_to(source_rig),avatar_scene.resource_path,avatar,skeleton)
+		base.free()
+		if item_library == null: return false
+	if use_shared_items or not animation_profile.is_empty():
+		if assigned_clips != null:
+			item_library = ActorAnimations.apply_equipment(item_library, motion, skeleton, animation_actor, assigned_clips)
 		animation_runtime=AnimationRuntime.new();animation_runtime.name="AnimationAssignments";skeleton.add_child(animation_runtime)
-		var error:=animation_runtime.configure(selected_library,avatar)
+		animation_runtime.base_stance_source = _item_base_stance
+		if assigned_clips != null:
+			animation_runtime.held_motion_fits = assigned_clips.held_fits_for(animation_actor)
+			animation_runtime.primary_slots = assigned_clips.primary_slots_for(animation_actor)
+			animation_runtime.primary_windows = assigned_clips.primary_windows_for(animation_actor)
+			animation_runtime.primary_transitions = assigned_clips.primary_transitions_for(animation_actor)
+		var starting_action: StringName = assigned_clips.starting_action_for(animation_actor) if use_shared_items and assigned_clips != null else &""
+		var error:=animation_runtime.configure(item_library,avatar,starting_action)
 		if not error.is_empty():push_error(error);return false
 		animation_runtime.marker_reached.connect(_animation_marker_reached)
 	if _mira_slots != null:
@@ -524,12 +579,6 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 
 
 func _register_render_meshes(meshes: Array, rig: Skeleton3D, imported := false) -> Array[MeshInstance3D]:
-	var styling: Dictionary = avatar.get_meta("hoshi_styling", {})
-	var outline_unit := avatar.global_basis.y.length()
-	var act_faces: Array[MeshInstance3D] = []
-	var mira_eyes := _outline_model_path == MIRA_AVATAR_PATH
-	var iris_material: ShaderMaterial
-	var eye_highlights: ShaderMaterial
 	for mesh: MeshInstance3D in meshes:
 		# Serialized '..' is the companion project's legacy default and may be
 		# omitted from the packed file. Resolve explicitly in the target engine.
@@ -540,6 +589,51 @@ func _register_render_meshes(meshes: Array, rig: Skeleton3D, imported := false) 
 		for local_name in (["Fcl_EYE_Close"] if both>=0 else ["Fcl_EYE_Close_L","Fcl_EYE_Close_R"]):
 			var index:=mesh.find_blend_shape_by_name(local_name)
 			if index>=0:blink_targets.append([mesh,index])
+	return shade_surfaces(meshes,avatar.get_meta("hoshi_styling",{}),avatar.global_basis.y.length(),
+		_outline_model_path == MIRA_AVATAR_PATH,imported,_outline_passes,toon)
+
+
+# Use the glTF material factors even on native avatars with a toon override.
+static func _bind_clothing_finish(mat: ShaderMaterial, source: BaseMaterial3D) -> void:
+	mat.set_shader_parameter("clothing_finish",true)
+	mat.set_shader_parameter("opaque_base", source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
+	mat.set_shader_parameter("cloth_uv",Vector4(source.uv1_scale.x,source.uv1_scale.y,source.uv1_offset.x,source.uv1_offset.y))
+	if source is StandardMaterial3D:
+		mat.set_shader_parameter("finish_roughness",source.roughness)
+		mat.set_shader_parameter("finish_metallic",source.metallic)
+		var packed := source.roughness_texture != null and source.roughness_texture == source.metallic_texture and source.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_GREEN and source.metallic_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+		if packed:
+			mat.set_shader_parameter("orm_map",source.roughness_texture)
+			mat.set_shader_parameter("use_orm",true)
+		for entry in [["rough",source.roughness_texture,source.roughness_texture_channel],
+				["metal",source.metallic_texture,source.metallic_texture_channel],
+				["occlusion",source.ao_texture if source.ao_enabled else null,source.ao_texture_channel]]:
+			if entry[1] == null or (packed and entry[0] != "occlusion"): continue
+			if packed and entry[1] == source.roughness_texture and entry[2] == BaseMaterial3D.TEXTURE_CHANNEL_RED and not source.ao_on_uv2:
+				mat.set_shader_parameter("packed_occlusion",true)
+			else:
+				mat.set_shader_parameter(entry[0]+"_map",entry[1])
+				mat.set_shader_parameter(entry[0]+"_channel",entry[2])
+	elif source is ORMMaterial3D and source.orm_texture != null:
+		mat.set_shader_parameter("orm_map",source.orm_texture)
+		mat.set_shader_parameter("finish_metallic",1.0)
+		mat.set_shader_parameter("use_orm",true)
+		mat.set_shader_parameter("packed_occlusion",true)
+	var extras: Dictionary = source.get_meta("extras",{})
+	if extras.get("ember_fabric_sheen") is float or extras.get("ember_fabric_sheen") is int:
+		mat.set_shader_parameter("fabric_sheen",clampf(float(extras.ember_fabric_sheen),0.0,1.0))
+	mat.set_shader_parameter("occlusion_uv2",source.ao_on_uv2)
+	mat.set_shader_parameter("cloth_uv2",Vector4(source.uv2_scale.x,source.uv2_scale.y,source.uv2_offset.x,source.uv2_offset.y))
+	if source.normal_enabled and source.normal_texture != null:
+		mat.set_shader_parameter("detail_normal",source.normal_texture)
+		mat.set_shader_parameter("normal_depth",source.normal_scale)
+
+static func shade_surfaces(meshes: Array, styling: Dictionary, outline_unit: float, mira_eyes: bool,
+		imported: bool, outlines: Dictionary, materials: Array[ShaderMaterial]) -> Array[MeshInstance3D]:
+	var act_faces: Array[MeshInstance3D] = []
+	var iris_material: ShaderMaterial
+	var eye_highlights: ShaderMaterial
+	for mesh: MeshInstance3D in meshes:
 		for surface in mesh.mesh.get_surface_count():
 			var original=mesh.get_active_material(surface)
 			var source_toon:bool=original is ShaderMaterial and original.get_meta("hoshi_toon",false)
@@ -562,7 +656,21 @@ func _register_render_meshes(meshes: Array, rig: Skeleton3D, imported := false) 
 			mat.set_shader_parameter("surface_role",role)
 			mat.set_shader_parameter("shade_width",[.46,.40,.17,.38,.28][role])
 			mat.set_shader_parameter("shade_center",.45 if role == 2 else .43)
-			mat.set_shader_parameter("reflection_strength",.18 if "латун" in name or "золот" in name else .04)
+			if role == 0:
+				var finish := original as BaseMaterial3D
+				if finish == null: finish = source_material as BaseMaterial3D
+				if finish != null:
+					_bind_clothing_finish(mat,finish)
+				else:
+					mat.set_shader_parameter("clothing_finish",true)
+				var id := source_material.resource_name if source_material != null else ""
+				if id.is_empty(): id = "%s · %d" % [mesh.name,surface+1]
+				mat.set_meta("clothing_slot",id)
+				var defaults := {"finish_roughness":1.0,"finish_metallic":0.0,"fabric_sheen":-1.0}
+				for key in CharacterOutline.FINISH_KEYS:
+					var value: Variant = mat.get_shader_parameter(key)
+					if value != null: defaults[key] = value
+				mat.set_meta("clothing_source",defaults)
 			if mira_eyes and "_eyeiris" in name:
 				iris_material = mat
 			if mira_eyes and "_eyehighlight" in name:
@@ -571,7 +679,12 @@ func _register_render_meshes(meshes: Array, rig: Skeleton3D, imported := false) 
 				act_faces.append(mesh)
 			var outline:=ShaderMaterial.new();outline.shader=Outline
 			outline.set_shader_parameter("base_texture",mat.get_shader_parameter("base_texture"))
+			var cloth_transform: Variant = mat.get_shader_parameter("cloth_uv")
+			if role == 0 and cloth_transform is Vector4:
+				outline.set_shader_parameter("base_uv_scale",Vector2(cloth_transform.x,cloth_transform.y))
+				outline.set_shader_parameter("base_uv_offset",Vector2(cloth_transform.z,cloth_transform.w))
 			outline.set_shader_parameter("alpha_cutoff",mat.get_shader_parameter("alpha_cutoff"))
+			outline.set_shader_parameter("opaque_base",mat.get_shader_parameter("opaque_base"))
 			var color:Color=styling.get("outline_color",Color(0.2,0.16,0.27));outline.set_shader_parameter("outline_color",Vector3(color.r,color.g,color.b))
 			outline.set_shader_parameter("outline_strength",styling.get("outline_strength",0.45));outline.set_shader_parameter("outline_width",styling.get("outline_width",0.35))
 			outline.set_shader_parameter("surface_role",role)
@@ -580,8 +693,8 @@ func _register_render_meshes(meshes: Array, rig: Skeleton3D, imported := false) 
 			outline.set_shader_parameter("outline_world_width",CharacterOutline.WIDTHS[role]*outline_unit)
 			if imported or (source_toon and original.get_meta("hoshi_toon_outline", true)):
 				mat.next_pass=outline
-				_outline_passes[mat]=outline
-			mesh.set_surface_override_material(surface,mat);toon.append(mat)
+				outlines[mat]=outline
+			mesh.set_surface_override_material(surface,mat);materials.append(mat)
 	if iris_material != null and eye_highlights != null:
 		var highlights: Texture2D = eye_highlights.get_shader_parameter("base_texture")
 		if highlights != null:
@@ -614,16 +727,42 @@ func _refresh_act_appearance() -> void:
 	blink_targets.assign(_act_base_style.blink)
 	_hair_controller = _act_base_style.hair
 	if published != null:
-		if is_instance_valid(_hair_controller): _hair_controller.set_process(false)
+		if is_instance_valid(_hair_controller):
+			var replaced: Dictionary = avatar.get_meta(ActAppearance.BINDING).visibility
+			_hair_controller.set_process(_act_base_meshes.any(func(mesh):return mesh.visible and not replaced.has(mesh)))
 		_hair_controller = published.get_node_or_null("ActHairHighlights") as ActHair
 		var originals: Dictionary = avatar.get_meta(ActAppearance.BINDING).visibility
 		_shadow_meshes = _shadow_meshes.filter(func(mesh): return mesh not in originals)
-		_register_render_meshes(published.find_children("*", "MeshInstance3D", true, false),
-			published.find_children("*", "Skeleton3D", true, false)[0], true)
+		var published_rig: Skeleton3D = published.find_children("*", "Skeleton3D", true, false)[0]
+		var faces := _register_render_meshes(published.find_children("*", "MeshInstance3D", true, false), published_rig, true)
+		if not faces.is_empty():
+			if _hair_controller == null:
+				_hair_controller = ActHair.attach(published, published_rig, "", _outline_passes, toon, faces)
+			else:
+				_hair_controller.bind_faces(faces)
 	elif is_instance_valid(_hair_controller):
 		_hair_controller.set_process(true)
 	if not _outline_settings.is_empty(): preview_character_outline(_outline_settings)
 	_apply_shadow_tier(_render_tier, false)
+	if loaded: _fit_grounded_stock()
+
+func _fit_grounded_stock() -> void:
+	if _grounded_stock.is_empty(): return
+	var rig := skeleton
+	var visual := avatar.get_meta("act_preview_visual", null) as Node3D if avatar.has_meta("act_preview_visual") else null
+	if visual != null and visual.get_meta("ember_replace_parts", _act_parts).is_empty():
+		var rigs := visual.find_children("*", "Skeleton3D", true, false)
+		if rigs.size() == 1: rig = rigs[0]
+	var rig_path := motion.get_node(motion.root_node).get_path_to(skeleton)
+	var fitted := StockLocomotion.fit(avatar, skeleton, rig, _grounded_stock, rig_path, -_avatar_base_y, _outline_model_path + "|" + _act_path, _act_revision)
+	var library := motion.get_animation_library("")
+	var current := motion.assigned_animation
+	var playing := motion.is_playing()
+	var time := motion.current_animation_position if playing else 0.0
+	for id in _grounded_stock: library.add_animation(id, fitted.get(id, _grounded_stock[id]))
+	if playing and library.has_animation(current):
+		motion.play(current)
+		motion.seek(time, true)
 
 func can_edit_character_outline() -> bool:
 	return not _outline_model_path.is_empty() and not _outline_passes.is_empty()
@@ -633,12 +772,33 @@ func can_edit_hair_lighting() -> bool:
 	return is_instance_valid(_hair_controller) and _hair_controller.can_edit_game_lighting()
 
 
+func clothing_slots() -> Dictionary:
+	var slots := {}
+	for node: MeshInstance3D in avatar.find_children("*","MeshInstance3D",true,false):
+		if not node.is_visible_in_tree() or node.mesh == null: continue
+		for i in node.mesh.get_surface_count():
+			var material := node.get_active_material(i)
+			if material != null and material.has_meta("clothing_slot"):
+				slots[material.get_meta("clothing_slot")] = material.get_meta("clothing_source")
+	return slots
+
+
+static func apply_clothing_values(materials: Array[ShaderMaterial], finishes: Dictionary) -> void:
+	for material in materials:
+		if not material.has_meta("clothing_slot"): continue
+		var authored: Dictionary = material.get_meta("clothing_source")
+		var values: Dictionary = finishes.get(material.get_meta("clothing_slot"),{})
+		for key in CharacterOutline.FINISH_KEYS:
+			material.set_shader_parameter(key,values.get(key,authored[key]))
+
+
 func character_outline_values() -> Dictionary:
 	return _outline_settings.duplicate()
 
 
 func preview_character_outline(values: Dictionary) -> void:
 	_outline_settings = CharacterOutline.validated(values)
+	apply_clothing_values(toon,_outline_settings.finishes)
 	var light_color := CharacterOutline.linear_rgb(_outline_settings.light_color)
 	for outline: ShaderMaterial in _outline_passes.values():
 		var role := int(outline.get_shader_parameter("surface_role"))
@@ -800,88 +960,38 @@ func note_crate_push(body: Node3D, normal: Vector3) -> void:
 	_crate_push_left = 0.12
 
 func prepare_crate_magic(direction: Vector3) -> bool:
-	if not has_trial_staff() or staff_strike_active():
-		return false
-	if _staff_overlay_time < 0.0 and staff_needs_draw():
-		begin_staff_action(direction, false)
-	if not _staff_ready or _staff_overlay_time >= 0.0:
-		return false
+	if not has_shared_staff(): return false
 	_staff_idle_left = STAFF_READY_SECONDS
-	return true
+	if not animation_runtime.active_id.is_empty() and animation_runtime.actions.is_empty(): return true
+	if animation_runtime.actions.is_empty():
+		if animation_runtime.active_id.is_empty():
+			begin_staff_action(direction,false)
+		else:
+			for id in animation_runtime.library.get_animation_list():
+				var action := AnimationAction.settings(animation_runtime.library.get_animation(id))
+				if action.get("slot") == "unequip" and action.get("weapon") == animation_runtime.active_id:
+					animation_runtime.play(id)
+					break
+	return false
 
 func face_crate(direction: Vector3) -> void:
 	rotation.y = atan2(direction.x, direction.z)
 
-func _apply_crate_magic(box: CollisionShape3D, body: Node3D, pushing: bool, dt: float) -> void:
-	var active := box != null and _staff_ready and _staff_overlay_time < 0.0 and not staff_strike_active()
-	_crate_magic_weight = move_toward(_crate_magic_weight, 1.0 if active else 0.0, dt * 8.0)
-	for point: MeshInstance3D in _crate_magic_points:
-		point.hide()
-	if _crate_magic_weight <= 0.0 or not _staff_ready or _staff_overlay_time >= 0.0:
-		return
-	var staff := _back_weapon
-	if not active:
-		staff.transform = staff.transform.interpolate_with(_crate_magic_pose, _crate_magic_weight)
-		return
-	var cast: Transform3D = _staff_poses.staff_pose(_staff_chest_motion(), true)
-	var hold := cast.origin + cast.basis.z * _staff_poses.grip
-	var wrist := staff.get_node("RightGrip/Wrist") as Marker3D
-	var aim := Vector3.BACK
-	var target := Vector3.ZERO
-	if active:
-		target = box.global_position
+func _apply_crate_magic(box: CollisionShape3D, pushing: bool, dt: float) -> void:
+	for point: MeshInstance3D in _crate_magic_points: point.hide()
+	if animation_runtime == null: return
+	var aiming := box != null and has_shared_staff() and not animation_runtime.active_id.is_empty()
+	if aiming:
+		_crate_aim_at = box.global_position
 		if pushing:
-			var local_normal := box.global_basis.inverse() * _crate_push_normal
-			var face := Vector3(signf(local_normal.x), 0, 0) if absf(local_normal.x) > absf(local_normal.z) else Vector3(0, 0, signf(local_normal.z))
-			var half: Vector3 = box.shape.size * 0.5
-			target = box.to_global(face * half)
-			target += global_basis.x.normalized() * (-0.20 * unit)
-			target.y = clampf(avatar.to_global(Vector3(0, 1.75, 0)).y, box.global_position.y - half.y * 0.8, box.global_position.y + half.y * 0.8)
-		aim = cast.basis.z
-		if not pushing and body.crate_action == "lift":
-			aim = aim.lerp((avatar.to_local(target) - hold).normalized(), 1.0 - crate_motion_weight("lift", &"aim_forward", body.crate_action_phase, smoothstep(0.0, 0.8, body.crate_action_phase)))
-		if body.crate_action == "throw":
-			var release := crate_motion_weight("throw", &"aim_forward", body.crate_action_phase, smoothstep(0.15, 0.8, body.crate_action_phase))
-			aim = aim.normalized().lerp(Vector3.BACK, release)
-	else:
-		aim = Vector3.BACK
-	if aim.length_squared() > 0.001:
-		aim = Vector3(0, 0.97, 0.24).normalized() if pushing and active else aim.normalized()
-		if active and not pushing:
-			var bottom := box.to_global(Vector3.DOWN * box.shape.size.y * 0.5).y
-			var space_below := (bottom - avatar.to_global(hold).y) / unit
-			var rise_limit := (space_below - 0.06) / (1.02 - wrist.position.z)
-			if space_below > 0.05 and aim.y > rise_limit:
-				var horizontal := Vector3(aim.x, 0.0, aim.z).normalized()
-				if horizontal.is_zero_approx():
-					horizontal = Vector3.BACK
-				var rise := clampf(rise_limit, 0.0, 0.9)
-				aim = horizontal * sqrt(1.0 - rise * rise) + Vector3.UP * rise
-		var up := Vector3.UP if absf(aim.y) < 0.95 else Vector3.BACK
-		var orientation := Basis.looking_at(aim, up, true)
-		if pushing and active:
-			hold = avatar.to_local(target + _crate_push_normal * (0.11 * unit)) - orientation * Vector3(-0.067, -0.018, 0.96)
-		else:
-			if active and body.crate_action in ["lift", "place"]:
-				orientation = _clear_crate_shaft(box, hold, orientation, wrist.position.z)
-			hold -= orientation.z * wrist.position.z
-		_crate_magic_pose = Transform3D(orientation, hold)
-		staff.transform = staff.transform.interpolate_with(_crate_magic_pose, _crate_magic_weight)
-	(avatar.get_node("RightElbowHint") as Node3D).position = Vector3(-0.48, 0.87, -0.05)
-	if active and pushing:
-		_show_crate_force(staff.to_global(Vector3(-0.067, -0.018, 0.96)), target)
-
-func _clear_crate_shaft(box: CollisionShape3D, hand: Vector3, orientation: Basis, grip: float) -> Basis:
-	var half: Vector3 = box.shape.size * 0.5
-	var bounds := AABB(-half, half * 2.0).grow(0.3)
-	for index in 5:
-		var hold := hand - orientation.z * grip
-		var foot := hold + orientation * Vector3(-0.067, -0.018, -0.24)
-		var tip := hold + orientation * Vector3(-0.067, -0.018, 1.02)
-		if bounds.intersects_segment(box.to_local(avatar.to_global(foot)), box.to_local(avatar.to_global(tip))) == null:
-			break
-		orientation = orientation.rotated(Vector3.UP, -0.28)
-	return orientation
+			var normal := box.global_basis.inverse() * _crate_push_normal
+			var face := Vector3(signf(normal.x),0,0) if absf(normal.x) > absf(normal.z) else Vector3(0,0,signf(normal.z))
+			_crate_aim_at = box.to_global(face * box.shape.size * 0.5)
+			var tip := animation_runtime.mounts[animation_runtime.active_id].contacts.get("aim") as Node3D
+			if tip != null: _show_crate_force(tip.global_position,_crate_aim_at)
+	_crate_magic_weight = move_toward(_crate_magic_weight,1.0 if aiming else 0.0,dt*10.0)
+	animation_runtime.aim_weight = _crate_magic_weight
+	animation_runtime.aim_target = _crate_aim_at if _crate_magic_weight > 0.0 else Vector3.INF
 
 func _show_crate_force(start: Vector3, target: Vector3) -> void:
 	if _crate_magic_points.is_empty():
@@ -922,9 +1032,7 @@ func _apply_crate_pose(dt: float) -> bool:
 	if magic:
 		if box != null and not pushing:
 			prepare_crate_magic(actor.interaction_forward())
-		_apply_crate_magic(box, body, pushing, dt)
-		# The existing overhead trajectory still drives the crate. Mira's hand
-		# follows the staff grip throughout the spell.
+		_apply_crate_magic(box, pushing, dt)
 		if box != null:
 			for hand: WallHand in _wall_hands:
 				hand.ik.influence = move_toward(hand.ik.influence, 0.0, dt * 12.0)
@@ -1376,6 +1484,10 @@ func _install_stop_ik() -> void:
 	skeleton.skeleton_updated.connect(_record_rendered_feet)
 
 func _record_rendered_feet() -> void:
+	if not is_inside_tree() or not is_instance_valid(actor) or not actor.is_inside_tree():
+		return
+	if not is_instance_valid(skeleton) or not skeleton.is_inside_tree():
+		return
 	var review_pose := _mixamo_start_enabled and (current_motion.begins_with("idle") or current_motion == MIXAMO_START)
 	if not review_pose and _gait_stop_elapsed < 0.0 and _gait_band(current_motion) not in ["walk", "jog", "run"]:
 		return
@@ -1450,12 +1562,17 @@ func _select_motion() -> String:
 	return _staff_motion_variant(clip)
 
 
+func _item_base_stance() -> Animation:
+	var idle := _staff_motion_variant(_idle_base_motion())
+	return motion.get_animation(idle) if motion.has_animation(idle) else null
+
+
 func _idle_base_motion() -> String:
 	return "idle_alt" if _use_alt_idle else "idle"
 
 
 func _staff_motion_variant(clip: String) -> String:
-	if (not _staff_ready or not _staff_profile.is_empty()) and motion.has_animation(clip + "_stowed"):
+	if (has_shared_staff() or not _staff_ready or not _staff_profile.is_empty()) and motion.has_animation(clip + "_stowed"):
 		return clip + "_stowed"
 	return clip
 
@@ -1726,7 +1843,6 @@ func update_traversal_pose(grounded: bool, swimming: bool, descending: float, dt
 			_fall_time += dt
 			_falling = _fall_time >= 0.11
 	if swimming or _falling:
-		_workshop_cast_time = -1.0
 		_staff_overlay_time = -1.0
 		_staff_idle_left = 0.0
 		_staff_ready = false
@@ -1751,6 +1867,9 @@ func moving_landing_speed(preserve_momentum := false) -> float:
 	if preserve_momentum:
 		return 1.0
 	return lerpf(1.0, 0.72, _moving_land_left / 0.30)
+
+func uses_ground_ik() -> bool:
+	return loaded and visible and _gait_leg_ik.size() == 2
 
 func uses_gait_transitions() -> bool:
 	return loaded and visible and motion.has_animation(&"idle_stowed")
@@ -1950,7 +2069,7 @@ func sample_stance_support(standing: bool) -> void:
 	_stance_toe_basis.clear()
 	_stance_toe_only.clear()
 	_stance_surface_weight = 0.0
-	if not standing or not uses_gait_transitions() or not current_motion.begins_with("idle"):
+	if not standing or not uses_ground_ik() or not current_motion.begins_with("idle"):
 		return
 	if _gait_stop_elapsed >= 0.0 or _tempo_plant_left > 0.0:
 		return
@@ -2641,7 +2760,8 @@ func staff_strike_active() -> bool:
 	return loaded and visible and current_motion == "staff_strike"
 
 func staff_action_active() -> bool:
-	return staff_strike_active() or (visible and (_staff_overlay_time >= 0.0 or _workshop_cast_time >= 0.0 or _profile_action != null))
+	if has_shared_staff(): return not animation_runtime.actions.is_empty()
+	return staff_strike_active() or (visible and (_staff_overlay_time >= 0.0 or _profile_action != null))
 
 func configure_staff_profile(library: AnimationLibrary) -> String:
 	if not loaded or not is_instance_valid(_back_weapon):return "У персонажа нет посоха с креплением."
@@ -2712,7 +2832,6 @@ func _update_staff_profile(dt: float) -> void:
 			_staff_overlay_time = -1.0
 
 func _apply_staff_profile() -> void:
-	_set_workshop_hand_driver(false)
 	var draw := motion.get_animation(_staff_profile.draw)
 	var seconds := _staff_overlay_time if _staff_overlay_time>=0.0 else (draw.length if _staff_ready else 0.0)
 	var phase := seconds/draw.length
@@ -2741,13 +2860,25 @@ func _apply_staff_profile() -> void:
 	if _profile_cancel>=0.20 or (_profile_cancel<0.0 and _profile_action_time>=_profile_action.length):
 		_profile_action = null;_profile_cancel = -1.0
 
+func has_shared_staff() -> bool:
+	return not _casting_action("cast").is_empty()
+
+func _casting_action(slot: String) -> StringName:
+	if animation_runtime == null: return &""
+	var prop := animation_runtime.equipped_visual if animation_runtime.equipment_bound else animation_runtime.item_id
+	return animation_runtime.item_action(prop, slot)
+
 func has_trial_staff() -> bool:
-	return loaded and visible and motion.has_animation(&"staff_strike")
+	if not loaded or not visible: return false
+	if animation_runtime != null and animation_runtime.equipment_bound: return has_shared_staff()
+	return has_shared_staff() or motion.has_animation(&"staff_strike")
 
 func staff_needs_draw() -> bool:
+	if has_shared_staff(): return animation_runtime.active_id.is_empty()
 	return has_trial_staff() and not _staff_ready and motion.has_animation(&"staff_draw")
 
 func review_staff_transition(held: bool) -> bool:
+	if has_shared_staff(): return animation_runtime.play(_casting_action("equip" if held else "unequip")).is_empty()
 	if not is_instance_valid(_back_weapon) or not motion.has_animation(MotionControls.DRAW):
 		return false
 	if staff_action_active() or held == _staff_ready:
@@ -2768,14 +2899,15 @@ func crate_motion_weight(action: String, channel: StringName, phase: float, fall
 	return MotionControls.weight(motion.get_animation(local_name), channel, phase, fallback) if not local_name.is_empty() and motion.has_animation(local_name) else fallback
 
 func _staff_draw_seconds() -> float:
+	if has_shared_staff(): return animation_runtime.library.get_animation(_casting_action("equip")).length
 	return motion.get_animation(MotionControls.DRAW).length if motion.has_animation(MotionControls.DRAW) else motion.get_animation(&"staff_draw").length
 
 func staff_impact_delay() -> float:
-	var draw := _staff_draw_seconds() if _staff_overlay_time >= 0.0 and _staff_drawing else 0.0
+	var draw := _staff_draw_seconds() if (_staff_overlay_time >= 0.0 and _staff_drawing) or _strike_after_staff_draw else 0.0
 	return staff_contact_time() + draw
 
 func staff_contact_time() -> float:
-	var clip := motion.get_animation(&"staff_strike")
+	var clip := animation_runtime.library.get_animation(_casting_action("cast")) if has_shared_staff() else motion.get_animation(&"staff_strike")
 	return clampf(clip.get_marker_time(&"impact"), 0.0, clip.length) if clip.has_marker(&"impact") else minf(0.38, clip.length)
 
 func begin_battle_staff_strike(direction: Vector3) -> bool:
@@ -2791,6 +2923,7 @@ func begin_battle_staff_strike(direction: Vector3) -> bool:
 	return begin_staff_action(direction, true)
 
 func battle_staff_at_contact() -> bool:
+	if has_shared_staff(): return _spell_released or (not _strike_after_staff_draw and not staff_action_active())
 	if not staff_strike_active():
 		return not staff_action_active()
 	return not motion.is_playing() or motion.current_animation_position >= staff_contact_time()
@@ -2805,15 +2938,23 @@ signal spell_released(origin: Vector3, direction: Vector3)
 var spell_aim_point := Vector3.INF
 var _spell_released := false
 
-func begin_staff_action(direction: Vector3, strike: bool, allow_workshop_cast := false) -> bool:
+func note_field_cast() -> void:
+	_spell_released = false
+	_staff_idle_left = STAFF_READY_SECONDS
+
+
+func begin_staff_action(direction: Vector3, strike: bool) -> bool:
 	if not has_trial_staff():
 		return false
+	if has_shared_staff():
+		if staff_action_active(): return false
+		face_crate(direction)
+		var draw := staff_needs_draw()
+		if not animation_runtime.play(_casting_action("equip" if draw else "cast")).is_empty(): return false
+		note_field_cast()
+		_strike_after_staff_draw = draw and strike
+		return true
 	_spell_released = false
-	_workshop_cast_time = -1.0
-	var layer := WorkshopCast.read_for(skeleton) if allow_workshop_cast and not _battle_staff else {}
-	_workshop_cast = layer.get("tracks", {})
-	_workshop_authored = layer.has("grip")
-	_workshop_authored_grip = layer.get("grip", Quaternion.IDENTITY)
 	rotation.y = atan2(direction.x, direction.z)
 	wait_for_gait_stop_contact(false)
 	set_gait_braking(false)
@@ -2829,19 +2970,24 @@ func begin_staff_action(direction: Vector3, strike: bool, allow_workshop_cast :=
 	return true
 
 func _start_staff_cast() -> void:
-	if not _workshop_cast.is_empty():
-		_workshop_entry_arm = _workshop_ready_arm.duplicate() if _staff_overlay_time < 0.0 else {}
-		_workshop_cast_time = 0.0
-	else:
-		current_motion = "staff_strike"
-		motion.play(current_motion, 0.09)
+	current_motion = "staff_strike"
+	motion.play(current_motion, 0.09)
 
 func _update_staff(dt: float) -> void:
+	if has_shared_staff():
+		_staff_ready = not animation_runtime.active_id.is_empty()
+		if staff_action_active(): return
+		if _strike_after_staff_draw:
+			_strike_after_staff_draw = false
+			if _staff_ready: animation_runtime.play(_casting_action("cast"))
+		elif _staff_ready and _staff_idle_left > 0.0:
+			_staff_idle_left = maxf(0.0,_staff_idle_left-dt)
+			if _staff_idle_left == 0.0:
+				var stow := _casting_action("unequip")
+				if not stow.is_empty(): animation_runtime.play(stow)
+		return
 	if not _staff_profile.is_empty():
 		_update_staff_profile(dt)
-		return
-	if _workshop_cast_time >= 0.0:
-		_workshop_cast_time = minf(_workshop_cast_time + dt, motion.get_animation(StaffPoses.CAST).length)
 		return
 	if _staff_overlay_time >= 0.0:
 		_staff_overlay_time += dt
@@ -2869,20 +3015,6 @@ func _apply_staff_overlay() -> void:
 	if not _staff_profile.is_empty():
 		_apply_staff_profile()
 		return
-	if _workshop_cast_time >= 0.0:
-		var animation_clip := motion.get_animation(StaffPoses.CAST)
-		for bone: int in _workshop_cast:
-			if _workshop_right_arm.has(bone):
-				continue
-			var pose := skeleton.get_bone_pose_rotation(bone)
-			_workshop_cast_base[bone] = pose
-			skeleton.set_bone_pose_rotation(bone, _workshop_bone_pose(bone, pose, _workshop_cast_time / animation_clip.length))
-		_prepare_workshop_ready_hand()
-		return
-	if _workshop_authored and _staff_ready and _staff_overlay_time < 0.0 and not staff_strike_active() and not _swimming_pose:
-		_prepare_workshop_ready_hand()
-		return
-	_set_workshop_hand_driver(false)
 	if is_instance_valid(_back_weapon) and staff_strike_active():
 		var animation_clip := motion.get_animation(StaffPoses.CAST)
 		var seconds := motion.current_animation_position
@@ -2915,39 +3047,17 @@ func _apply_staff_overlay() -> void:
 	(avatar.get_node("RightElbowHint") as Node3D).position = elbow
 	_set_staff_grip(MotionControls.weight(clip, &"grip_weight", phase, phase))
 
-func _install_workshop_hand_attachment() -> void:
+func _install_legacy_staff_contact() -> void:
 	var bones: Dictionary = avatar.get_meta("hoshi_bones")
 	_staff_hand_bone = int(bones.rightHand)
 	skeleton.skeleton_updated.connect(_sync_staff_palm)
-	_workshop_right_arm = {bones.rightUpperArm: 0.85, bones.rightLowerArm: 0.75, bones.rightHand: 0.30}
 	_workshop_ready_wrist = Marker3D.new()
 	_workshop_ready_wrist.name = "WorkshopReadyWrist"
 	avatar.add_child(_workshop_ready_wrist)
-	var palm_mount := BoneAttachment3D.new()
-	palm_mount.name = "RightPalmAttachment"
-	palm_mount.bone_name = skeleton.get_bone_name(bones.rightHand)
-	skeleton.add_child(palm_mount)
-	_workshop_palm = Marker3D.new()
-	_workshop_palm.name = "GripContact"
-	_workshop_palm.position = _staff_poses.right_palm_contact
-	palm_mount.add_child(_workshop_palm)
-	_workshop_staff_contact = _back_weapon.get_node("RightGrip/Contact") as Marker3D
-	var modifier := CastHandModifier.new()
-	modifier.name = "WorkshopCastHand"
-	modifier.apply_hand_pose = _apply_workshop_hand_pose
-	skeleton.add_child(modifier)
-
-func _set_workshop_hand_driver(enabled: bool) -> void:
-	if enabled == _workshop_hand_drives_staff:
-		return
-	_workshop_hand_drives_staff = enabled
-	var wrist := _back_weapon.get_node("RightGrip/Wrist") as Marker3D
-	var target := _workshop_ready_wrist if enabled else wrist
-	MotionControls.set_right_grip_target(skeleton, target)
 
 func _stage_staff_palm() -> void:
 	_staff_palm_weight = 0.0
-	if not is_instance_valid(_back_weapon) or not is_instance_valid(_workshop_ready_wrist) or _workshop_hand_drives_staff:
+	if not is_instance_valid(_back_weapon) or not is_instance_valid(_workshop_ready_wrist):
 		return
 	var wrist := _back_weapon.get_node("RightGrip/Wrist") as Marker3D
 	if _staff_profile.is_empty() and not _swimming_pose and not _mantle_active and _cable_weight <= 0.0:
@@ -2975,89 +3085,12 @@ func _sync_staff_palm() -> void:
 		_release_staff_spell(seconds)
 
 
-func _prepare_workshop_ready_hand() -> void:
-	_set_workshop_hand_driver(true)
-	var wrist := _back_weapon.get_node("RightGrip/Wrist") as Marker3D
-	wrist.position.z = _staff_poses.grip
-	var grip_from_staff := _back_weapon.global_transform.affine_inverse() * wrist.global_transform
-	# The neutral IK target is independent of the actual staff transform.
-	_workshop_ready_wrist.transform = _staff_ready_pose() * grip_from_staff
-	var bones: Dictionary = avatar.get_meta("hoshi_bones")
-	var shoulder := skeleton.to_global(skeleton.get_bone_global_pose(bones.rightUpperArm).origin)
-	var hint := avatar.get_node("RightElbowHint") as Marker3D
-	hint.position = avatar.to_local(shoulder) + Vector3(-0.24, -0.36, -0.14)
-	_set_staff_grip(1.0)
-
-func _apply_workshop_hand_pose() -> void:
-	var active := _workshop_cast_time >= 0.0 and _workshop_hand_drives_staff
-	var bones: Dictionary = avatar.get_meta("hoshi_bones")
-	var hand: int = bones.rightHand
-	if not active:
-		if _staff_ready and not staff_strike_active():
-			if _workshop_authored and _workshop_hand_drives_staff and _workshop_cast.has(hand):
-				skeleton.set_bone_pose_rotation(hand, _workshop_grasp_pose(hand, 0.0))
-				_attach_workshop_staff(hand)
-			for bone: int in _workshop_right_arm:
-				_workshop_ready_arm[bone] = skeleton.get_bone_pose_rotation(bone)
-		else:
-			_workshop_ready_arm.clear()
-		return
-	var clip := motion.get_animation(StaffPoses.CAST)
-	var seconds := _workshop_cast_time
-	var phase := seconds / clip.length
-	var entry_weight := smoothstep(0.0, 0.16, seconds)
-	for bone: int in _workshop_right_arm:
-		var pose := skeleton.get_bone_pose_rotation(bone)
-		if _workshop_entry_arm.has(bone):
-			var entry: Quaternion = _workshop_entry_arm[bone]
-			pose = entry.slerp(pose, entry_weight)
-		if _workshop_cast.has(bone):
-			if _workshop_authored and bone == hand:
-				pose = _workshop_grasp_pose(bone, phase)
-			else:
-				pose = _workshop_bone_pose(bone, pose, phase, _workshop_right_arm[bone])
-		skeleton.set_bone_pose_rotation(bone, pose)
-	_attach_workshop_staff(hand)
-	_release_staff_spell(seconds, true)
-	if seconds >= clip.length:
-		_workshop_cast_time = -1.0
-		_staff_idle_left = STAFF_READY_SECONDS
-
-func _attach_workshop_staff(hand: int) -> void:
-	var hand_world := skeleton.global_transform * skeleton.get_bone_global_pose(hand)
-	var wrist := _back_weapon.get_node("RightGrip/Wrist") as Marker3D
-	var grip_from_staff := _back_weapon.global_transform.affine_inverse() * wrist.global_transform
-	var grip_basis := grip_from_staff.basis.inverse()
-	if _workshop_authored:
-		var clearance := Quaternion(Vector3.UP, deg_to_rad(_staff_poses.right_palm_grip_yaw_degrees))
-		grip_basis = Basis(_workshop_grasp_tilt() * _workshop_authored_grip * clearance)
-	_workshop_staff_contact.position.z = _staff_poses.grip
-	var object_contact := _back_weapon.global_transform.affine_inverse() * _workshop_staff_contact.global_transform
-	_back_weapon.global_transform = StaffPoses.align_grip(hand_world, _workshop_palm.transform, object_contact, grip_basis)
-
-func _workshop_grasp_tilt() -> Quaternion:
-	return Quaternion(Vector3.BACK, deg_to_rad(_staff_poses.right_palm_grip_tilt_degrees))
-
-func _workshop_grasp_pose(hand: int, phase: float) -> Quaternion:
-	return WorkshopCast.sample(_workshop_cast[hand], phase) * _workshop_grasp_tilt().inverse()
-
-func _workshop_authored_weight(phase: float) -> float:
-	return smoothstep(0.0, 0.32, phase) * (1.0 - smoothstep(0.76, 1.0, phase))
-
-func _workshop_bone_pose(bone: int, base: Quaternion, phase: float, influence := 1.0) -> Quaternion:
-	if _workshop_authored:
-		return base.slerp(WorkshopCast.sample(_workshop_cast[bone], phase), _workshop_authored_weight(phase))
-	var delta := WorkshopCast.sample_cast(_workshop_cast[bone], phase)
-	return Quaternion.IDENTITY.slerp(delta, influence) * base
-
-func _release_staff_spell(seconds: float, hand_driven := false) -> void:
+func _release_staff_spell(seconds: float) -> void:
 	if _spell_released or seconds < staff_contact_time():
 		return
 	_spell_released = true
 	var gem := _back_weapon.get_node("Geometry/Gem") as Node3D
 	var direction := _back_weapon.global_basis.z.normalized()
-	if hand_driven and spell_aim_point.is_finite() and gem.global_position.distance_squared_to(spell_aim_point) > 0.000001:
-		direction = gem.global_position.direction_to(spell_aim_point)
 	spell_released.emit(gem.global_position, direction)
 
 func _staff_ready_pose() -> Transform3D:
@@ -3173,7 +3206,8 @@ func animation_action_context() -> StringName:
 
 func animation_action_occupied() -> PackedStringArray:
 	var occupied := PackedStringArray()
-	if is_instance_valid(actor) and (actor.has_meta("ember_carried_item") or (actor.has_method("carried_crate") and actor.carried_crate()!=null)):
+	if is_instance_valid(actor) and actor.has_meta("ember_carried_item") and not (
+			has_shared_staff() and actor.has_method("uses_crate_magic") and actor.uses_crate_magic() and actor.carried_crate() != null):
 		return PackedStringArray(["left_arm","right_arm"])
 	var left := skeleton.get_node_or_null("LeftGripIK") as SkeletonModifier3D
 	if left != null and left.influence > 0.001:
@@ -3184,7 +3218,17 @@ func animation_action_occupied() -> PackedStringArray:
 	return occupied
 
 func sync_animation_equipment(equipment:Dictionary,inventory:Dictionary={})->void:
-	if animation_runtime!=null:animation_runtime.sync_equipment(str(equipment.get("weapon","") if equipment.get("weapon")!=null else ""),inventory)
+	if animation_runtime == null: return
+	var previous := animation_runtime.equipped_item
+	var weapon_id := str(equipment.weapon) if equipment.get("weapon") != null else ""
+	if previous != weapon_id:
+		var weapon := EmberItemCatalog.definition(weapon_id)
+		_weapon_animation_item_id = str(weapon.get("animationItemId", ""))
+	animation_runtime.sync_equipment(weapon_id, inventory, _weapon_animation_item_id)
+	if previous != animation_runtime.equipped_item:
+		_strike_after_staff_draw = false
+		_staff_ready = false
+		_staff_idle_left = 0.0
 
 func play_pickup_feedback()->String:
 	if animation_runtime==null:return ""
@@ -3197,8 +3241,8 @@ func play_pickup_feedback()->String:
 	animation_runtime.set_context(animation_context(),animation_action_occupied())
 	return animation_runtime.play(clip)
 
-func play_animation_action(clip_name: StringName) -> String:
-	if animation_runtime!=null:return animation_runtime.play(clip_name)
+func play_animation_action(clip_name: StringName, previous: Dictionary = {}, blend := -1.0) -> String:
+	if animation_runtime!=null:return animation_runtime.play(clip_name, previous, blend)
 	if not loaded or not motion.has_animation(clip_name):
 		return "Клип действия не загружен."
 	if _action_layer == null:
@@ -3211,6 +3255,9 @@ func animation_context()->StringName:
 	if _mantle_active or _cable_weight>0.0:return &"unavailable"
 	if _swimming_pose:return &"swim"
 	if _falling:return &"fall"
+	if animation_profile.is_empty():
+		if speed_mps >= 1.8 * _terrain_stride: return &"run"
+	elif speed_mps >= 1.8 and animation_profile.get("contexts",{}).has("run"):return &"run"
 	return &"walk" if speed_mps>.08 else &"stand"
 
 func set_animation_stance(clip_name:StringName)->String:
@@ -3220,8 +3267,10 @@ func _animation_marker_reached(marker:StringName,clip_name:StringName)->void:
 	animation_marker.emit(marker,clip_name)
 	if marker!=&"impact" or animation_runtime==null:return
 	var data:=AnimationAction.settings(animation_runtime.library.get_animation(clip_name))
-	if data.get("slot","")!="cast" or not is_instance_valid(animation_runtime.item):return
-	var origin:=animation_runtime.item.global_position
+	if data.get("slot","")!="cast" or animation_runtime.active_id.is_empty() or not is_instance_valid(animation_runtime.item):return
+	_spell_released = true
+	var tip := animation_runtime.mounts[animation_runtime.active_id].contacts.get("aim") as Node3D
+	var origin := tip.global_position if tip != null else animation_runtime.item.global_position
 	var direction:Vector3=(spell_aim_point-origin).normalized() if spell_aim_point.is_finite() else global_basis.z.normalized()
 	spell_released.emit(origin,direction)
 
@@ -3275,9 +3324,6 @@ func _process(dt:float)->void:
 			return
 	if _action_layer != null:
 		_action_layer.update_context(animation_action_context(), animation_action_occupied())
-	for bone: int in _workshop_cast_base:
-		skeleton.set_bone_pose_rotation(bone, _workshop_cast_base[bone])
-	_workshop_cast_base.clear()
 	avatar.position -= _crate_body_clearance
 	var bracing: bool = _crate_push_left > 0.0 and _pushed_crate != null and is_instance_valid(_pushed_crate.get_ref()) and not actor.uses_crate_magic()
 	# The exploration capsule is narrower than a forward step.
@@ -3350,7 +3396,7 @@ func _process(dt:float)->void:
 		"jog": clip_speed = _jog_clip_speed
 		"run": clip_speed = _run_clip_speed
 	if animation_runtime!=null:
-		clip_speed=_walk_clip_speed if animation_context()==&"walk" else 0.0
+		if not animation_profile.is_empty(): clip_speed=_walk_clip_speed if animation_context()==&"walk" else 0.0
 		animation_runtime.set_context(animation_context(),animation_action_occupied())
 	motion.speed_scale = clampf(speed_mps / (clip_speed * _terrain_stride), 0.45, 1.5) if clip_speed > 0.0 else 1.0
 	if next == MIXAMO_START and _custom_start:

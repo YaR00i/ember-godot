@@ -93,6 +93,7 @@ static func rebuild(props: Node3D, regions: Array) -> void:
 		if path.is_empty(): continue
 		path.miters = {}
 		path.closed = false
+		path.apron = _apron_surfaces(props, apron)
 		approaches.append(path)
 		openings.append(path)
 	# Canal approaches can be baked meshes rather than indexed road strips.
@@ -139,12 +140,13 @@ static func rebuild(props: Node3D, regions: Array) -> void:
 	for path in approaches:
 		path.host = _approach_host(path, strips)
 		path.curb = path.host.get("curb", {})
+	var junctions := _street_junctions(strips)
 	for strip in strips:
 		var road: MeshInstance3D = strip.node
 		_add_finish(road, CURBS, _curbs(strip, openings) if not strip.curb.is_empty() else null)
 		var native_finish := uses_street_finish(road)
 		if native_finish: _map_pavement(strip)
-		_add_finish(road, SEAMS, _setts(strip, strips, platforms, native_finish))
+		_add_finish(road, SEAMS, _setts(strip, junctions, platforms, native_finish))
 	for pad in platforms:
 		var paving := pad.node.get_node_or_null("Мощение") as MeshInstance3D
 		if paving != null:
@@ -588,43 +590,75 @@ static func _same_road_level(strip: Dictionary, other: Dictionary, point: Vector
 	return not is_finite(height) or absf(local.y - height) < 0.28
 
 
-static func _setts(strip: Dictionary, streets: Array[Dictionary], platforms: Array[Dictionary], native_finish: bool) -> ArrayMesh:
+static func _street_junctions(streets: Array[Dictionary]) -> Array[Dictionary]:
+	var joints: Array[Dictionary] = []
+	for strip in streets:
+		if not strip.closed:
+			_collect_street_joint(joints, streets, strip, strip.join, false)
+			_collect_street_joint(joints, streets, strip, strip.finish_join, true)
+		for ring in streets:
+			if ring.closed and ring.join.get("host", "") == strip.node.get_meta(ROAD, "") and not _ring_entry(ring, strip):
+				_add_street_joint(joints, strip, ring, _join_seam(strip, ring, ring.join.end == 1))
+	return joints
+
+
+static func _collect_street_joint(joints: Array[Dictionary], streets: Array[Dictionary], strip: Dictionary,
+		link: Dictionary, reverse: bool) -> void:
+	if link.is_empty(): return
+	for host in streets:
+		if host.node.get_meta(ROAD, "") != link.host: continue
+		if _ring_entry(host, strip): return
+		var cap: bool = link.has("end") or (reverse and link.fraction in [0.0, 1.0])
+		var vertices: PackedVector3Array = strip.vertices
+		var stride: int = strip.stride
+		var line := (vertices.slice(-stride) if reverse else vertices.slice(0, stride)) if cap else _join_seam(strip, host, reverse)
+		_add_street_joint(joints, strip, host, line)
+		return
+
+
+static func _add_street_joint(joints: Array[Dictionary], strip: Dictionary, host: Dictionary, line: PackedVector3Array) -> void:
+	if line.size() < 2 or not uses_street_finish(strip.node): return
+	var pose: Transform3D = strip.pose
+	var ends := PackedVector3Array([pose * line[0], pose * line[-1]])
+	if _seam_near_junction(strip, ends, joints): return
+	joints.append({"owner": strip.node, "host": host.node, "style": host, "line": line, "ends": ends})
+
+
+static func _seam_near_junction(strip: Dictionary, ends: PackedVector3Array, joints: Array[Dictionary]) -> bool:
+	var axis := _xz(ends[-1] - ends[0]).normalized()
+	var center := ends[0].lerp(ends[-1], 0.5)
+	for joint in joints:
+		if joint.owner != strip.node and joint.host != strip.node: continue
+		var other: PackedVector3Array = joint.ends
+		var across := _xz(other[0] - other[-1]).normalized()
+		if absf(axis.dot(across)) < 0.88: continue
+		var midpoint := other[0].lerp(other[-1], 0.5)
+		if absf(center.y - midpoint.y) > 0.16: continue
+		var projected := Geometry2D.get_closest_point_to_segment(_xz(center), _xz(other[0]), _xz(other[-1]))
+		if projected.distance_squared_to(_xz(center)) <= 0.38 ** 2: return true
+	return false
+
+
+static func _setts(strip: Dictionary, junctions: Array[Dictionary], platforms: Array[Dictionary], native_finish: bool) -> ArrayMesh:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	tool.set_smooth_group(-1)
 	var count := 0
 	if not strip.closed:
-		count += _platform_setts(tool, strip, platforms, 0)
-		count += _platform_setts(tool, strip, platforms, 1)
+		count += _platform_setts(tool, strip, platforms, 0, junctions)
+		count += _platform_setts(tool, strip, platforms, 1, junctions)
 	if not native_finish: return _finish_setts(tool, count)
 	var vertices: PackedVector3Array = strip.vertices
 	var stride: int = strip.stride
+	var pose: Transform3D = strip.pose
 	if strip.bank == null:
-		for row: int in strip.miters:
+		var bends: PackedInt32Array = strip.get("bends", PackedInt32Array())
+		for row: int in PackedInt32Array(strip.miters.keys()) + bends:
 			var line := vertices.slice(row * stride, (row + 1) * stride)
-			count += _lay_setts(tool, line, strip, {})
-		for row: int in strip.get("bends", []):
-			count += _lay_setts(tool, vertices.slice(row * stride, (row + 1) * stride), strip, {}, SETT_WIDTH * 0.5, true)
-	var join: Dictionary = strip.join
-	if not join.is_empty() and not strip.closed:
-		for host in streets:
-			if host.node.get_meta(ROAD, "") != join.host: continue
-			if _ring_entry(host, strip): break
-			var line := vertices.slice(0, stride) if join.has("end") else _join_seam(strip, host)
-			count += _lay_setts(tool, line, strip, host)
-			break
-	var finish: Dictionary = strip.finish_join
-	if not finish.is_empty():
-		for host in streets:
-			if host.node.get_meta(ROAD, "") != finish.host: continue
-			if _ring_entry(host, strip): break
-			var line := vertices.slice(vertices.size() - stride) if finish.fraction in [0.0, 1.0] else _join_seam(strip, host, true)
-			count += _lay_setts(tool, line, strip, host)
-			break
-	for ring in streets:
-		if ring.closed and ring.join.get("host", "") == strip.node.get_meta(ROAD, "") and not _ring_entry(ring, strip):
-			var line := _join_seam(strip, ring, ring.join.end == 1)
-			count += _lay_setts(tool, line, strip, ring)
+			if not _seam_near_junction(strip, PackedVector3Array([pose * line[0], pose * line[-1]]), junctions):
+				count += _lay_setts(tool, line, strip, {}, SETT_WIDTH * 0.5, bends.has(row))
+	for joint in junctions:
+		if joint.owner == strip.node: count += _lay_setts(tool, joint.line, strip, joint.style)
 	return _finish_setts(tool, count)
 
 
@@ -749,7 +783,8 @@ static func _platform_strip(paving: MeshInstance3D, pad: Dictionary, region: Dic
 	return mesh
 
 
-static func _platform_setts(tool: SurfaceTool, strip: Dictionary, platforms: Array[Dictionary], end: int) -> int:
+static func _platform_setts(tool: SurfaceTool, strip: Dictionary, platforms: Array[Dictionary], end: int,
+		junctions: Array[Dictionary]) -> int:
 	var pose: Transform3D = strip.pose
 	var vertices: PackedVector3Array = strip.vertices
 	var stride: int = strip.stride
@@ -786,6 +821,7 @@ static func _platform_setts(tool: SurfaceTool, strip: Dictionary, platforms: Arr
 		var a := _xz(pose * line[0])
 		var b := _xz(pose * line[-1])
 		pad.seams.append(PackedVector2Array([a, b]))
+		if _seam_near_junction(strip, PackedVector3Array([pose * line[0], pose * line[-1]]), junctions): return 0
 		var style := strip if not strip.curb.is_empty() else strip.merged({"curb": pad.curb}, true)
 		return _lay_setts(tool, line, style, pad, SETT_WIDTH * 0.5, false, 0.033)
 	return 0
@@ -1057,10 +1093,35 @@ static func _approach_host(path: Dictionary, streets: Array[Dictionary]) -> Dict
 	return host
 
 
+static func _apron_surfaces(props: Node3D, apron: Node) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if apron == null: return result
+	var inverse := props.global_transform.affine_inverse()
+	for slab in apron.get_children():
+		var mesh := slab.get_node_or_null("Surface") as MeshInstance3D
+		if mesh == null or mesh.mesh == null: continue
+		var pose := inverse * mesh.global_transform
+		var points := PackedVector2Array()
+		var top := -INF
+		for vertex in mesh.mesh.get_faces():
+			var at := pose * vertex
+			points.append(_xz(at))
+			top = maxf(top, at.y)
+		var outline := Geometry2D.convex_hull(points)
+		if outline.size() < 4: continue
+		outline.resize(outline.size() - 1)
+		var surface := _footprint(mesh, outline)
+		surface.merge({"pose": Transform3D.IDENTITY, "flat_y": top})
+		result.append(surface)
+	return result
+
+
 static func _finish_approach(path: Dictionary, openings: Array[Dictionary]) -> void:
 	var node: MeshInstance3D = path.node
 	var host: Dictionary = path.host
-	_add_finish(node, CURBS, _curbs(path, openings) if not path.curb.is_empty() else null)
+	var apron: Array[Dictionary] = path.apron
+	if not apron.is_empty() and path.curb.is_empty(): path.curb = CURB_PROFILES.limestone
+	_add_finish(node, CURBS, _curbs(path, openings + apron) if not path.curb.is_empty() else null)
 	_map_pavement(path)
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1069,7 +1130,17 @@ static func _finish_approach(path: Dictionary, openings: Array[Dictionary]) -> v
 	if not host.is_empty():
 		count = _lay_setts(tool, _join_seam(path, host), path, host)
 	var vertices: PackedVector3Array = path.vertices
-	count += _lay_setts(tool, vertices.slice(-int(path.stride)), path, {}, 0.0)
+	var cap := vertices.slice(-int(path.stride))
+	var threshold := _xz(path.pose * cap[0].lerp(cap[-1], 0.5))
+	var meets_apron := false
+	for slab in apron:
+		if not slab.bounds.has_point(threshold) or not Geometry2D.is_point_in_polygon(threshold, slab.outline): continue
+		meets_apron = true
+		var seam := _join_seam(path, slab, true)
+		if seam.is_empty(): continue
+		count += _lay_setts(tool, seam, path, slab)
+		break
+	if not meets_apron: count += _lay_setts(tool, cap, path, {}, 0.0)
 	_add_finish(node, SEAMS, _finish_setts(tool, count))
 
 

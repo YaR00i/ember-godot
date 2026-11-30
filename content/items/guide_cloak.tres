@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "guide_cloak"
+definition = {
+  "hpBonus": 1,
+  "iconId": "tunic",
+  "id": "guide_cloak",
+  "kind": "armor",
+  "mpBonus": 4,
+  "name": "Guide's cloak",
+  "nameRu": "Плащ проводника",
+  "notesRu": "Лёгкий плащ оставляет больше сил для приёмов.",
+  "rarity": "uncommon",
+  "sellPrice": 5,
+  "slot": "armor",
+  "stackMax": 1,
+  "useIn": "explore"
+}

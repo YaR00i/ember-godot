@@ -85,6 +85,8 @@ func setup(
 	add_child(_option_row(
 		"shop_id", "Магазин", EmberInteractionContent.shop_ids(), str(values.get("shop_id", "")),
 	))
+	add_child(_option_row("required_hero_id", "Кто может выполнить", EmberPartyState.HERO_IDS,
+		str(values.get("required_hero_id", ""))))
 	add_child(_text_row("note", "Заметка для автора", str(values.get("note", ""))))
 	_advanced_toggle = Button.new()
 	_advanced_toggle.name = "ToggleInteractAdvanced"
@@ -302,7 +304,7 @@ func _fill_option(
 ) -> void:
 	option.clear()
 	if not use_kind_labels:
-		option.add_item("— не выбрано —")
+		option.add_item("Любой герой" if field == "required_hero_id" else "— не выбрано —")
 		option.set_item_metadata(option.item_count - 1, "")
 	for value in values:
 		var value_id := str(value)
@@ -345,7 +347,7 @@ func _kind_changed(_index: int) -> void:
 		_: visible_fields = ["trigger_id", "script_id", "note"]
 	for field in _field_rows:
 		if field != "kind":
-			(_field_rows[field] as Control).visible = field in visible_fields
+			(_field_rows[field] as Control).visible = field == "required_hero_id" or field in visible_fields
 	var rules_title := get_node_or_null("LaunchRulesTitle") as Control
 	if rules_title != null:
 		rules_title.visible = _advanced_open and kind in ["door", "talk", "shop", "trigger", "custom"]
@@ -475,6 +477,8 @@ func _set_field_title(field: String, title: String) -> void:
 
 func _option_display_title(field: String, value_id: String) -> String:
 	match field:
+		"required_hero_id":
+			return EmberPartyState.hero_display_name(value_id)
 		"script_id":
 			var resolved := EmberInteractionContent.resolve_script_ref(value_id)
 			var data: Dictionary = resolved.get("data", {})
@@ -595,6 +599,7 @@ func _values() -> Dictionary:
 		"quest_status": _option_value("quest_status"),
 		"icon_id": (_inputs.get("icon_id") as LineEdit).text,
 		"condition_flag_id": (_inputs.get("condition_flag_id") as LineEdit).text,
+		"required_hero_id": _option_value("required_hero_id"),
 		"condition_expected": condition_value if typeof(condition_value) == TYPE_BOOL else true,
 		"condition_value": condition_value,
 		"fallback_script_id": _option_value("fallback_script_id"),

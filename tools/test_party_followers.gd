@@ -29,6 +29,7 @@ func _run_and_quit() -> void:
 		progress.persistence_enabled = false
 		progress.restore_enabled = false
 		progress.reset_new_game()
+		progress.set_active_hero_ids(EmberPartyState.HERO_IDS, false)
 	var sandbox: Node3D = _setup.scene.instantiate()
 	root.add_child(sandbox)
 	await process_frame

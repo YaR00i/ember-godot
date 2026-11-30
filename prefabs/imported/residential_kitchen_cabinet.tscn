@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_kitchen_cabinet/source.glb" id="1_vxyur"]
+
+[node name="residential_kitchen_cabinet" type="Node3D" unique_id=747994120]
+metadata/ember_import_source = "res://content/mesh_models/residential_kitchen_cabinet/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "counter",
+"surface": {
+"bounds": Rect2(-0.4031549, -0.2029646, 0.8063098, 0.4059292),
+"y": 0.826
+},
+"title": "Кухонная тумба"
+}
+
+[node name="Source" parent="." unique_id=37899261 instance=ExtResource("1_vxyur")]
+
+[editable path="Source"]

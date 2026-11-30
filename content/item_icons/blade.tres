@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+icon_id = "blade"
+definition = {
+  "id": "blade",
+  "nameRu": "Клинок",
+  "palette": {
+    ".": "",
+    "F": "#b67656",
+    "G": "#4a9396",
+    "H": "#f0debf",
+    "K": "#261b23",
+    "L": "#a6dfcc"
+  },
+  "rows": [
+    "................",
+    "................",
+    "............KK..",
+    "...........KHK..",
+    "..........KHGK..",
+    ".........KHGK...",
+    "........KHGK....",
+    ".......KHGK.....",
+    "....K.KHGK......",
+    "...KFKHGK.......",
+    "....KFKK........",
+    "...KFFKFK.......",
+    "..KFFK.K........",
+    "..KKK...........",
+    "................",
+    "................"
+  ],
+  "size": 16
+}

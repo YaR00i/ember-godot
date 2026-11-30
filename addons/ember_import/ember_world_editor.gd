@@ -367,7 +367,9 @@ func configure_panel_host() -> void:
 			object_parameters.visible = category.selected == 3})
 	_panel_host.register_panel("details",_detail_brush_workspace,{
 		"viewport_tools": true, "cancel": plugin._stop_scene_object_brush,
-		"closed": func(): if is_instance_valid(plugin._detail_brush): plugin._detail_brush.deactivate()})
+		"closed": func():
+			plugin._restore_detail_workspace()
+			if is_instance_valid(plugin._detail_brush): plugin._detail_brush.deactivate()})
 
 
 func can_leave_panel() -> bool:
@@ -3902,7 +3904,7 @@ func build_sidebar() -> Control:
 	if plugin != null:
 		detail_scroll.add_child(plugin._detail_brush.build_panel())
 		_button(plugin._detail_brush.panel,"Рисовать в 3D",func(): plugin._activate_detail_brush())
-		_button(plugin._detail_brush.panel,"Вернуться к покраске",func(): _panel_host.cancel_active())
+		_button(plugin._detail_brush.panel,"Закрыть кисть",func(): _panel_host.cancel_active())
 	workspace.add_child(_detail_brush_workspace); _detail_brush_workspace.hide()
 	workspace.add_child(_object_brush_workspace); _object_brush_workspace.hide()
 	_object_brush_scroll = ScrollContainer.new()
@@ -7394,6 +7396,7 @@ func commit_plan_shape(target:EmberMapLoader,id:String,shape:Dictionary)->String
 		if next.regions[index].has("plot_frame"):
 			next.regions[index].plot_frame = shape.plot_frame
 			next.regions[index].plot_size_m = shape.plot_size_m
+			if shape.has("plot_outline_m"): next.regions[index].plot_outline_m = shape.plot_outline_m
 	return commit_terrain_plan(target,next)
 
 func commit_plan_points(target:EmberMapLoader,id:String,points:PackedVector2Array)->String:

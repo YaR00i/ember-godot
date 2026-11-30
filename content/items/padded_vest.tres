@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "padded_vest"
+definition = {
+  "def": 1,
+  "hpBonus": 4,
+  "iconId": "tunic",
+  "id": "padded_vest",
+  "kind": "armor",
+  "name": "Padded vest",
+  "nameRu": "Стёганый жилет",
+  "notesRu": "Лёгкая набивка смягчает удары и даёт запас здоровья.",
+  "rarity": "uncommon",
+  "sellPrice": 5,
+  "slot": "armor",
+  "stackMax": 1,
+  "useIn": "explore"
+}

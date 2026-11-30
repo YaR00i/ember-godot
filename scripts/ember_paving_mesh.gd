@@ -36,14 +36,9 @@ static func inset_shape(zone: Dictionary) -> Dictionary:
 
 
 static func insert(base: ArrayMesh, patch: ArrayMesh, outline: PackedVector2Array, y: float) -> ArrayMesh:
-	var cutters: Array[PackedVector2Array] = []
+	var cutters := triangles(outline)
 	var bounds: Array[Rect2] = []
-	var indices := Geometry2D.triangulate_polygon(outline)
-	for first in range(0, indices.size(), 3):
-		var cutter := PackedVector2Array([outline[indices[first]], outline[indices[first + 1]], outline[indices[first + 2]]])
-		if (cutter[1] - cutter[0]).cross(cutter[2] - cutter[0]) < 0.0: cutter.reverse()
-		cutters.append(cutter)
-		bounds.append(_triangle_bounds(cutter))
+	for cutter in cutters: bounds.append(_polygon_bounds(cutter))
 	var result := ArrayMesh.new()
 	for i in base.get_surface_count(): clip_surface(result, base, i, _outside_zone.bind(cutters, bounds), y)
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, patch.surface_get_arrays(0))
@@ -56,7 +51,7 @@ static func insert(base: ArrayMesh, patch: ArrayMesh, outline: PackedVector2Arra
 static func _outside_zone(triangle: PackedVector2Array, cutters: Array[PackedVector2Array],
 		bounds: Array[Rect2]) -> Array[PackedVector2Array]:
 	var pieces: Array[PackedVector2Array] = [triangle]
-	var area := _triangle_bounds(triangle)
+	var area := _polygon_bounds(triangle)
 	for i in cutters.size():
 		if not area.intersects(bounds[i]): continue
 		var rest: Array[PackedVector2Array] = []
@@ -66,8 +61,34 @@ static func _outside_zone(triangle: PackedVector2Array, cutters: Array[PackedVec
 	return pieces
 
 
-static func _triangle_bounds(triangle: PackedVector2Array) -> Rect2:
-	return Rect2(triangle[0], Vector2.ZERO).expand(triangle[1]).expand(triangle[2])
+static func _polygon_bounds(polygon: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(polygon[0], Vector2.ZERO)
+	for point in polygon: bounds = bounds.expand(point)
+	return bounds
+
+
+static func triangles(outline: PackedVector2Array) -> Array[PackedVector2Array]:
+	var result: Array[PackedVector2Array] = []
+	var indices := Geometry2D.triangulate_polygon(outline)
+	for i in range(0, indices.size(), 3):
+		var points := PackedVector2Array([outline[indices[i]], outline[indices[i + 1]], outline[indices[i + 2]]])
+		if (points[1] - points[0]).cross(points[2] - points[0]) < 0.0: points.reverse()
+		result.append(points)
+	return result
+
+
+static func partition(pieces: Array[PackedVector2Array], outline: PackedVector2Array) -> Dictionary:
+	var inside: Array[PackedVector2Array] = []
+	var outside: Array[PackedVector2Array] = []
+	var cutters := triangles(outline)
+	var bounds: Array[Rect2] = []
+	for cutter in cutters: bounds.append(_polygon_bounds(cutter))
+	for piece in pieces:
+		if not cutters.is_empty():
+			for polygon in Geometry2D.intersect_polygons(piece, outline):
+				inside.append_array(triangles(polygon))
+		outside.append_array(_outside_zone(piece, cutters, bounds))
+	return {"inside": inside, "outside": outside}
 
 
 static func outside_path(path: PackedVector3Array, outline: PackedVector2Array) -> Array[PackedVector3Array]:

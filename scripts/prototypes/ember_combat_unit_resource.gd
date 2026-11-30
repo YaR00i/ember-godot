@@ -13,6 +13,8 @@ const SIZE_LABELS := ["", "Малый", "Средний", "Крупный"]
 
 const ActionCatalog := preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
 const AiProfileCatalog := preload("res://scripts/prototypes/ember_combat_ai_profile_catalog.gd")
+const ItemCatalog := preload("res://scripts/ember_item_catalog.gd")
+const EffectRules := preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
 
 @export_group("Боец")
 @export var unit_id := ""
@@ -44,6 +46,10 @@ const AiProfileCatalog := preload("res://scripts/prototypes/ember_combat_ai_prof
 @export var ai_profile_id := ""
 @export var loot_table: EmberCombatLootTableResource
 @export var combat_tags := PackedStringArray()
+
+@export_group("Расходники врага")
+## ID из общей библиотеки предметов и количество на одного бойца в начале боя.
+@export var combat_consumables: Dictionary[String, int] = {}
 
 @export_group("Сопротивления, %")
 @export_range(-100, 100, 1) var fire_resistance := 0
@@ -130,6 +136,7 @@ func to_definition() -> Dictionary:
 		"nextAt": prototype_next_at,
 		"statuses": {},
 		"actions": Array(action_ids),
+		"carriedItems": combat_consumables.duplicate() if team == Team.ENEMY else {},
 		"aiProfileId": ai_profile_id.strip_edges(),
 		"lootTableId": loot_table.table_id if loot_table != null else "",
 		"combatTags": Array(combat_tags),
@@ -176,6 +183,15 @@ func validation_errors(known_action_ids: PackedStringArray = PackedStringArray()
 		elif not known_action_ids.is_empty() and action_id not in known_action_ids:
 			errors.append("Действие %s отсутствует в текущем боевом каталоге." % action_id)
 		seen_actions[action_id] = true
+	if team != Team.ENEMY and not combat_consumables.is_empty():
+		errors.append("Карточка героя использует общий инвентарь отряда.")
+	for item_id in combat_consumables:
+		var item := ItemCatalog.definition(item_id)
+		var action := ActionCatalog.definition(str(item.get("combatActionId", "")))
+		if item_id != item_id.strip_edges() or not EffectRules.supports_enemy_consumable(item, action):
+			errors.append("Расходник %s должен создавать воду или масло на клетке." % item_id)
+		if int(combat_consumables[item_id]) <= 0:
+			errors.append("Количество расходника %s должно быть положительным." % item_id)
 	var clean_profile := ai_profile_id.strip_edges()
 	if team == Team.ENEMY and clean_profile.is_empty():
 		errors.append("Для врага выберите профиль AI.")
@@ -203,7 +219,7 @@ func validation_errors(known_action_ids: PackedStringArray = PackedStringArray()
 
 
 func content_signature() -> String:
-	return "|".join([
+	var signature := "|".join([
 		unit_id, display_name, team_id(), description, str(combat_level),
 		creature_type_id(), str(max_hp), str(max_mp),
 		str(strength), str(magic), str(defense), str(resistance),
@@ -218,6 +234,11 @@ func content_signature() -> String:
 		battle_color.to_html(true), portrait.resource_path if portrait != null else "",
 		str(prototype_roster_order), str(prototype_zone), str(prototype_next_at),
 	])
+	var ids := combat_consumables.keys()
+	ids.sort()
+	for item_id in ids:
+		signature += "|%s=%d" % [item_id, combat_consumables[item_id]]
+	return signature
 
 
 func behavior_summary() -> String:

@@ -67,6 +67,7 @@ var _hold_anchor: WeakRef
 var _hold_hero_id := ""
 var _hold_completion_flag := ""
 var _hold_recovery_area: WeakRef
+var _hold_position: Variant = null
 var _rejoin_hero_id := ""
 var _rejoin_area: WeakRef
 var _pipe_follower_basis: Dictionary = {}
@@ -121,7 +122,7 @@ func _physics_process(delta: float) -> void:
 		var follower := _followers[index]
 		var previous := follower.global_position
 		if hold_target != null and follower.get_meta("hero_id") == _hold_hero_id:
-			var destination := hold_target.global_position
+			var destination: Vector3 = _hold_position if _hold_position is Vector3 else hold_target.global_position
 			if _formation_path_is_clear(follower.global_position, destination):
 				var moving := follower.global_position.distance_to(destination) > 0.25
 				follower.global_position = follower.global_position.move_toward(destination, tile_size * 3.2 * delta)
@@ -183,22 +184,28 @@ func ride_vine_trail(samples: Array[Vector3], follow_delay: float) -> int:
 
 
 func request_hold(anchor: Node3D, hero_id: String, completion_flag: String, recovery_area: Area3D = null) -> bool:
-	if not can_interrupt_hold():
+	if not can_interrupt_hold() or progress_state == null or not is_instance_valid(anchor):
 		return false
-	var follower := _visuals.get(hero_id) as Node3D
-	if not is_instance_valid(follower) or follower not in _followers or progress_state == null:
+	if (hero_id not in progress_state.active_hero_ids or progress_state.combat_party_locked
+			or bool(progress_state.flags.get(completion_flag, false))):
 		return false
-	if progress_state.combat_party_locked or bool(progress_state.flags.get(completion_flag, false)):
-		return false
-	if not is_instance_valid(anchor) or follower.global_position.distance_to(anchor.global_position) > tile_size * 4.0:
-		return false
-	if not _formation_path_is_clear(follower.global_position, anchor.global_position):
-		return false
-	_forget_rest_position(follower)
+	var direct := hero_id == active_hero_id
+	if direct:
+		if not is_instance_valid(leader) or leader.global_position.distance_to(anchor.global_position) > tile_size * 1.25:
+			return false
+	else:
+		var follower := _visuals.get(hero_id) as Node3D
+		if not is_instance_valid(follower) or follower not in _followers:
+			return false
+		if (follower.global_position.distance_to(anchor.global_position) > tile_size * 4.0
+				or not _formation_path_is_clear(follower.global_position, anchor.global_position)):
+			return false
+		_forget_rest_position(follower)
 	_hold_anchor = weakref(anchor)
 	_hold_hero_id = hero_id
 	_hold_completion_flag = completion_flag
 	_hold_recovery_area = weakref(recovery_area) if recovery_area != null else null
+	_hold_position = leader.global_position if direct else null
 	return true
 
 
@@ -209,8 +216,24 @@ func assigned_to(anchor: Node3D) -> bool:
 func holding_at(anchor: Node3D) -> bool:
 	if not assigned_to(anchor):
 		return false
+	if _hold_hero_id == active_hero_id:
+		return true
 	var follower := _visuals.get(_hold_hero_id) as Node3D
-	return follower.global_position.distance_to(anchor.global_position) <= 0.25
+	var destination: Vector3 = _hold_position if _hold_position is Vector3 else anchor.global_position
+	return is_instance_valid(follower) and follower.global_position.distance_to(destination) <= 0.25
+
+
+func leader_holds(anchor: Node3D) -> bool:
+	return _hold_hero_id == active_hero_id and assigned_to(anchor)
+
+
+func interrupt_leader_hold() -> bool:
+	if _hold_hero_id != active_hero_id or _valid_hold_target() == null:
+		return true
+	if not can_interrupt_hold():
+		return false
+	release_hold()
+	return true
 
 
 func release_hold() -> void:
@@ -218,6 +241,7 @@ func release_hold() -> void:
 	_hold_hero_id = ""
 	_hold_completion_flag = ""
 	_hold_recovery_area = null
+	_hold_position = null
 
 
 func can_interrupt_hold() -> bool:
@@ -235,9 +259,13 @@ func _valid_hold_target() -> Node3D:
 	var anchor := _hold_anchor.get_ref() as Node3D
 	if anchor == null or not anchor.is_inside_tree() or progress_state.combat_party_locked:
 		return null
-	if _hold_hero_id not in progress_state.active_hero_ids or _hold_hero_id == active_hero_id:
+	if _hold_hero_id not in progress_state.active_hero_ids:
 		return null
 	if bool(progress_state.flags.get(_hold_completion_flag, false)):
+		return null
+	if _hold_hero_id == active_hero_id:
+		if _hold_position is Vector3 and leader.global_position.distance_to(_hold_position) <= tile_size * 0.5:
+			return anchor
 		return null
 	return anchor if not can_interrupt_hold() or leader.global_position.distance_to(anchor.global_position) <= tile_size * 8.0 else null
 
@@ -263,7 +291,6 @@ func set_active_hero(hero_id: String) -> String:
 	var clean_id := _normalized_hero_id(hero_id)
 	if clean_id == active_hero_id:
 		return active_hero_id
-	release_hold()
 	_rejoin_hero_id = ""
 	_rejoin_area = null
 	var previous_id := active_hero_id
@@ -272,6 +299,13 @@ func set_active_hero(hero_id: String) -> String:
 	var outgoing_yaw: float = atan2(_last_forward.x, _last_forward.z)
 	var can_transfer := is_instance_valid(incoming) and incoming.visible
 	can_transfer = can_transfer and (progress_state == null or not progress_state.has_pending_spawn_restore())
+	var hold_target := _valid_hold_target()
+	if not can_transfer or hold_target == null or (clean_id == _hold_hero_id and not holding_at(hold_target)):
+		release_hold()
+	elif previous_id == _hold_hero_id:
+		_hold_position = outgoing_position
+	elif clean_id == _hold_hero_id:
+		_hold_position = incoming.global_position
 	if leader is EmberPlayer:
 		var player := leader as EmberPlayer
 		outgoing_yaw = atan2(player.interaction_forward().x, player.interaction_forward().z)
@@ -768,6 +802,9 @@ func _refresh_labels() -> void:
 			continue
 		var hero_id := str(follower.get_meta("hero_id", ""))
 		var view: Dictionary = views_by_id.get(hero_id, {})
+		var model := follower.get_node_or_null("HeroVisual") as HeroVisual
+		if model != null and progress_state != null:
+			model.sync_animation_equipment(view.get("equipment", {}), progress_state.inventory)
 		var label := follower.get_node_or_null("Status") as Label3D
 		if label == null:
 			continue
@@ -802,13 +839,13 @@ func _sync_active_roster() -> void:
 func refresh_hero_models() -> void:
 	if not is_instance_valid(leader) or not leader.has_method("mira_outfit_selected"):
 		return
-	for hero_id in [PartyState.LEADER_ID, "mira"]:
+	for hero_id: String in _visuals:
 		var follower := _visuals.get(hero_id) as Node3D
 		if follower == null:
 			continue
 		var model := follower.get_node_or_null("HeroVisual") as HeroVisual
 		var outfit: bool = hero_id == "mira" and leader.mira_outfit_selected()
-		var avatar_scene := HeroVisual.kai_avatar() if hero_id == PartyState.LEADER_ID else null
+		var avatar_scene := HeroVisual.party_avatar(hero_id) if hero_id != "mira" else null
 		var eligible: bool = hero_id == "mira" or avatar_scene != null
 		if model != null and (not eligible or model.get_meta("mira_outfit") != outfit):
 			follower.remove_child(model)
@@ -824,6 +861,8 @@ func refresh_hero_models() -> void:
 				model.queue_free()
 				model = null
 		if model != null:
+			if progress_state != null:
+				model.sync_animation_equipment(progress_state.party_member_view(hero_id).get("equipment", {}), progress_state.inventory)
 			model.follower_velocity = Vector3.ZERO
 			model.set_process(follower.visible)
 		follower.get_node("Body").visible = model == null

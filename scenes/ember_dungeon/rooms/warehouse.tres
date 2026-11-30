@@ -1,0 +1,15 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scenes/ember_dungeon/dungeon_room_type.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Склад с плитой"
+min_size = Vector2i(12, 12)
+max_size = Vector2i(16, 14)
+shapes = 6
+door_offset = 2
+accent = Color(0.74, 0.59, 0.36, 1)
+pressure_cache = true
+reward_items = Array[String](["qingxin_tea", "leap_boots", "rain_flask", "storm_charge", "frost_salt", "lamp_oil"])
+alternate_reward_items = Array[String](["qingxin_tea", "braced_boots", "rain_flask", "storm_charge", "frost_salt", "lamp_oil"])

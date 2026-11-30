@@ -7,6 +7,19 @@ const EDITOR_SETTING := "animation_workshop/blender_executable"
 const BONE_TRACKS := [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]
 
 
+static func clip_revision(clip: Animation, rig: Skeleton3D, library: AnimationLibrary) -> String:
+	var state := {}
+	for property in clip.get_property_list():
+		if int(property.usage) & PROPERTY_USAGE_STORAGE:
+			state[property.name] = clip.get(property.name)
+	var rest := {}
+	for index in rig.get_bone_count():
+		rest[rig.get_bone_name(index)] = rig.get_bone_rest(index)
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(var_to_bytes([state,rest,preload("profile.gd").read(library)]))
+	return hash.finish().hex_encode().left(20)
+
 static func bone_track(animation: Animation, track: int, skeleton: Skeleton3D, root: Node) -> bool:
 	var path := animation.track_get_path(track)
 	var node := root if path.get_name_count() == 0 else root.get_node_or_null(NodePath(path.get_concatenated_names()))
@@ -27,6 +40,15 @@ static func export_player_clip(motion: AnimationPlayer, skeleton: Skeleton3D, so
 		clip_id: StringName, path: String, library_profile: AnimationLibrary = null) -> Error:
 	var avatar := motion.get_node(motion.root_node)
 	var copy := avatar.duplicate(0)
+	# Transport one animated skeleton. ACT opens the saved costume on its own rig.
+	var appearance: Node3D = avatar.get_meta("act_preview_visual") if avatar.has_meta("act_preview_visual") else null
+	if appearance != null and not appearance.is_ancestor_of(skeleton):
+		var extra := copy.get_node_or_null(avatar.get_path_to(appearance))
+		if extra != null: extra.free()
+		var original_visibility: Dictionary = avatar.get_meta("act_appearance_binding", {}).get("visibility", {})
+		for mesh: MeshInstance3D in original_visibility:
+			var base_mesh := copy.get_node_or_null(avatar.get_path_to(mesh)) as MeshInstance3D
+			if base_mesh != null: base_mesh.visible = original_visibility[mesh]
 	# Export only the addressed prop; other visible loadout items are not the clip's contact.
 	var assignment:=preload("action.gd").settings(source)
 	var selected_item:String=assignment.get("weapon","")
@@ -34,10 +56,36 @@ static func export_player_clip(motion: AnimationPlayer, skeleton: Skeleton3D, so
 		if String(child.name).begins_with("WorkshopItem_") and String(child.name)!="WorkshopItem_"+selected_item:
 			copy.remove_child(child);child.free()
 	var prop:=copy.get_node_or_null(NodePath("WorkshopItem_"+selected_item))
+	if not selected_item.is_empty() and prop == null:
+		var definition: Dictionary = preload("profile.gd").read(library_profile).get("items",{}).get(selected_item,{})
+		var prefab := load(definition.scene) as PackedScene if definition.has("scene") else null
+		if prefab == null:
+			copy.free()
+			return ERR_DOES_NOT_EXIST
+		prop = prefab.instantiate()
+		prop.name = "WorkshopItem_"+selected_item
+		copy.add_child(prop)
 	if prop!=null and library_profile!=null:
 		var item:Dictionary=preload("profile.gd").read(library_profile).items.get(selected_item,{})
+		for part in prop.find_children("*","Node3D",true,false):
+			var extras: Dictionary = part.get_meta("extras",{}).duplicate()
+			extras.workshop_source_path = String(prop.get_path_to(part))
+			part.set_meta("extras",extras)
 		for spec in [["WorkshopGripPrimary","primary"],["WorkshopStowPrimary","stow"]]:
 			var anchor:=Marker3D.new();anchor.name=spec[0];anchor.transform=item.get(spec[1],item.get("primary",Transform3D.IDENTITY));prop.add_child(anchor);anchor.owner=copy
+		var definition_profile := preload("profile.gd").read(library_profile)
+		var leading: String = definition_profile.grips.get(assignment.get("grip","right"),{}).get("bone","")
+		var side := "left" if leading == definition_profile.rig.roles.get("rightHand","") else "right"
+		var other: String = assignment.get("support_grip","")
+		var palm: Dictionary = definition_profile.grips.get(side if other.is_empty() else other,{})
+		for marker: Node3D in prop.find_children("*","Node3D",true,false):
+			var role := preload("item_import.gd").contact_role(marker)
+			if role.is_empty(): continue
+			var wrist := Marker3D.new()
+			wrist.name = "WorkshopWrist"+role.capitalize()
+			marker.add_child(wrist)
+			if palm.get("bone","") == definition_profile.rig.roles.get(side+"Hand",""):
+				wrist.transform = palm.frame.affine_inverse()
 	for copied_skeleton:Skeleton3D in copy.find_children("*","Skeleton3D",true,false):copied_skeleton.reset_bone_poses()
 	if copy is Skeleton3D:
 		copy.reset_bone_poses()
@@ -109,13 +157,50 @@ static func export_player_clip(motion: AnimationPlayer, skeleton: Skeleton3D, so
 		var markers:={}
 		for marker in source.get_marker_names():markers[String(marker)]=source.get_marker_time(marker)
 		var metadata:={"format":"animation-workshop-clip","version":1,"markers":markers,"item_id":selected_item}
+		if not assignment.get("bones", []).is_empty(): metadata.action_bones = assignment.bones
+		if source.has_meta(&"workshop_pose_curves"):
+			metadata.pose_curves = source.get_meta(&"workshop_pose_curves")
+		if source.has_meta(&"workshop_pose_waypoints"):
+			metadata.pose_waypoints = source.get_meta(&"workshop_pose_waypoints")
 		if library_profile!=null:
 			var profile:=preload("profile.gd").read(library_profile)
+			metadata.contact_frames = contact_frames(profile, assignment, skeleton, avatar)
+			metadata.item_scene = profile.items.get(selected_item,{}).get("scene","")
+			if FileAccess.file_exists(metadata.item_scene): metadata.item_scene_sha256 = FileAccess.get_sha256(metadata.item_scene)
+			metadata.support_contact = assignment.get("support_contact","off")
+			metadata.draw_keys = assignment.get("draw_keys",[])
+			metadata.regrip_keys = assignment.get("regrip_keys",[])
+			metadata.starts_held = assignment.get("slot","") in ["unequip","held","cast","strike","guard"]
 			metadata.grip_bone=profile.get("grips",{}).get(assignment.get("grip","right"),{}).get("bone","")
+			var side := "left" if metadata.grip_bone == profile.get("rig",{}).get("roles",{}).get("rightHand","") else "right"
+			var support_hand := skeleton.find_bone(profile.get("rig",{}).get("roles",{}).get(side+"Hand",""))
+			if support_hand >= 0:
+				var rest := skeleton.get_bone_global_rest(support_hand).basis
+				if skeleton!=avatar: rest=_relative_transform(skeleton,avatar).basis*rest
+				var q := rest.orthonormalized().get_rotation_quaternion()
+				metadata.support_rest=[q.w,q.x,q.y,q.z]
 			metadata.holster_bone=profile.get("holsters",{}).get(assignment.get("holster","back"),{}).get("bone","")
 		FileAccess.open(path+".json",FileAccess.WRITE).store_string(JSON.stringify(metadata))
 	copy.free()
 	return error
+
+## Published contact in model rest axes. Blender resolves it on the editable
+## rig directly, independently of the animation sampled at a grip marker.
+static func contact_frames(profile: Dictionary, assignment: Dictionary, rig: Skeleton3D, root: Node) -> Dictionary:
+	var frames := {}
+	for kind: String in ["grip", "holster"]:
+		var binding: Dictionary = profile.get(kind + "s", {}).get(assignment.get(kind, "right" if kind == "grip" else "back"), {})
+		var bone := rig.find_bone(binding.get("bone", ""))
+		if bone < 0 or not binding.has("frame"): continue
+		var rest := rig.get_bone_global_rest(bone).basis
+		if rig != root: rest = _relative_transform(rig, root).basis * rest
+		var frame: Transform3D = Transform3D(rest, Vector3.ZERO) * binding.frame
+		var rows := []
+		for i in 3:
+			rows.append([frame.basis.x[i], frame.basis.y[i], frame.basis.z[i], frame.origin[i]])
+		rows.append([0, 0, 0, 1])
+		frames[kind + "_bone"] = {"bone":binding.bone, "frame":rows}
+	return frames
 
 static func _relative_transform(node:Node3D,root:Node3D)->Transform3D:
 	var frame:=node.transform;var parent:=node.get_parent()
@@ -129,8 +214,8 @@ static func _export_bone_pose(skeleton:Skeleton3D,bone:int)->Transform3D:
 	return pose
 
 static func _bake_prop(root:Node3D,prop:Node3D,output:Animation,source:Animation,profile:Dictionary,assignment:Dictionary)->void:
-	var skeleton:Skeleton3D=root.find_children("*","Skeleton3D",true,false)[0]
-	var skeleton_frame:=_relative_transform(skeleton,root)
+	var skeleton:Skeleton3D=root if root is Skeleton3D else root.find_children("*","Skeleton3D",true,false)[0]
+	var skeleton_frame:=Transform3D.IDENTITY if skeleton==root else _relative_transform(skeleton,root)
 	var id:String=assignment.get("weapon","")
 	if not profile.items.has(id):return
 	var grip:Dictionary=profile.grips.get(assignment.get("grip","right"),{})
@@ -170,17 +255,34 @@ static func import_clip(workshop: Node, original: Animation, clip_id: StringName
 
 
 static func import_player_clip(motion: AnimationPlayer, skeleton: Skeleton3D, original: Animation,
-		clip_id: StringName, path: String, existing_channels_only := false) -> Animation:
+		clip_id: StringName, path: String, existing_channels_only := false, keep_rest_tracks := false) -> Animation:
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(path, state) != OK:
 		return null
-	var imported := document.generate_scene(state, 60.0)
+	var imported := document.generate_scene(state, 60.0, false, not (existing_channels_only or keep_rest_tracks))
 	if imported == null:
 		return null
-	var result := _merge_bones(motion, skeleton, imported, original, clip_id, existing_channels_only)
+	var result := _merge_bones(motion, skeleton, imported, original, clip_id, existing_channels_only, authored_channels(path))
 	imported.free()
-	if result!=null:sidecar_markers(result,path)
+	if result!=null:
+		sidecar_markers(result,path)
+		var assignment := preload("action.gd").settings(result)
+		if FileAccess.file_exists(path+".json"):
+			var metadata: Variant = JSON.parse_string(FileAccess.get_file_as_string(path+".json"))
+			if metadata is Dictionary and metadata.get("pose_curves") is Dictionary:
+				result.set_meta(&"workshop_pose_curves", metadata.pose_curves)
+			if metadata is Dictionary and metadata.get("pose_waypoints") is Dictionary:
+				result.set_meta(&"workshop_pose_waypoints", metadata.pose_waypoints)
+			if not assignment.get("weapon","").is_empty() and metadata is Dictionary and metadata.get("item_id","")==assignment.weapon:
+				var updated := assignment.duplicate(true)
+				if metadata.has("regrip_keys"):
+					if not preload("regrip.gd").valid(metadata.regrip_keys): return null
+					updated.regrip_keys = metadata.regrip_keys
+				updated.bones = held_arm_mask(result, updated, skeleton, authored_channels(path))
+				if preload("action.gd").valid_contact_keys(metadata.get("draw_keys")): updated.draw_keys=metadata.draw_keys
+				if metadata.get("support_contact") in ["off","secondary","draw"]: updated.support_contact=metadata.support_contact
+				result.set_meta(preload("action.gd").META,updated)
 	return result
 
 
@@ -209,7 +311,7 @@ static func import_new_clip(workshop: Node, path: String) -> Animation:
 
 
 static func _merge_bones(motion: AnimationPlayer, target: Skeleton3D, imported: Node, original: Animation,
-		clip_id: StringName, existing_channels_only := false) -> Animation:
+		clip_id: StringName, existing_channels_only := false, authored: Dictionary = {}) -> Animation:
 	var players := imported.find_children("*", "AnimationPlayer", true, false)
 	var skeletons := imported.find_children("*", "Skeleton3D", true, false)
 	if players.size() != 1 or skeletons.size() != 1:
@@ -228,6 +330,7 @@ static func _merge_bones(motion: AnimationPlayer, target: Skeleton3D, imported: 
 	result.length = clip.length
 	var transferred := 0
 	var original_tracks := {}
+	var mask: Variant = preload("action.gd").settings(original).get("bones", [])
 	if existing_channels_only:
 		var target_root := motion.get_node(motion.root_node)
 		for track in original.get_track_count():
@@ -243,11 +346,11 @@ static func _merge_bones(motion: AnimationPlayer, target: Skeleton3D, imported: 
 		var path := NodePath("%s:%s" % [target_path, bone])
 		var type := clip.track_get_type(track)
 		var old: int = original_tracks.get([bone, type], -1) if existing_channels_only else result.find_track(path, type)
-		if existing_channels_only and old < 0:
+		if existing_channels_only and (old < 0 or (not mask.is_empty() and String(bone) not in mask)) and not channel_was_edited(authored,bone,type):
 			continue
 		if to < 0 or not _compatible_bone(source_skeleton, from, target, to):
 			return null
-		if existing_channels_only:
+		if existing_channels_only and old >= 0:
 			for key in range(result.track_get_key_count(old) - 1, -1, -1):
 				result.track_remove_key(old, key)
 			for key in clip.track_get_key_count(track):
@@ -265,6 +368,37 @@ static func _merge_bones(motion: AnimationPlayer, target: Skeleton3D, imported: 
 		transferred += 1
 	return result if transferred > 0 else null
 
+## A grip may originally animate just the fingers. Explicitly posed arm channels
+## become part of the held layer, while the rest of the body follows locomotion.
+static func held_arm_mask(clip: Animation, slot: Dictionary, rig: Skeleton3D, authored: Dictionary) -> PackedStringArray:
+	var bones := PackedStringArray(slot.get("bones", []))
+	if authored.is_empty() or slot.get("role") != "stance" or slot.get("slot") != "held": return bones
+	var groups: Dictionary = preload("profile.gd").describe_rig(rig).groups
+	for track in clip.get_track_count():
+		var path := clip.track_get_path(track)
+		if path.get_subname_count() != 1 or not clip.track_is_enabled(track) or not clip.track_get_key_count(track): continue
+		var bone := String(path.get_subname(0))
+		if bone in bones or (bone not in groups.left_arm and bone not in groups.right_arm): continue
+		if channel_was_edited(authored, bone, clip.track_get_type(track)): bones.append(bone)
+	return bones
+
+
+static func authored_channels(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path+".json"): return {}
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path+".json"))
+	if not data is Dictionary: return {}
+	var channels: Dictionary = data.get("pose_channels", {}).duplicate(true)
+	for bone in data.get("pose_waypoints", {}):
+		for kind in data.pose_waypoints[bone]:
+			if data.pose_waypoints[bone][kind].is_empty(): continue
+			if not channels.has(bone): channels[bone] = []
+			if kind not in channels[bone]: channels[bone].append(kind)
+	return channels
+
+static func channel_was_edited(channels: Dictionary, bone: StringName, type: int) -> bool:
+	var key: String = {Animation.TYPE_POSITION_3D:"position",Animation.TYPE_ROTATION_3D:"rotation",Animation.TYPE_SCALE_3D:"scale"}.get(type,"")
+	return not key.is_empty() and key in channels.get(String(bone),[])
+
 static func sidecar_markers(clip:Animation,path:String)->void:
 	if not FileAccess.file_exists(path+".json"):return
 	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(path+".json"))
@@ -279,7 +413,10 @@ static func sidecar_binding(path:String,target:Skeleton3D,key:String)->Dictionar
 	if not FileAccess.file_exists(path+".json"):return {}
 	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(path+".json"))
 	if not data is Dictionary or not data.has(key):return {}
-	var grip:Dictionary=data[key];var bone:=target.find_bone(grip.get("bone",""))
+	var grip: Variant = data[key]
+	if not grip is Dictionary or not grip.get("bone") is String: return {}
+	if preload("returned_item_template.gd").read_matrix(grip.get("rest")) == null or preload("returned_item_template.gd").read_matrix(grip.get("frame")) == null: return {}
+	var bone:=target.find_bone(grip.bone)
 	if bone<0:return {}
 	var axis:=Transform3D(Basis(Vector3.RIGHT,-PI/2),Vector3.ZERO)
 	var source_rest:=axis*_row_matrix(grip.rest);var source_frame:=_row_matrix(grip.frame)
@@ -288,7 +425,57 @@ static func sidecar_binding(path:String,target:Skeleton3D,key:String)->Dictionar
 	# New sidecars label Blender Z-up explicitly; legacy unlabelled frames retain
 	# their old interpretation instead of silently rotating authored bindings.
 	var item_axes:=axis.basis.inverse() if grip.get("frame_axes","")=="blender_z_up" else Basis.IDENTITY
-	return {"bone":String(grip.bone),"frame":Transform3D(rest.basis.inverse()*source_rest.basis*source_frame.basis*item_axes,rest.basis.inverse()*source_rest.basis*source_frame.origin),"title":"Хват из Blender" if key=="grip" else "Крепление из Blender","source":"Blender saved contact"}
+	return {"authored":true,"bone":String(grip.bone),"frame":Transform3D(rest.basis.inverse()*source_rest.basis*source_frame.basis*item_axes,rest.basis.inverse()*source_rest.basis*source_frame.origin),"title":"Хват из Blender" if key=="grip" else "Крепление из Blender","source":"Blender saved contact"}
+
+# Explicitly captured bindings are item-specific so a correction to a sword
+# does not move every object that uses the default right-hand socket.
+static func returned_profile(library: AnimationLibrary, clip: Animation, rig: Skeleton3D, path: String) -> Dictionary:
+	var result := returned_item_profile(library, clip, rig, path, library.resource_path)
+	return result.get("profile", {})
+
+
+static func returned_item_profile(library: AnimationLibrary, clip: Animation, rig: Skeleton3D, path: String, library_file: String, author_rig: Skeleton3D = null) -> Dictionary:
+	var profile := preload("profile.gd").read(library)
+	var assignment := preload("action.gd").settings(clip).duplicate(true)
+	var item: String = assignment.get("weapon","")
+	var metadata: Variant = JSON.parse_string(FileAccess.get_file_as_string(path+".json")) if FileAccess.file_exists(path+".json") else {}
+	if not metadata is Dictionary: return {"error":"Не удалось прочитать данные предмета из Blender."}
+	if not profile.get("items",{}).has(item):
+		if metadata.has("item_fit"):
+			return {"error":"Форма предмета принадлежит библиотеке с его заготовкой. Открой клип этой библиотеки для возврата формы. Рабочая сцена сохранена."}
+		return {}
+	var updated := profile.duplicate(true)
+	var fit: Dictionary = preload("returned_item_template.gd").apply(profile.items[item],item,metadata,path,library_file)
+	if fit.has("error"): return fit
+	var changed := fit.has("item")
+	if changed: updated.items[item] = fit.item
+	var size_adjustments = metadata.item_fit.get("socket_scale", {}) if metadata.get("item_fit") is Dictionary else {}
+	if not size_adjustments is Dictionary: return {"error":"Некорректный масштаб точек крепления."}
+	for kind in ["grip","holster"]:
+		var binding := sidecar_binding(path, author_rig if author_rig != null else rig, kind)
+		if not binding.is_empty() and author_rig != null and author_rig != rig:
+			# Store contacts in library proportions. Playback adapts them to each actor.
+			binding = preload("character_import.gd").adapt_binding(binding, author_rig, rig)
+		if binding.is_empty():
+			if metadata.has(kind): return {"error":"Не удалось сопоставить сохранённую точку крепления с костью: "+kind}
+			continue
+		var factor = size_adjustments.get(kind,1.0)
+		if not (factor is float or factor is int) or not is_finite(float(factor)) or factor <= 0: return {"error":"Некорректный масштаб точки: "+kind}
+		if factor != 1.0:
+			var frame: Transform3D = binding.frame
+			frame.basis = frame.basis.scaled(Vector3.ONE / float(factor))
+			binding.frame = frame
+		var key := item+"_mount"
+		var section := "holsters"
+		if kind=="grip":
+			key = item+("_left" if binding.bone==profile.rig.roles.get("leftHand","") else "_right")
+			section="grips"
+		updated[section][key]=binding
+		assignment[kind]=key
+		if updated.get("loadout",{}).has(item): updated.loadout[item][kind]=key
+		changed=true
+	if changed: clip.set_meta(preload("action.gd").META,assignment)
+	return {"profile":updated} if changed else {}
 
 static func _row_matrix(rows:Array)->Transform3D:
 	return Transform3D(Basis(Vector3(rows[0][0],rows[1][0],rows[2][0]),Vector3(rows[0][1],rows[1][1],rows[2][1]),Vector3(rows[0][2],rows[1][2],rows[2][2])),Vector3(rows[0][3],rows[1][3],rows[2][3]))

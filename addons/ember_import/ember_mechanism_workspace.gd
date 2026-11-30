@@ -13,6 +13,8 @@ const Model = preload("res://scripts/ember_mechanism_graph.gd")
 const Notes = preload("res://scripts/ember_mechanism_notes.gd")
 const Groups = preload("res://scripts/ember_mechanism_groups.gd")
 const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+const GraphPreview = preload("res://addons/ember_import/ember_mechanism_preview.gd")
+const ItemParameters := preload("res://scripts/ember_item_parameters.gd")
 var _scene: WeakRef
 var _circuit: WeakRef
 var _actions: RefCounted
@@ -53,6 +55,10 @@ var _weight: SpinBox
 var _actor_weight: SpinBox
 var _hold: SpinBox
 var _pulses: SpinBox
+var _input_count: SpinBox
+var _active_required: SpinBox
+var _reset_on_wrong: CheckBox
+var _logic_help: Label
 var _presence_tag: LineEdit
 var _lift: SpinBox
 var _selected := ""
@@ -79,6 +85,18 @@ var _template_file: FileDialog
 var _open_group := ""
 var _membership := {}
 var _group_back: Button
+var _preview := GraphPreview.new()
+var _preview_toggle: CheckButton
+var _preview_controls: HFlowContainer
+var _preview_summary: Label
+var _preview_elapsed := 0.0
+var _property_picker: OptionButton
+var _element_picker: OptionButton
+var _code_value: LineEdit
+var _quest_picker: OptionButton
+var _goal_picker: OptionButton
+var _graph_host: WeakRef
+var _expand_graph_button: Button
 
 func _init() -> void:
 	visible = false
@@ -194,7 +212,8 @@ func _build() -> void:
 	fields.add_child(_ease_door_motion)
 	_ease_door_motion.toggled.connect(func(_on): _capture_form())
 	_socket_item = _field_picker(fields, "Ключевой предмет", "MechanismSocketItem")
-	_companion_hero = _field_picker(fields, "Кто держит рычаг", "MechanismCompanionHero")
+	_build_object_conditions(fields)
+	_companion_hero = _field_picker(fields, "Кто может удерживать", "MechanismCompanionHero")
 	_companion_latch = _field_picker(fields, "Фиксатор прохода", "MechanismCompanionLatch")
 	_companion_area = _field_picker(fields, "Зона восстановления", "MechanismCompanionArea")
 	_companion_area.tooltip_text = "Включи дальнюю сторону и сам проход. До фиксации загрузка вернёт отряд к безопасной точке."
@@ -211,6 +230,18 @@ func _build() -> void:
 	_hold = _number(fields, "После выключения входа, секунд", "MechanismHold", 0.05, 120.0, 3.0)
 	_pulses = _number(fields, "Нужно импульсов", "MechanismPulses", 1, 999, 3)
 	_pulses.step = 1
+	_input_count = _number(fields, "Количество входов", "MechanismInputCount", 2, 8, 3)
+	_input_count.step = 1
+	_active_required = _number(fields, "Сколько должно быть активно", "MechanismActiveRequired", 1, 8, 2)
+	_active_required.step = 1
+	_reset_on_wrong = CheckBox.new()
+	_reset_on_wrong.text = "Сбрасывать при неверном шаге"
+	_reset_on_wrong.button_pressed = true
+	_reset_on_wrong.toggled.connect(func(_on: bool): _capture_form())
+	fields.add_child(_reset_on_wrong)
+	_logic_help = Label.new()
+	_logic_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fields.add_child(_logic_help)
 	var tag_label := Label.new()
 	tag_label.text = "Метка тела"
 	fields.add_child(tag_label)
@@ -259,27 +290,55 @@ func _build() -> void:
 	)
 func mount_graph(host: Control) -> void:
 	_embedded = true
+	_graph_host = weakref(host)
 	_editor_body.reparent(host)
 	_editor_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_graph.custom_minimum_size.y = 320
 	_graph.resized.connect(_queue_fit_graph)
 	_toolbar.hide()
-	var tools := HBoxContainer.new()
+	var tools := HFlowContainer.new()
 	_editor_body.add_child(tools)
 	_editor_body.move_child(tools, 0)
 	var add := MenuButton.new()
 	add.name = "MechanismAddBlock"
-	add.text = "+ Добавить блок"
+	add.text = "+ Библиотека"
 	tools.add_child(add)
 	var menu := add.get_popup()
-	for category in [["Источники", Model.SOURCE_KINDS], ["Логика", Model.LOGIC_KINDS], ["Действия", Model.ACTION_KINDS]]:
+	for category in [
+		["События объектов", Model.OUTPUT_LABELS],
+		["Условия", ["all", "any", "not", "threshold"]],
+		["Время", ["delay", "hold", "pulse"]],
+		["Память и порядок", ["latch", "counter", "sequence"]],
+		["Действия с объектами", Model.ACTION_KINDS],
+	]:
 		menu.add_separator(category[0])
 		for kind in category[1]:
-			menu.add_item(str(Model.LABELS[kind]))
+			var caption: String = Model.LABELS[kind]
+			if category[0] == "События объектов": caption += " · " + Model.output_label(kind)
+			if category[0] == "Действия с объектами": caption += " · " + " / ".join(Model.Catalog.actions(kind))
+			menu.add_item(caption)
 			menu.set_item_metadata(menu.item_count - 1, kind)
+			menu.set_item_tooltip(menu.item_count - 1, str(Model.EXPLANATIONS.get(kind, "")))
 	menu.index_pressed.connect(func(index): block_requested.emit(str(menu.get_item_metadata(index))))
 	var fit := _button(tools, "Вся схема", fit_graph)
 	fit.tooltip_text = "Показать все карточки текущего механизма"
+	_expand_graph_button = _button(tools, "Развернуть", _toggle_graph_window)
+	_expand_graph_button.clip_text = false
+	close_requested.connect(collapse_graph_window)
+	_preview_toggle = CheckButton.new()
+	_preview_toggle.text = "Проба сигналов"
+	_preview_toggle.tooltip_text = "Включай источники и смотри, какие условия пропускают сигнал."
+	_preview_toggle.toggled.connect(_set_graph_preview)
+	tools.add_child(_preview_toggle)
+	_preview_controls = HFlowContainer.new()
+	_editor_body.add_child(_preview_controls)
+	_editor_body.move_child(_preview_controls, 1)
+	_preview_controls.hide()
+	_preview_summary = Label.new()
+	_preview_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_editor_body.add_child(_preview_summary)
+	_editor_body.move_child(_preview_summary, 2)
+	_preview_summary.hide()
 	if Engine.is_editor_hint():
 		_template_menu = MenuButton.new()
 		_template_menu.name = "MechanismTemplates"
@@ -293,12 +352,32 @@ func mount_graph(host: Control) -> void:
 			commands.set_item_disabled(0, circuit == null or circuit.components().is_empty())
 		)
 		commands.id_pressed.connect(func(id): _open_template_file(id == 0))
+		var examples := MenuButton.new()
+		examples.name = "MechanismExamples"
+		examples.text = "Примеры"
+		tools.add_child(examples)
+		var choices := examples.get_popup()
+		for example in [
+			["Лампа от рычага", "example_lever_lamp"],
+			["Мост на время", "example_timed_bridge"],
+			["Решётка с запретной плитой", "example_forbidden_plate"],
+			["Плиты, мост и приёмник", "example_light_chain"],
+			["Лоток, лёд и мост", "example_frozen_tray"],
+			["Шар, зарядник и квестовая дверь", "example_orb_quest"],
+		]:
+			choices.add_item(example[0])
+			choices.set_item_metadata(choices.item_count - 1, TEMPLATE_DIR.path_join(example[1] + ".tres"))
+		choices.index_pressed.connect(func(index: int):
+			var circuit := _insert_template(str(choices.get_item_metadata(index)))
+			if circuit != null:
+				_set_graph_preview(true)
+				_report_template("Пощёлкай по источникам в пробе или привяжи блоки к объектам карты."))
 		_mount_group_tools(tools)
 		var note := _button(tools, "+ Заметка", _edit_note)
 		note.name = "MechanismAddNote"
 		note.tooltip_text = "Добавить заметку на открытую схему"
 	var hint := Label.new()
-	hint.text = "Перетащи провод от выхода к нужному входу"
+	hint.text = "Соедини выход и вход"
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tools.add_child(hint)
@@ -431,7 +510,7 @@ func _edit_group(group: Dictionary) -> void:
 		add.add_item("Добавить вход…" if side == "inputs" else "Добавить выход…")
 		for id in members:
 			var row := _row(str(id))
-			var count := Model.inputs(str(row.kind)) if side == "inputs" else int(Model.output(str(row.kind)))
+			var count := Model.inputs(str(row.kind), row) if side == "inputs" else int(Model.output(str(row.kind)))
 			for port in count:
 				if Groups.port_index(group[side], str(id), port) >= 0: continue
 				if side == "inputs" and _document.links.any(func(link): return str(link.to) == str(id) and int(link.port) == port): continue
@@ -722,6 +801,27 @@ func reveal_graph() -> void:
 	if circuit != null and (_revealed_circuit == null or _revealed_circuit.get_ref() != circuit):
 		_queue_fit_graph()
 
+func _toggle_graph_window() -> void:
+	if _editor_body.get_parent() == self:
+		collapse_graph_window()
+		return
+	_editor_body.reparent(self)
+	_editor_body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_expand_graph_button.text = "Вернуть вниз"
+	popup_centered_clamped(Vector2i(1440, 820), 0.9)
+	_queue_fit_graph()
+
+
+func collapse_graph_window() -> void:
+	if not _embedded or not is_instance_valid(_editor_body) or _editor_body.get_parent() != self: return
+	var host := _graph_host.get_ref() as Control
+	if host == null: return
+	_editor_body.reparent(host)
+	_expand_graph_button.text = "Развернуть"
+	hide()
+	_queue_fit_graph()
+
+
 func _queue_fit_graph() -> void:
 	if _fit_queued or not _graph.is_visible_in_tree():
 		return
@@ -756,11 +856,14 @@ func fit_graph() -> void:
 
 func _display_positions(document: Dictionary) -> Dictionary:
 	var positions := {}
+	var heights := {}
 	var used: Array[Rect2] = []
 	var overlap := false
 	for row in document.nodes:
 		var at: Vector2 = row.get("position", Vector2.ZERO)
-		var card := Rect2(at, Vector2(218, 86))
+		var height := 66 + 24 * maxi(1, Model.inputs(str(row.kind), row))
+		heights[str(row.id)] = height
+		var card := Rect2(at, Vector2(218, height))
 		for previous in used:
 			if card.intersects(previous):
 				overlap = true
@@ -778,9 +881,9 @@ func _display_positions(document: Dictionary) -> Dictionary:
 	var lanes := {}
 	for id in order:
 		var rank := int(ranks.get(id, 0))
-		var lane := int(lanes.get(rank, 0))
-		positions[id] = Vector2(32 + rank * 300, 32 + lane * 136)
-		lanes[rank] = lane + 1
+		var y := float(lanes.get(rank, 32.0))
+		positions[id] = Vector2(32 + rank * 300, y)
+		lanes[rank] = y + maxf(136.0, float(heights[id]) + 28.0)
 		for link in document.links:
 			if str(link.from) == id:
 				var destination := str(link.to)
@@ -852,7 +955,7 @@ func _button(parent: Node, label: String, callback: Callable) -> Button:
 	button.clip_text = true; button.tooltip_text = label
 	button.pressed.connect(callback)
 	parent.add_child(button)
-	if parent is HBoxContainer:
+	if parent is HBoxContainer or parent is HFlowContainer:
 		button.custom_minimum_size.x = button.get_theme_font("font").get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, button.get_theme_font_size("font_size")).x + 24
 	return button
 func _field_picker(parent: Node, title_text: String, node_name: String) -> OptionButton:
@@ -863,6 +966,121 @@ func _field_picker(parent: Node, title_text: String, node_name: String) -> Optio
 	picker.fit_to_longest_item = false
 	parent.add_child(picker)
 	return picker
+
+
+func _build_object_conditions(fields: VBoxContainer) -> void:
+	_property_picker = _field_picker(fields, "Параметр предмета", "MechanismProperty")
+	_element_picker = _field_picker(fields, "Значение", "MechanismElement")
+	_code_value = LineEdit.new()
+	_code_value.name = "MechanismCode"
+	_code_value.placeholder_text = "Значение от 0 до 999999"
+	fields.add_child(_code_value)
+	_quest_picker = _field_picker(fields, "Квест", "MechanismQuest")
+	_goal_picker = _field_picker(fields, "Цель", "MechanismQuestObjective")
+	_property_picker.item_selected.connect(func(_index):
+		_fill_parameter_values(str(_property_picker.get_selected_metadata()), "")
+		_code_value.text = "0"
+		_show_property_value()
+		_capture_form())
+	_quest_picker.item_selected.connect(func(_index):
+		_fill_goal_picker("")
+		_capture_form())
+	_element_picker.item_selected.connect(func(_index): _capture_form())
+	_goal_picker.item_selected.connect(func(_index): _capture_form())
+	_code_value.text_changed.connect(func(_value): _capture_form())
+
+
+func _show_property_value() -> void:
+	var code := ItemParameters.is_integer(str(_property_picker.get_selected_metadata()))
+	_element_picker.visible = _property_picker.visible and not code
+	_element_picker.get_meta("field_label").visible = _element_picker.visible
+	_code_value.visible = _property_picker.visible and code
+
+
+func _fill_parameter_values(property: String, selected: String) -> void:
+	_element_picker.clear()
+	if ItemParameters.is_integer(property): return
+	_element_picker.add_item("— выбери значение —")
+	_element_picker.set_item_metadata(0, "")
+	var definition := ItemParameters.definition(property)
+	if definition != null:
+		for value in definition.values:
+			_element_picker.add_item(str(value.label))
+			_element_picker.set_item_metadata(_element_picker.item_count - 1, str(value.id))
+	_select_saved_parameter(_element_picker, selected)
+
+
+func _select_saved_parameter(picker: OptionButton, id: String) -> void:
+	for index in picker.item_count:
+		if picker.get_item_metadata(index) == id:
+			picker.select(index)
+			return
+	picker.add_item("Не найдено · " + id)
+	picker.set_item_metadata(picker.item_count - 1, id)
+	picker.select(picker.item_count - 1)
+
+
+func _fill_goal_picker(selected: String) -> void:
+	var quest_id := str(_quest_picker.get_selected_metadata())
+	_goal_picker.clear()
+	_goal_picker.add_item("— выбери цель —")
+	_goal_picker.set_item_metadata(0, "")
+	for objective in EmberQuestCatalog.definition(quest_id).get("objectives", []):
+		if str(_kind.get_selected_metadata()) == "quest_goal" and objective.get("progressMode", "flag") != "flag": continue
+		_goal_picker.add_item(str(objective.get("textRu", objective.id)))
+		_goal_picker.set_item_metadata(_goal_picker.item_count - 1, str(objective.id))
+	_choose(_goal_picker, selected)
+
+
+func _fill_object_conditions(kind: String, row: Dictionary) -> void:
+	var property_role := kind in Model.Catalog.PROPERTY_KINDS
+	_property_picker.visible = property_role
+	_property_picker.get_meta("field_label").visible = property_role
+	var rule: Dictionary = row.get("property_rule", {})
+	if property_role:
+		var property := str(rule.get("property", "element"))
+		_property_picker.clear()
+		var definitions := ItemParameters.definitions()
+		for id in definitions:
+			_property_picker.add_item(definitions[id].display_name)
+			_property_picker.set_item_metadata(_property_picker.item_count - 1, id)
+		_select_saved_parameter(_property_picker, property)
+		var numeric := ItemParameters.is_integer(property)
+		_fill_parameter_values(property, str(rule.get("value", "ice" if property == "element" else "")))
+		_code_value.text = str(rule.get("value", 0)) if numeric else "0"
+	_show_property_value()
+	var quest_role := kind in Model.Catalog.QUEST_KINDS
+	for picker in [_quest_picker, _goal_picker]:
+		picker.visible = quest_role
+		picker.get_meta("field_label").visible = quest_role
+	if quest_role:
+		var binding: Dictionary = row.get("quest_binding", {})
+		_quest_picker.clear()
+		_quest_picker.add_item("— выбери квест —")
+		_quest_picker.set_item_metadata(0, "")
+		for id in EmberQuestCatalog.ids():
+			_quest_picker.add_item(str(EmberQuestCatalog.definition(id).get("titleRu", id)))
+			_quest_picker.set_item_metadata(_quest_picker.item_count - 1, id)
+		_choose(_quest_picker, str(binding.get("quest", "")))
+		_fill_goal_picker(str(binding.get("objective", "")))
+
+
+func _read_object_conditions(row: Dictionary) -> void:
+	row.erase("property_rule")
+	row.erase("quest_binding")
+	if row.kind in Model.Catalog.PROPERTY_KINDS:
+		var key := str(_property_picker.get_selected_metadata())
+		var value: Variant
+		if ItemParameters.is_integer(key):
+			var code := _code_value.text.strip_edges()
+			value = int(code) if code.is_valid_int() else code
+		else:
+			value = _element_picker.get_selected_metadata()
+		row["property_rule"] = {"property": key, "value": value}
+	if row.kind in Model.Catalog.QUEST_KINDS:
+		var quest := str(_quest_picker.get_selected_metadata())
+		var goal := str(_goal_picker.get_selected_metadata())
+		row["quest_binding"] = {"quest": quest, "objective": goal} if not quest.is_empty() or not goal.is_empty() else {}
 func _number(parent: Node, text: String, node_name: String, minimum: float, maximum: float, value: float) -> SpinBox:
 	var label := Label.new(); label.text = text; parent.add_child(label)
 	var number := SpinBox.new(); number.name = node_name
@@ -893,14 +1111,17 @@ func _render() -> void:
 	var circuit := root_circuit()
 	if circuit == null:
 		_document = {}
-		_message.text = "Выбери объект и назначь ему роль, чтобы начать схему." if _embedded else "В сцене нет механизма. Нажми «Создать набор»."
+		_message.text = "Открой «Примеры» или свяжи свои объекты в 3D." if _embedded else "В сцене нет механизма. Нажми «Создать набор»."
 		_message.show()
 		_layout_circuit = null
 		_open_group = ""
+		_set_graph_preview(false)
+		if is_instance_valid(_preview_toggle): _preview_toggle.disabled = true
 		if is_instance_valid(_group_back): _group_back.hide()
 		return
 	_document = circuit.snapshot()
 	var switched: bool = _layout_circuit == null or _layout_circuit.get_ref() != circuit
+	if is_instance_valid(_preview_toggle): _preview_toggle.disabled = false
 	var open := _group(_open_group)
 	if open.is_empty():
 		_open_group = ""
@@ -931,7 +1152,7 @@ func _render() -> void:
 		_graph.add_child(node)
 		if _embedded:
 			var kind := str(row.kind)
-			var category := "Логика"
+			var category := "Логика · " + str(Model.LABELS[kind])
 			var tint := Color("b9acd9")
 			if Model.needs_object(kind):
 				category = "Источник" if kind in Model.SOURCE_KINDS else "Действие"
@@ -947,12 +1168,13 @@ func _render() -> void:
 			badge.add_theme_color_override("font_color", tint)
 			badge.add_theme_font_size_override("font_size", 12)
 			node.add_child(badge)
-		for port in maxi(1, Model.inputs(str(row.kind))):
+		var input_count := Model.inputs(str(row.kind), row)
+		for port in maxi(1, input_count):
 			var slot := HBoxContainer.new()
 			slot.name = "Signal%d" % port
 			var input_label := Label.new()
 			input_label.name = "Input"
-			input_label.text = Model.input_label(str(row.kind), port) if Model.inputs(str(row.kind)) > 0 else ""
+			input_label.text = Model.input_label(str(row.kind), port) if input_count > 0 else ""
 			if not open.is_empty():
 				var input_index := Groups.port_index(open.inputs, id, port)
 				if input_index >= 0: input_label.text = str(open.inputs[input_index].label)
@@ -961,13 +1183,19 @@ func _render() -> void:
 			output_label.name = "Output"
 			output_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			output_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			output_label.text = ("Открыта →" if row.kind == "door" else "Готово →" if row.kind == "drive" else "Выход →") if port == 0 and Model.output(str(row.kind)) else ""
+			output_label.text = Model.output_label(str(row.kind)) + " →" if port == 0 and Model.output(str(row.kind)) else ""
 			if port == 0 and not open.is_empty():
 				var output_index := Groups.port_index(open.outputs, id, 0)
 				if output_index >= 0: output_label.text = str(open.outputs[output_index].label) + " →"
 			slot.add_child(output_label)
 			node.add_child(slot)
-			node.set_slot(port + int(_embedded), port < Model.inputs(str(row.kind)), 0, Color("74b8db"), port == 0 and Model.output(str(row.kind)), 0, Color("67d6bd"))
+			node.set_slot(port + int(_embedded), port < input_count, 0, Color("74b8db"), port == 0 and Model.output(str(row.kind)), 0, Color("67d6bd"))
+		if _embedded:
+			var status := Label.new()
+			status.name = "PreviewStatus"
+			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			status.hide()
+			node.add_child(status)
 	if Engine.is_editor_hint():
 		for note in _document.get("notes", []):
 			if str(note.get("group", "")) == _open_group: _render_note(note)
@@ -983,6 +1211,9 @@ func _render() -> void:
 		_revealed_circuit = null
 		_queue_fit_graph()
 	_signature = ""
+	if is_instance_valid(_preview_toggle) and _preview_toggle.button_pressed:
+		if switched or _preview.document != _document: _reset_graph_preview()
+		else: _draw_graph_preview()
 func _select(id: String) -> void:
 	_capture_form()
 	_selected = id
@@ -1001,8 +1232,11 @@ func _select(id: String) -> void:
 		_settle.value = float(row.get("settle", 0.35))
 		_weight.value = float(row.get("required_weight", 0.0))
 		_actor_weight.value = float(row.get("character_weight", 1.0))
-		_hold.value = float(row.get("hold_seconds", 3.0))
+		_hold.value = Model.seconds(row)
 		_pulses.value = int(row.get("pulse_count", 3))
+		_input_count.value = int(row.get("input_count", 3))
+		_active_required.value = int(row.get("active_required", 2))
+		_reset_on_wrong.button_pressed = bool(row.get("reset_on_wrong", true))
 		_presence_tag.text = str(row.get("presence_tag", ""))
 		var offset: Vector3 = row.get("offset", Vector3(0, 40, 0))
 		_lift.value = offset.y
@@ -1040,7 +1274,7 @@ func _fill_bindings(row: Dictionary = {}) -> void:
 		var current := str(row.get(pair[1], ""))
 		for node in candidates:
 			if not circuit.owns_target(node): continue
-			var accepted: bool = node is Marker3D if pair[1] == "stop" else node is RigidBody3D and (kind == "impact" or ZoneRules.body_box(node) != null) if pair[1] == "crate" else node is Area3D and not node is EmberInteract if pair[1] == "clearance" else (node is Area3D and not node is EmberInteract) if kind in ["plate", "presence"] else (node is AnimatableBody3D or preload("res://scripts/ember_mechanism_role_geometry.gd").helper_for(node, _selected) != null) if kind == "door" else (node is MeshInstance3D or node is Light3D) if kind == "lamp" else node is Node3D if kind == "lever" else node.get_script() == preload("res://scripts/ember_mechanism_shot_target.gd") if kind == "shot_target" else node is Marker3D if kind == "socket" else preload("res://scripts/ember_mechanism_role_geometry.gd").can_move_target(node) if kind in ["drive", "stop"] else node is PhysicsBody3D if kind == "impact" else node.get_script() == preload("res://scripts/ember_camera_zone.gd") if kind == "camera" else false
+			var accepted: bool = node is Marker3D if pair[1] == "stop" else node is RigidBody3D and (kind == "impact" or ZoneRules.body_box(node) != null) if pair[1] == "crate" else node is Area3D and not node is EmberInteract if pair[1] == "clearance" else (node is Area3D and not node is EmberInteract) if kind in ["plate", "presence"] else (node is AnimatableBody3D or preload("res://scripts/ember_mechanism_role_geometry.gd").helper_for(node, _selected) != null) if kind == "door" else (node is MeshInstance3D or node is Light3D) if kind == "lamp" else Model.Catalog.special_binding_error(kind, node).is_empty() if kind in ["light_receiver", "elemental_tray"] or kind in Model.Catalog.PROPERTY_KINDS else node is Node3D if kind == "lever" else node.get_script() == preload("res://scripts/ember_mechanism_shot_target.gd") if kind == "shot_target" else node is Marker3D if kind == "socket" else preload("res://scripts/ember_mechanism_role_geometry.gd").can_move_target(node) if kind in ["drive", "stop"] else node is PhysicsBody3D if kind == "impact" else node.get_script() == preload("res://scripts/ember_camera_zone.gd") if kind == "camera" else false
 			if pair[1] == "target" and kind in ["destroyed", "release_rope"]:
 				accepted = preload("res://scripts/ember_mechanism_role_geometry.gd").valid_destruction_target(kind, node)
 			if pair[1] == "target" and kind == "attract": accepted = node is RigidBody3D
@@ -1051,7 +1285,7 @@ func _fill_bindings(row: Dictionary = {}) -> void:
 			if path == current: picker.select(picker.item_count - 1)
 		if picker.selected == 0 and not current.is_empty():
 			picker.add_item("Сохранено · " + current); picker.set_item_metadata(picker.item_count - 1, current); picker.select(picker.item_count - 1)
-		picker.disabled = (pair[1] == "crate" and kind not in ["plate", "impact"]) or (pair[1] == "clearance" and kind != "door") or (pair[1] == "stop" and kind not in ["drive", "stop", "attract"]) or (pair[1] == "target" and kind in Model.LOGIC_KINDS)
+		picker.disabled = (pair[1] == "crate" and kind not in ["plate", "impact"]) or (pair[1] == "clearance" and kind != "door") or (pair[1] == "stop" and kind not in ["drive", "stop", "attract"]) or (pair[1] == "target" and (kind in Model.LOGIC_KINDS or kind in Model.Catalog.QUEST_KINDS))
 		picker.visible = not picker.disabled
 		picker.get_meta("field_label").visible = picker.visible
 		if _context_properties and pair[1] == "target" and kind != "drive":
@@ -1072,20 +1306,34 @@ func _fill_bindings(row: Dictionary = {}) -> void:
 	_fill_companion_fields(circuit, candidates, row)
 	_start_closed.visible = kind == "door"
 	_ease_door_motion.visible = kind == "door"
-	_socket_item.visible = kind == "socket"
+	_socket_item.visible = kind == "socket" or kind in Model.Catalog.PROPERTY_KINDS
 	_socket_item.get_meta("field_label").visible = _socket_item.visible
 	if _socket_item.visible:
-		fill_socket_items(_socket_item, str(row.get("socket_item", "")))
+		if kind == "socket":
+			fill_socket_items(_socket_item, str(row.get("socket_item", "")))
+		else:
+			_socket_item.clear()
+			for id in EmberItemCatalog.ids():
+				var item := EmberItemCatalog.definition(id)
+				if not item.get("worldCarryable", false): continue
+				_socket_item.add_item(str(item.get("nameRu", id)))
+				_socket_item.set_item_metadata(_socket_item.item_count - 1, id)
+			_choose(_socket_item, str(row.get("socket_item", "mechanism_orb")))
+	_fill_object_conditions(kind, row)
 	_presence_tag.visible = kind == "presence"
 	_presence_tag.get_meta("field_label").visible = _presence_tag.visible
-	_hold.get_meta("field_label").text = "До включения, секунд" if kind == "delay" else "После выключения входа, секунд"
-	for pair in [[_pull_acceleration, kind == "attract"], [_seconds, kind in ["door", "drive"]], [_lift, kind == "door"], [_settle, kind == "plate"], [_weight, kind == "plate"], [_actor_weight, kind == "plate"], [_hold, kind in ["hold", "delay"]], [_pulses, kind == "counter"]]:
+	_hold.get_meta("field_label").text = {"delay": "До включения, секунд", "pulse": "Длительность импульса, секунд"}.get(kind, "После выключения входа, секунд")
+	_input_count.get_meta("field_label").text = "Количество шагов" if kind == "sequence" else "Количество входов"
+	_reset_on_wrong.visible = kind == "sequence"
+	_logic_help.text = str(Model.EXPLANATIONS.get(kind, ""))
+	_logic_help.visible = not _logic_help.text.is_empty()
+	for pair in [[_pull_acceleration, kind == "attract"], [_seconds, kind in ["door", "drive"]], [_lift, kind == "door"], [_settle, kind == "plate"], [_weight, kind == "plate"], [_actor_weight, kind == "plate"], [_hold, kind in ["hold", "delay", "pulse"]], [_pulses, kind == "counter"], [_input_count, kind in Model.VARIABLE_INPUT_KINDS], [_active_required, kind == "threshold"]]:
 		pair[0].visible = pair[1]
 		pair[0].get_meta("field_label").visible = pair[1]
 func _fill_companion_fields(circuit: Node3D, candidates: Array[Node], row: Dictionary) -> void:
-	_init_companion_picker(_companion_hero, "Сам игрок")
-	for entry in [["protagonist", "Кай"], ["mira", "Мира"], ["orik", "Орик"], ["sena", "Сена"]]:
-		_add_companion_option(_companion_hero, entry[1], entry[0])
+	_init_companion_picker(_companion_hero, "Любой герой · переключатель")
+	for id in EmberPartyState.HERO_IDS:
+		_add_companion_option(_companion_hero, EmberPartyState.hero_display_name(id), id)
 	_choose(_companion_hero, str(row.get("companion_hero_id", "")))
 	_init_companion_picker(_companion_latch, "Без фиксатора")
 	_init_companion_picker(_companion_area, "Без зоны")
@@ -1188,29 +1436,36 @@ func add_pending_block(kind: String) -> String:
 	var id := "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
 	var document := _document.duplicate(true)
 	_add_to_open_group(document, id)
-	document.nodes.append({
+	var pending := {
 		"id": id, "kind": kind, "label": Model.LABELS[kind],
 		"target": "", "pending_binding": true, "position": _free_position(),
-	})
+	}
+	if kind in Model.Catalog.PROPERTY_KINDS:
+		pending["socket_item"] = "mechanism_orb"
+		pending["property_rule"] = {"property": "element", "value": "ice"}
+	document.nodes.append(pending)
 	_selected = id
 	_apply(document)
 	return id if root_circuit().component(id) != null else ""
 
 func add_logic(kind: String, source_id: String = "", world_position: Variant = null) -> String:
-	if kind not in Model.LOGIC_KINDS or not _available() or root_circuit() == null: return ""
+	if (kind not in Model.LOGIC_KINDS and kind not in Model.Catalog.QUEST_KINDS) or not _available() or root_circuit() == null: return ""
 	_capture_form(); _form_id = ""
 	for i in _kind.item_count:
 		if str(_kind.get_item_metadata(i)) == kind: _kind.select(i); break
 	_name.text = str(Model.LABELS[kind]); _fill_bindings()
-	_hold.value = 3.0
+	_hold.value = 0.2 if kind == "pulse" else 3.0
 	_pulses.value = 3
+	_input_count.value = 3
+	_active_required.value = 2
+	_reset_on_wrong.button_pressed = true
 	var id := "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
 	var document := _document.duplicate(true)
 	var row := _fields(id)
 	_add_to_open_group(document, id)
 	if world_position != null: row["world_position"] = world_position
 	document.nodes.append(row)
-	if not source_id.is_empty(): Groups.add_wire(document, {"from": source_id, "to": id, "port": 0})
+	if not source_id.is_empty(): Groups.add_wire(document, {"from": source_id, "to": id, "port": 1 if kind == "sequence" else 0})
 	_selected = id; _apply(document)
 	return id if root_circuit().component(id) != null else ""
 
@@ -1247,12 +1502,19 @@ func _fields(id: String) -> Dictionary:
 		var value: float = entry[1].value
 		if not row.has(field) or not _form_baseline.has(field) or not is_equal_approx(value, float(_form_baseline[field])):
 			row[field] = value
-	if row.kind == "socket":
+	if row.kind == "socket" or row.kind in Model.Catalog.PROPERTY_KINDS:
 		row["socket_item"] = str(_socket_item.get_selected_metadata())
 	else:
 		row.erase("socket_item")
+	_read_object_conditions(row)
 	_read_companion_fields(row)
 	if row.kind == "counter": row["pulse_count"] = int(_pulses.value)
+	if row.kind in Model.VARIABLE_INPUT_KINDS: row["input_count"] = int(_input_count.value)
+	else: row.erase("input_count")
+	if row.kind == "threshold": row["active_required"] = int(_active_required.value)
+	else: row.erase("active_required")
+	if row.kind == "sequence": row["reset_on_wrong"] = _reset_on_wrong.button_pressed
+	else: row.erase("reset_on_wrong")
 	if row.kind == "presence": row["presence_tag"] = _presence_tag.text.strip_edges()
 	var offset: Vector3 = row.get("offset", Vector3(0, 40, 0))
 	if row.kind == "door" and (not _form_baseline.has("lift") or not is_equal_approx(_lift.value, float(_form_baseline.lift))):
@@ -1363,8 +1625,16 @@ func _undo(redo: bool) -> void:
 	else: history.undo()
 	_refresh()
 func _process(_delta: float) -> void:
+	if Engine.is_editor_hint():
+		if is_instance_valid(_preview_toggle) and _preview_toggle.button_pressed and _editor_body.is_visible_in_tree():
+			_preview_elapsed += _delta
+			if _preview_elapsed >= 0.05:
+				_preview.step(_preview_elapsed)
+				_preview_elapsed = 0.0
+				_draw_graph_preview()
+		return
 	var circuit := root_circuit()
-	if not visible or circuit == null or Engine.is_editor_hint(): return
+	if not visible or circuit == null: return
 	var signature := str(circuit.values)
 	if signature == _signature: return
 	_signature = signature
@@ -1373,24 +1643,105 @@ func _process(_delta: float) -> void:
 		if node:
 			var on := bool(circuit.values.get(str(row.id), false))
 			node.self_modulate = Color(0.7, 1.0, 0.85) if on else Color.WHITE
-			for port in maxi(1, Model.inputs(str(row.kind))):
+			var input_count := Model.inputs(str(row.kind), row)
+			for port in maxi(1, input_count):
 				var input_label := node.get_node("Signal%d/Input" % port) as Label
 				var output_label := node.get_node("Signal%d/Output" % port) as Label
-				if port < Model.inputs(str(row.kind)):
+				if port < input_count:
 					var input_on := false
 					for wire in _document.links:
 						if str(wire.to) == str(row.id) and int(wire.port) == port: input_on = bool(circuit.values.get(str(wire.from), false))
 					input_label.text = Model.input_label(str(row.kind), port) + ": " + ("ДА" if input_on else "НЕТ")
-				if port == 0 and Model.output(str(row.kind)): output_label.text = ("Готово: " if row.kind == "drive" else "Выход: ") + ("ДА" if on else "НЕТ")
+				if port == 0 and Model.output(str(row.kind)): output_label.text = Model.output_label(str(row.kind)) + (": ДА" if on else ": НЕТ")
 	for link in _document.get("links", []):
 		var wire := _visible_wire(link)
 		if not wire.is_empty():
 			_graph.set_connection_activity(wire.from, wire.from_port, wire.to, wire.port, 1.0 if bool(circuit.values.get(str(link.from), false)) else 0.0)
 
+func _set_graph_preview(on: bool) -> void:
+	if not is_instance_valid(_preview_toggle): return
+	on = on and root_circuit() != null
+	_preview_toggle.set_pressed_no_signal(on)
+	_preview_controls.visible = on
+	_preview_summary.visible = on
+	if on: _reset_graph_preview()
+	else:
+		_preview.reset({})
+		_draw_graph_preview()
+
+
+func _reset_graph_preview() -> void:
+	_preview.reset(_document)
+	_preview_elapsed = 0.0
+	for child in _preview_controls.get_children():
+		_preview_controls.remove_child(child)
+		child.queue_free()
+	for row in _document.get("nodes", []):
+		var receiver: bool = row.kind == "light_receiver"
+		if row.kind not in Model.SOURCE_KINDS and not receiver: continue
+		var source := CheckButton.new()
+		source.text = "%s · луч доходит" % row.label if receiver else str(row.label)
+		source.tooltip_text = "Имитирует свободный путь от прожектора в пробе" if receiver else str(Model.LABELS[row.kind])
+		source.set_pressed_no_signal(receiver)
+		source.toggled.connect(_graph_preview_signal.bind(str(row.id)))
+		_preview_controls.add_child(source)
+	_button(_preview_controls, "Сбросить пробу", _reset_graph_preview)
+	_draw_graph_preview()
+
+
+func _graph_preview_signal(value: bool, id: String) -> void:
+	if not is_instance_valid(_preview_toggle) or not _preview_toggle.button_pressed: return
+	if _preview_elapsed > 0.0:
+		_preview.step(_preview_elapsed)
+		_preview_elapsed = 0.0
+	_preview.signals[id] = value
+	_preview.step(0.0)
+	_draw_graph_preview()
+
+
+func _draw_graph_preview() -> void:
+	var running := _preview_toggle.button_pressed
+	var summary := {}
+	var active_action := {}
+	var outgoing := {}
+	var values: Dictionary = _preview.frame.get("values", {})
+	for link in _document.get("links", []):
+		outgoing[link.from] = true
+		var wire := _visible_wire(link)
+		if not wire.is_empty():
+			_graph.set_connection_activity(wire.from, wire.from_port, wire.to, wire.port,
+				1.0 if running and bool(values.get(link.from, false)) else 0.0)
+	for row in _document.get("nodes", []):
+		var on := running and _preview.active(row)
+		if row.kind in Model.ACTION_KINDS:
+			if not on and summary.is_empty(): summary = row
+			if on and (active_action.is_empty() or not outgoing.has(row.id)): active_action = row
+		var card := _graph.get_node_or_null(NodePath(str(row.id))) as GraphNode
+		if card == null: continue
+		card.self_modulate = Color("a1e6bd") if on else Color.WHITE
+		var label := card.get_node_or_null("PreviewStatus") as Label
+		if label != null:
+			label.visible = running
+			if running:
+				label.text = _preview.reason(row)
+				label.tooltip_text = label.text
+	if running:
+		if summary.is_empty(): summary = active_action
+		_preview_summary.text = ""
+		if not summary.is_empty():
+			var completed := Model.output(summary.kind) and bool(values.get(summary.id, false))
+			var status := Model.output_label(summary.kind) if completed else _preview.reason(summary)
+			_preview_summary.text = "%s · %s" % [summary.label, status]
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not (visible or (_embedded and _editor_body.is_visible_in_tree() and _graph.has_focus())) or not event is InputEventKey or not event.pressed: return
 	if event.keycode == KEY_ESCAPE:
-		hide(); get_viewport().set_input_as_handled()
+		if visible and _embedded: collapse_graph_window()
+		elif visible: hide()
+		elif _preview_toggle.button_pressed: _set_graph_preview(false)
+		else: return
+		get_viewport().set_input_as_handled()
 	elif event.ctrl_pressed or event.meta_pressed:
 		if event.keycode == KEY_Z:
 			_undo(event.shift_pressed); get_viewport().set_input_as_handled()
@@ -1399,7 +1750,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _number_controls() -> Dictionary:
-	return {"pull_acceleration": _pull_acceleration, "seconds": _seconds, "settle": _settle, "required_weight": _weight, "character_weight": _actor_weight, "hold_seconds": _hold, "pulse_count": _pulses, "lift": _lift}
+	return {"pull_acceleration": _pull_acceleration, "seconds": _seconds, "settle": _settle, "required_weight": _weight, "character_weight": _actor_weight, "hold_seconds": _hold, "pulse_count": _pulses, "input_count": _input_count, "active_required": _active_required, "lift": _lift}
 
 func export_form_state() -> Dictionary:
 	_capture_form()
@@ -1448,9 +1799,11 @@ func _control_values() -> Dictionary:
 	if values.kind == "door":
 		values["start_closed"] = _start_closed.button_pressed
 		values["ease_door_motion"] = _ease_door_motion.button_pressed
+	if values.kind == "sequence": values["reset_on_wrong"] = _reset_on_wrong.button_pressed
 	if values.kind == "presence": values["presence_tag"] = _presence_tag.text
-	if values.kind == "socket":
+	if values.kind == "socket" or values.kind in Model.Catalog.PROPERTY_KINDS:
 		values["socket_item"] = str(_socket_item.get_selected_metadata())
+	_read_object_conditions(values)
 	var selected_row := _row(_selected)
 	if selected_row.has("companion_completion_flag"):
 		values["companion_completion_flag"] = selected_row.companion_completion_flag
@@ -1470,6 +1823,7 @@ func _restore_controls(values: Dictionary) -> void:
 	_load_motion_fields(values)
 	_start_closed.button_pressed = bool(values.get("start_closed", false))
 	_ease_door_motion.button_pressed = bool(values.get("ease_door_motion", false))
+	_reset_on_wrong.button_pressed = bool(values.get("reset_on_wrong", true))
 	_presence_tag.text = str(values.get("presence_tag", ""))
 	for key in _number_controls(): _number_controls()[key].value = float(values.get(key, 3 if key == "pulse_count" else _number_controls()[key].value))
 	_typed_numbers.clear()
@@ -1537,6 +1891,9 @@ func _flush_numbers() -> bool:
 		if key == "pulse_count" and (float(value) < 1.0 or float(value) > 999.0 or float(value) != floorf(float(value))):
 			number.get_line_edit().text = str(_typed_numbers[key])
 			_loading_form = false; _form_error("Задай целое число импульсов от 1 до 999."); return false
+		if key in ["input_count", "active_required"] and (value != floorf(value) or value < number.min_value or value > number.max_value):
+			number.get_line_edit().text = str(_typed_numbers[key])
+			_loading_form = false; _form_error("Укажи целое число входов в допустимом диапазоне."); return false
 		number.get_line_edit().text = str(value); number.apply()
 	_typed_numbers.clear(); _loading_form = false
 	return true

@@ -53,12 +53,14 @@ var _next_world_strike_ms := 0
 const StaffProjectile = preload("res://scripts/ember_staff_projectile.gd")
 const STAFF_AIM_HALF_ANGLE := 27.5
 const STAFF_RANGE_M := StaffProjectile.RANGE_M
+const PrimarySeries = preload("res://addons/animation_workshop/primary_series.gd")
+var _primary_series := PrimarySeries.new()
 var _staff_shot_pending := false
 var _staff_target: WeakRef
 var _staff_target_marker: Label3D
 var _movement_review := "--ember-movement-review" in OS.get_cmdline_user_args()
 var _mixamo_start_review := "--ember-mixamo-start-review" in OS.get_cmdline_user_args()
-var _responsive_movement := false
+var _responsive_movement := true
 var _mira_ground_wish := Vector3.ZERO
 var _mira_gait_speed := 0.0
 var _mira_stop_deceleration := 0.0
@@ -126,6 +128,7 @@ var boost_speed_multiplier := 1.6
 
 const MIRA_EDITABLE_MOTION := "res://assets/local_characters/hoshi/mira_motion_editable.tres"
 const MIRA_BAKED_MOTION := "res://assets/local_characters/hoshi/mira_motion_trial.res"
+var _other_hero_visuals := {}
 var _kai_visual: Node3D
 var _mira_visual: Node3D
 var _mira_model_available := true
@@ -134,7 +137,7 @@ var _mira_outfit := true
 func install_hoshi_test_visual(hero_id: String = PartyState.LEADER_ID, trial_clips: AnimationLibrary = null) -> bool:
 	if hero_id == "mira":
 		if not is_instance_valid(_mira_visual):
-			_mira_visual = _make_hoshi_visual("MiraVisual", trial_clips, _mira_outfit)
+			_mira_visual = _make_hoshi_visual("MiraVisual", trial_clips, _mira_outfit, null, "mira")
 		_refresh_active_visual()
 		return is_instance_valid(_mira_visual)
 	if not is_instance_valid(_kai_visual):
@@ -166,7 +169,7 @@ func _make_hoshi_visual(node_name: String, clips: AnimationLibrary, use_mira_out
 func install_mira_review_model(clips: AnimationLibrary, model: PackedScene) -> bool:
 	if controlled_hero_id != "mira" or clips == null or model == null:
 		return false
-	var replacement := _make_hoshi_visual("MiraReviewVisual", clips, false, model)
+	var replacement := _make_hoshi_visual("MiraReviewVisual", clips, false, model, "mira")
 	if replacement == null:
 		return false
 	if is_instance_valid(_mira_visual):
@@ -179,23 +182,27 @@ func install_mira_review_model(clips: AnimationLibrary, model: PackedScene) -> b
 ## Same assignment library as the Animation catalog; transient until the author
 ## saves a scene/resource. Does not alter the party or production asset files.
 func apply_animation_profile(library:AnimationLibrary)->bool:
-	var replacement:=_make_hoshi_visual("AnimationProfile",library,false)
+	var replacement:=_make_hoshi_visual("AnimationProfile",library,false,null,controlled_hero_id)
 	if replacement==null:return false
 	if controlled_hero_id=="mira":
 		if is_instance_valid(_mira_visual):_mira_visual.queue_free()
 		_mira_visual=replacement
-	else:
+	elif controlled_hero_id == PartyState.LEADER_ID:
 		if is_instance_valid(_kai_visual):_kai_visual.queue_free()
 		_kai_visual=replacement
+	else:
+		var old := _other_hero_visuals.get(controlled_hero_id) as Node3D
+		if is_instance_valid(old): old.queue_free()
+		_other_hero_visuals[controlled_hero_id] = replacement
 	_hoshi_visual=replacement
 	_refresh_active_visual()
 	return true
 
-func play_assigned_animation(clip_id:StringName)->String:
+func play_assigned_animation(clip_id:StringName, previous: Dictionary = {}, blend := -1.0)->String:
 	if not is_instance_valid(_hoshi_visual):return "Не выбран персонаж."
 	_sync_animation_equipment()
 	if _hoshi_visual.animation_runtime!=null:_hoshi_visual.animation_runtime.set_context(_hoshi_visual.animation_context(),_hoshi_visual.animation_action_occupied())
-	var error:String=_hoshi_visual.play_animation_action(clip_id)
+	var error:String=_hoshi_visual.play_animation_action(clip_id, previous, blend)
 	if error.is_empty() and _hoshi_visual.animation_runtime!=null:
 		var assignment:Dictionary=preload("res://addons/animation_workshop/action.gd").settings(_hoshi_visual.animation_runtime.library.get_animation(clip_id))
 		if assignment.get("slot")=="cast":_staff_shot_pending=true
@@ -250,8 +257,11 @@ func _sync_hoshi_visual() -> void:
 		_ensure_kai_visual()
 		_hoshi_visual = _kai_visual
 	else:
-		_hoshi_visual = null
-	for visual: Node3D in [_kai_visual, _mira_visual]:
+		if not _other_hero_visuals.has(controlled_hero_id):
+			var model := HoshiVisual.party_avatar(controlled_hero_id)
+			_other_hero_visuals[controlled_hero_id] = _make_hoshi_visual(controlled_hero_id, null, false, model, controlled_hero_id) if model != null else null
+		_hoshi_visual = _other_hero_visuals[controlled_hero_id]
+	for visual: Node3D in [_kai_visual, _mira_visual] + _other_hero_visuals.values():
 		if is_instance_valid(visual):
 			visual.visible = visual == _hoshi_visual
 	boost_modifier_key = KEY_CTRL if controlled_hero_id == "mira" and is_instance_valid(_hoshi_visual) else KEY_NONE
@@ -344,15 +354,28 @@ func _exit_tree() -> void:
 			state.progress_changed.disconnect(_refresh_active_visual)
 
 
+func _input(event: InputEvent) -> void:
+	# The controlling button can be released over UI after the press started in the field.
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and _primary_series.waits_for_release():
+		_update_primary_series(0.0)
+		if _primary_series.release(): get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _primary_series != null: _primary_series.clear()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _movement_review and event is InputEventKey and event.physical_keycode == KEY_F11 and controlled_hero_id == "mira" and is_instance_valid(_hoshi_visual):
 		if event.pressed and not event.echo and not _ui_blocks_movement():
 			_hoshi_visual.configure_mixamo_stop_review(not _hoshi_visual.uses_mixamo_stop_review())
 		get_viewport().set_input_as_handled()
 		return
-	if _movement_review and event is InputEventKey and event.physical_keycode == KEY_F12:
+	if event is InputEventKey and event.physical_keycode == KEY_F12:
 		if event.pressed and not event.echo and not _ui_blocks_movement():
 			_responsive_movement = not _responsive_movement
+			_action_message = "Отзывчивое управление" if _responsive_movement else "Прежнее управление"
+			_action_message_until_ms = Time.get_ticks_msec() + ACTION_MESSAGE_MS
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
@@ -360,33 +383,99 @@ func _unhandled_input(event: InputEvent) -> void:
 		world_strike()
 		get_viewport().set_input_as_handled()
 
-func world_strike() -> bool:
+func _can_world_strike() -> bool:
 	var state := _progress()
-	if _mantle_duration > 0.0 or is_instance_valid(_reaching_door) or is_instance_valid(_inserting_socket) or _ui_blocks_movement() or flight_motion != null or _trial_swimming or (state != null and state.combat_party_locked): return false
-	if has_meta("ember_carried_item") or Time.get_ticks_msec() < _next_world_strike_ms: return false
+	return not (_defeated or _mantle_duration > 0.0 or is_instance_valid(_reaching_door)
+		or is_instance_valid(_inserting_socket) or _ui_blocks_movement() or flight_motion != null
+		or _trial_swimming or has_meta("ember_carried_item") or (state != null and state.combat_party_locked))
+
+
+func world_strike() -> bool:
+	if not _can_world_strike():
+		_primary_series.clear()
+		return false
+	_update_primary_series(0.0)
+	if not _primary_series.is_empty(): return _primary_series.press()
+	if Time.get_ticks_msec() < _next_world_strike_ms: return false
 	var direction := interaction_forward()
-	if is_instance_valid(_hoshi_visual) and _hoshi_visual.animation_runtime!=null:
-		var primary:String=_hoshi_visual.animation_profile.get("primary_action","")
-		if primary.is_empty():return false
-		return play_assigned_animation(primary).is_empty()
-	if uses_trial_staff():
-		if _hoshi_visual.staff_action_active(): return false
-		var target := _visible_staff_target()
-		if target != null:
-			var toward := _staff_aim_point(target) - global_position
-			toward.y = 0.0
-			if not toward.is_zero_approx():
-				direction = toward.normalized()
-		var strike: bool = not _hoshi_visual.staff_needs_draw() or target != null
-		if _hoshi_visual.begin_staff_action(direction, strike, _hoshi_visual == _mira_visual):
-			_staff_shot_pending = strike
-			_staff_target = weakref(target) if target != null else null
-			_hoshi_visual.spell_aim_point = _staff_aim_point(target) if target != null else global_position + Vector3.UP * tile_size * 0.65 + direction * tile_size * STAFF_RANGE_M
-			_next_world_strike_ms = Time.get_ticks_msec() + 350
-			return true
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.animation_runtime != null:
+		var runtime: HoshiVisual.AnimationRuntime = _hoshi_visual.animation_runtime
+		var steps := runtime.bound_primary_sequence()
+		if not steps.is_empty():
+			# The grip marker can precede the end of the draw. Let the handoff finish.
+			for layer in runtime.actions:
+				if layer.cancel < 0.0 and layer.data.get("slot") in ["equip", "unequip"]: return false
+			if not runtime.equipped_visual.is_empty() and runtime.active_id != runtime.equipped_visual:
+				if _hoshi_visual.has_shared_staff():
+					return _hoshi_visual.begin_staff_action(direction, false)
+				var draw := runtime.item_action(runtime.equipped_visual, "equip")
+				return not draw.is_empty() and play_assigned_animation(draw).is_empty()
+			if steps.size() == 1: return _play_primary_step(runtime, steps[0])
+			var window: float = runtime.primary_windows.get(runtime.equipped_visual, PrimarySeries.DEFAULT_WINDOW)
+			return _primary_series.begin(runtime, steps, window, _play_primary_step)
+		var primary := StringName(_hoshi_visual.animation_profile.get("primary_action", ""))
+		if not runtime.equipped_item.is_empty():
+			var prop := runtime.equipped_visual
+			if prop.is_empty(): return false
+			var action := runtime.item_action(prop, "strike")
+			if not primary.is_empty() and runtime.library.has_animation(primary):
+				var data := HoshiVisual.AnimationAction.settings(runtime.library.get_animation(primary))
+				if data.get("weapon") == prop: action = primary
+			var cast := runtime.item_action(prop, "cast")
+			if cast.is_empty() or (not action.is_empty() and action != cast):
+				if runtime.active_id.is_empty(): action = runtime.item_action(prop, "equip")
+				return not action.is_empty() and play_assigned_animation(action).is_empty()
+		elif not primary.is_empty() and runtime.library.has_animation(primary):
+			var data := HoshiVisual.AnimationAction.settings(runtime.library.get_animation(primary))
+			if str(data.get("weapon", "")).is_empty(): return play_assigned_animation(primary).is_empty()
+	if uses_trial_staff(): return _field_cast(direction)
 	_next_world_strike_ms = Time.get_ticks_msec() + 350
 	_show_world_strike()
 	return _resolve_world_strike(direction)
+
+func _play_primary_step(runtime: HoshiVisual.AnimationRuntime, slot: StringName, previous: Dictionary = {}, blend := -1.0) -> bool:
+	if HoshiVisual.AnimationAction.settings(runtime.library.get_animation(slot)).get("slot") == "cast":
+		return _field_cast(interaction_forward(), slot, previous, blend)
+	var started := play_assigned_animation(slot, previous, blend).is_empty()
+	if started and not previous.is_empty() and previous.data.get("slot") == "cast":
+		_staff_shot_pending = false
+		_staff_target = null
+	return started
+
+
+func _update_primary_series(dt: float) -> void:
+	if _primary_series.is_empty(): return
+	if not is_instance_valid(_hoshi_visual) or _hoshi_visual.animation_runtime != _primary_series.runtime or not _can_world_strike():
+		_primary_series.clear()
+	else:
+		_primary_series.advance(dt)
+
+
+func _field_cast(direction: Vector3, selected: StringName = &"", previous: Dictionary = {}, blend := -1.0) -> bool:
+	if previous.is_empty() and _hoshi_visual.staff_action_active(): return false
+	var target := _visible_staff_target()
+	if target != null:
+		var toward := _staff_aim_point(target) - global_position
+		toward.y = 0.0
+		if not toward.is_zero_approx():
+			direction = toward.normalized()
+	var strike: bool = not selected.is_empty() or not _hoshi_visual.staff_needs_draw() or target != null
+	var started: bool
+	if selected.is_empty():
+		started = _hoshi_visual.begin_staff_action(direction, strike)
+	else:
+		started = play_assigned_animation(selected, previous, blend).is_empty()
+		if started:
+			_hoshi_visual.face_crate(direction)
+			_hoshi_visual.note_field_cast()
+	if started:
+		_staff_shot_pending = strike
+		_staff_target = weakref(target) if target != null else null
+		_hoshi_visual.spell_aim_point = _staff_aim_point(target) if target != null else global_position + Vector3.UP * tile_size * 0.65 + direction * tile_size * STAFF_RANGE_M
+		_next_world_strike_ms = Time.get_ticks_msec() + 350
+		return true
+	return false
+
 
 func uses_trial_staff() -> bool:
 	return is_instance_valid(_hoshi_visual) and _hoshi_visual.has_trial_staff()
@@ -452,10 +541,17 @@ func _staff_aim_visible(camera: Camera3D, aim: Vector3, target: Node3D = null) -
 	return hit.is_empty() or hit.get("collider") == target
 
 
+func _playing_field_cast() -> bool:
+	if not _staff_shot_pending or not is_instance_valid(_hoshi_visual) or _hoshi_visual.animation_runtime == null: return false
+	for layer: Dictionary in _hoshi_visual.animation_runtime.actions:
+		if layer.cancel < 0.0 and layer.data.get("slot") == "cast": return true
+	return false
+
+
 func _update_staff_aim() -> void:
 	var state := _progress()
 	if (
-		not uses_trial_staff() or _ui_blocks_movement() or _defeated or flight_motion != null or _mantle_duration > 0.0
+		(not uses_trial_staff() and not _playing_field_cast()) or _ui_blocks_movement() or _defeated or flight_motion != null or _mantle_duration > 0.0
 		or _trial_swimming or has_meta("ember_carried_item") or (state != null and state.combat_party_locked)
 	):
 		_staff_shot_pending = false
@@ -531,6 +627,17 @@ func _apply_world_strike_hit(body: Node3D, direction: Vector3) -> bool:
 
 
 func _resolve_world_strike(direction: Vector3) -> bool:
+	# Field enemies receive melee contact at impact, through the same input as props.
+	var closest: Node3D
+	var nearest := INF
+	for candidate in get_tree().get_nodes_in_group("ember_field_enemies"):
+		var enemy := candidate as Node3D
+		if enemy == null or not enemy.has_method("can_receive_field_strike"): continue
+		var distance := global_position.distance_squared_to(enemy.global_position)
+		if distance < nearest and enemy.can_receive_field_strike(self):
+			closest = enemy
+			nearest = distance
+	if closest != null: return closest.receive_field_spell(self, controlled_hero_id) == OK
 	preload("res://scripts/ember_plant_motion.gd").impulse(self, global_position + direction * tile_size, direction)
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = SphereShape3D.new(); query.shape.radius = tile_size * 0.5
@@ -604,6 +711,7 @@ func _bind(action: String, key: Key) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	_update_primary_series(dt)
 	_update_staff_aim()
 	if is_instance_valid(zipline):
 		_tick_zipline(dt)
@@ -629,8 +737,9 @@ func _physics_process(dt: float) -> void:
 			interact_hud.text = _hud_text()
 		return
 	var crate := carried_crate()
-	if Input.is_action_just_pressed("mantle") and crate == null and not is_instance_valid(_inserting_socket) and _try_mantle():
-		return
+	if Input.is_action_just_pressed("mantle") and crate == null and not is_instance_valid(_inserting_socket):
+		if (not is_instance_valid(party_followers) or party_followers.interrupt_leader_hold()) and _try_mantle():
+			return
 	var handling_crate: bool = crate != null and not crate.crate_action.is_empty()
 	var input_axis := Vector2.ZERO
 	if not is_instance_valid(_reaching_door) and not is_instance_valid(_inserting_socket) and _magic_push_body == null and not handling_crate and not _ui_blocks_movement() and (not is_instance_valid(_hoshi_visual) or not _hoshi_visual.staff_strike_active()):
@@ -640,6 +749,8 @@ func _physics_process(dt: float) -> void:
 			"move_north",
 			"move_south",
 		)
+	if not input_axis.is_zero_approx() and is_instance_valid(party_followers) and not party_followers.interrupt_leader_hold():
+		input_axis = Vector2.ZERO
 	var camera_yaw := camera_rig.movement_yaw() if is_instance_valid(camera_rig) else 0.0
 	var wish := EmberCameraMovement.world_direction(input_axis, camera_yaw) * (SPEED_BLOCKS * tile_size)
 	var rolling: bool = is_instance_valid(_hoshi_visual) and _hoshi_visual.visible and _hoshi_visual.traversal_roll_active()
@@ -764,6 +875,7 @@ func _physics_process(dt: float) -> void:
 		_hoshi_visual.update_traversal_pose(is_on_floor() or _step_active, _trial_swimming, descent, dt, swim_surface + _trial_swim_swell, previous_y, not input_axis.is_zero_approx())
 		if not was_grounded and is_on_floor() and (preserve_momentum or _hoshi_visual.moving_landing_speed() < 1.0):
 			_mira_ground_wish = Vector3(get_real_velocity().x, 0.0, get_real_velocity().z)
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.uses_ground_ik():
 		_hoshi_visual.sample_stance_support(not _trial_swimming and is_on_floor() and input_axis.is_zero_approx() and wish.is_zero_approx() and not _step_active and not _sliding_on_ice)
 		var grounded := is_on_floor()
 		var terrain_travel := wish if not _trial_swimming and (grounded or _step_active) and not input_axis.is_zero_approx() and not _sliding_on_ice else Vector3.ZERO
@@ -1324,7 +1436,7 @@ func _hud_text() -> String:
 	if _ui_blocks_movement():
 		return ""
 	if _movement_review:
-		health += "\nF12 · %s управление" % ("Отзывчивое" if _responsive_movement else "Текущее")
+		health += "\nF12 · %s управление" % ("Отзывчивое" if _responsive_movement else "Прежнее")
 		if controlled_hero_id == "mira" and is_instance_valid(_hoshi_visual):
 			health += " · F11 остановка %s" % ("Mixamo" if _hoshi_visual.uses_mixamo_stop_review() else "Ember")
 	if _mixamo_start_review and is_instance_valid(_hoshi_visual) and is_instance_valid(_hoshi_visual.motion) and _hoshi_visual.motion.has_animation(&"idle_stowed"):
@@ -1408,7 +1520,7 @@ func take_over_companion(at: Vector3, facing: Vector3) -> void:
 	_mira_stop_contact_wait = 0.0
 	_trial_swimming = false
 	velocity = Vector3.ZERO
-	_interaction_forward = facing
+	face_direction(facing)
 	global_position = at
 	reset_physics_interpolation()
 	if is_instance_valid(camera_rig):
@@ -1524,7 +1636,8 @@ func _nearest() -> Node3D:
 		if area == null or (not area is EmberInteract and not area is EmberRegion):
 			continue
 		if carried_pickup != null:
-			if not area is EmberInteract or area.kind != "door" or not ResourceLoader.exists(EmberMapTransition.scene_path(area.target_map_id)): continue
+			var carried_station: bool = area.has_method("accepts_carried_item") and area.accepts_carried_item(carried_pickup.get_parent())
+			if not carried_station and (not area is EmberInteract or area.kind != "door" or not ResourceLoader.exists(EmberMapTransition.scene_path(area.target_map_id))): continue
 		if not area.is_visible_in_tree() or area.is_queued_for_deletion(): continue
 		var d := origin.distance_to(area.global_position)
 		if area is EmberInteract:
@@ -1551,7 +1664,7 @@ func _nearest_prompt() -> String:
 		var target := area.get_parent()
 		if uses_crate_magic() and target.has_method("is_heavy_crate") and target.is_heavy_crate():
 			return "F — толкнуть посохом"
-		return (area as EmberInteract).prompt()
+		return (area as EmberInteract).prompt_for(controlled_hero_id)
 	return (area as EmberRegion).prompt()
 
 func begin_magic_crate_push(body: RigidBody3D) -> String:
@@ -1625,7 +1738,7 @@ func uses_crate_animation() -> bool:
 	return is_instance_valid(_hoshi_visual) and _hoshi_visual.visible and _hoshi_visual.supports_crate_pose()
 
 func uses_crate_magic() -> bool:
-	return controlled_hero_id == "mira" and uses_crate_animation() and _hoshi_visual.has_trial_staff()
+	return controlled_hero_id == "mira" and uses_crate_animation() and _hoshi_visual.has_shared_staff()
 
 func prepare_crate_magic(direction: Vector3) -> bool:
 	return _hoshi_visual.prepare_crate_magic(direction)
@@ -1641,6 +1754,10 @@ func report_crate_action(message: String) -> void:
 		return
 	_action_message = message
 	_action_message_until_ms = Time.get_ticks_msec() + ACTION_MESSAGE_MS
+
+func face_direction(direction: Vector3) -> void:
+	_interaction_forward = direction
+
 
 func interaction_forward() -> Vector3:
 	return _interaction_forward
@@ -1933,9 +2050,14 @@ func activate_interact(interact: EmberInteract, allow_door_reach := true) -> boo
 	var flags := progress.flags if progress != null else {}
 	if not interact.runtime_available(flags):
 		return false
+	var restriction := interact.hero_restriction(controlled_hero_id)
+	if not restriction.is_empty():
+		_action_message = restriction
+		_action_message_until_ms = Time.get_ticks_msec() + ACTION_MESSAGE_MS
+		return false
 	var routed_script := interact.routed_script_id(flags)
 	var leaf := interact.swing_leaf()
-	if interact.kind == "door" and routed_script.is_empty() and leaf != null:
+	if interact.kind == "door" and routed_script.is_empty() and leaf != null and not interact.reversible_swing():
 		if interact.swing_axis == "y" and interact.swing_is_closed() and allow_door_reach and _begin_door_reach(interact):
 			return true
 		interact.open_swing_leaf()

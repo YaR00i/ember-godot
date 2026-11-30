@@ -21,6 +21,7 @@ const QUEST_MARKER_PIXEL_SIZE := 0.00175
 @export var icon_id := ""
 @export_enum("available", "active", "done") var quest_status := "available"
 @export_group("Launch Rules")
+@export var required_hero_id := ""
 @export var condition_flag_id := ""
 @export var condition_expected := true
 @export var condition_value: Variant = null
@@ -33,6 +34,7 @@ const QUEST_MARKER_PIXEL_SIZE := 0.00175
 @export var interaction_prompt := ""
 @export var hide_when_unavailable := false
 @export var door_prompt := ""
+@export var swing_close_prompt := ""
 @export_range(0.0, 2.0, 0.05) var swing_open_seconds := 0.0
 @export_enum("y", "x") var swing_axis := "y"
 @export_range(-120.0, 120.0, 1.0) var swing_open_degrees := 90.0
@@ -47,6 +49,10 @@ func _ready() -> void:
 	_bind_progress()
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
+	var clearance := get_node_or_null("SwingClearance") as Area3D
+	if clearance != null and not Engine.is_editor_hint() and not clearance.body_entered.is_connected(_swing_clearance_changed):
+		clearance.body_entered.connect(_swing_clearance_changed)
+		clearance.body_exited.connect(_swing_clearance_changed)
 	refresh_runtime_binding()
 
 
@@ -62,8 +68,8 @@ func refresh_runtime_binding() -> void:
 	var base_actionable := false
 	match kind:
 		"door":
-			base_actionable = not target_map_id.is_empty() or (swing_is_closed()
-				and (_door_tween == null or not _door_tween.is_running()))
+			base_actionable = not target_map_id.is_empty() or ((swing_is_closed() or reversible_swing())
+				and not _swing_in_motion())
 		"talk":
 			base_actionable = not script_id.is_empty()
 		"shop":
@@ -99,6 +105,55 @@ func swing_leaf() -> AnimatableBody3D:
 func swing_is_closed() -> bool:
 	var leaf := swing_leaf()
 	return leaf != null and is_zero_approx(leaf.rotation.x if swing_axis == "x" else leaf.rotation.y)
+
+
+func reversible_swing() -> bool:
+	return not swing_close_prompt.is_empty() and swing_leaf() != null
+
+
+func _swing_in_motion() -> bool:
+	return _door_tween != null and _door_tween.is_valid()
+
+
+func _swing_obstructed() -> bool:
+	var clearance := get_node_or_null("SwingClearance") as Area3D
+	return clearance != null and clearance.get_overlapping_bodies().any(
+		func(body: Node3D): return body is CharacterBody3D or body is RigidBody3D)
+
+
+func _swing_clearance_changed(_body: Node3D) -> void:
+	if not _swing_in_motion(): return
+	if _swing_obstructed(): _door_tween.pause()
+	else: _door_tween.play()
+
+
+func _set_swing_angle(angle: float) -> void:
+	var property := NodePath("rotation:" + swing_axis)
+	swing_leaf().set_indexed(property, angle)
+	var second := get_node_or_null("SecondSwingLeaf") as AnimatableBody3D
+	if second != null: second.set_indexed(property, -angle)
+
+
+func _toggle_swing() -> String:
+	if _swing_in_motion(): return ""
+	if _swing_obstructed(): return "Освободи место перед створками."
+	var opening := swing_is_closed()
+	var leaf := swing_leaf()
+	var from := leaf.rotation.x if swing_axis == "x" else leaf.rotation.y
+	var target := deg_to_rad(swing_open_degrees) if opening else 0.0
+	if swing_open_seconds <= 0.0:
+		_set_swing_angle(target)
+	else:
+		_door_tween = create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+		_door_tween.tween_method(_set_swing_angle, from, target, swing_open_seconds).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_door_tween.finished.connect(_finish_swing, CONNECT_ONE_SHOT)
+	refresh_runtime_binding()
+	return ""
+
+
+func _finish_swing() -> void:
+	_door_tween = null
+	refresh_runtime_binding()
 
 
 func open_swing_leaf() -> void:
@@ -192,6 +247,17 @@ func activation_title() -> String:
 	return "При входе" if activation_mode == "enter" else "Клавиша F"
 
 
+func hero_restriction(hero_id: String) -> String:
+	if required_hero_id.is_empty() or required_hero_id == hero_id:
+		return ""
+	return "Требуется герой: %s" % EmberPartyState.hero_display_name(required_hero_id)
+
+
+func prompt_for(hero_id: String) -> String:
+	var restriction := hero_restriction(hero_id)
+	return prompt() if restriction.is_empty() else restriction
+
+
 func _on_body_entered(body: Node3D) -> void:
 	if activation_mode != "enter" or not body is EmberPlayer:
 		return
@@ -253,6 +319,7 @@ func prompt() -> String:
 	if not interaction_prompt.is_empty(): return interaction_prompt
 	match kind:
 		"door":
+			if reversible_swing() and not swing_is_closed(): return swing_close_prompt
 			if not door_prompt.is_empty(): return door_prompt
 			if target_map_id.is_empty():
 				return "Дверь"
@@ -312,6 +379,7 @@ func _resolved_transform(node: Node3D) -> Transform3D:
 
 
 func activate_from(_actor: Node3D) -> String:
+	if kind == "door" and reversible_swing(): return _toggle_swing()
 	return activate()
 
 

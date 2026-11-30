@@ -246,11 +246,11 @@ func ports(camera: Camera3D) -> Array[Dictionary]:
 		if best_distance == INF and not (_inspector_mode and (placed or dragging)): continue
 		if _inspector_mode and (placed or dragging): center = anchor - Vector2(0, 28)
 		occupied.append(center)
-		var count := Model.inputs(str(row.kind))
+		var count := Model.inputs(str(row.kind), row)
 		for port in count:
 			result.append({"id":str(row.id), "port":port, "output":false,
 				"at":center + Vector2(-74, 28 + port * (32 if _inspector_mode else 22)), "center":center,
-				"anchor":anchor, "world":world, "label":str(row.label), "kind":str(row.kind)})
+				"anchor":anchor, "world":world, "label":str(row.label), "kind":str(row.kind), "inputs":count})
 		if Model.output(str(row.kind)):
 			result.append({"id":str(row.id), "port":0, "output":true,
 				"at":center + Vector2(74, 28), "center":center,
@@ -341,7 +341,7 @@ func _refresh_feedback() -> void:
 	if root == null or _draft.is_empty(): return
 	var document: Dictionary = root.snapshot()
 	for row in document.nodes:
-		for port in Model.inputs(str(row.kind)):
+		for port in Model.inputs(str(row.kind), row):
 			var candidate := document.duplicate(true)
 			candidate.links.append({"from":_draft, "to":str(row.id), "port":port})
 			var errors := Model.errors(candidate)
@@ -470,7 +470,7 @@ func draw_overlay(overlay: Control) -> void:
 			var at: Vector2 = point.at + Vector2(-146 if point.output else 12, -14)
 			var name_box := _box(str(point.id) == _selected)
 			var text_value := str(point.label)
-			if not point.output and Model.inputs(str(point.kind)) > 1: text_value = Model.input_label(str(point.kind), int(point.port))
+			if not point.output and int(point.inputs) > 1: text_value = Model.input_label(str(point.kind), int(point.port))
 			overlay.draw_style_box(name_box, Rect2(at, Vector2(134, 28)))
 			overlay.draw_string(font, at + Vector2(6, 20), text_value, HORIZONTAL_ALIGNMENT_LEFT, 122, 13, Color.WHITE)
 			if point.output and point.id == _draft: _wire(overlay, point.at, _mouse, Color("ffe49b"))
@@ -497,7 +497,7 @@ func draw_overlay(overlay: Control) -> void:
 	for point in points:
 		var color := Color("77d9c2") if point.output else Color("92bde6")
 		overlay.draw_circle(point.at, 7, color)
-		var port_text := "→" if point.output else Model.input_label(str(point.kind), int(point.port)) if point.kind in ["latch", "counter"] else str(point.port + 1)
+		var port_text := "→" if point.output else Model.input_label(str(point.kind), int(point.port)) if point.kind in ["latch", "counter", "sequence"] else str(point.port + 1)
 		overlay.draw_string(font, point.at + Vector2(-40 if point.output else 12, 5), port_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 		if point.output and point.id == _draft: _wire(overlay, point.at, _mouse, Color("ffe49b"))
 

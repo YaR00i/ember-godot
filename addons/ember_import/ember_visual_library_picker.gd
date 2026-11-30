@@ -12,6 +12,7 @@ var _selected_id := ""
 var _search: LineEdit
 var _items: ItemList
 var _choose: Button
+var _choice_hint: Label
 var _actions: HBoxContainer
 var _page_size := 0
 var _page := 0
@@ -57,6 +58,11 @@ func set_page_size(value: int) -> void:
 func set_choose_text(value: String) -> void:
 	if _choose != null:
 		_choose.text = value
+
+
+func set_choice_hint_visible(value: bool) -> void:
+	if _choice_hint != null:
+		_choice_hint.visible = value
 
 
 func set_choose_visible(value: bool) -> void:
@@ -139,11 +145,11 @@ func _build(title_text: String) -> void:
 	_actions = HBoxContainer.new()
 	_actions.alignment = BoxContainer.ALIGNMENT_END
 	add_child(_actions)
-	var hint := Label.new()
-	hint.text = "Двойной клик или Enter — выбрать"
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hint.modulate = Color(0.66, 0.68, 0.74)
-	_actions.add_child(hint)
+	_choice_hint = Label.new()
+	_choice_hint.text = "Двойной клик или Enter — выбрать"
+	_choice_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_choice_hint.modulate = Color(0.66, 0.68, 0.74)
+	_actions.add_child(_choice_hint)
 	_choose = Button.new()
 	_choose.name = "ChooseVisualLibraryItem"
 	_choose.text = "Выбрать"

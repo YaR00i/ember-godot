@@ -1,0 +1,23 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Шар, зарядник и квестовая дверь"
+document = {
+"nodes": [
+{"id": "stage", "kind": "quest_stage", "label": "Цель активна", "position": Vector2(40, 60), "quest_binding": {"quest": "mechanism_orb_gate", "objective": "open"}},
+{"id": "ice", "kind": "property_charger", "label": "Зарядник льда", "position": Vector2(340, 40), "socket_item": "mechanism_orb", "property_rule": {"property": "element", "value": "ice"}},
+{"id": "code", "kind": "property_charger", "label": "Зарядник кода", "position": Vector2(340, 230), "socket_item": "mechanism_orb", "property_rule": {"property": "code", "value": 5}},
+{"id": "socket", "kind": "property_socket", "label": "Гнездо шара", "position": Vector2(40, 500), "socket_item": "mechanism_orb", "property_rule": {"property": "element", "value": "ice"}},
+{"id": "door", "kind": "door", "label": "Дверь", "position": Vector2(385, 485), "offset": Vector3(0, 2, 0), "seconds": 0.8, "start_closed": true, "template_requirements": {"clearance": 1}},
+{"id": "goal", "kind": "quest_goal", "label": "Цель засчитана", "position": Vector2(700, 485), "quest_binding": {"quest": "mechanism_orb_gate", "objective": "open"}}
+],
+"links": [
+{"from": "stage", "to": "ice", "port": 0},
+{"from": "stage", "to": "code", "port": 0},
+{"from": "socket", "to": "door", "port": 0},
+{"from": "door", "to": "goal", "port": 0}
+]
+}

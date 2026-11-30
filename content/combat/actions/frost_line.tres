@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/apply_frozen.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "frost_line"
+display_name = "Ледяная полоса"
+hint = "Готовит полосу инея. При попадании замораживает врагов в зоне."
+requirements_text = "Нужна видимая точка для прицеливания. Полоса остаётся на месте и останавливается у стены."
+menu_group = 2
+element = 2
+target = 4
+effect = 11
+power = 3
+mp_cost = 3
+scaling = 2
+delay = 100
+range_cells = 3
+area_shape = 2
+area_size = 3
+area_teams = 1
+windup = 100
+effect_steps = Array[Resource]([ExtResource("2")])
+ui_color = Color(0.662745, 0.933333, 1, 1)

@@ -16,6 +16,7 @@ const INTERACT_STRING_FIELDS := [
 	"icon_id",
 	"quest_status",
 	"condition_flag_id",
+	"required_hero_id",
 	"fallback_script_id",
 	"completion_flag_id",
 	"activation_mode",
@@ -228,6 +229,8 @@ static func interact_validation_errors(values: Dictionary) -> Array[String]:
 		errors.append("Запасная цепочка требует имя проверяемого флага.")
 	if bool(normalized.one_shot) and str(normalized.completion_flag_id).is_empty():
 		errors.append("Для одноразового запуска нужен флаг выполнения.")
+	if not str(normalized.required_hero_id).is_empty() and normalized.required_hero_id not in EmberPartyState.HERO_IDS:
+		errors.append("Выбери героя для взаимодействия или разреши его любому герою.")
 	return errors
 
 

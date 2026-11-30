@@ -23,6 +23,10 @@ static func source_signature(scene_path: String, terrain: Terrain3D) -> String:
 	var hash_context := HashingContext.new()
 	hash_context.start(HashingContext.HASH_SHA256)
 	hash_context.update(var_to_bytes([FORMAT, source_hash, terrain.vertex_spacing, terrain.region_size]))
+	hash_terrain_regions(hash_context, terrain)
+	return hash_context.finish().hex_encode()
+
+static func hash_terrain_regions(hash_context: HashingContext, terrain: Terrain3D) -> void:
 	var locations := terrain.data.get_region_locations()
 	locations.sort()
 	for location in locations:
@@ -30,7 +34,6 @@ static func source_signature(scene_path: String, terrain: Terrain3D) -> String:
 		hash_context.update(var_to_bytes(location))
 		hash_context.update(region.get_map(Terrain3DRegion.TYPE_HEIGHT).get_data())
 		hash_context.update(region.get_map(Terrain3DRegion.TYPE_CONTROL).get_data())
-	return hash_context.finish().hex_encode()
 
 func matches(key: String) -> bool:
 	if key.is_empty() or signature != key or flow_image == null or transition_image == null:

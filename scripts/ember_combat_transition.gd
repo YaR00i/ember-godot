@@ -185,7 +185,7 @@ static func finish(
 	var flag_id := encounter.flag_for_outcome(outcome).strip_edges()
 	var report := CombatResult.build(encounter, combat_state, outcome)
 	var host: Node = _in_place_host.get_ref() if _in_place_host != null else null
-	if is_instance_valid(host): host.prepare_return(combat_state)
+	if is_instance_valid(host): host.prepare_return(combat_state, outcome == "victory")
 	_return_rewards.clear()
 	if progress != null:
 		progress.apply_combat_result(

@@ -7,6 +7,5 @@
   "model": "res://assets/local_characters/hoshi/mira_avatar.scn",
   "stock": "res://assets/local_characters/hoshi/mira_motion_editable.tres",
   "definition": "res://content/combat/units/mira.tres",
-  "source": "D:/AI-3D/research/act-mira-vroid-sleeve-fit-2026-11-13/mira-grip-rest-pose/Mira_Grip_T_Pose.blend",
-  "appearance_parts": {"Face": "Face", "Hair": "Hair"}
+  "appearance_parts": {}
 }

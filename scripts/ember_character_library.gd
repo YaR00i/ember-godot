@@ -60,7 +60,7 @@ static func publication(actor: String, model: String) -> Dictionary:
 static func by_model(model: String) -> Dictionary:
 	if model.is_empty(): return {}
 	for entry in entries():
-		if entry.get("model", "") == model: return entry
+		if entry.get("model", "") == model or appearance_path(entry.id) == model: return entry
 	return {}
 
 

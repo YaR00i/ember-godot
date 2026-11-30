@@ -69,7 +69,10 @@ func _rebuild() -> void:
 	var active_id := Combat.current_unit_id(_state)
 	var active := Combat.unit_definition(_state, active_id)
 	var active_cell: Vector2i = active.get("cell", Vector2i(-1, -1))
-	var reachable := Grid.reachable_cells(_state, active_id)
+	var reachable: Array = _preview.get("movementCells", [])
+	if not _preview.has("movementCells"):
+		reachable = Grid.reachable_cells(_state, active_id)
+	var ice_entries: Array = _preview.get("iceMoveCells", [])
 	var has_staged_move := (
 		not _prebattle_active
 		and _pending_cell != Vector2i(-1, -1)
@@ -158,7 +161,7 @@ func _rebuild() -> void:
 				button.disabled = cell not in _deployment_allowed_cells
 			elif _move_mode:
 				button.disabled = (
-					cell not in reachable
+					(cell not in reachable and cell not in ice_entries)
 					or (not actual_occupant.is_empty() and actual_occupant != active_id)
 					or Grid.is_focus_cell(_state, cell)
 				)
@@ -353,6 +356,8 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 			border = Color("728fbf")
 		if at in preview.get("movementCells", []):
 			border = Color("82e6a3")
+		elif _move_mode and at in preview.get("iceMoveCells", []):
+			border = Color("78c6f5")
 		if at in preview.get("validTargetCells", []) or Grid.occupant_id(_state, at) in preview.get("validTargetIds", []):
 			border = Color("cfad55")
 		if at in preview.get("footprint", []):
@@ -363,7 +368,7 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 		if at == preview.get("approachDestination", Combat.INVALID_CELL):
 			var fallback := bool(preview.get("approachFallbackDefend", false))
 			border = Color("b5a5ff") if fallback else Color("79d8a3")
-			suffix = "\n◆ ЗАЩИТА · СТОП" if fallback else "\nДЕЙСТВИЕ · СТОП"
+			suffix = "\nСТОП" if _move_mode else ("\n◆ ЗАЩИТА · СТОП" if fallback else "\nДЕЙСТВИЕ · СТОП")
 		if at == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 			border = Color("f04455")
 		button.text = str(button.get_meta("base_text")) + suffix

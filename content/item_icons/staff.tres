@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+icon_id = "staff"
+definition = {
+  "id": "staff",
+  "nameRu": "Посох",
+  "palette": {
+    ".": "",
+    "F": "#b67656",
+    "G": "#4a9396",
+    "H": "#f0debf",
+    "K": "#261b23",
+    "L": "#a6dfcc"
+  },
+  "rows": [
+    "................",
+    "................",
+    "........KKKK....",
+    ".......KLGGGK...",
+    "......KLGGGGK...",
+    "......KLGGGK....",
+    ".......KFFK.....",
+    "......KFFK......",
+    ".....KFFK.......",
+    "....KFFK........",
+    "....KFK.........",
+    "...KFK..........",
+    "...KFK..........",
+    "...KK...........",
+    "................",
+    "................"
+  ],
+  "size": 16
+}

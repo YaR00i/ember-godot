@@ -3,6 +3,10 @@ extends VBoxContainer
 ## Native fields project existing Resource metadata into an isolated authoring draft.
 const Catalog = preload("res://addons/ember_import/ember_game_systems_catalog.gd")
 const Store = preload("res://addons/ember_import/ember_game_systems_store.gd")
+const ParameterDefinition := preload("res://scripts/ember_item_parameter_resource.gd")
+const ParameterPreview := preload("res://addons/ember_import/ember_item_effect_preview.gd")
+const WorkshopTheme := preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+const Orb := preload("res://scripts/ember_parameter_orb.gd")
 const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
 const FieldHost = preload("res://scripts/ember_field_encounter.gd")
 signal save_requested
@@ -10,6 +14,14 @@ signal discard_requested
 var _session
 var _draft: Resource
 var _fields: VBoxContainer
+var _parameter_index := 0
+var _parameter_list: ItemList
+var _parameter_detail: VBoxContainer
+var _parameter_preview: Control
+var _parameter_replay: Button
+var _parameter_caption: Label
+var _parameter_name: Label
+var _saved_parameter: ParameterDefinition
 var _status: Label
 var _undo: Button
 var _redo: Button
@@ -17,6 +29,7 @@ var _save: Button
 var _item_form: EmberItemEditor
 var _item_context := {}
 var _rules_summary: Label
+var _last_positive_windup := 100
 var _field_controls := {}
 var _group_headers := {}
 var _group_keys := {}
@@ -30,6 +43,19 @@ var _encounter_hosts: Array[Node3D] = []
 const RESISTANCE_LABELS := {"fire_resistance": "Огонь, %", "water_resistance": "Вода, %", "cold_resistance": "Холод, %", "lightning_resistance": "Молния, %", "air_resistance": "Воздух, %", "earth_resistance": "Земля, %", "wet_resistance": "Мокрый: сократить на ходы", "frozen_resistance": "Замёрзший: сократить на ходы", "burning_resistance": "Горение: сократить на ходы"}
 const CONTENT_LABELS := {"combat_level": "Уровень", "creature_type": "Тип существа", "weight_class": "Класс веса", "push_resistance": "Стойкость к отбрасыванию", "combat_tags": "Боевые теги (ID)", "battle_color": "Цвет бойца", "portrait": "Портрет", "prototype_roster_order": "Порядок в лаборатории", "prototype_zone": "Лабораторная зона", "prototype_next_at": "Начальная отметка очереди", "tactical_role": "Тактическая роль", "target_priority": "Приоритет цели", "action_priority": "Приоритет приёма", "prefer_elemental_reactions": "Предпочитать стихийные реакции", "avoid_ally_chains": "Освобождать место для цепных разрядов союзников", "positioning_behavior": "Выбор позиции", "low_hp_threshold_percent": "Порог здоровья, %", "low_hp_behavior": "Действие при низком здоровье", "accent_color": "Цвет карточки", "intro_text": "Вступительный текст", "party_unit_ids": "Разрешённые герои (порядок расстановки)", "enemy_unit_ids": "Враги (порядок расстановки)", "charge_unit_id": "Враг с объявляемым рывком (ID шаблона)", "charge_action": "Удар для объявляемого рывка", "passage_unit_id": "Враг, который меняет проходы", "passage_open_cell": "Изначально открытая клетка", "passage_closed_cell": "Изначально закрытая клетка", "passage_action": "Приём перестройки проходов", "passage_candidates": "Проходы для выбора ИИ", "victory_rule": "Условие победы", "defeat_rule": "Условие поражения", "victory_flag_id": "Флаг победы (ID)", "defeat_flag_id": "Флаг поражения (ID)", "victory_action_script_id": "Цепочка после победы", "defeat_action_script_id": "Цепочка после поражения", "victory_xp": "XP каждому активному герою", "repeatable": "Разрешить повторный бой"}
 const ACTION_LABELS := {"menu_group": "Раздел боевого меню", "element": "Стихия", "target": "Тип цели", "effect": "Базовое действие", "power": "Сила прямого урона", "accuracy_modifier": "Поправка к точности", "scaling": "Атакующая характеристика", "throw_range_cells": "Дальность броска", "max_lift_weight": "Допустимый вес цели", "force": "Сила отбрасывания", "partner_range_cells": "Радиус партнёра", "partner_mp_cost": "Стоимость MP партнёра", "partner_delay": "Задержка партнёра", "requirements_text": "Подсказка об условиях (текст)"}
+const AREA_LABELS := {
+	"area_shape": "Форма области", "area_anchor": "К чему привязана область",
+	"area_size": "Длина или радиус в клетках", "area_walls": "Как область встречает стены",
+	"aim_needs_sight": "Нужна видимость до точки прицеливания",
+	"area_teams": "Кого задевает область", "windup": "Время до срабатывания",
+	"delay": "Восстановление после приёма",
+}
+const AREA_HINTS := {
+	"area_anchor": "Фиксированная точка остаётся на месте, даже если боец уходит. Следящая зона меняет центр или направление вместе с выбранным бойцом.",
+	"area_walls": "Обход тратит размер зоны на путь вокруг стены. Пробой разрушает помеченную преграду и останавливает этот удар на ней.",
+	"aim_needs_sight": "Видимость проверяет возможность прицелиться. Распространение эффекта определяется правилом стен.",
+	"area_teams": "Враги и союзники определяются относительно того, кто применяет приём.",
+}
 const RULE_LABELS := {"max_stacks": "Предел независимых доз (1 — прежний одиночный статус)","turn_end_hp_change": "HP в конце своего хода (+ лечение / − урон, 0 — выключено)", "target_required_status_ids": "У цели есть все выбранные статусы", "target_forbidden_status_ids": "У цели нет ни одного выбранного статуса", "operation": "Операция", "status_duration": "Длительность (0 — из статуса)", "remove_status_ids": "Снять статусы", "force": "Сила толчка", "elevation_delta": "Изменение высоты", "block_mode": "Преграда", "add_cell_tags": "Добавить теги клетки", "remove_cell_tags": "Убрать теги клетки", "spread_radius": "Радиус распространения", "spread_status_ids": "Перенести статусы", "spread_cell_tags": "Перенести теги", "spread_status_duration": "Длительность из клетки", "spread_to_units": "Переносить на бойцов", "spread_to_cells": "Переносить на клетки", "restore_hp_amount": "Восстановить HP", "move_max_height_delta": "Допустимый перепад высоты", "default_duration": "Ходов по умолчанию", "reapply": "Повторное наложение", "max_duration": "Предел накопленных ходов", "power_bonus": "Прибавка к силе приёма", "outgoing_damage_percent": "Исходящий прямой урон, %", "incoming_damage_percent": "Входящий урон, %", "remove_on_damage": "Снимать при получении урона"}
 const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration"], "remove_status": ["remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["move_max_height_delta"], "activate_focus": []}
 const LABELS := {"display_name": "Название", "description": "Описание", "hint": "Описание для игрока", "power": "Сила эффекта", "mp_cost": "Стоимость MP", "delay": "Задержка", "range_cells": "Дальность", "action_ids": "Приёмы", "effect_steps": "Последовательность эффектов", "status_id": "Статус", "ai_profile_id": "Профиль ИИ", "loot_table": "Таблица лута", "partner_unit_id": "Напарник", "entries": "Предметы в таблице", "battlefield": "Боевое поле", "arena_scene": "Сцена арены", "party_unit_ids": "Герои", "enemy_unit_ids": "Враги", "max_hp": "Максимум HP", "max_mp": "Максимум MP", "strength": "Сила", "magic": "Магия", "defense": "Защита", "resistance": "Сопротивление", "speed": "Скорость", "accuracy": "Точность", "luck": "Удача", "move_range": "Перемещение", "jump_height": "Прыжок", "icon": "Иконка", "glyph": "Символ", "ui_color": "Цвет", "team": "Сторона", "requirements_text": "Условия применения"}
@@ -46,6 +72,9 @@ func setup(session: RefCounted) -> void:
 	_undo = _button(actions, "Отменить", "GameSystemsDraftUndo", _undo_draft)
 	_redo = _button(actions, "Повторить", "GameSystemsDraftRedo", _redo_draft)
 	_save = _button(actions, "Сохранить", "GameSystemsDraftSave", save_requested.emit)
+	if _session.module == "parameter":
+		_save.theme = WorkshopTheme.build()
+		_save.theme_type_variation = &"WorkshopPrimaryButton"
 	var close := _button(actions, "К библиотеке", "GameSystemsDraftDiscard", discard_requested.emit)
 	close.tooltip_text = "Вернуться к списку. Несохранённые изменения можно сохранить или отбросить с подтверждением."
 	_status = Label.new()
@@ -94,8 +123,8 @@ func _encounter_map_warnings(encounter: EmberEncounterResource) -> Array[String]
 			continue
 		warnings.append_array(FieldHost.authored_roster_errors(host, encounter))
 		var corner: Vector3 = host.to_global(host.field_corner) if host.field_corner_local else host.field_corner
-		if not host.pressure_circuit_path.is_empty() and FieldHost.pressure_spec_for(host, encounter, corner).is_empty():
-			warnings.append("%s: плита или проход больше не подходят выбранному полю." % host.name)
+		if FieldHost.mechanism_bindings_for(host, encounter, corner).size() != host.mechanism_circuit_paths.size():
+			warnings.append("%s: проверь привязки схем механизмов и положение их объектов на поле." % host.name)
 	return warnings
 
 func _build_fields() -> void:
@@ -112,6 +141,9 @@ func _build_fields() -> void:
 		var form := preload("res://addons/ember_import/ember_game_start_editor.gd").new()
 		_fields.add_child(form)
 		form.setup(_session)
+		return
+	if _session.module == "parameter":
+		_build_parameter_fields()
 		return
 	if Store.kind(_session.module) == "item":
 		_item_form = preload("res://addons/ember_import/ember_item_editor.gd").new()
@@ -136,6 +168,17 @@ func _build_fields() -> void:
 			group = str(property.name)
 			_group_headers[group] = heading
 			_group_keys[group] = []
+			if _session.module == "action" and group == "Подготовка и зона":
+				var prepare := CheckBox.new()
+				prepare.name = "DraftField_prepare_enabled"
+				prepare.text = "С подготовкой"
+				prepare.tooltip_text = "Сначала объявляется цель или зона, затем приём срабатывает в указанное время."
+				_fields.add_child(prepare)
+				_field_controls["prepare_enabled"] = [prepare]
+				_group_keys[group].append("prepare_enabled")
+				prepare.toggled.connect(func(enabled: bool) -> void:
+					_set_value("windup", _last_positive_windup if enabled else 0, ":on" if enabled else ":off")
+				)
 			continue
 		if not (int(property.usage) & PROPERTY_USAGE_EDITOR) or not (int(property.usage) & PROPERTY_USAGE_STORAGE): continue
 		var key := str(property.name)
@@ -151,6 +194,7 @@ func _build_fields() -> void:
 		label.text = str(LABELS.get(key, RULE_LABELS.get(key, key.capitalize())))
 		if _session.module == "status" and key == "kind": label.text = "Категория"
 		if _session.module == "action" and ACTION_LABELS.has(key): label.text = ACTION_LABELS[key]
+		if _session.module == "action" and AREA_LABELS.has(key): label.text = AREA_LABELS[key]
 		if _session.module in ["unit", "ai", "loot", "encounter"] and CONTENT_LABELS.has(key): label.text = CONTENT_LABELS[key]
 		if _session.module == "unit" and RESISTANCE_LABELS.has(key): label.text = RESISTANCE_LABELS[key]
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -162,9 +206,192 @@ func _build_fields() -> void:
 		if control != null:
 			control.name = "DraftField_" + key
 			control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if group == "Подготовка и зона" and _session.module == "action":
+				control.tooltip_text = str(AREA_HINTS.get(key, ""))
+				label.tooltip_text = control.tooltip_text
+				if control is OptionButton:
+					control.fit_to_longest_item = false
+					control.clip_text = true
 			_fields.add_child(control)
 			_field_controls[key].append(control)
 	_update_rule_fields()
+
+func _build_parameter_fields() -> void:
+	var definition := _session.draft as ParameterDefinition
+	_saved_parameter = ResourceLoader.load(_session.path, "", ResourceLoader.CACHE_MODE_IGNORE) as ParameterDefinition if not _session.is_new else null
+	var settings := HFlowContainer.new()
+	settings.add_theme_constant_override("h_separation", 12)
+	_fields.add_child(settings)
+	var name_field := _parameter_input(settings, "Название параметра", "ParameterName", definition.display_name, 220)
+	name_field.text_changed.connect(func(value: String): _set_value("display_name", value))
+	var kind := OptionButton.new()
+	kind.name = "ParameterKind"
+	kind.add_item("Список значений", ParameterDefinition.Kind.CHOICE)
+	kind.add_item("Целое число от 0 до 999999", ParameterDefinition.Kind.INTEGER)
+	kind.select(kind.get_item_index(definition.kind))
+	kind.disabled = _saved_parameter != null
+	kind.tooltip_text = "Тип сохраняется вместе с параметром. Условия и сохранения используют его ID."
+	settings.add_child(kind)
+	kind.item_selected.connect(func(index: int):
+		_set_value("kind", kind.get_item_id(index))
+		_build_fields.call_deferred())
+	var layout := BoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	_fields.add_child(layout)
+	layout.resized.connect(func(): layout.vertical = layout.size.x < 660)
+	var sidebar := VBoxContainer.new()
+	sidebar.custom_minimum_size.x = 208
+	layout.add_child(sidebar)
+	var title := Label.new()
+	title.text = "Значения"
+	sidebar.add_child(title)
+	_parameter_list = ItemList.new()
+	_parameter_list.name = "ParameterValueList"
+	_parameter_list.custom_minimum_size.y = 137
+	_parameter_list.auto_height = true
+	_parameter_list.add_theme_constant_override("v_separation", 11)
+	_parameter_list.add_theme_constant_override("icon_margin", 8)
+	sidebar.add_child(_parameter_list)
+	for value in definition.values:
+		_parameter_list.add_item("")
+		_update_parameter_list_item(_parameter_list.item_count - 1, value)
+	_parameter_list.item_selected.connect(_show_parameter_value)
+	_button(sidebar, "Добавить значение", "ParameterAddValue", _add_parameter_value)
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := WorkshopTheme._box(WorkshopTheme.SURFACE, WorkshopTheme.BORDER, 8)
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]: style.set_content_margin(side, 14)
+	card.add_theme_stylebox_override("panel", style)
+	layout.add_child(card)
+	_parameter_detail = VBoxContainer.new()
+	_parameter_detail.add_theme_constant_override("separation", 8)
+	card.add_child(_parameter_detail)
+	_show_parameter_value(clampi(_parameter_index, 0, maxi(0, definition.values.size() - 1)))
+
+
+func _show_parameter_value(index: int) -> void:
+	for child in _parameter_detail.get_children():
+		_parameter_detail.remove_child(child)
+		child.queue_free()
+	_parameter_preview = null
+	_parameter_index = index
+	var definition := _draft as ParameterDefinition
+	if definition.values.is_empty():
+		var empty := Label.new()
+		empty.text = "Добавь значение, чтобы назначить ему эффект."
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_parameter_detail.add_child(empty)
+		return
+	_parameter_list.select(index)
+	var value := definition.values[index]
+	var id := str(value.get("id", ""))
+	var stable := _saved_parameter != null and not _saved_parameter.value_entry(id).is_empty()
+	var row := VBoxContainer.new()
+	row.name = "ParameterValue%d" % index
+	row.add_theme_constant_override("separation", 8)
+	_parameter_detail.add_child(row)
+	var top := HBoxContainer.new()
+	row.add_child(top)
+	_parameter_name = Label.new()
+	_parameter_name.add_theme_font_size_override("font_size", 20)
+	_parameter_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_parameter_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	top.add_child(_parameter_name)
+	_parameter_replay = _button(top, "Ещё раз", "ParameterReplayEffect", func(): _parameter_preview.replay())
+	_parameter_replay.tooltip_text = "Запустить эффект заново"
+	_parameter_preview = ParameterPreview.new()
+	row.add_child(_parameter_preview)
+	_parameter_caption = Label.new()
+	_parameter_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_parameter_caption.add_theme_color_override("font_color", WorkshopTheme.MUTED)
+	row.add_child(_parameter_caption)
+	var identity := HFlowContainer.new()
+	row.add_child(identity)
+	var id_caption := "Число" if definition.kind == ParameterDefinition.Kind.INTEGER else "ID значения"
+	var value_id := _parameter_input(identity, id_caption, "ParameterValueId", id, 130)
+	value_id.editable = not stable
+	value_id.text_changed.connect(_edit_parameter_value.bind(index, "id"))
+	var label := _parameter_input(identity, "Название значения", "ParameterValueLabel", str(value.get("label", "")), 190)
+	label.text_changed.connect(_edit_parameter_value.bind(index, "label"))
+	var effect_label := Label.new()
+	effect_label.text = "3D-эффект"
+	row.add_child(effect_label)
+	var effect := EditorResourcePicker.new()
+	effect.name = "ParameterValueEffect"
+	effect.base_type = "PackedScene"
+	effect.edited_resource = value.get("effect")
+	effect.tooltip_text = "Выбери или перетащи сюда сохранённую 3D-сцену."
+	row.add_child(effect)
+	effect.resource_changed.connect(_edit_parameter_value.bind(index, "effect"))
+	if not stable:
+		var remove := _button(row, "Убрать значение", "ParameterValueRemove", _remove_parameter_value.bind(index))
+		remove.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_update_parameter_preview(value)
+
+
+func _update_parameter_list_item(index: int, value: Dictionary) -> void:
+	var label := _parameter_value_name(value)
+	_parameter_list.set_item_text(index, label)
+	var has_effect := value.get("effect") != null
+	_parameter_list.set_item_icon(index, get_theme_icon("PackedScene", "EditorIcons") if has_effect else null)
+	_parameter_list.set_item_tooltip(index, "%s · %s" % [label, str(value.get("id", ""))])
+
+
+func _parameter_value_name(value: Dictionary) -> String:
+	var label := str(value.get("label", "")).strip_edges()
+	if label.is_empty(): label = str(value.get("id", ""))
+	return "Новое значение" if label.is_empty() else label
+
+
+func _update_parameter_preview(value: Dictionary) -> void:
+	_parameter_name.text = _parameter_value_name(value)
+	var tint: Color = Orb.COLORS.get(value.get("id"), Color("#767c8d")) if _draft.get("parameter_id") == "element" else Color("#767c8d")
+	_parameter_preview.set_tint(tint)
+	_parameter_replay.disabled = not _parameter_preview.show_effect(value.get("effect"))
+	_parameter_caption.text = (
+		"Проба на шаре · потяни для поворота, колесо для масштаба" if not _parameter_replay.disabled
+		else "Шар для пробы. Выбери 3D-эффект, чтобы увидеть его здесь.")
+
+
+func _parameter_input(parent: Control, caption: String, node_name: String, text: String, width: float) -> LineEdit:
+	var column := VBoxContainer.new()
+	parent.add_child(column)
+	var label := Label.new()
+	label.text = caption
+	column.add_child(label)
+	var field := LineEdit.new()
+	field.name = node_name
+	field.tooltip_text = caption
+	field.custom_minimum_size.x = width
+	field.text = text
+	column.add_child(field)
+	return field
+
+
+func _edit_parameter_value(value: Variant, index: int, key: String) -> void:
+	var rows: Array[Dictionary] = _draft.get("values").duplicate(true)
+	if value == null: rows[index].erase(key)
+	else: rows[index][key] = value.strip_edges() if value is String else value
+	_set_value("values", rows, "%d:%s" % [index, key])
+	if index == _parameter_index:
+		_update_parameter_list_item(index, rows[index])
+		_update_parameter_preview(rows[index])
+
+
+func _add_parameter_value() -> void:
+	var rows: Array[Dictionary] = _draft.get("values").duplicate(true)
+	_parameter_index = rows.size()
+	rows.append({"id": "", "label": ""})
+	_set_value("values", rows)
+	_build_fields.call_deferred()
+
+
+func _remove_parameter_value(index: int) -> void:
+	var rows: Array[Dictionary] = _draft.get("values").duplicate(true)
+	rows.remove_at(index)
+	_set_value("values", rows)
+	_build_fields.call_deferred()
+
 
 func _update_rule_fields() -> void:
 	if _session.draft == null or _session.draft != _draft: return
@@ -181,6 +408,21 @@ func _update_rule_fields() -> void:
 		if _value_condition_refresh.is_valid(): _value_condition_refresh.call()
 		if _equipment_condition_refresh.is_valid(): _equipment_condition_refresh.call()
 		var preset := str(_session.draft.call("effect_id"))
+		var shape: int = _session.draft.area_shape
+		var has_area := shape != EmberCombatActionResource.AreaShape.LEGACY
+		for key in ["area_anchor", "area_size", "area_walls", "area_teams", "aim_needs_sight"]:
+			var relevant: bool = has_area and (key != "area_size" or shape != EmberCombatActionResource.AreaShape.POINT)
+			for control in _field_controls[key]:
+				control.visible = relevant
+		var windup := int(_session.draft.windup)
+		if windup > 0:
+			_last_positive_windup = windup
+		var prepare := _field_controls.prepare_enabled[0] as CheckBox
+		prepare.set_pressed_no_signal(windup > 0)
+		var duration := _field_controls.windup[1] as SpinBox
+		duration.set_value_no_signal(maxi(1, windup))
+		for control in _field_controls.windup:
+			control.visible = windup > 0
 		for key in ["throw_range_cells", "max_lift_weight", "force", "partner_unit_id", "partner_range_cells", "partner_mp_cost", "partner_delay"]:
 			var relevant := (preset == "lift_throw" if key in ["throw_range_cells", "max_lift_weight"] else preset in ["gust", "kindle", "steam_breach"] if key == "force" else preset in ["duo_pulse", "steam_breach"])
 			var stored: Variant = _session.draft.get(key)
@@ -243,6 +485,8 @@ func _field(property: Dictionary, value: Variant) -> Control:
 			if range_parts.size() >= 2:
 				number.min_value = float(range_parts[0])
 				number.max_value = float(range_parts[1])
+		if _session.module == "action" and key == "windup":
+			number.min_value = 1
 		number.value = float(value)
 		number.value_changed.connect(func(next: float) -> void: _set_value(key, int(next) if int(property.type) == TYPE_INT else next))
 		return number

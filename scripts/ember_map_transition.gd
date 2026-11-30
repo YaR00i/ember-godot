@@ -11,6 +11,7 @@ const RETIRED_MAP_IDS := [
 ]
 const RETURN_TRIGGER_GUARD_MS := 1200
 const LOCATION_TEST_MODE := &"ember_location_test_mode"
+const DUNGEON_MAP_ID := "ember_dungeon"
 const TEST_DESTINATIONS := {
 	"Основная карта": {
 		DEFAULT_MAP_ID: "Островная деревня",
@@ -34,6 +35,7 @@ const TEST_DESTINATIONS := {
 		"chapter1_tide_cave": "Приливная пещера",
 	},
 	"Полигоны": {
+		DUNGEON_MAP_ID: "Подземелье",
 		"mira_palace_test": "Дворец и сад Миры · проба",
 		"traversal_ice_park": "Ледяной спуск, каток и сани", "traversal_vine_park": "Парк лиан",
 		"traversal_cable_park": "Большая трасса и парк канатов",
@@ -49,6 +51,7 @@ const TEST_ARRIVALS := {
 
 static var _test_destinations := {}
 static var test_world_light := EmberLights.MAP_LIGHT
+static var _dungeon_return := {}
 
 static var _pending_map_id := ""
 static var _pending_region_id := ""
@@ -189,6 +192,10 @@ static func visit_test_location(tree: SceneTree, progress: EmberExploreState, ma
 			break
 	if not available:
 		return ERR_INVALID_PARAMETER
+	if map_id == DUNGEON_MAP_ID:
+		return _visit_dungeon(tree, progress)
+	if has_dungeon_return(tree):
+		return return_from_dungeon(tree, progress, map_id)
 	var was_testing := test_mode(progress)
 	var old_persistence := progress.persistence_enabled
 	var old_restore := progress.restore_enabled
@@ -201,6 +208,66 @@ static func visit_test_location(tree: SceneTree, progress: EmberExploreState, ma
 		progress.persistence_enabled = old_persistence
 		progress.restore_enabled = old_restore
 	return result
+
+static func has_dungeon_return(tree: SceneTree) -> bool:
+	return tree != null and tree.current_scene != null and not _dungeon_return.is_empty() \
+		and tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID)
+
+
+static func _visit_dungeon(tree: SceneTree, progress: EmberExploreState) -> Error:
+	if tree == null or tree.current_scene == null or not progress.can_interrupt_companion_hold():
+		return ERR_BUSY
+	if tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID):
+		return tree.reload_current_scene()
+	var resume := {
+		"path": tree.current_scene.scene_file_path,
+		"save": progress.capture_save(),
+		"leader": progress.exploration_leader_id,
+		"followMode": progress.party_follow_mode,
+		"testing": test_mode(progress),
+		"persistence": progress.persistence_enabled,
+		"restore": progress.restore_enabled,
+	}
+	# Disable the outgoing scene's autosave before requesting its removal.
+	enable_test_mode(progress)
+	var error := tree.change_scene_to_file(scene_path(DUNGEON_MAP_ID))
+	if error != OK:
+		if not resume.testing:
+			progress.remove_meta(LOCATION_TEST_MODE)
+		progress.persistence_enabled = resume.persistence
+		progress.restore_enabled = resume.restore
+		return error
+	_clear_pending()
+	_dungeon_return = resume
+	return OK
+
+
+static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, next_map_id := "") -> Error:
+	if progress == null or progress.combat_party_locked or not has_dungeon_return(tree):
+		return ERR_UNAVAILABLE
+	var resume := _dungeon_return
+	var original: bool = next_map_id.is_empty() or next_map_id == resume.save.mapId
+	var path: String = resume.path if original else scene_path(next_map_id)
+	var error := tree.change_scene_to_file(path)
+	if error != OK:
+		return error
+	_dungeon_return = {}
+	_clear_pending()
+	progress.restore_location_snapshot(resume.save, resume.leader, resume.followMode, original)
+	if original:
+		if not resume.testing:
+			progress.remove_meta(LOCATION_TEST_MODE)
+		progress.persistence_enabled = resume.persistence
+		# The old map consumes exactly one restored spawn even if it was itself
+		# a test location with subsequent save restoration disabled.
+		progress.restore_enabled = true
+		tree.scene_changed.connect(func() -> void: progress.restore_enabled = resume.restore, CONNECT_ONE_SHOT)
+	else:
+		enable_test_mode(progress)
+		var destination: Array = TEST_ARRIVALS.get(next_map_id, [next_map_id, ""])
+		prepare(destination[0], destination[1])
+	return OK
+
 
 static func consume_cargo(map_id: String) -> Array[Dictionary]:
 	if _cargo_map_id != map_id: return []
@@ -238,6 +305,7 @@ static func trigger_allowed(region_id: String, now_ms := -1) -> bool:
 
 
 static func clear_for_test() -> void:
+	_dungeon_return = {}
 	_clear_pending()
 	_blocked_region_id = ""
 	_blocked_until_ms = 0

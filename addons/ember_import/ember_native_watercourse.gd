@@ -215,7 +215,7 @@ static func stone_end(site, join: Dictionary) -> Dictionary:
 
 
 static func pick_surface(site, ray: Vector3, direction: Vector3, ground: Vector3,
-		far: float, candidates: Array[Dictionary]) -> Dictionary:
+		far: float, candidates: Array[Dictionary], authored_lakes := false) -> Dictionary:
 	var limit := minf(far, ray.distance_to(ground)) if ground.is_finite() else far
 	var hit := {}
 	for target in candidates:
@@ -234,7 +234,7 @@ static func pick_surface(site, ray: Vector3, direction: Vector3, ground: Vector3
 			if distance >= limit: continue
 			limit = distance
 			hit = {"position": world, "host": target.id}
-	for water in _lake_meshes(site):
+	for water in level_lakes(site) if authored_lakes else _lake_meshes(site):
 		var level := water.to_global(water.get_aabb().position).y
 		var at: Variant = Plane(Vector3.UP, level).intersects_ray(ray, direction)
 		if at == null or ray.distance_to(at) >= limit: continue
@@ -254,6 +254,16 @@ static func construction_surfaces(site) -> Array[Dictionary]:
 	for target in targets(site, ""):
 		var mesh := target.node.get_node_or_null("Вода") as MeshInstance3D
 		if mesh != null and mesh.mesh != null and mesh.is_visible_in_tree(): meshes.append(mesh)
+	var root: Node = site.map.get_parent()
+	var connected := root.get_node_or_null("ConnectedWater") if root != null else null
+	if connected != null and connected.get("map") == site.map:
+		# The simulation can hide these meshes visually while their authored footprint still constrains construction.
+		var paths: Array = connected.runoff_replaces.duplicate()
+		if not connected.runoff_source.is_empty(): paths.append(connected.runoff_source)
+		for path: NodePath in paths:
+			var mesh := connected.get_node_or_null(path) as MeshInstance3D
+			if mesh != null and mesh.mesh != null and site.props.is_ancestor_of(mesh) and not meshes.has(mesh):
+				meshes.append(mesh)
 	var surfaces: Array[Dictionary] = []
 	for mesh in meshes:
 		var bounds := mesh.global_transform * mesh.get_aabb()
@@ -313,6 +323,47 @@ static func _clipmap(site) -> Dictionary:
 	return surface
 
 
+static func sea_level_target(site) -> Dictionary:
+	var surface := _clipmap(site)
+	if not surface.is_empty(): return surface
+	var root: Node = site.map.get_parent()
+	var connected := root.get_node_or_null("ConnectedWater") if root != null else null
+	var material := site.terrain.ocean_material as ShaderMaterial
+	# GRID keeps the authored sea level in the ocean material while hiding the Terrain3D surface.
+	if connected == null or connected.get("map") != site.map or connected.get("water_mode") != 2 \
+			or material == null or material.shader != WaterShader: return {}
+	return {"level": material.get_shader_parameter("sea_level"), "material": material,
+		"bounds": Rect2(site.origin, Vector2(site.extent)).grow(4.0),
+		"path": site.props.get_path_to(site.terrain)}
+
+
+static func level_lakes(site) -> Array[MeshInstance3D]:
+	var lakes := _lake_meshes(site)
+	var root: Node = site.map.get_parent()
+	var connected := root.get_node_or_null("ConnectedWater") if root != null else null
+	if connected == null or connected.get("map") != site.map: return lakes
+	var source_path: NodePath = connected.get("runoff_source")
+	if source_path.is_empty(): return lakes
+	var source := connected.get_node_or_null(source_path) as MeshInstance3D
+	if source != null and source.mesh != null and site.props.is_ancestor_of(source) and not lakes.has(source):
+		lakes.append(source)
+	return lakes
+
+
+static func pick_level_lake(site, ray: Vector3, direction: Vector3, ground: Vector3, limit: float) -> Dictionary:
+	var target := {}
+	if ground.is_finite(): limit = minf(limit, ray.distance_to(ground) + 0.01)
+	for lake in level_lakes(site):
+		var level := lake.to_global(lake.get_aabb().position).y
+		var at: Variant = Plane(Vector3.UP, level).intersects_ray(ray, direction)
+		if at == null or ray.distance_to(at) >= limit: continue
+		var candidate := _mesh_lake_at(site, lake, site.coords(at))
+		if candidate.is_empty(): continue
+		limit = ray.distance_to(at)
+		target = candidate.merged({"position": at})
+	return target
+
+
 static func clipmap_surface(terrain: Terrain3D) -> Dictionary:
 	var material := terrain.ocean_material as ShaderMaterial
 	if not terrain.ocean_enabled or material == null or material.shader != WaterShader \
@@ -338,9 +389,13 @@ static func _clipmap_wet(site, clipmap: Dictionary, at: Vector3) -> bool:
 	return is_finite(floor) and floor < clipmap.level - 0.01
 
 
-static func lake_at(site, point: Vector2) -> Dictionary:
-	for water in _lake_meshes(site):
+static func lake_at(site, point: Vector2, authored_lakes := false) -> Dictionary:
+	for water in level_lakes(site) if authored_lakes else _lake_meshes(site):
 		var lake := _mesh_lake_at(site, water, point)
+		if not lake.is_empty() and not water.is_visible_in_tree():
+			var world: Vector2 = point + site.origin
+			var floor: float = site.surface_height(Vector3(world.x, lake.level, world.y))
+			if not is_finite(floor) or floor >= float(lake.level) - 0.01: continue
 		if not lake.is_empty(): return lake
 	var clipmap := _clipmap(site)
 	var world: Vector2 = point + site.origin
@@ -375,16 +430,22 @@ static func profile(site, points: PackedVector2Array, settings: Dictionary, join
 	var widths := _width_profile(axis, points, width, settings.get("point_widths", {}))
 	if widths.has("error"): return widths
 	var shore_width := clampf(settings.get("shore_m", BANK), 0.5, 8.0)
+	var depth_profile := _section_values(axis, points, settings.get("point_depths", {}), float(settings.depth_m), 0.25, 8.0)
+	var shore_profile := _section_values(axis, points, settings.get("point_shores", {}), shore_width, 0.5, 8.0)
+	var authored_lakes: bool = settings.get("authored_lake_ends", false)
 	var lake: Dictionary = settings.get("source_water", {})
-	if lake.is_empty(): lake = lake_at(site, points[0])
+	if lake.is_empty(): lake = lake_at(site, points[0], authored_lakes)
 	if lake.has("path"): lake.level = levels.get(lake.path, lake.level)
 	var start: float = lake.get("level", settings.source_m)
-	var receiving_lake := lake_at(site, points[-1]) if join.is_empty() else {}
+	var receiving_lake := lake_at(site, points[-1], authored_lakes) if join.is_empty() else {}
 	if not receiving_lake.is_empty(): receiving_lake.level = levels.get(receiving_lake.path, receiving_lake.level)
 	var finish: float = join.get("level", receiving_lake.get("level", settings.end_m))
 	if start < finish - 0.001:
 		return {"error": "У истока вода должна быть выше устья или на том же уровне (%.2f → %.2f м)." % [start, finish]}
 	var line := axis.get_baked_points()
+	var same_lake: bool = lake.has("outline") and lake.has("path") and lake.path == receiving_lake.get("path")
+	if authored_lakes and same_lake and not _lake_return_crossings(line, lake.outline):
+		return {"error": "Проведите русло от одного берега к другому через сушу. Нужны отдельные выход и вход."}
 	var outline := _ribbon(axis, widths, WET_MARGIN)
 	if outline.is_empty():
 		return {"error": "Русло пересекает себя. Разведите точки или уменьшите ширину."}
@@ -398,8 +459,9 @@ static func profile(site, points: PackedVector2Array, settings: Dictionary, join
 		exclusions.append(lake.get("render_shore", lake.outline))
 		surface = Geometry2D.clip_polygons(outline, lake.outline)
 		if surface.size() != 1 or Geometry2D.is_polygon_clockwise(surface[0]):
+			if same_lake: return {"error": "У возврата в озеро должен быть один связный участок русла снаружи берега."}
 			return {"error": "Река должна выходить из озера одним концом."}
-	if receiving_lake.has("outline"):
+	if receiving_lake.has("outline") and not same_lake:
 		exclusions.append(receiving_lake.outline)
 		surface = Geometry2D.clip_polygons(surface[0], receiving_lake.outline)
 		if surface.size() != 1 or Geometry2D.is_polygon_clockwise(surface[0]):
@@ -430,8 +492,14 @@ static func profile(site, points: PackedVector2Array, settings: Dictionary, join
 	var render_surface := _render_surface(axis, widths, exclusions, surface[0], connector)
 	var river := {"axis": axis, "points": points, "outline": outline, "surface": render_surface,
 		"start": start, "finish": finish, "width": width, "depth": settings.depth_m, "shore": shore_width, "join": join,
-		"lake": lake, "receiving_lake": receiving_lake, "quay_end": quay_end, "clipmap": _clipmap(site)}
+		"lake": lake, "receiving_lake": receiving_lake, "quay_end": quay_end, "clipmap": _clipmap(site),
+		"same_lake": same_lake, "authored_lake_ends": authored_lakes}
 	river.merge(widths)
+	river.point_depths = depth_profile.fields
+	river.point_shores = shore_profile.fields
+	if depth_profile.curve != null: river.depth_curve = depth_profile.curve
+	if shore_profile.curve != null: river.shore_curve = shore_profile.curve
+	river.max_shore = shore_profile.maximum
 	if mouth_half > 0.0:
 		var apron_bounds := Rect2(connector[0], Vector2.ZERO)
 		for point in connector: apron_bounds = apron_bounds.expand(point)
@@ -448,12 +516,25 @@ static func profile(site, points: PackedVector2Array, settings: Dictionary, join
 		var height_profile := _height_profile(site, river, point_levels, marine, settings.get("outlet_m", NAN))
 		if height_profile.has("error"): return height_profile
 		river.merge(height_profile)
+	var fitted := _bank_fit_profile(river, settings.get("bank_fit", PackedVector2Array()))
+	if fitted.has("error"): return fitted
+	river.merge(fitted, true)
 	if not clipmap.is_empty() and finish < clipmap.level - 0.001:
 		var basin: Rect2 = clipmap.bounds.grow(float(river.max_width) * 0.5 + shore_width)
 		for point in line:
 			if basin.has_point(point + site.origin) and level_at(river, axis.get_closest_offset(point)) < clipmap.level - 0.001:
 				return {"error": "В пределах озера русло нельзя опустить ниже %.2f м. Продлите линию за его водную область или поднимите устье." % clipmap.level}
 	return river
+
+
+static func _lake_return_crossings(line: PackedVector2Array, outline: PackedVector2Array) -> bool:
+	var inside := true
+	var crossings := 0
+	for point in line:
+		var wet := Geometry2D.is_point_in_polygon(point, outline)
+		if wet != inside: crossings += 1
+		inside = wet
+	return crossings == 2 and inside
 
 
 static func _fits_mouth(site, mouth: Dictionary, outline: PackedVector2Array) -> bool:
@@ -490,8 +571,59 @@ static func width_at(river: Dictionary, station: float) -> float:
 	return (river.width_curve as Curve).sample(clampf(station / float(river.width_length), 0.0, 1.0))
 
 
-static func _ribbon(axis: Curve2D, widths: Dictionary, padding: float) -> PackedVector2Array:
-	if not widths.has("width_curve"):
+static func _section_values(axis: Curve2D, points: PackedVector2Array, fields: Dictionary,
+		fallback: float, low: float, high: float) -> Dictionary:
+	var kept := {}
+	var maximum := fallback
+	var values := PackedFloat32Array()
+	for index in points.size():
+		var value := clampf(float(fields.get(index, fallback)), low, high)
+		if fields.has(index): kept[index] = value
+		values.append(value)
+		maximum = maxf(maximum, value)
+	var curve := Math.path_value_profile(points, values, axis, fallback, low, high) if not kept.is_empty() else null
+	return {"fields": kept, "curve": curve, "maximum": maximum}
+
+
+static func section_at(river: Dictionary, field: String, station: float) -> float:
+	var curve := river.get(field + "_curve") as Curve
+	if curve == null: return float(river[field])
+	var axis: Curve2D = river.axis
+	return curve.sample(clampf(station / axis.get_baked_length(), 0.0, 1.0))
+
+
+static func protected_bank(river: Dictionary) -> PackedVector2Array:
+	if river.has("shore_curve"):
+		return _ribbon(river.axis, river, WET_MARGIN, river.shore_curve)
+	var banks := Geometry2D.offset_polygon(river.outline, river.shore, Geometry2D.JOIN_ROUND)
+	return banks[0] if banks.size() == 1 else PackedVector2Array()
+
+
+## A starting surface uses the same control points as construction, over the existing terrain.
+static func starting_profile(points: PackedVector2Array, settings: Dictionary) -> Dictionary:
+	if points.size() < 2: return {"error": "Нужны две точки русла."}
+	var axis := Math.river_curve(points)
+	if axis.get_baked_length() < 0.01: return {"error": "Точки русла совпадают."}
+	var widths := _width_profile(axis, points, float(settings.width_m), settings.get("point_widths", {}))
+	if widths.has("error"): return widths
+	var river := {"axis": axis, "points": points, "start": float(settings.source_m),
+		"finish": float(settings.end_m), "lake": {}, "join": {}, "receiving_lake": {}}
+	if river.start < river.finish - 0.001: return {"error": "Исток должен быть выше устья."}
+	river.merge(widths)
+	var heights := _height_profile(null, river, settings.get("point_levels", {}), false, NAN)
+	if heights.has("error"): return heights
+	river.merge(heights)
+	var fitted := _bank_fit_profile(river, settings.get("bank_fit", PackedVector2Array()))
+	if fitted.has("error"): return fitted
+	river.merge(fitted, true)
+	var area := Rect2(points[0], Vector2.ZERO)
+	for point in axis.get_baked_points(): area = area.expand(point)
+	river.area = area.grow(float(river.max_width) * 0.5)
+	return river
+
+
+static func _ribbon(axis: Curve2D, widths: Dictionary, padding: float, bank: Curve = null) -> PackedVector2Array:
+	if not widths.has("width_curve") and bank == null:
 		var shapes := Geometry2D.offset_polyline(axis.get_baked_points(), width_at(widths, 0.0) * 0.5 + padding,
 			Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND)
 		return shapes[0] if shapes.size() == 1 else PackedVector2Array()
@@ -503,7 +635,8 @@ static func _ribbon(axis: Curve2D, widths: Dictionary, padding: float) -> Packed
 		var station := length * float(index) / steps
 		var center := axis.sample_baked(station, true)
 		var tangent := axis.sample_baked(station - 0.20, true).direction_to(axis.sample_baked(station + 0.20, true))
-		var across := tangent.orthogonal() * (width_at(widths, station) * 0.5 + padding)
+		var extra := bank.sample(station / length) if bank != null else 0.0
+		var across := tangent.orthogonal() * (width_at(widths, station) * 0.5 + padding + extra)
 		left.append(center + across)
 		right.append(center - across)
 
@@ -631,8 +764,8 @@ static func _preview_target(site, id: String, river: Dictionary) -> Dictionary:
 static func record_profile(site, region: Dictionary, candidates: Array[Dictionary], levels := {}) -> Dictionary:
 	var link: Dictionary = region.get("river_join", {})
 	var join := resolve(link, candidates)
-	if not join.is_empty() and join.target.get("relocated", false) and int(link.get("quay_end", 0)) != 0:
-		join = _canal_mouth(site, join.target, link.quay_end)
+	if not join.is_empty() and join.target.get("edited_canal", false) and int(link.get("quay_end", 0)) != 0:
+		join = _canal_mouth(site, join.target, link.quay_end, region.points_m[-1])
 	if not link.is_empty() and join.is_empty():
 		return {"error": "Выберите принимающее русло вне сети его притоков."}
 	var points: PackedVector2Array = region.points_m.duplicate()
@@ -644,7 +777,7 @@ static func record_profile(site, region: Dictionary, candidates: Array[Dictionar
 		for target in candidates:
 			if target.id != source_host: continue
 			var end: int = settings.get("source_quay_end", 0)
-			var intake := _canal_mouth(site, target, end) if target.get("relocated", false) and end != 0 \
+			var intake := _canal_mouth(site, target, end, points[0]) if target.get("edited_canal", false) and end != 0 \
 				else snap(points[0], [target], source_host)
 			var opening := stone_end(site, intake)
 			if intake.is_empty() or (not opening.is_empty() and (opening.end == 0 or (opening.bank.open_ends & opening.end) == 0)):
@@ -658,7 +791,13 @@ static func record_profile(site, region: Dictionary, candidates: Array[Dictionar
 	return profile(site, points, settings, join, levels)
 
 
-static func _canal_mouth(site, target: Dictionary, end: int) -> Dictionary:
+static func _canal_mouth(site, target: Dictionary, end: int, saved: Vector2) -> Dictionary:
+	if Geometry2D.is_point_in_polygon(saved, target.outline):
+		var retained := snap(saved, [target], target.id)
+		if not retained.is_empty():
+			retained.point = saved
+			var opening := stone_end(site, retained)
+			if not opening.is_empty() and opening.end == end: return retained
 	var bank := (target.node as Path3D).get_node("Берега")
 	var frame: Transform3D = bank._end_frame(end, target.pose)
 	return snap(site.coords(frame.origin), [target], target.id)
@@ -674,8 +813,9 @@ static func canal_records(plan: Resource, id: String) -> Array[Dictionary]:
 	return _ordered_records(affected)
 
 
-static func stage_canal_rivers(site, plan: Resource, records: Array[Dictionary], target: Dictionary, heights: Dictionary) -> Dictionary:
-	return _stage_records(site, plan, records, false, {}, {"target": target, "heights": heights})
+static func stage_canal_rivers(site, plan: Resource, records: Array[Dictionary], target: Dictionary,
+		heights: Dictionary, bridges := {}) -> Dictionary:
+	return _stage_records(site, plan, records, false, {}, {"target": target, "heights": heights, "bridges": bridges})
 
 
 static func stage_edit(site, plan: Resource, root: Dictionary, remove: bool) -> Dictionary:
@@ -737,7 +877,8 @@ static func _stage_records(site, plan: Resource, records: Array[Dictionary], rem
 		elif plan.index_of(region.id) >= 0:
 			return {"error": "%s — в сцене отсутствует узел русла." % region.name}
 		changes.append({"old": old, "new": null})
-	var restored := _restore_cuts(site.terrain, previous) if canal.is_empty() else {"heights": canal.heights}
+	var fitting: bool = not remove and not records.is_empty() and records[0].native_water.has("bank_fit")
+	var restored := _restore_cuts(site.terrain, previous, fitting) if canal.is_empty() else {"heights": canal.heights}
 	if restored.has("error"): return restored
 	var heights: Dictionary = restored.heights
 	if remove:
@@ -746,16 +887,23 @@ static func _stage_records(site, plan: Resource, records: Array[Dictionary], rem
 		var affected := {}
 		for region in records: affected[region.id] = true
 		if not canal.is_empty(): affected[canal.target.id] = true
-		var candidates := targets(site, "").filter(func(target: Dictionary): return not affected.has(target.id))
+		var installed := targets(site, "")
+		var candidates := installed.filter(func(target: Dictionary): return not affected.has(target.id))
 		if not canal.is_empty(): candidates.append(canal.target)
 		for index in records.size():
 			var region := records[index]
 			var river := record_profile(site, region, candidates, levels)
 			if river.has("error"): return _failed_edit(changes, region.name, river.error)
 			profiles[region.id] = river
-			var same_reach: bool = not canal.is_empty() and not canal.target.get("relocated", false) and _same_reach(region, river)
-			var cut := _stage_cut(site, plan, river, heights, candidates, same_reach)
-			if cut.has("error"): return _failed_edit(changes, region.name, cut.error)
+			var baseline := {}
+			if not canal.is_empty():
+				baseline = river.duplicate() if _same_reach(region, river) else record_profile(site, region, installed)
+				if baseline.has("error"): baseline = {}
+				else: baseline.outline = changes[index].old.get_meta(FOOTPRINT, baseline.outline)
+			var cut := _stage_cut(site, plan, river, heights, candidates, baseline, canal.get("bridges", {}))
+			if cut.has("error"):
+				if not cut.has("blocker"): cut.blocker = changes[index].old
+				return _failed_edit(changes, region.name, cut.error).merged(cut)
 			var material: ShaderMaterial
 			if index > 0 or not canal.is_empty():
 				var old_water := changes[index].old.get_node_or_null("Вода") as MeshInstance3D
@@ -766,14 +914,18 @@ static func _stage_records(site, plan: Resource, records: Array[Dictionary], rem
 			candidates.append(_node_target(site, node, region.id))
 			var next := region.duplicate(true)
 			next.points_m = river.points
-			var bounds_parameters: Dictionary = next.parameters.merged({"width_m": river.max_width}, true)
+			var bounds_parameters: Dictionary = next.parameters.merged({"width_m": river.max_width, "shore_m": river.max_shore}, true)
 			next.bounds = Math.river_bounds(river.points, bounds_parameters, site.extent)
 			next.native_water = {"source_m": river.start, "end_m": river.finish,
 				"source_path": river.lake.get("path", NodePath()),
 				"end_path": river.receiving_lake.get("path", NodePath())}
+			if river.authored_lake_ends: next.native_water.authored_lake_ends = true
 			if river.has("outlet_m"): next.native_water.outlet_m = river.outlet_m
 			if river.has("point_levels"): next.native_water.point_levels = river.point_levels.duplicate()
+			if river.has("bank_fit"): next.native_water.bank_fit = river.bank_fit
 			if not river.point_widths.is_empty(): next.native_water.point_widths = river.point_widths.duplicate()
+			if not river.point_depths.is_empty(): next.native_water.point_depths = river.point_depths.duplicate()
+			if not river.point_shores.is_empty(): next.native_water.point_shores = river.point_shores.duplicate()
 			if river.lake.has("host"): next.native_water.source_host = river.lake.host
 			if river.lake.has("opening"): next.native_water.source_quay_end = river.lake.opening.end
 			if int(river.quay_end) != 0:
@@ -852,7 +1004,7 @@ static func _same_reach(region: Dictionary, river: Dictionary) -> bool:
 
 
 static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: Dictionary,
-		candidates: Array[Dictionary], preserve_existing_bank := false) -> Dictionary:
+		candidates: Array[Dictionary], baseline := {}, bridges := {}) -> Dictionary:
 	var terrain: Terrain3D = site.terrain
 	var data := terrain.data
 	var spacing := terrain.vertex_spacing
@@ -866,18 +1018,21 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 	var receiving: Dictionary = profile_data.receiving_lake
 	var receiving_outline: PackedVector2Array = receiving.get("outline", PackedVector2Array())
 	var receiving_bounds: Rect2 = receiving.get("bounds", Rect2())
-	var shore_width: float = profile_data.shore
-	var protected := Geometry2D.offset_polygon(river, shore_width, Geometry2D.JOIN_ROUND)
-	if protected.size() != 1: return {"error": "Берега пересекаются. Разведите точки русла."}
-	var exclusion := conflict(site, plan, protected[0], profile_data)
-	if not exclusion.is_empty(): return {"error": exclusion}
+	var shore_width: float = profile_data.max_shore
+	var protected := protected_bank(profile_data)
+	if protected.is_empty(): return {"error": "Берега пересекаются. Разведите точки русла."}
+	var exclusion := conflict_detail(site, plan, protected, profile_data, bridges,
+		protected_bank(baseline) if not baseline.is_empty() else PackedVector2Array())
+	if not exclusion.is_empty(): return exclusion
 	for other in candidates:
 		if not join.is_empty() and other.id == join.target.id: continue
 		if other.id == lake.get("host", ""): continue
-		if not Geometry2D.intersect_polygons(protected[0], other.outline).is_empty():
-			return {"error": "Русло пересекает другую воду. Выберите одну линию для примыкания в конце."}
-	var banks := _check_bank_support(site, profile_data, heights, preserve_existing_bank)
-	if not banks.is_empty(): return {"error": banks}
+		var overlap := Geometry2D.intersect_polygons(protected, other.outline)
+		if not overlap.is_empty():
+			return {"error": "Русло пересекает другую воду. Выберите одну линию для примыкания в конце.",
+				"blocker": other.get("node"), "outline": other.outline, "point": overlap[0][0], "label": "Существующее русло"}
+	var banks := _bank_support_issue(site, profile_data, heights, baseline)
+	if not banks.is_empty(): return banks
 	var bounds := Rect2(river[0], Vector2.ZERO)
 	for point in river: bounds = bounds.expand(point)
 	bounds = bounds.grow(shore_width + spacing)
@@ -891,9 +1046,6 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 	var first := Vector2i(((bounds.position + site.origin) / spacing).floor())
 	var last := Vector2i(((bounds.end + site.origin) / spacing).ceil())
 	var patch := _empty_patch(spacing)
-	var softness := smoothstep(BANK, DEFAULT_SHORE, shore_width)
-	var shelf_fraction := lerpf(0.65, 0.18, softness)
-	var edge_fraction := lerpf(0.13, 0.09, softness)
 	for x in range(first.x, last.x + 1):
 		for z in range(first.y, last.y + 1):
 			var cell := Vector2i(x, z)
@@ -903,8 +1055,9 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 			var distance := point.distance_to(axis.sample_baked(offset))
 			var half := width_at(profile_data, offset) * 0.5
 			var mouth_blend := 0.0
-			var bank_width := shore_width
-			var depth: float = profile_data.depth
+			var bank_width := section_at(profile_data, "shore", offset)
+			var softness := smoothstep(BANK, DEFAULT_SHORE, bank_width)
+			var depth := section_at(profile_data, "depth", offset)
 			var level := level_at(profile_data, offset)
 			if mouth_span > 0.0:
 				var local := mouth_local * Vector3(world.x, 0.0, world.y)
@@ -913,7 +1066,7 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 					# Blend the cross-section before cutting. Two overlapping cuts leave a kink where they meet.
 					distance = lerpf(distance, absf(local.x), mouth_blend)
 					half = lerpf(half, mouth_span + MOUTH_UNDER_WALL, mouth_blend)
-					bank_width = lerpf(shore_width, BANK, mouth_blend)
+					bank_width = lerpf(bank_width, BANK, mouth_blend)
 					depth = lerpf(depth, minf(depth, 0.55), mouth_blend)
 					level = lerpf(level, float(profile_data.mouth_level), mouth_blend)
 			if distance >= half + bank_width: continue
@@ -931,6 +1084,8 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 			# Preserve the wetted host except where the stone inlet is eased.
 			var preserve := (in_lake or in_host) and original < level - 0.05
 			if preserve and mouth_blend <= 0.0: continue
+			var shelf_fraction := lerpf(0.65, 0.18, softness)
+			var edge_fraction := lerpf(0.13, 0.09, softness)
 			var depth_fraction := lerpf(1.0, edge_fraction, smoothstep(half * shelf_fraction, half, distance))
 			var floor := level - depth * depth_fraction
 			if distance > half:
@@ -945,6 +1100,11 @@ static func _stage_cut(site, plan: Resource, profile_data: Dictionary, heights: 
 
 
 static func conflict(site, plan: Resource, outline: PackedVector2Array, river: Dictionary) -> String:
+	return conflict_detail(site, plan, outline, river).get("error", "")
+
+
+static func conflict_detail(site, plan: Resource, outline: PackedVector2Array, river: Dictionary,
+		bridges := {}, old_outline := PackedVector2Array()) -> Dictionary:
 	for region: Dictionary in plan.regions:
 		var kind: String = region.kind
 		var shapes: Array[PackedVector2Array] = []
@@ -955,37 +1115,54 @@ static func conflict(site, plan: Resource, outline: PackedVector2Array, river: D
 		elif kind == "construction":
 			shapes.append(Math.plan_controls(region))
 		for shape in shapes:
-			if not Geometry2D.intersect_polygons(outline, shape).is_empty():
-				return "Берег пересекает «%s». Передвиньте русло или подготовьте мост." % region.name
+			var overlap := Geometry2D.intersect_polygons(outline, shape)
+			if not overlap.is_empty():
+				return {"error": "Берег пересекает «%s». Передвиньте русло или подготовьте мост." % region.name,
+					"label": region.name, "outline": shape, "point": overlap[0][0]}
 	for piece in site.props.get_children():
 		var terrace: Dictionary = piece.get_meta(&"_ember_terrace_piece", {})
 		if not terrace.is_empty():
 			var shapes := Geometry2D.offset_polyline(terrace.points, 1.25, Geometry2D.JOIN_SQUARE, Geometry2D.END_SQUARE)
 			if not shapes.is_empty() and not Geometry2D.intersect_polygons(outline, shapes[0]).is_empty():
-				return "Русло пересекает стену или лестницу. Освободите проход."
-		var ends: PackedVector2Array = piece.get_meta(&"_ember_bridge_axes", PackedVector2Array())
-		for end in ends:
-			if _close_to_polygon(end, outline, 1.35):
-				return "Выемка затрагивает въезд на мост."
+				return {"error": "Русло пересекает стену или лестницу. Освободите проход.",
+					"blocker": piece, "outline": shapes[0]}
+		var original_ends: PackedVector2Array = piece.get_meta(&"_ember_bridge_axes", PackedVector2Array())
+		if original_ends.is_empty(): continue
+		var bridge: Node3D = bridges.get(piece, piece)
+		var ends: PackedVector2Array = bridge.get_meta(&"_ember_bridge_axes", PackedVector2Array())
+		for index in ends.size():
+			var clearance := _polygon_clearance(ends[index], outline)
+			if clearance >= 1.35: continue
+			if not old_outline.is_empty() and index < original_ends.size() \
+					and clearance >= _polygon_clearance(original_ends[index], old_outline) - 0.005:
+				continue
+			return {"error": "Выемка затрагивает въезд на мост.",
+				"blocker": piece, "point": ends[index], "label": "Въезд на мост · %s" % piece.name}
 		if ends.size() != 2: continue
 		var line: PackedVector2Array = river.axis.get_baked_points()
-		var at: Vector3 = piece.global_position
+		var at: Vector3 = site.props.to_global(bridge.position) if bridge != piece else piece.global_position
 		for index in range(line.size() - 1):
 			var crossing: Variant = Geometry2D.segment_intersects_segment(ends[0], ends[1], line[index], line[index + 1])
 			if crossing != null and level_at(river, river.axis.get_closest_offset(crossing)) >= at.y - 0.08:
-				return "Уровень воды слишком высок для моста."
-	return ""
+				return {"error": "Уровень воды слишком высок для моста.",
+					"blocker": piece, "point": crossing, "label": "Настил моста"}
+	return {}
 
 
-static func _close_to_polygon(point: Vector2, polygon: PackedVector2Array, distance: float) -> bool:
-	if Geometry2D.is_point_in_polygon(point, polygon): return true
+static func _polygon_clearance(point: Vector2, polygon: PackedVector2Array) -> float:
+	var distance := INF
 	for index in polygon.size():
 		var at := Geometry2D.get_closest_point_to_segment(point, polygon[index], polygon[(index+1) % polygon.size()])
-		if point.distance_to(at) <= distance: return true
-	return false
+		distance = minf(distance, point.distance_squared_to(at))
+	var separation := sqrt(distance)
+	return -separation if Geometry2D.is_point_in_polygon(point, polygon) else separation
 
 
-static func _check_bank_support(site, river: Dictionary, heights: Dictionary, preserve_existing_bank := false) -> String:
+static func _check_bank_support(site, river: Dictionary, heights: Dictionary) -> String:
+	return _bank_support_issue(site, river, heights, {}).get("error", "")
+
+
+static func _bank_support_issue(site, river: Dictionary, heights: Dictionary, baseline: Dictionary) -> Dictionary:
 	var axis: Curve2D = river.axis
 	var length := axis.get_baked_length()
 	var end_skip := width_at(river, length) if not river.join.is_empty() else 0.0
@@ -993,43 +1170,127 @@ static func _check_bank_support(site, river: Dictionary, heights: Dictionary, pr
 	var terrain: Terrain3D = site.terrain
 	while station < length - end_skip:
 		var center := axis.sample_baked(station)
-		var world: Vector2 = center + site.origin
-		var center_cell := Vector2i((world / terrain.vertex_spacing).round())
-		var ground_height := _height_at_cell(terrain, center_cell, heights)
-		var within_lake := false
-		for lake: Dictionary in [river.lake, river.receiving_lake]:
-			var outline: PackedVector2Array = lake.get("outline", PackedVector2Array())
-			var bounds: Rect2 = lake.get("bounds", Rect2())
-			var connected_sea: bool = not river.receiving_lake.is_empty() and lake.get("path", NodePath()) == river.receiving_lake.get("path", NodePath()) \
-				and river.has("sea_station")
-			if (connected_sea and station >= river.sea_station) \
-					or (not connected_sea and bounds.has_point(world) and ground_height < lake.level - 0.01) \
-					or (not outline.is_empty() and Geometry2D.is_point_in_polygon(center, outline)):
-				within_lake = true
-				break
-		if within_lake:
-			station += 0.5
-			continue
-		var forward := axis.sample_baked(station - 0.20).direction_to(axis.sample_baked(station + 0.20))
-		var across := forward.orthogonal() * (width_at(river, station) * 0.5 + float(river.shore))
 		var y := level_at(river, station)
-		for side in [-1.0, 1.0]:
-			var at: Vector2 = center + across * float(side) + site.origin
-			var cell := Vector2i((at / terrain.vertex_spacing).round())
-			var ground: float = site.surface_height(Vector3(at.x, 0, at.y))
-			if heights.has(cell): ground = heights[cell]
+		var edges := _bank_edges(site, river, station, heights)
+		for edge in edges.size():
+			var at := edges[edge]
+			if _bank_in_canal_apron(river, at, station): continue
+			var ground: float = site.surface_height(Vector3(at.x, 0, at.y), heights)
 			if river.has("sea_station") and y <= float(river.finish) + 0.035 and is_finite(ground) and ground <= river.finish:
 				continue
 			if not is_finite(ground) or ground < y - 0.04:
-				if preserve_existing_bank and is_finite(ground):
-					# An unchanged reach can keep its existing bank. Newly lowered banks still fail.
+				if not baseline.is_empty() and is_finite(ground):
+					var old_axis: Curve2D = baseline.axis
+					var old_station := old_axis.get_closest_offset(center)
+					var old_forward := old_axis.sample_baked(old_station - 0.20).direction_to(old_axis.sample_baked(old_station + 0.20))
+					var old_across := old_forward.orthogonal() * (width_at(baseline, old_station) * 0.5 + section_at(baseline, "shore", old_station))
+					var old_at: Vector2 = old_axis.sample_baked(old_station) + old_across * (-1.0 if edge == 0 else 1.0) + site.origin
+					var old_level := level_at(baseline, old_station)
 					var old_ground := terrain.data.get_surface_height(Vector3(at.x, 0, at.y))
-					var draft_ground: float = site.surface_height(Vector3(at.x, 0, at.y))
-					if is_finite(old_ground) and old_ground < y - 0.04 and draft_ground >= old_ground - 0.001:
+					# Keep an existing low bank only where the edit leaves its bank, water and ground intact.
+					if old_at.distance_to(at) <= terrain.vertex_spacing * 0.25 and y <= old_level + 0.005 \
+							and is_finite(old_ground) and old_ground < old_level - 0.04 and ground >= old_ground - 0.001:
 						continue
-				return "Берег у %.1f, %.1f на высоте %.2f м, вода на %.2f м. Опустите ближайшую точку русла или поднимите этот берег." % [at.x, at.y, ground, y]
+				return {"error": "Берег у %.1f, %.1f на высоте %.2f м, вода на %.2f м. Опустите ближайшую точку русла или поднимите этот берег." % [at.x, at.y, ground, y],
+					"point": at - site.origin, "label": "Низкий берег"}
 		station += 0.5
-	return ""
+	return {}
+
+
+static func _bank_edges(site, river: Dictionary, station: float, heights: Dictionary) -> PackedVector2Array:
+	var axis: Curve2D = river.axis
+	var center := axis.sample_baked(station)
+	var world: Vector2 = center + site.origin
+	var spacing: float = site.terrain.vertex_spacing
+	var ground := _height_at_cell(site.terrain, Vector2i((world / spacing).round()), heights)
+	for lake: Dictionary in [river.lake, river.receiving_lake]:
+		var outline: PackedVector2Array = lake.get("outline", PackedVector2Array())
+		var bounds: Rect2 = lake.get("bounds", Rect2())
+		var sea: bool = river.has("sea_station") and lake.get("path", NodePath()) == river.receiving_lake.get("path", NodePath())
+		if (sea and station >= river.sea_station) \
+				or (not sea and bounds.has_point(world) and ground < lake.level - 0.01) \
+				or (not outline.is_empty() and Geometry2D.is_point_in_polygon(center, outline)):
+			return PackedVector2Array()
+	var forward := axis.sample_baked(station - 0.20).direction_to(axis.sample_baked(station + 0.20))
+	var across := forward.orthogonal() * (width_at(river, station) * 0.5 + section_at(river, "shore", station))
+	return PackedVector2Array([world - across, world + across])
+
+
+static func _bank_in_canal_apron(river: Dictionary, point: Vector2, station: float) -> bool:
+	if not river.has("mouth_frame"): return false
+	var frame: Transform3D = river.mouth_frame
+	var local := frame.affine_inverse() * Vector3(point.x, frame.origin.y, point.y)
+	return local.z >= -float(river.mouth_grade) and local.z <= 3.0 \
+		and absf(local.x) <= float(river.mouth_half) + MOUTH_UNDER_WALL + section_at(river, "shore", station)
+
+
+static func fit_to_banks(site, river: Dictionary, heights: Dictionary) -> Dictionary:
+	var axis: Curve2D = river.axis
+	var length := axis.get_baked_length()
+	var end_skip := width_at(river, length) if not river.join.is_empty() else 0.0
+	var locked_end: bool = not river.join.is_empty() or not river.receiving_lake.is_empty()
+	var finish: float = river.finish
+	var sea_station: float = river.get("sea_station", length)
+	var stations := PackedFloat32Array([0.0])
+	var fitting := PackedFloat32Array([river.start])
+	var changed := false
+	var station := minf(width_at(river, 0.0), length * 0.25)
+	while station < sea_station:
+		var original := level_at(river, station)
+		var limit := original
+		var low_bank := Vector2.INF
+		var edges := _bank_edges(site, river, station, heights) if station < length - end_skip else PackedVector2Array()
+		for edge in edges:
+			if _bank_in_canal_apron(river, edge, station): continue
+			var ground: float = site.surface_height(Vector3(edge.x, 0.0, edge.y), heights)
+			if not is_finite(ground):
+				return {"error": "У берега нет сплошного рельефа.", "point": edge - site.origin, "label": "Нет опоры"}
+			var cap := ground - 0.025
+			if river.has("sea_station") or (locked_end and ground >= finish - 0.04): cap = maxf(cap, finish)
+			if ground < original - 0.04 and cap < limit:
+				limit = cap
+				low_bank = edge - site.origin
+		if limit < original - 0.005:
+			if locked_end and limit < finish - 0.001:
+				return {"error": "Здесь берег ниже уровня стыка (%.2f м). Поднимите отмеченный берег или измените линию русла." % finish,
+					"point": low_bank, "label": "Берег ниже стыка"}
+			if locked_end: limit = maxf(limit, finish)
+			changed = true
+			var blend := maxf(2.0, width_at(river, station) * 1.5)
+			for index in range(stations.size() - 1, 0, -1):
+				var distance := station - stations[index]
+				if distance >= blend: break
+				var old := level_at(river, stations[index])
+				var adjusted := lerpf(old, limit, 1.0 - smoothstep(0.0, blend, distance))
+				fitting[index] = minf(fitting[index], adjusted)
+		stations.append(station)
+		fitting.append(limit)
+		station += 0.5
+	if not changed: return {}
+	var knots := PackedVector2Array()
+	var previous: float = river.start
+	for index in range(1, stations.size()):
+		previous = minf(previous, fitting[index])
+		knots.append(Vector2(stations[index] / length, previous))
+	if sea_station < length - 0.01 and sea_station > stations[-1]:
+		knots.append(Vector2(sea_station / length, finish))
+	return {"bank_fit": knots, "end_m": finish if locked_end else minf(previous, finish)}
+
+
+static func _bank_fit_profile(river: Dictionary, knots: PackedVector2Array) -> Dictionary:
+	if knots.is_empty(): return {}
+	var stations := PackedFloat32Array([0.0])
+	var heights := PackedFloat32Array([river.start])
+	for knot in knots:
+		if not knot.is_finite() or knot.x <= stations[-1] or knot.x >= 1.0:
+			return {"error": "Не удалось прочитать подогнанный профиль воды."}
+		stations.append(knot.x)
+		heights.append(clampf(knot.y, river.finish, heights[-1]))
+	stations.append(1.0)
+	heights.append(river.finish)
+	var axis: Curve2D = river.axis
+	return {"bank_fit": knots, "height_curve": _river_height_curve(stations, heights, 1.0, false, false),
+		"height_length": axis.get_baked_length()}
 
 
 static func _empty_patch(spacing: float) -> Dictionary:
@@ -1091,17 +1352,27 @@ static func _height_profile(site, river: Dictionary, point_levels: Dictionary, m
 		heights.append(height)
 	stations.append(last)
 	heights.append(river.finish)
+	var curve := _river_height_curve(stations, heights, last, river.lake.is_empty(),
+		not marine and river.join.is_empty() and river.receiving_lake.is_empty())
+	var result := {"height_curve": curve, "height_length": last, "point_levels": saved}
+	if marine:
+		result.sea_station = last
+		if is_finite(old_outlet): result.outlet_m = old_outlet
+	return result
+
+
+static func _river_height_curve(stations: PackedFloat32Array, heights: PackedFloat32Array,
+		length: float, start_tangent: bool, end_tangent: bool) -> Curve:
 	var slope := PackedFloat32Array()
 	for index in heights.size() - 1:
-		slope.append((heights[index + 1] - heights[index]) * last / (stations[index + 1] - stations[index]))
+		slope.append((heights[index + 1] - heights[index]) * length / (stations[index + 1] - stations[index]))
 	var curve := Curve.new()
-	curve.min_value = minf(-1.0, river.finish - 0.1)
-	curve.max_value = maxf(1.0, river.start + 0.1)
+	curve.min_value = minf(-1.0, heights[-1] - 0.1)
+	curve.max_value = maxf(1.0, heights[0] + 0.1)
 	for index in heights.size():
 		var tangent := 0.0
-		if index == 0 and river.lake.is_empty(): tangent = slope[0]
-		if index == heights.size() - 1 and not marine and river.join.is_empty() and river.receiving_lake.is_empty():
-			tangent = slope[-1]
+		if index == 0 and start_tangent: tangent = slope[0]
+		if index == heights.size() - 1 and end_tangent: tangent = slope[-1]
 		if index > 0 and index < heights.size() - 1:
 			var a := slope[index - 1]
 			var b := slope[index]
@@ -1109,12 +1380,8 @@ static func _height_profile(site, river: Dictionary, point_levels: Dictionary, m
 				var before := stations[index] - stations[index - 1]
 				var after := stations[index + 1] - stations[index]
 				tangent = (3.0 * (before + after)) / ((before + 2.0 * after) / a + (2.0 * before + after) / b)
-		curve.add_point(Vector2(stations[index] / last, heights[index]), tangent, tangent)
-	var result := {"height_curve": curve, "height_length": last, "point_levels": saved}
-	if marine:
-		result.sea_station = last
-		if is_finite(old_outlet): result.outlet_m = old_outlet
-	return result
+		curve.add_point(Vector2(stations[index] / length, heights[index]), tangent, tangent)
+	return curve
 
 
 static func level_at(river: Dictionary, offset: float) -> float:
@@ -1176,12 +1443,14 @@ static func _surface_mesh(site, river: Dictionary, pose := Transform3D.IDENTITY)
 	if indices.is_empty(): return null
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var vertices := {}
 	for i in range(0, indices.size(), 3):
-		_add_surface_triangle(site, river, surface, outline[indices[i]], outline[indices[i + 1]], outline[indices[i + 2]], pose)
+		_add_surface_triangle(site, river, surface, outline[indices[i]], outline[indices[i + 1]], outline[indices[i + 2]], pose, vertices)
 	return surface.commit()
 
 
-static func _add_surface_triangle(site, river: Dictionary, surface: SurfaceTool, a: Vector2, b: Vector2, c: Vector2, pose: Transform3D) -> void:
+static func _add_surface_triangle(site, river: Dictionary, surface: SurfaceTool, a: Vector2, b: Vector2, c: Vector2,
+		pose: Transform3D, vertices: Dictionary) -> void:
 	var triangle_bounds := Rect2(a, Vector2.ZERO).expand(b).expand(c)
 	var mouth_bounds: Rect2 = river.get("mouth_bounds", Rect2())
 	if river.has("height_curve") or (mouth_bounds.has_area() and mouth_bounds.intersects(triangle_bounds)):
@@ -1191,22 +1460,23 @@ static func _add_surface_triangle(site, river: Dictionary, surface: SurfaceTool,
 		var ca := c.distance_squared_to(a)
 		if maxf(ab, maxf(bc, ca)) > 2.25:
 			if bc > ab and bc >= ca:
-				_add_surface_triangle(site, river, surface, b, c, a, pose)
+				_add_surface_triangle(site, river, surface, b, c, a, pose, vertices)
 				return
 			if ca > ab and ca > bc:
-				_add_surface_triangle(site, river, surface, c, a, b, pose)
+				_add_surface_triangle(site, river, surface, c, a, b, pose, vertices)
 				return
 			var middle := (a + b) * 0.5
-			_add_surface_triangle(site, river, surface, a, middle, c, pose)
-			_add_surface_triangle(site, river, surface, middle, b, c, pose)
+			_add_surface_triangle(site, river, surface, a, middle, c, pose, vertices)
+			_add_surface_triangle(site, river, surface, middle, b, c, pose, vertices)
 			return
 	if (b - a).cross(c - a) < 0.0:
 		var swap := b
 		b = c
 		c = swap
 	for point in [a, b, c]:
+		if not vertices.has(point): vertices[point] = pose * _surface_point(site, river, point)
 		surface.set_normal(Vector3.UP)
-		surface.add_vertex(pose * _surface_point(site, river, point))
+		surface.add_vertex(vertices[point])
 
 
 static func configure_river_preview(material: ShaderMaterial) -> void:

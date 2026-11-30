@@ -6,12 +6,14 @@
 script = ExtResource("1_44tvw")
 item_id = "almond_tofu"
 definition = {
-"hpRestore": 10.0,
+"hpRestore": 6.0,
 "iconId": "tofu",
 "id": "almond_tofu",
 "kind": "consumable",
+"mpRestore": 4.0,
 "name": "Almond tofu",
 "nameRu": "Миндальный тофу",
+"notesRu": "Лёгкая еда, восстанавливает немного HP и MP вне боя.",
 "rarity": "common",
 "sellPrice": 2.0,
 "slot": "none",

@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_jug/source.glb" id="1_e34l3"]
+
+[node name="residential_jug" type="Node3D" unique_id=231551683]
+metadata/ember_import_source = "res://content/mesh_models/residential_jug/source.glb"
+metadata/ember_facade_slot = "room_surface"
+metadata/ember_facade_authoring = {
+"room_role": "jug",
+"title": "Глиняный кувшин"
+}
+
+[node name="Source" parent="." unique_id=1533291232 instance=ExtResource("1_e34l3")]
+
+[editable path="Source"]

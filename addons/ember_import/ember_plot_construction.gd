@@ -31,6 +31,8 @@ const WALL_HEIGHT_META := &"_ember_wall_height_m"
 const WALL_DEPTH_M := 0.375
 const WALL_GROUND_TOLERANCE_M := 0.125
 const ARC_WALK_WIDTH_M := 3.0
+const RAMPART_DECK_META := &"_ember_rampart_deck"
+const RAMPART_META := "rampart"
 const FLOOR_TOP_M := 0.125
 const HOUSE_PLINTH_HEIGHT := 0.25
 const HOUSE_PLINTH_MARGIN := WALL_DEPTH_M * 0.5 + 0.0625
@@ -450,11 +452,9 @@ static func house_placement(envelope: AABB, region: Dictionary, point: Vector2, 
 	var local := frame.affine_inverse() * point
 	var rect := Rect2(Vector2(envelope.position.x, envelope.position.z), Vector2(envelope.size.x, envelope.size.z))
 	var corners := TerrainMath.rectangle_points(rect, Transform2D(turn, local))
-	var bounds := TerrainMath.plot_rect(region).grow(0.001)
-	var fits := envelope.has_volume()
-	for corner in corners:
-		fits = fits and bounds.has_point(corner)
-	return {"corners": frame * corners, "fits": fits, "yaw": -frame.get_rotation() - turn}
+	var outline := frame * corners
+	return {"corners": outline, "fits": envelope.has_volume() and TerrainMath.plot_encloses(region, outline),
+		"yaw": -frame.get_rotation() - turn}
 
 
 static func fence_points(a: Vector2, b: Vector2) -> PackedVector2Array:
@@ -622,7 +622,7 @@ static func _space_fence_front(path: PackedVector2Array, width: float) -> Packed
 static func make_street_front(layout: Dictionary, surface: Callable, tile: float, style := 0, gate_style := 0,
 		free_placement := false, authored := {}) -> Node3D:
 	var path: PackedVector2Array = layout.approach
-	var axis := path[0].direction_to(path[1])
+	var axis: Vector2 = layout.get("gate_axis", path[0].direction_to(path[1]))
 	var side := Vector2(-axis.y, axis.x)
 	var stone := gate_style == 2
 	var post_width := 0.125 if stone else 0.08
@@ -681,17 +681,38 @@ static func make_street_front(layout: Dictionary, surface: Callable, tile: float
 		approach.mesh = strip.commit()
 		approach.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fence.add_child(approach)
+	if not _append_street_gate(fence, path, axis, surface, tile, gate_style, free_placement):
+		fence.free()
+		return null
+	return fence
+
+
+static func make_plot_fence(layout: Dictionary, surface: Callable, tile: float, style: int,
+		gate_style: int, authored := {}) -> Node3D:
+	var fence := _make_fence_runs(layout.runs, surface, tile, clampi(style, 0, 2), authored)
+	if fence == null: return null
+	for path: PackedVector2Array in layout.openings:
+		if not _append_street_gate(fence, path, path[0].direction_to(path[1]), surface, tile, gate_style, true):
+			fence.free()
+			return null
+	return fence
+
+
+static func _append_street_gate(fence: Node3D, path: PackedVector2Array, axis: Vector2, surface: Callable,
+		tile: float, gate_style: int, free_placement: bool) -> bool:
+	var side := Vector2(-axis.y, axis.x)
+	var stone := gate_style == 2
+	var post_width := 0.125 if stone else 0.08
 	var gate := StaticBody3D.new()
 	gate.name = "Gate"
-	fence.add_child(gate)
+	fence.add_child(gate, true)
 	var posts := wall_finish(Color("c7b49b"), 6, tile) if stone else wall_material(Color("8b715b"))
 	var post_height := 2.45 if stone else 1.18
 	var feet := PackedVector3Array()
 	for sign_value in [-1.0, 1.0]:
 		var foot: Vector3 = surface.call(path[0] + side * sign_value * (GAP_M * 0.5 + post_width))
 		if not foot.is_finite():
-			fence.free()
-			return null
+			return false
 		feet.append((foot - fence.position) / tile)
 	var top := maxf(feet[0].y, feet[1].y)
 	for index in feet.size():
@@ -735,11 +756,11 @@ static func make_street_front(layout: Dictionary, surface: Callable, tile: float
 		gate.add_child(lintel)
 		var half := GAP_M * 0.5 + post_width * 2.0
 		add_wall_box(lintel, "StoneLintel", Vector3(-half, 2.23, -0.145), Vector3(half, post_height, 0.145), posts, tile)
-	return fence
+	return true
 
 
 static func make_surface_road(region: Dictionary, sample: Callable, tile: float, place := Callable(),
-		require_ledge := true, max_length := 32.0, start_profile := {}) -> Dictionary:
+		require_ledge := true, max_length := 32.0, start_profile := {}, validate_only := false) -> Dictionary:
 	var math := preload("res://scripts/prototypes/ember_terrain_plan_math.gd")
 	var curve := math.road_curve(region)
 	var length := curve.get_baked_length()
@@ -756,6 +777,7 @@ static func make_surface_road(region: Dictionary, sample: Callable, tile: float,
 	var structure: Dictionary = region.get("road_structure", {})
 	var quay: Dictionary = structure.get("quay_entry", {})
 	var quay_end: int = quay.get("end", -1)
+	var shore_deck_min := float(structure.get("shore_deck_min_m", -INF))
 	var span: bool = structure.get("span", false)
 	var span_arch: bool = span and structure.get("auto_arch", true)
 	var entries := Vector2.ZERO
@@ -820,7 +842,7 @@ static func make_surface_road(region: Dictionary, sample: Callable, tile: float,
 				if quay_end >= 0:
 					var shore_distance := (1.0 - fraction if quay_end == 0 else fraction) * length
 					var blend := 1.0 - smoothstep(0.0, minf(8.0, length * 0.45), shore_distance)
-					var shore_y := maxf(bed.y, water_level + 0.045 * tile)
+					var shore_y := maxf(shore_deck_min, maxf(bed.y, water_level + 0.045 * tile))
 					deck = lerpf(deck, shore_y, blend)
 					if blend > 0.0: deck = maxf(deck, bed.y)
 				if bed.is_finite() and bed.y > deck + (0.025 if quay_end >= 0 else 0.09) * tile:
@@ -880,6 +902,7 @@ static func make_surface_road(region: Dictionary, sample: Callable, tile: float,
 	if not error.is_empty():
 		result.error = error
 		return result
+	if validate_only: return result
 	result.node = _surface_road_strip(region, vertices, stride, 0, rows, tile)
 	if lift_profile != null or span:
 		var openings: Array = [] if span and not span_arch else structure.get("openings", []).duplicate()
@@ -1949,7 +1972,7 @@ static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, t
 			_add_window_lighting(body, options)
 			return wall
 
-	var trim := wall_material(Color("a48e72"))
+	var trim := wall_material(Color("c8ae8d") if options.get("stone_frame", false) else Color("a48e72"))
 	var border := OPENING_BORDER
 	# The wooden lining reaches both wall faces; the pane stays recessed inside it.
 	var frame_depth := thickness
@@ -1964,7 +1987,7 @@ static func make_wall(a: Vector2, b: Vector2, opening: int, surface: Callable, t
 		outer_cap = opening_cap(center, frame_end, half_width, rise, top_shape)
 		inner_cap = opening_cap(center, frame_end, half_width - border, rise - border, top_shape)
 		add_opening_crown(body, outer_cap, inner_cap, top, plaster, trim, thickness, frame_depth, tile_size)
-		if not double_door:
+		if not double_door and opening != WALL_PASSAGE:
 			add_opening_prism(body, "CrownPane", inner_cap, 0.025, infill, tile_size)
 	else:
 		add_wall_box(body, "FrameTop", Vector3(left, frame_end, -frame_depth), Vector3(right, top, frame_depth), trim, tile_size)
@@ -2455,18 +2478,185 @@ static func add_parapet_runs(piece: Node3D, runs: Array, deck: float, tile: floa
 	for pair in runs:
 		add_arc_strip(base, pair[0], pair[1], deck, lip)
 		add_arc_strip(guard, pair[0], pair[1], deck, top)
-		var length := 0.0
+		var stations: Array[float] = [0.0]
 		for index in pair[0].size() - 1:
-			length += pair[0][index].distance_to(pair[0][index + 1])
+			stations.append(stations[-1] + pair[0][index].distance_to(pair[0][index + 1]))
+		var length := stations[-1]
 		var count := maxi(1, roundi(length / (1.25 * tile)))
-		var stride := float(pair[0].size() - 1) / count
+		var stride := length / count
 		for index in count:
-			var from := stride * (index + 0.15)
-			var to := stride * (index + 0.75)
+			var from := _parapet_station(stations, stride * (index + 0.15))
+			var to := _parapet_station(stations, stride * (index + 0.75))
 			add_arc_strip(teeth, arc_slice(pair[0], from, to), arc_slice(pair[1], from, to), lip, top)
 	finish_arc_mesh(body, "StoneBorder", base)
 	finish_arc_mesh(body, "Crenellations", teeth)
 	add_arc_collision(body, "RailingShape", guard.commit())
+
+
+static func _parapet_station(stations: Array[float], distance: float) -> float:
+	var end := clampi(stations.bsearch(distance), 1, stations.size() - 1)
+	var start := end - 1
+	var span := stations[end] - stations[start]
+	return float(start) + (distance - stations[start]) / span if span > 0.0 else float(start)
+
+
+static func inset_parapet_outline(outline: PackedVector2Array) -> PackedVector2Array:
+	var side := 1.0 if Geometry2D.is_polygon_clockwise(outline) else -1.0
+	var inner := PackedVector2Array()
+	for i in outline.size():
+		var at := outline[i]
+		var before := outline[posmod(i - 1, outline.size())].direction_to(at).orthogonal() * side
+		var after := at.direction_to(outline[(i + 1) % outline.size()]).orthogonal() * side
+		var miter := before + after
+		var support := miter.dot(before)
+		if support < 0.1: return PackedVector2Array()
+		inner.append(at + miter * (CRENEL_WIDTH_M / support))
+	return inner
+
+
+static func add_perimeter_parapet(parent: Node3D, outline: PackedVector2Array, inner: PackedVector2Array,
+		level: float, closed := true) -> void:
+	var outside := PackedVector3Array()
+	var inside := PackedVector3Array()
+	for i in outline.size():
+		outside.append(flat_vertex(outline[i], 1.0))
+		inside.append(flat_vertex(inner[i], 1.0))
+	if closed:
+		outside.append(outside[0])
+		inside.append(inside[0])
+	# A clockwise path puts the visible outside faces on the outside of the ring.
+	if not Geometry2D.is_polygon_clockwise(outline):
+		outside.reverse()
+		inside.reverse()
+	add_parapet_runs(parent, [[outside, inside]], level, 1.0)
+
+
+static func rampart_strip(a: Vector2, b: Vector2, width: float) -> Dictionary:
+	var span := a.distance_to(b)
+	if not is_finite(span) or span < 1.5 or span > MAX_FENCE_M or width < 2.0 or width > 4.0: return {}
+	var direction := a.direction_to(b)
+	var side := Vector2(-direction.y, direction.x) * width * 0.5
+	return {"left": PackedVector2Array([a + side, b + side]), "right": PackedVector2Array([a - side, b - side]),
+		"start_direction": direction, "end_direction": -direction}
+
+
+static func make_rampart(strip: Dictionary, base: float, deck: float, capped: bool, opening := {}) -> Node3D:
+	var surface := func(at: Vector2) -> Vector3: return Vector3(at.x, base, at.y)
+	var wall := make_arc_wall(strip, surface, 1.0, base, false, [], Color("b7aa96"), 2,
+		deck - base - FLOOR_TOP_M)
+	if wall == null: return null
+	wall.name = "КрепостнаяСтена"
+	wall.set_meta(RAMPART_DECK_META, deck - base)
+	if not opening.is_empty():
+		var a: Vector2 = strip.left[0].lerp(strip.right[0], 0.5)
+		var b: Vector2 = strip.left[1].lerp(strip.right[1], 0.5)
+		var depth: float = strip.left[0].distance_to(strip.right[0])
+		var masonry := make_wall(a, b, WALL_PASSAGE, surface, 1.0, base, false, [], opening,
+			Color("b7aa96"), 2, depth, null, 1.0, deck - base - 0.002)
+		if masonry == null:
+			wall.free()
+			return null
+		var body := masonry.get_node("Wall") as StaticBody3D
+		masonry.remove_child(body)
+		body.transform = wall.transform.affine_inverse() * masonry.transform * body.transform
+		wall.get_node("Wall").free()
+		wall.add_child(body)
+		masonry.free()
+		_install_rampart_gate(wall)
+	if capped:
+		var runs := []
+		for end in [0, 1]:
+			var left: Vector2 = strip.left[end]
+			var right: Vector2 = strip.right[end]
+			var forward: Vector2 = strip.start_direction if end == 0 else strip.end_direction
+			var move := forward * CRENEL_WIDTH_M
+			var a := Vector3(left.x, base, left.y) - wall.position
+			var b := Vector3(right.x, base, right.y) - wall.position
+			var inside := Vector3(move.x, 0.0, move.y)
+			runs.append([[b, a], [b + inside, a + inside]] if end == 0 else [[a, b], [a + inside, b + inside]])
+		add_parapet_runs(wall, runs, deck - base, 1.0)
+	return wall
+
+
+static func install_saved_rampart_gates(props: Node) -> void:
+	for piece in props.get_children():
+		if piece.has_meta(RAMPART_META): _install_rampart_gate(piece)
+		var compound := piece.get_node_or_null("КорпусаИПереходы")
+		if compound != null:
+			for part in compound.get_children():
+				if part.has_meta(RAMPART_META) or str(part.name).begins_with("КрепостнаяСтена"):
+					_install_rampart_gate(part)
+
+
+static func _install_rampart_gate(wall: Node3D) -> void:
+	var masonry := wall.get_node_or_null("Wall") as StaticBody3D
+	if masonry == null or not masonry.has_node("CrownFrame") or masonry.has_node("СтворкиВорот"): return
+	var left := masonry.get_node_or_null("FrameLeft") as MeshInstance3D
+	var right := masonry.get_node_or_null("FrameRight") as MeshInstance3D
+	var lintel := masonry.get_node_or_null("Lintel") as MeshInstance3D
+	if left == null or right == null or lintel == null: return
+	# Older ramparts already contain these jambs and the lintel as authored geometry.
+	var left_bounds := left.transform * left.get_aabb()
+	var right_bounds := right.transform * right.get_aabb()
+	var lintel_bounds := lintel.transform * lintel.get_aabb()
+	var a := left_bounds.end.x + 0.012
+	var b := right_bounds.position.x - 0.012
+	var spring := left_bounds.end.y
+	var peak := lintel_bounds.position.y - OPENING_BORDER - 0.012
+	var bottom := left_bounds.position.y + 0.015
+	if b - a < 0.65 or peak - spring < 0.1 or spring <= bottom: return
+	var center := (a + b) * 0.5
+	var cap := opening_cap(0.0, spring, (b - a) * 0.5, peak - spring, TOP_ARCH)
+	var opening := Rect2(a - center, bottom, b - a, spring - bottom)
+	var gate := EmberInteract.new()
+	gate.name = "СтворкиВорот"
+	gate.position = Vector3(center, 0.0, lintel_bounds.position.z - 0.085)
+	gate.door_prompt = "Открыть ворота"
+	gate.swing_close_prompt = "Закрыть ворота"
+	gate.swing_open_seconds = 0.7
+	gate.collision_layer = 0
+	gate.monitoring = false
+	var timber := wall_finish(Color("5c3c28"), 14, 1.0)
+	var iron := wall_material(Color("393b37"))
+	for side: int in [-1, 1]:
+		var is_left := side < 0
+		var hinge := opening.position.x if is_left else opening.end.x
+		var leaf := AnimatableBody3D.new()
+		leaf.name = "SwingLeaf" if is_left else "SecondSwingLeaf"
+		leaf.position.x = hinge
+		leaf.sync_to_physics = false
+		gate.add_child(leaf)
+		var contour := Transform2D(0.0, Vector2(-hinge, 0.0)) * _half_door_outline(opening, cap, is_left)
+		if add_opening_prism(leaf, "ДеревяннаяСтворка", contour, 0.055, timber, 1.0) == null:
+			gate.free()
+			return
+		var tip := -hinge - (DOUBLE_DOOR_GAP * 0.5 if is_left else -DOUBLE_DOOR_GAP * 0.5)
+		for fraction: float in [0.28, 0.69]:
+			var y := lerpf(bottom, spring, fraction)
+			add_wall_box(leaf, "ЖелезнаяПолоса", Vector3(minf(0.0, tip), y, -0.066),
+				Vector3(maxf(0.0, tip), y + 0.07, 0.066), iron, 1.0, false)
+	var reach := (b - a) * 0.5 + 0.15
+	var use_zone := CollisionShape3D.new()
+	use_zone.name = "Shape"
+	var use_box := BoxShape3D.new()
+	use_box.size = Vector3(b - a, 1.35, reach + 1.15)
+	use_zone.shape = use_box
+	use_zone.position = Vector3(0.0, bottom + 0.675, -reach * 0.5)
+	gate.add_child(use_zone)
+	var clearance := Area3D.new()
+	clearance.name = "SwingClearance"
+	clearance.collision_layer = 0
+	clearance.collision_mask = 3
+	clearance.monitorable = false
+	var sweep := CollisionShape3D.new()
+	sweep.name = "Shape"
+	var box := BoxShape3D.new()
+	box.size = Vector3(b - a + 0.14, peak - bottom, reach + 0.08)
+	sweep.shape = box
+	sweep.position = Vector3(0.0, (peak + bottom) * 0.5, (0.08 - reach) * 0.5)
+	clearance.add_child(sweep)
+	gate.add_child(clearance)
+	masonry.add_child(gate)
 
 
 static func arc_slice(edge: PackedVector3Array, from: float, to: float) -> PackedVector3Array:
@@ -2866,21 +3056,24 @@ static func add_double_door(body: StaticBody3D, opening: Rect2, cap: PackedVecto
 			add_wall_box(body, "DoorLeaf" + side, Vector3(a, bottom, -0.025),
 				Vector3(b, opening.end.y, 0.025), material, tile_size)
 		else:
-			var middle := floori(cap.size() * 0.5)
-			var peak := cap[middle]
-			var neighbor := cap[middle - 1] if left_leaf else cap[middle + 1]
-			var inner_tip := peak.lerp(neighbor, gap / absf(neighbor.x - peak.x))
-			var top := cap.slice(0, middle) if left_leaf else cap.slice(middle + 1)
-			if left_leaf:
-				top.append(inner_tip)
-			else:
-				top.insert(0, inner_tip)
-			top.reverse()
-			var outline := PackedVector2Array([Vector2(a, bottom), Vector2(b, bottom)])
-			outline.append_array(top)
-			add_opening_prism(body, "DoorLeaf" + side, outline, 0.025, material, tile_size)
+			add_opening_prism(body, "DoorLeaf" + side, _half_door_outline(opening, cap, left_leaf), 0.025, material, tile_size)
 		var handle_x := center - 0.11 if left_leaf else center + 0.11
 		add_door_handle(body, handle_x, bottom + opening.size.y * 0.54, tile_size, left_leaf, side, handle)
+
+
+static func _half_door_outline(opening: Rect2, cap: PackedVector2Array, left: bool) -> PackedVector2Array:
+	var gap := DOUBLE_DOOR_GAP * 0.5
+	var middle := floori(cap.size() * 0.5)
+	var peak := cap[middle]
+	var neighbor := cap[middle - 1] if left else cap[middle + 1]
+	var inner_tip := peak.lerp(neighbor, gap / absf(neighbor.x - peak.x))
+	var top := cap.slice(0, middle) if left else cap.slice(middle + 1)
+	if left: top.append(inner_tip)
+	else: top.insert(0, inner_tip)
+	top.reverse()
+	var a := opening.position.x if left else opening.get_center().x + gap
+	var b := opening.get_center().x - gap if left else opening.end.x
+	return PackedVector2Array([Vector2(a, opening.position.y), Vector2(b, opening.position.y)]) + top
 
 
 static func add_opening_prism(body: StaticBody3D, title: String, outline: PackedVector2Array, half_depth: float, material: Material, tile_size: float, collidable := true) -> MeshInstance3D:
@@ -3926,10 +4119,15 @@ static func add_dormer(body: StaticBody3D, rect: Rect2, height: float, gable: Di
 	var base := lerpf(height, ROOF_EAVE, cut.end.y)
 	var top := maxf(0.84, (height - ROOF_EAVE) * cut.size.y + 0.12)
 	var center := Vector3(rect.get_center().x + facing * span * cut.end.y, base, rect.position.y + rect.size.y * 0.38)
+	_add_dormer_shell(body, center, facing * PI * 0.5, width, depth, top, gable, tile, slate, fascia)
+
+
+static func _add_dormer_shell(body: StaticBody3D, center: Vector3, yaw: float, width: float, depth: float,
+		top: float, gable: Dictionary, tile: float, slate: Material, fascia: Material) -> void:
 	var dormer := StaticBody3D.new()
 	dormer.name = "Dormer"
 	dormer.position = center * tile
-	dormer.rotation.y = facing * PI * 0.5
+	dormer.rotation.y = yaw
 	body.add_child(dormer)
 	var plaster := wall_finish(gable.wall, gable.get("finish", 0), tile)
 	var timber := wall_material(gable.timber)
@@ -4483,7 +4681,7 @@ static func floor_outline(profile: Dictionary, overhang := 0.0) -> PackedVector2
 
 
 static func make_polygon_slab(title: String, outline: PackedVector2Array, low: float, high: float,
-		material: Material, top_uv := Callable()) -> Node3D:
+		material: Material, top_uv := Callable(), top_regions: Array[Dictionary] = []) -> Node3D:
 	var points := outline.duplicate()
 	if Geometry2D.is_polygon_clockwise(points): points.reverse()
 	var triangles := Geometry2D.triangulate_polygon(points)
@@ -4495,7 +4693,7 @@ static func make_polygon_slab(title: String, outline: PackedVector2Array, low: f
 	surface.set_material(material)
 	surface.set_smooth_group(-1)
 	for index in range(0, triangles.size(), 3):
-		for face in [1, -1]:
+		for face in ([1, -1] if top_regions.is_empty() else [-1]):
 			for corner in 3:
 				var at := points[triangles[index + (corner if face == 1 else 2 - corner)]]
 				surface.set_uv(top_uv.call(at) if face == 1 and top_uv.is_valid() else at)
@@ -4512,24 +4710,40 @@ static func make_polygon_slab(title: String, outline: PackedVector2Array, low: f
 			surface.add_vertex(vertex)
 		distance = end
 	var mesh := finish_arc_mesh(body, "Surface", surface)
+	if not top_regions.is_empty():
+		for region in top_regions:
+			var top := SurfaceTool.new()
+			top.begin(Mesh.PRIMITIVE_TRIANGLES)
+			top.set_material(region.material)
+			top.set_smooth_group(-1)
+			var texcoord: Callable = region.uv
+			var emitted := false
+			for part: PackedVector2Array in region.parts:
+				for index in Geometry2D.triangulate_polygon(part):
+					var point := part[index]
+					top.set_uv(texcoord.call(point) if texcoord.is_valid() else point)
+					top.add_vertex(Vector3(point.x, high, point.y))
+					emitted = true
+			if emitted:
+				top.generate_normals()
+				top.commit(mesh.mesh)
 	add_arc_collision(body, "SurfaceShape", mesh.mesh)
 	return body
 
 
 static func add_contour_roof_slopes(roof: StaticBody3D, outline: PackedVector2Array, frame: Transform2D,
 		eave_y: float, pitch: float, form: int, across_x: bool, material: Material, fascia: Material,
-		rise_m := 0.0, cut_m := INF, shared_ridge := false, wall_gable := {}) -> bool:
-	var plan := ContourRoof.plan(outline, form, across_x, shared_ridge)
+		rise_m := 0.0, cut_m := INF, shared_ridge := false, wall_gable := {}, dormer_at := Vector2.INF) -> bool:
+	var plan := ContourRoof.slopes(outline, form, across_x, pitch, rise_m, cut_m, shared_ridge)
+	if plan.is_empty(): return false
+	pitch = plan.pitch
 	var faces: Array[Dictionary] = plan.faces
-	if rise_m > 0.0:
-		var peak := ContourRoof.peak_run(faces)
-		if peak <= 0.001: return false
-		pitch = rise_m / peak
-	var top: Array[PackedVector2Array] = []
-	if is_finite(cut_m):
-		var cut := ContourRoof.cut_faces(faces, cut_m / pitch)
-		faces = cut.sides
-		top = cut.top
+	var top: Array[PackedVector2Array] = plan.top
+	var dormer := {}
+	if dormer_at.is_finite():
+		dormer = ContourRoof.dormer_layout(faces, dormer_at)
+		if dormer.is_empty(): return false
+		faces = ContourRoof.cut_dormer(faces, dormer)
 	var slopes := SurfaceTool.new()
 	slopes.begin(Mesh.PRIMITIVE_TRIANGLES)
 	slopes.set_material(material)
@@ -4564,7 +4778,8 @@ static func add_contour_roof_slopes(roof: StaticBody3D, outline: PackedVector2Ar
 					platform.add_vertex(_contour_roof_vertex(frame, at, eave_y + cut_m))
 	var area := 0.0
 	for i in outline.size(): area += outline[i].cross(outline[(i + 1) % outline.size()])
-	if projected_area <= ContourRoof.AREA_EPSILON or absf(projected_area - absf(area)) > maxf(0.005, absf(area) * 0.0001):
+	var expected := absf(area) - (0.0 if dormer.is_empty() else 2.0 * ContourRoof.DORMER_SIZE.x * ContourRoof.DORMER_SIZE.y)
+	if projected_area <= ContourRoof.AREA_EPSILON or absf(projected_area - expected) > maxf(0.005, absf(area) * 0.0001):
 		return false
 	var mesh := finish_arc_mesh(roof, "Slopes", slopes)
 	add_arc_collision(roof, "SlopesShape", mesh.mesh)
@@ -4577,6 +4792,14 @@ static func add_contour_roof_slopes(roof: StaticBody3D, outline: PackedVector2Ar
 		_add_gable_cover_edges(roof, outline, frame, faces_under, plan.gable, eave_y, pitch, cut_m, fascia)
 		var gable := {"outline": outline, "base": eave_y, "trim": false}.merged(wall_gable, true)
 		_add_wall_gables_under_roof(roof, frame, plan.gable, eave_y, pitch, cut_m, fascia, gable)
+	if not dormer.is_empty():
+		var size := ContourRoof.DORMER_SIZE
+		var front: Vector2 = dormer.center - dormer.uphill * size.y * 0.5
+		var gradient := Vector2(dormer.plane.x, dormer.plane.y).length() * pitch
+		var center := _contour_roof_vertex(frame, front, eave_y + ContourRoof.height(dormer.plane, front) * pitch)
+		var downhill := frame.basis_xform(-dormer.uphill)
+		_add_dormer_shell(roof, center, atan2(downhill.x, downhill.y), size.x, size.y,
+			maxf(0.84, gradient * size.y + 0.12), wall_gable, 1.0, material, fascia)
 	return true
 
 

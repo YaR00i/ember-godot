@@ -38,6 +38,7 @@ var erase := false
 var panel: VBoxContainer
 var controls: Dictionary = {}
 var _map: EmberMapLoader
+var _native_cover_only := false
 var _before: Dictionary = {}
 var _drafts: Dictionary = {}
 var _moss_drafts: Dictionary = {}
@@ -60,6 +61,7 @@ var _snow_history := UndoRedo.new()
 var _snow_status: Label
 var _created: Array[Node] = []
 var _status: Label
+var _target_hint: Label
 var _patch_lookup: Dictionary = {}
 
 func _notification(what: int) -> void:
@@ -69,17 +71,22 @@ func _notification(what: int) -> void:
 func build_panel() -> VBoxContainer:
 	if panel != null: return panel
 	panel = VBoxContainer.new(); panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var title := Label.new(); title.text = "Покрытия и детали"; panel.add_child(title)
-	var hint := Label.new(); hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.text = "ЛКМ / протянуть — применить кисть. Ctrl+Z — отменить мазок, Ctrl+S — сохранить сцену. Esc выключает кисть.\nВыбери вид деталей и включи ластик, чтобы убрать их в области кисти."
-	panel.add_child(hint)
+	var quick := HFlowContainer.new()
+	panel.add_child(quick)
 	var choice := OptionButton.new()
 	for caption in BASE_CHOICES: choice.add_item(caption)
-	panel.add_child(choice); controls.kind = choice
+	quick.add_child(choice); controls.kind = choice
 	choice.item_selected.connect(select_kind)
-	var eraser := Button.new(); eraser.toggle_mode = true; eraser.text = "Ластик · выбранные детали"; panel.add_child(eraser); controls.erase = eraser
-	eraser.tooltip_text = "Стирает выбранный вид покрытия или растения. Для цветов сначала выбери вид растения. Другие виды и земля сохраняются. Ctrl+Z возвращает стёртый мазок."
+	var eraser := Button.new(); eraser.toggle_mode = true; eraser.text = "Ластик · выбранные детали"
+	quick.add_child(eraser); controls.erase = eraser
+	eraser.tooltip_text = "Стирает выбранный вид покрытия или растения. Ctrl+Z возвращает стёртый мазок."
 	eraser.toggled.connect(func(value): cancel_stroke(); erase = value)
+	_target_hint = Label.new()
+	_target_hint.hide()
+	panel.add_child(_target_hint)
+	var hint := Label.new(); hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.text = "ЛКМ · рисовать    Ctrl+Z · отменить мазок    Ctrl+S · сохранить    Esc · закрыть"
+	panel.add_child(hint)
 	_cover_group=VBoxContainer.new();panel.add_child(_cover_group);_cover_group.hide()
 	var cover_label:=Label.new();cover_label.text="Вид растения";_cover_group.add_child(cover_label)
 	var cover_choice:=OptionButton.new();_cover_group.add_child(cover_choice);controls.cover=cover_choice
@@ -95,9 +102,14 @@ func build_panel() -> VBoxContainer:
 	var variants := OptionButton.new(); _variant_group.add_child(variants); controls.variant = variants
 	variants.item_selected.connect(func(index): cancel_stroke(); pattern_variant = index - 1)
 	for spec in [["Радиус мазка · м","radius_m",0.15,4.0,0.05],["Плотность · на м²","density_per_m2",0.0,200.0,1.0],["Размер объектов · ×","size_value",0.2,4.0,0.05],["Разброс положения","jitter",0.0,1.0,0.05],["Вариация размера","variation",0.0,0.75,0.05],["Разброс поворота · °","yaw_range",0.0,180.0,5.0],["Вариант · seed","seed_value",0,1000000,1]]:
-		var label := Label.new(); label.text = spec[0]; panel.add_child(label)
-		var number := SpinBox.new(); number.min_value = spec[2]; number.max_value = spec[3]; number.step = spec[4]; number.value = get(spec[1]); panel.add_child(number)
-		var key: String = spec[1]; controls[key] = number
+		var key: String = spec[1]
+		var field_parent: Container = panel
+		if key in ["radius_m", "density_per_m2"]:
+			field_parent = HBoxContainer.new()
+			quick.add_child(field_parent)
+		var label := Label.new(); label.text = spec[0]; field_parent.add_child(label)
+		var number := SpinBox.new(); number.min_value = spec[2]; number.max_value = spec[3]; number.step = spec[4]; number.value = get(key); field_parent.add_child(number)
+		controls[key] = number
 		controls[key + "_label"] = label
 		if key == "size_value": number.tooltip_text = "1 — исходный размер, 2 — вдвое больше. Увеличьте для высокой камеры; площадь мазка задаётся отдельно."
 		if key == "radius_m": number.tooltip_text = "Радиус области, в которой кисть размещает детали. Размер самих деталей задаётся ниже."
@@ -379,9 +391,34 @@ func refresh_patterns(reload_saved := false) -> void:
 		choice.set_item_tooltip(index,entry.path if entry.supported else entry.reason)
 		if entry.path == selected and entry.supported: selected_index = index
 	choice.select(selected_index)
+	_update_native_choices()
 	if detail_kind == 2: select_kind(selected_index,false)
 
+func choose_kind(index: int) -> void:
+	var choice: OptionButton = controls.kind
+	if index < 0 or index >= choice.item_count or choice.is_item_disabled(index): return
+	choice.select(index)
+	select_kind(index)
+
+
+func _update_native_choices() -> void:
+	var choice: OptionButton = controls.kind
+	for index in choice.item_count:
+		if index >= 3 and index < BASE_CHOICES.size(): continue
+		if index < 3:
+			choice.set_item_disabled(index, _native_cover_only)
+		elif _native_cover_only:
+			choice.set_item_disabled(index, true)
+		if _native_cover_only:
+			choice.set_item_tooltip(index, "Трава — «Земля и трава». Расстановка — «Ассеты».")
+		elif index < 3:
+			choice.set_item_tooltip(index, "")
+
+
 func select_kind(index: int, reset_density := true) -> void:
+	if _native_cover_only and (index < 3 or index >= BASE_CHOICES.size()): return
+	_target_hint.visible = _native_cover_only
+	_target_hint.text = "Поверхность · земля" if index == 3 else "Поверхность · земля и объекты"
 	if detail_kind == SurfaceCover.SNOW: _reset_snow()
 	_snow_panel.visible = index == SurfaceCover.SNOW-1
 	if _snow_panel.visible: _show_snow()
@@ -397,7 +434,7 @@ func select_kind(index: int, reset_density := true) -> void:
 	if (detail_kind == LeafCover.KIND and not leaves) or (was_moss and not moss):
 		_reset_cover_mesh_preview()
 	_cover_mesh_panel.visible = moss or leaves
-	controls.refresh.visible = not surface
+	controls.refresh.visible = not surface and not leaves
 	controls.erase.text = "Ластик · мох" if moss else "Ластик · выбранное покрытие" if elemental else "Ластик · выбранные цветы" if index == 2 else "Ластик · выбранные детали"
 	_variant_group.visible = index >= BASE_CHOICES.size()
 	_cover_button.visible = index == 2
@@ -463,6 +500,11 @@ func activate_details(scene: Node3D, map: EmberMapLoader, undo: Object) -> bool:
 	deactivate()
 	if scene == null or map == null or undo == null or map.get_node_or_null("Props") == null: return false
 	_scene = scene; _map = map; _parent = map.get_node("Props"); _undo = undo; _tile_size = map.imported_tile_size
+	if is_instance_valid(map.authored_terrain3d) != _native_cover_only:
+		_native_cover_only = is_instance_valid(map.authored_terrain3d)
+		if not controls.is_empty():
+			refresh_patterns()
+			choose_kind(3 if _native_cover_only and controls.kind.is_item_disabled(controls.kind.selected) else controls.kind.selected)
 	model_id = "details"; spacing_blocks = maxf(0.05, radius_m * 0.3)
 	_preview = Node3D.new(); scene.add_child(_preview, false, Node.INTERNAL_MODE_BACK)
 	_hover = _make_ghost(); _preview.add_child(_hover); _hover.hide()
@@ -472,6 +514,7 @@ func activate_details(scene: Node3D, map: EmberMapLoader, undo: Object) -> bool:
 func deactivate() -> void:
 	_reset_snow()
 	_reset_cover_mesh_preview()
+	_moss_hit.clear()
 	super.deactivate()
 
 func _is_surface_brush() -> bool:
@@ -497,6 +540,8 @@ func _project_surface(point: Vector3) -> Dictionary:
 
 func _ray(first: Vector3, last: Vector3) -> Dictionary:
 	if not _is_surface_brush():
+		if _native_cover_only:
+			return _native_ground_hit(first, last)
 		return super._ray(first, last)
 	_moss_hit = _pick_moss_surface(first, last)
 	return _moss_hit
@@ -508,7 +553,7 @@ func _pick_moss_surface(first: Vector3, last: Vector3, candidates: Variant = nul
 	var physical := world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(first, last, 1))
 	var node := physical.get("collider") as Node
 	var terrain: Node = _map._visual_surface_projection
-	var result := {}
+	var result := _native_ground_hit(first, last, candidates != null) if _native_cover_only else {}
 	if terrain is EmberTerrainPilotProjection:
 		var ground: Dictionary = terrain.pick_ground_top(first, last, true)
 		if not ground.is_empty():
@@ -544,6 +589,33 @@ func _pick_moss_surface(first: Vector3, last: Vector3, candidates: Variant = nul
 		result = {"position": point, "normal": normal, "target": visual}
 		closest = distance
 	return result
+
+
+func _native_ground_hit(first: Vector3, last: Vector3, short_sample := false) -> Dictionary:
+	var terrain := _map.authored_terrain3d as Terrain3D
+	if not is_instance_valid(terrain) or terrain.data == null: return {}
+	var point := Vector3.INF
+	var ray := last - first
+	if short_sample or absf(ray.x) + absf(ray.z) < 0.0001:
+		# Footprint rays only span the brush. Find the crossing inside that
+		# segment with bounded height samples instead of a camera-distance pick.
+		var near_height := terrain.data.get_surface_height(first)
+		var far_height := terrain.data.get_surface_height(last)
+		if is_finite(near_height) and is_finite(far_height) and first.y >= near_height and last.y <= far_height:
+			var high := first
+			var low := last
+			for step in 9:
+				var middle := (high + low) * 0.5
+				var height := terrain.data.get_surface_height(middle)
+				if is_finite(height) and middle.y <= height: low = middle
+				else: high = middle
+			point = low
+			point.y = terrain.data.get_surface_height(point)
+	else:
+		point = terrain_intersection(terrain, first, ray.normalized(), ray.length())
+	if not point.is_finite(): return {}
+	var normal := terrain.data.get_normal(point)
+	return {"position": point, "normal": normal if normal.is_finite() else Vector3.UP}
 
 
 func _moss_meshes(ids: PackedInt64Array) -> Array[MeshInstance3D]:
@@ -616,6 +688,9 @@ func _patch(address: Vector2i, variant := 0) -> Node3D:
 		key = "DetailPattern_%s_%s%d_%d_%d" % [pattern_preset.geometry.model_id,"Mix" if pattern_variant < 0 else "One",variant,address.x,address.y]
 	var slot := Vector3i(address.x,address.y,variant if detail_kind == 2 else 0)
 	var patch := _patch_lookup.get(slot) as Node3D
+	if patch == null and _native_cover_only:
+		var group := Detail.ground_cover_group(_map.get_instance_id(), kind, address)
+		patch = _map.get_tree().get_first_node_in_group(group) as Node3D
 	if patch == null and not erase:
 		if _created.size() >= 64: return null
 		patch = Patch.new(); patch.name = key; patch.painted_only = true; patch.detail_kind = kind
@@ -635,6 +710,9 @@ func _append(point: Vector3) -> void:
 		if active and not _moss_hit.is_empty():
 			_append_moss_footprint(point)
 		return
+	if _native_cover_only:
+		if active: _append_ground(point)
+		return
 	if not active or not is_instance_valid(_map) or not is_instance_valid(_map._visual_surface_projection): return
 	if detail_kind == 2 and not _pattern_ready: return
 	var surface: Dictionary = _map.surface_floor_sample(point)
@@ -647,9 +725,14 @@ func _append(point: Vector3) -> void:
 
 
 func _append_ground(point: Vector3) -> void:
+	if _native_cover_only:
+		var surface := _map.native_cover_surface()
+		if surface == null: return
+		var water: Dictionary = surface.water_surface_sample(point)
+		if water.get("wet", false) and water.position.y > point.y: return
 	# Names remain stable after west/north growth; addresses follow the current frame.
 	# Index once per stamp, rather than scanning scene nodes for every density cell.
-	_index_patches()
+	if not _native_cover_only: _index_patches()
 	var local := _map.to_local(point) / _tile_size
 	var center := Vector2(local.x, local.z)
 	var low := Detail.cell_address(center - Vector2.ONE * radius_m)
@@ -689,6 +772,7 @@ func cancel_stroke() -> void:
 	for patch in _created:
 		if is_instance_valid(patch): patch.free()
 	_created.clear()
+	_patch_lookup.clear()
 
 func commit_stroke() -> int:
 	_dragging = false
@@ -708,16 +792,17 @@ func _record_ground_drafts() -> int:
 	for patch in _drafts:
 		var after := {"cells":_drafts[patch].duplicate(),"size":size_value,"seed":seed_value,"jitter":jitter,"variation":variation,"yaw":yaw_range}
 		if _undo is EditorUndoRedoManager:
-			_undo.add_do_method(self,"_apply",patch,after,true)
-			_undo.add_undo_method(self,"_apply",patch,_before[patch],not _created.has(patch))
+			_undo.add_do_method(self,"_apply",patch,after,true,_parent,_scene)
+			_undo.add_undo_method(self,"_apply",patch,_before[patch],not _created.has(patch),_parent,_scene)
 		else:
-			_undo.add_do_method(_apply.bind(patch,after,true))
-			_undo.add_undo_method(_apply.bind(patch,_before[patch],not _created.has(patch)))
+			_undo.add_do_method(_apply.bind(patch,after,true,_parent,_scene))
+			_undo.add_undo_method(_apply.bind(patch,_before[patch],not _created.has(patch),_parent,_scene))
 		if patch in _created: _undo.add_do_reference(patch)
 		count += _drafts[patch].size()
 	for patch in _created:
 		if not _drafts.has(patch): patch.free()
 	_created.clear(); _drafts.clear(); _before.clear()
+	_patch_lookup.clear()
 	return count
 
 
@@ -781,9 +866,9 @@ func _append_moss(target: Node3D, point: Vector3, normal: Vector3) -> void:
 		_moss_drafts[target] = painted
 
 
-func _attach_mesh_moss(data: Node3D, anchor: Node3D) -> void:
+func _attach_mesh_moss(data: Node3D, anchor: Node3D, scene: Node3D) -> void:
 	anchor.add_child(data, true)
-	data.owner = _scene
+	data.owner = scene
 
 
 func _record_mesh_moss(target: MeshInstance3D, mask: PackedByteArray) -> Node3D:
@@ -807,10 +892,10 @@ func _record_mesh_moss(target: MeshInstance3D, mask: PackedByteArray) -> Node3D:
 		var path := anchor.get_path_to(target)
 		data.visual_path = NodePath(".." if path == NodePath(".") else "../" + str(path))
 		if _undo is EditorUndoRedoManager:
-			_undo.add_do_method(self, "_attach_mesh_moss", data, anchor)
+			_undo.add_do_method(self, "_attach_mesh_moss", data, anchor, _scene)
 			_undo.add_undo_method(anchor, "remove_child", data)
 		else:
-			_undo.add_do_method(_attach_mesh_moss.bind(data, anchor))
+			_undo.add_do_method(_attach_mesh_moss.bind(data, anchor, _scene))
 			_undo.add_undo_method(anchor.remove_child.bind(data))
 		_undo.add_do_reference(data)
 	return data
@@ -849,18 +934,18 @@ func _commit_moss() -> int:
 	stroke_committed.emit(count)
 	return count
 
-func _apply(patch: Node3D, snapshot: Dictionary, attached: bool) -> void:
-	if not is_instance_valid(_parent) or not is_instance_valid(_scene): return
+func _apply(patch: Node3D, snapshot: Dictionary, attached: bool, parent: Node3D, scene: Node3D) -> void:
+	if not is_instance_valid(parent) or not is_instance_valid(scene): return
 	if attached:
-		if patch.get_parent() == null: _parent.add_child(patch)
-		patch.owner = _scene
+		if patch.get_parent() == null: parent.add_child(patch)
+		patch.owner = scene
 	else:
 		if patch.get_parent() != null: patch.get_parent().remove_child(patch)
 	patch._detail_preview = {}; patch.density_cells = snapshot.cells.duplicate()
 	patch.tuft_size = snapshot.size; patch.scatter_seed = snapshot.seed; patch.detail_jitter = snapshot.jitter; patch.detail_variation = snapshot.variation
 	patch.detail_yaw = snapshot.yaw
 	patch._dirty = true
-	if Engine.is_editor_hint() and EditorInterface.get_edited_scene_root() == _scene: EditorInterface.mark_scene_as_unsaved()
+	if Engine.is_editor_hint() and EditorInterface.get_edited_scene_root() == scene: EditorInterface.mark_scene_as_unsaved()
 
 func _edit_cover() -> void:
 	cancel_stroke()

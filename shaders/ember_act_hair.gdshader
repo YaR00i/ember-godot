@@ -48,11 +48,11 @@ uniform float strand_glint_strength : hint_range(0.0, 1.0) = 1.0;
 uniform float fringe_relief : hint_range(0.0, 1.0) = 0.0;
 
 // The active sun or moon picks the palette. Each real light places its own reflection.
-instance uniform vec4 hair_key_light = vec4(0.0);
-instance uniform vec3 hair_head_right = vec3(1.0, 0.0, 0.0);
-instance uniform vec3 hair_head_up = vec3(0.0, 1.0, 0.0);
-instance uniform vec3 hair_head_origin = vec3(0.0);
-instance uniform float hair_world_per_metre = 1.0;
+instance uniform vec4 hair_key_light : instance_index(4) = vec4(0.0);
+instance uniform vec3 hair_head_right : instance_index(0) = vec3(1.0, 0.0, 0.0);
+instance uniform vec3 hair_head_up : instance_index(1) = vec3(0.0, 1.0, 0.0);
+instance uniform vec3 hair_head_origin : instance_index(2) = vec3(0.0);
+instance uniform float hair_world_per_metre : instance_index(3) = 1.0;
 
 varying vec4 strand_data;
 varying vec3 hair_position_world;

@@ -16,6 +16,7 @@ uniform sampler2D coverage_map : source_color, filter_linear_mipmap, repeat_disa
 uniform bool frozen = true;
 uniform bool preview = false;
 uniform bool fire = false;
+uniform vec3 liquid_tint = vec3(1.0);
 uniform bool crystal = false;
 uniform bool smolder = false;
 uniform bool snow = false;
@@ -102,11 +103,12 @@ void fragment() {
 		SPECULAR = 0.65;
 		ALPHA = patch.a * (preview ? 0.71 : 0.97);
 	} else {
+		ALBEDO *= liquid_tint;
 		float pool = smoothstep(0.055, 0.16, patch.b);
 		float grazing = pow(1.0 - clamp(dot(normalize(NORMAL), VIEW), 0.0, 1.0), 2.6);
 		ROUGHNESS = mix(0.32, 0.055, pool);
 		SPECULAR = 0.82;
-		EMISSION = vec3(0.20, 0.23, 0.25) * pool * (0.31 + grazing * 0.64);
+		EMISSION = vec3(0.20, 0.23, 0.25) * liquid_tint * pool * (0.31 + grazing * 0.64);
 		ALPHA = patch.a * mix(0.51, 0.77, pool);
 	}
 }

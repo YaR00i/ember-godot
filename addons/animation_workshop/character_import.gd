@@ -98,6 +98,17 @@ static func adapt_common(clip:Animation,source:Skeleton3D,target:Skeleton3D,path
 	for marker in clip.get_marker_names():result.add_marker(marker,clip.get_marker_time(marker))
 	return result
 
+static func adapt_binding(value: Dictionary, source: Skeleton3D, target: Skeleton3D) -> Dictionary:
+	var binding := value.duplicate(true)
+	var bone: String = binding.bone
+	var a:=source.get_bone_global_rest(source.find_bone(bone));var b:=target.get_bone_global_rest(target.find_bone(bone))
+	var ratio:=1.0
+	var reference:=bone.replace("Hand","Index1")
+	if reference!=bone and source.find_bone(reference)>=0 and target.find_bone(reference)>=0:
+		ratio=b.origin.distance_to(target.get_bone_global_rest(target.find_bone(reference)).origin)/maxf(.001,a.origin.distance_to(source.get_bone_global_rest(source.find_bone(reference)).origin))
+	binding.frame=Transform3D(b.basis.inverse()*a.basis*binding.frame.basis,b.basis.inverse()*a.basis*binding.frame.origin*ratio)
+	return binding
+
 static func adapt_bindings(profile:Dictionary,source_profile:Dictionary,source:Skeleton3D,target:Skeleton3D,library:AnimationLibrary)->void:
 	if source_profile.has("loadout"):profile.loadout=source_profile.loadout.duplicate(true)
 	for key in ["primary_action","pickup_action"]:
@@ -105,21 +116,14 @@ static func adapt_bindings(profile:Dictionary,source_profile:Dictionary,source:S
 	for category in ["grips","holsters"]:
 		profile[category]={}
 		for key in source_profile[category]:
-			var binding:Dictionary=source_profile[category][key].duplicate(true);var bone:String=binding.bone
-			var a:=source.get_bone_global_rest(source.find_bone(bone));var b:=target.get_bone_global_rest(target.find_bone(bone))
-			var ratio:=1.0
-			var reference:=bone.replace("Hand","Index1")
-			if reference!=bone and source.find_bone(reference)>=0 and target.find_bone(reference)>=0:
-				ratio=b.origin.distance_to(target.get_bone_global_rest(target.find_bone(reference)).origin)/maxf(.001,a.origin.distance_to(source.get_bone_global_rest(source.find_bone(reference)).origin))
-			binding.frame=Transform3D(b.basis.inverse()*a.basis*binding.frame.basis,b.basis.inverse()*a.basis*binding.frame.origin*ratio)
-			profile[category][key]=binding
+			profile[category][key]=adapt_binding(source_profile[category][key],source,target)
 	# Derive a morphed character's holster from the authored contact pose. This
 	# keeps marker handoff exact without hidden per-character offsets.
 	for id in library.get_animation_list():
 		var clip:=library.get_animation(id);var data:=Profile.Action.settings(clip)
 		if data.get("slot")!="equip" or not clip.has_marker(&"grip"):continue
 		var grip:String=data.get("grip","right");var holster:String=data.get("holster","back")
-		if not profile.grips.has(grip) or not profile.holsters.has(holster):continue
+		if not profile.grips.has(grip) or not profile.holsters.has(holster) or profile.holsters[holster].get("authored",false):continue
 		target.reset_bone_poses()
 		for track in clip.get_track_count():
 			var path:=clip.track_get_path(track)

@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "field_dressing"
+definition = {
+  "combatRange": 3,
+  "hpRestore": 6,
+  "iconId": "bandage",
+  "id": "field_dressing",
+  "kind": "consumable",
+  "name": "Field dressing",
+  "nameRu": "Набор перевязок",
+  "notesRu": "В бою лечит союзника на расстоянии до трёх клеток.",
+  "rarity": "common",
+  "sellPrice": 2,
+  "slot": "none",
+  "stackMax": 10,
+  "useIn": "arena"
+}

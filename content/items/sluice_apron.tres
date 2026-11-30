@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "sluice_apron"
+definition = {
+  "def": 2,
+  "iconId": "tunic",
+  "id": "sluice_apron",
+  "kind": "armor",
+  "mpBonus": 2,
+  "name": "Sluicekeeper's apron",
+  "nameRu": "Фартук мастера затворов",
+  "notesRu": "Защищает у затворов и даёт небольшой запас MP.",
+  "rarity": "uncommon",
+  "sellPrice": 5,
+  "slot": "armor",
+  "stackMax": 1,
+  "useIn": "explore"
+}

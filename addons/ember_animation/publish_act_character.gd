@@ -92,6 +92,7 @@ static func publish(id: String, candidate: String, source_hash: String) -> Strin
 	if native:
 		visual.set_meta("ember_source_model", model)
 		visual.set_meta("ember_native_rig", true)
+	visual.set_meta("ember_author_source_sha256", source_hash)
 	var scene := PackedScene.new()
 	var error := scene.pack(visual)
 	visual.free()

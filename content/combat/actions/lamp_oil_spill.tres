@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1_action"]
+[ext_resource type="Resource" path="res://content/combat/effects/spill_oil.tres" id="2_oil"]
+
+[resource]
+script = ExtResource("1_action")
+action_id = "lamp_oil_spill"
+display_name = "Разлить ламповое масло"
+hint = "Оставляет масло на сухой клетке. Боец с огнём может поджечь его через «Нагреть поверхность»."
+requirements_text = "Нужна сухая клетка без огня и преграды в пределах 3 клеток и в линии обзора."
+menu_group = 1
+target = 4
+effect = 11
+scaling = 0
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2_oil")])
+ui_color = Color(0.94, 0.68, 0.31, 1)

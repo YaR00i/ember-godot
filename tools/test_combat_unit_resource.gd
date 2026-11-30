@@ -18,6 +18,7 @@ func _run() -> int:
 	_test_catalog(errors)
 	_test_runtime_projection(errors)
 	_test_unit_inspector(errors)
+	_test_consumables_roundtrip(errors)
 	_test_encounter_roster_undo(errors)
 	if not errors.is_empty():
 		printerr("FAIL combat unit Resource")
@@ -25,7 +26,7 @@ func _run() -> int:
 			printerr(" - ", error)
 		return 1
 	print("PASS combat unit Resource")
-	print("  seven authored .tres definitions include the four-person permanent party")
+	print("  the shared roster includes the prototype party and the current encounter enemies")
 	print("  runtime snapshots copy movement/Jump/weight/actions without mutating content")
 	print("  unit and encounter Inspectors expose visual roster authoring with Undo/Redo")
 	print("  enemy AI reads its authored reusable profile")
@@ -42,12 +43,18 @@ func _test_catalog(errors: Array[String]) -> void:
 		var validation := unit.validation_errors(Combat.action_ids())
 		if not validation.is_empty():
 			errors.append("unit %s is invalid: %s" % [unit.unit_id, " | ".join(validation)])
-	if Array(Catalog.definitions().keys()) != ["mira", "orik", "sena", "protagonist", "wisp", "raider", "warden"]:
+	var prototype := ["mira", "orik", "sena", "protagonist", "wisp", "raider", "warden"]
+	var ordered := Catalog.definitions().keys().filter(func(id: String) -> bool: return id in prototype)
+	if ordered != prototype:
 		errors.append("authored prototype roster order was not preserved")
 	var heroes := Catalog.ids("hero")
 	var enemies := Catalog.ids("enemy")
-	if heroes.size() != 4 or enemies.size() != 3 or "protagonist" not in heroes or "wisp" not in enemies:
+	if heroes.size() + enemies.size() != ids.size() or heroes.any(func(id: String) -> bool: return id in enemies) \
+			or "protagonist" not in heroes or "wisp" not in enemies or "lake_marksman" not in enemies:
 		errors.append("team-filtered combat unit catalog is incorrect")
+	var archer := Catalog.definition("lake_marksman")
+	if "kindle" not in archer.get("actions", []) or int(archer.get("mp", 0)) < int(Combat.action_definition("kindle").mpCost):
+		errors.append("the shared archer card cannot pay for a surface ignition")
 	var source := Catalog.resource("mira")
 	var path := "user://combat_unit_roundtrip.tres"
 	if source == null or ResourceSaver.save(source, path) != OK:
@@ -129,6 +136,31 @@ func _test_unit_inspector(errors: Array[String]) -> void:
 	if summary == null or "MP " not in summary.text or "Тип Конструкт" not in summary.text or "стойкость 1" not in summary.text:
 		errors.append("combat unit Inspector does not expose MP and authored study data")
 	panel.free()
+
+
+func _test_consumables_roundtrip(errors: Array[String]) -> void:
+	var archer := Catalog.resource("lake_marksman")
+	if archer == null or archer.combat_consumables.get("rain_flask") != 1:
+		errors.append("the shared archer card lacks its flask")
+		return
+	var kit := archer.duplicate(true) as EmberCombatUnitResource
+	kit.combat_consumables = {"lamp_oil": 2}
+	var path := "user://combat_unit_kit_roundtrip.tres"
+	if not kit.validation_errors(Combat.action_ids()).is_empty() or ResourceSaver.save(kit, path) != OK:
+		errors.append("an authored oil kit could not be saved")
+		return
+	var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as EmberCombatUnitResource
+	if reopened == null or reopened.content_signature() != kit.content_signature() or reopened.to_definition().carriedItems.get("lamp_oil") != 2:
+		errors.append("enemy item quantities did not survive save and reopen")
+	var panel := UnitPanel.new() as EmberCombatUnitInspectorPanel
+	panel.setup(kit)
+	if not str(panel.find_child("CombatUnitSummary", true, false).text).contains("Ламповое масло ×2"):
+		errors.append("enemy supplies are missing from the Unit Inspector summary")
+	panel.free()
+	kit.combat_consumables = {"unknown_item": 1}
+	if kit.validation_errors(Combat.action_ids()).is_empty():
+		errors.append("an unknown enemy consumable passed validation")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
 func _test_encounter_roster_undo(errors: Array[String]) -> void:

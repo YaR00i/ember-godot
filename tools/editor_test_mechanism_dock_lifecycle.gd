@@ -24,6 +24,7 @@ func run(host: EditorPlugin) -> void:
 		var circuit := scene.find_child("LifecycleGate", true, false)
 		var original: Dictionary = circuit.snapshot()
 		plugin._mechanism_world_wires._toggle.button_pressed = true
+		plugin._mechanism_select_tool.call("Схема")
 		plugin._mechanism_inspector.focus_component(circuit, "door")
 		var workspace: Window = plugin._mechanism_workspace
 		var old_view: WeakRef = weakref(plugin._mechanism_inspector)
@@ -37,6 +38,7 @@ func run(host: EditorPlugin) -> void:
 		await frames(host)
 		check(not plugin._mechanism_dock.is_visible_in_tree(), "selection reopens disabled mode")
 		plugin._mechanism_world_wires._toggle.button_pressed = true
+		plugin._mechanism_select_tool.call("Схема")
 		plugin._mechanism_inspector.focus_component(circuit, "door")
 		check(workspace._name.text == label, "mode toggle loses pending form")
 		EditorInterface.save_scene()
@@ -48,6 +50,7 @@ func run(host: EditorPlugin) -> void:
 		await frames(host, 24)
 		scene = EditorInterface.get_edited_scene_root(); circuit = scene.find_child("LifecycleGate", true, false)
 		plugin._mechanism_world_wires._toggle.button_pressed = true
+		plugin._mechanism_select_tool.call("Схема")
 		plugin._mechanism_inspector.focus_component(circuit, "door")
 		check(plugin._mechanism_workspace._name.text == label, "tab return loses draft")
 		var tab: TabBar
@@ -66,6 +69,7 @@ func run(host: EditorPlugin) -> void:
 		await frames(host, 24)
 		scene = EditorInterface.get_edited_scene_root(); circuit = scene.find_child("LifecycleGate", true, false)
 		plugin._mechanism_world_wires._toggle.button_pressed = true
+		plugin._mechanism_select_tool.call("Схема")
 		plugin._mechanism_inspector.focus_component(circuit, "door")
 		check(plugin._mechanism_workspace._name.text == label, "scene close Save/reopen loses draft")
 		check(circuit.snapshot() == original, "native Save implicitly applies form fields")

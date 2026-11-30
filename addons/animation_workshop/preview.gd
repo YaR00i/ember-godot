@@ -44,6 +44,7 @@ func open(source:AnimationLibrary,prepared:Dictionary={})->String:
 		assignments.get_parent().remove_child(assignments);assignments.queue_free()
 	library=source
 	skeleton=avatar.find_children("*","Skeleton3D",true,false)[0]
+	preload("humanoid_clavicles.gd").install(skeleton)
 	motion=avatar.get_node("Motion")
 	motion.stop()
 	if motion.has_animation_library(&""):motion.remove_animation_library(&"")

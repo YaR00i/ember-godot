@@ -63,7 +63,9 @@ static func validate(library:AnimationLibrary,sk:Skeleton3D)->String:
 		if sk.find_bone(bone)<0:return "Библиотека принадлежит другому скелету: "+bone
 		var expected:Transform3D=profile.rig.rest[bone]
 		var actual:=sk.get_bone_rest(sk.find_bone(bone))
-		if expected.origin.distance_to(actual.origin)>0.0005 or expected.basis.get_rotation_quaternion().angle_to(actual.basis.get_rotation_quaternion())>0.001:return "Изменилась исходная поза скелета. Импортируй экспорт редактора как отдельный профиль."
+		if expected.origin.distance_to(actual.origin)>0.0005 or expected.basis.get_rotation_quaternion().angle_to(actual.basis.get_rotation_quaternion())>0.001:
+			if sk.get_bone_children(sk.find_bone(bone)).is_empty() and not _uses_joint(library, profile, bone): continue
+			return "Изменилась исходная поза кости %s. Импортируй экспорт редактора как отдельный профиль." % bone
 	for section in ["grips","holsters"]:
 		for id in profile.get(section,{}):
 			var binding:Variant=profile[section][id]
@@ -90,6 +92,21 @@ static func validate(library:AnimationLibrary,sk:Skeleton3D)->String:
 		var next:String=data.get("next_stance","")
 		if not next.is_empty() and next!="@base" and (not library.has_animation(next) or Action.settings(library.get_animation(next)).get("role")!="stance"):return "Не найдена следующая стойка: "+next
 	return ""
+
+## A split accessory chain may move its unanimated terminal marker in parent space.
+static func _uses_joint(library: AnimationLibrary, profile: Dictionary, bone: String) -> bool:
+	if bone in profile.rig.roles.values(): return true
+	for section in ["grips", "holsters"]:
+		for binding in profile.get(section, {}).values():
+			if binding.get("bone", "") == bone: return true
+	for id in library.get_animation_list():
+		var clip := library.get_animation(id)
+		if bone in Action.settings(clip).get("bones", []): return true
+		for i in clip.get_track_count():
+			var path := clip.track_get_path(i)
+			if path.get_subname_count() == 1 and path.get_subname(0) == bone: return true
+	return false
+
 
 static func valid_frame(value:Variant)->bool:
 	return value is Transform3D and value.is_finite() and absf(value.basis.determinant())>0.000001

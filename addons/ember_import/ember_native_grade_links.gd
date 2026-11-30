@@ -339,7 +339,8 @@ static func rebuild_bridge(site: Site, bridge: StaticBody3D, axes: PackedVector2
 	return result
 
 
-static func stage_moved_bridges(site: Site, previous: Array, changed: Dictionary, changes: Array[Dictionary]) -> String:
+static func stage_moved_bridges(site: Site, previous: Array, changed: Dictionary, changes: Array[Dictionary],
+		conflict := {}) -> String:
 	var quay_override: Path3D
 	for change in changes:
 		var node := change.get("added") as Path3D
@@ -348,7 +349,11 @@ static func stage_moved_bridges(site: Site, previous: Array, changed: Dictionary
 		var links := _links(site, bridge, previous)
 		if bridge.is_in_group(NESTED_BRIDGE):
 			var staged := _stage_approaches(site, bridge, links, changed)
-			if staged.has("error"): return staged.error
+			if staged.has("error"):
+				conflict.erase("point")
+				conflict.blocker = bridge
+				conflict.label = "Въезд на мост"
+				return staged.error
 			for item in staged.get("items", []):
 				for change in changes:
 					var old := change.get("removed") as MeshInstance3D
@@ -371,7 +376,11 @@ static func stage_moved_bridges(site: Site, previous: Array, changed: Dictionary
 		if not moved: continue
 		var regions := previous.map(func(road: Dictionary): return changed.get(road.id, road)) if connected else previous
 		var result := rebuild_bridge(site, bridge, axes, links, regions, quay_override)
-		if result.has("error"): return "Въезд «%s» — %s" % [bridge.name, result.error]
+		if result.has("error"):
+			conflict.erase("point")
+			conflict.blocker = bridge
+			conflict.label = "Въезд на мост"
+			return "Въезд «%s» — %s" % [bridge.name, result.error]
 		changes.append({"parent": site.props, "added": result.node, "removed": bridge})
 	return ""
 

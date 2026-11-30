@@ -18,6 +18,15 @@ const DEFAULTS := {
 }
 
 
+const FINISH_KEYS := ["finish_roughness","finish_metallic","fabric_sheen"]
+const FINISH_PRESETS := {
+	"Лён": [0.86,0.0,0.85],
+	"Сатин": [0.38,0.0,0.48],
+	"Кожа": [0.50,0.0,0.03],
+	"Металл": [0.30,0.92,0.0],
+}
+
+
 static func validated(values: Dictionary) -> Dictionary:
 	var result := DEFAULTS.duplicate()
 	for key in DEFAULTS:
@@ -27,6 +36,18 @@ static func validated(values: Dictionary) -> Dictionary:
 				result[key] = Color(clampf(value.r, 0.0, 1.0), clampf(value.g, 0.0, 1.0), clampf(value.b, 0.0, 1.0))
 		elif (value is float or value is int) and is_finite(value):
 			result[key] = clampf(value, 0.0, maximum(key))
+	var finishes := {}
+	var entries: Variant = values.get("finishes",{})
+	if entries is Dictionary:
+		for id in entries:
+			if not id is String or id.is_empty() or not entries[id] is Dictionary: continue
+			var fields := {}
+			for key in FINISH_KEYS:
+				var value: Variant = entries[id].get(key)
+				if (value is float or value is int) and is_finite(value):
+					fields[key] = clampf(value,-1.0 if key == "fabric_sheen" else 0.0,1.0)
+			if not fields.is_empty(): finishes[id] = fields
+	result["finishes"] = finishes
 	return result
 
 
@@ -46,6 +67,7 @@ static func read(model_path: String) -> Dictionary:
 	var config := ConfigFile.new()
 	var values := {}
 	if not model_path.is_empty() and config.load(path_for(model_path)) == OK:
+		values["finishes"] = config.get_value("clothing","materials",{})
 		for key in DEFAULTS:
 			values[key] = config.get_value(_section(key), key, DEFAULTS[key])
 	return validated(values)
@@ -62,7 +84,8 @@ static func save(model_path: String, values: Dictionary) -> Error:
 	config.load(path)
 	config.set_value("character", "scene", model_path)
 	var clean := validated(values)
-	for key in clean:
+	config.set_value("clothing","materials",clean.finishes)
+	for key in DEFAULTS:
 		config.set_value(_section(key), key, clean[key])
 	var temporary := "%s.%s.tmp" % [path, OS.get_process_id()]
 	error = config.save(temporary)

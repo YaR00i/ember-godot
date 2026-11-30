@@ -20,6 +20,10 @@ func _init() -> void:
 	_test_lake_marksman(errors)
 	_test_lake_storm_wisp(errors)
 	_test_lake_enemy_coordination(errors)
+	_test_enemy_surface_combos(errors)
+	_test_enemy_created_surfaces(errors)
+	_test_enemy_ice_combo(errors)
+	_test_enemy_three_step_ice_combo(errors)
 	_test_announced_charge(errors)
 	_test_beetle_shove(errors)
 	_test_fox_hunt(errors)
@@ -27,6 +31,8 @@ func _init() -> void:
 	_test_tactical_passage_choice(errors)
 	_test_grid_conduction(errors)
 	_test_focus_and_push(errors)
+	_test_ice_push(errors)
+	_test_ice_walk(errors)
 	_test_height_rules(errors)
 	_test_field_mutation(errors)
 	if not errors.is_empty():
@@ -44,8 +50,12 @@ func _init() -> void:
 	print("  AI carriers use the same synthetic legality without moving")
 	print("  movement-only AI pursuit commits once instead of rewinding or stalling its turn")
 	print("  connected wet panels conduct; focus-linked ember panels boost fire")
-	print("  grid forced movement resolves through the shared combat result")
+	print("  walking, forced movement and AI use the same ice continuation rules")
+	print("  enemy lightning, oil ignition and a follow-up thaw use shared surfaces and avoid friendly fire")
 	print("  elevation and linked Frozen/Wet cellChanges share preview and commit")
+	print("  enemies spend individual supplies, create water and oil, and finish both combos through ordinary turns")
+	print("  enemies freeze water for an ally who can move, push and slide a hero through it")
+	print("  the thrower plans a puddle, ally freeze, and a return turn to push in the dry field")
 	quit(0)
 
 
@@ -501,21 +511,22 @@ func _test_lake_storm_wisp(errors: Array[String]) -> void:
 	_set_cell(state, "protagonist", Vector2i(4, 2))
 	_set_cell(state, "lake_marksman", Vector2i(5, 1))
 	var safe := Grid.enemy_command(state, true)
-	if safe.get("actionId") != "spark" or not safe.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+	if safe.get("actionId") not in ["spark", Combat.SURFACE_SPARK] or not safe.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
 		errors.append("storm wisp did not take a safe chain: " + str(safe.get("summary", "")))
 	_set_cell(state, "lake_marksman", Vector2i(3, 3))
 	var risk := Grid.enemy_command(state, true)
-	if risk.get("actionId") == "spark" or not risk.get("ok", false):
+	if risk.get("actionId") in ["spark", Combat.SURFACE_SPARK] or not risk.get("ok", false):
 		errors.append("storm wisp chose a chain through its ally: " + str(risk.get("summary", "")))
 	_set_cell(state, "lake_marksman", Vector2i(5, 1))
 	_set_cell(state, "lake_storm_wisp", Vector2i(3, 3))
 	var self_risk := Grid.enemy_command(state)
-	if self_risk.get("actionId") == "spark":
+	if self_risk.get("actionId") in ["spark", Combat.SURFACE_SPARK]:
 		errors.append("storm wisp ignored itself in the chain")
 
 
 func _test_lake_enemy_coordination(errors: Array[String]) -> void:
 	var state := _lake_tactics_state()
+	state.units.lake_marksman.carriedItems.clear()
 	_keep_alive(state, PackedStringArray(["lake_marksman", "lake_storm_wisp", "mira", "protagonist"]))
 	_force_turn(state, "lake_marksman")
 	_set_cell(state, "lake_marksman", Vector2i(3, 3))
@@ -541,8 +552,312 @@ func _test_lake_enemy_coordination(errors: Array[String]) -> void:
 	var following := Combat.commit(state, paired)
 	_force_turn(following, "lake_storm_wisp")
 	var spark := Grid.enemy_command(following, true)
-	if spark.get("actionId") != "spark" or not spark.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+	if spark.get("actionId") not in ["spark", Combat.SURFACE_SPARK] or not spark.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
 		errors.append("wisp could not use the opening created by the marksman")
+
+
+func _test_enemy_surface_combos(errors: Array[String]) -> void:
+	const WISP := "lake_storm_wisp"
+	const ARCHER := "lake_marksman"
+	var state := _lake_tactics_state()
+	state.units[ARCHER].carriedItems.clear()
+	state.units[WISP].carriedItems.clear()
+	_keep_alive(state, [WISP, ARCHER, "mira", "protagonist"])
+	state.grid.focus = {}
+	for tile: Dictionary in state.grid.cells.values():
+		tile.tags = []
+		tile.group = ""
+		tile.elevation = 0
+		tile.blocked = false
+	_set_cell(state, WISP, Vector2i(0, 3))
+	_set_cell(state, ARCHER, Vector2i(0, 2))
+	_set_cell(state, "mira", Vector2i(4, 2))
+	_set_cell(state, "protagonist", Vector2i(5, 2))
+	_set_unit_value(state, WISP, "moveRange", 0)
+	_set_unit_value(state, ARCHER, "moveRange", 0)
+	_force_turn(state, WISP)
+	var wet := state.duplicate(true)
+	for x in range(2, 6):
+		wet.grid.cells[Terrain.cell_key(Vector2i(x, 2))].tags = ["wet"]
+	var before := wet.duplicate(true)
+	var spark := Grid.enemy_command(wet, true)
+	var shocked := Combat.commit(wet, spark)
+	if spark.get("actionId") != Combat.SURFACE_SPARK or spark.get("targetCell") != Vector2i(2, 2) \
+			or wet != before or shocked.units.mira.hp >= wet.units.mira.hp \
+			or shocked.units.protagonist.hp >= wet.units.protagonist.hp \
+			or shocked.units[WISP].mp != wet.units[WISP].mp - int(Combat.action_definition("spark").mpCost):
+		errors.append("wisp did not use a legal empty wet cell to reach both out-of-range heroes: " + str(spark.get("summary", "")))
+	var risk := wet.duplicate(true)
+	_set_cell(risk, ARCHER, Vector2i(3, 2))
+	if Grid.enemy_command(risk).get("actionId") in ["spark", Combat.SURFACE_SPARK]:
+		errors.append("wisp shocked its ally on the connected water")
+	var blocked := wet.duplicate(true)
+	blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(3, 2), Vector2i(4, 2)): true}}
+	if Grid.enemy_command(blocked).get("actionId") == Combat.SURFACE_SPARK:
+		errors.append("wisp spent ground lightning on water separated from the heroes")
+	var exhausted := wet.duplicate(true)
+	_set_unit_value(exhausted, WISP, "mp", 0)
+	if Grid.enemy_command(exhausted).get("actionId") == Combat.SURFACE_SPARK:
+		errors.append("wisp cast lightning after spending all of its MP")
+
+	var oil := state.duplicate(true)
+	_force_turn(oil, ARCHER)
+	_set_cell(oil, "mira", Vector2i(3, 2))
+	oil.grid.cells["2:2"].tags = ["oil"]
+	var heat := Grid.enemy_command(oil, true)
+	var burning := Combat.commit(oil, heat)
+	if heat.get("actionId") != "ignite_leaves" or heat.get("targetCell") != Vector2i(2, 2) \
+			or "burning_oil" not in Terrain.cell_definition(burning, Vector2i(2, 2)).tags \
+			or burning.units[ARCHER].mp != 0:
+		errors.append("the archer did not select and commit a nearby oil ignition: " + str(heat.get("summary", "")))
+	var friendly_oil := oil.duplicate(true)
+	_set_cell(friendly_oil, WISP, Vector2i(2, 2))
+	friendly_oil.grid.cells["3:2"].tags = ["oil"]
+	if Grid.enemy_command(friendly_oil).get("actionId") != "raider_shot":
+		errors.append("the archer did not switch to a normal shot when ally and foe shared oil")
+	var distant := oil.duplicate(true)
+	distant.grid.cells["2:2"].tags = []
+	distant.grid.cells["0:0"].tags = ["oil"]
+	if Grid.enemy_command(distant).get("actionId") != "raider_shot":
+		errors.append("the archer wasted its fire on tactically irrelevant oil")
+
+	var ice := state.duplicate(true)
+	_force_turn(ice, ARCHER)
+	for x in range(2, 6):
+		ice.grid.cells[Terrain.cell_key(Vector2i(x, 2))].tags = ["frozen"]
+	var melt := Grid.enemy_command(ice, true)
+	if melt.get("actionId") != "ignite_leaves":
+		errors.append("the archer did not open a useful thaw for the wisp")
+		return
+	var melted := Combat.commit(ice, melt)
+	_force_turn(melted, WISP)
+	var followup := Grid.enemy_command(melted)
+	if followup.get("actionId") != Combat.SURFACE_SPARK or not followup.get("damage", {}).has_all(["mira", "protagonist"]):
+		errors.append("the wisp could not follow the archer's thaw with the shared surface lightning")
+	_set_unit_value(ice, WISP, "mp", 0)
+	if Grid.enemy_command(ice).get("actionId") != "raider_shot":
+		errors.append("the archer prepared a thaw for a wisp with no MP")
+
+
+func _test_enemy_created_surfaces(errors: Array[String]) -> void:
+	const WISP := "lake_storm_wisp"
+	const ARCHER := "lake_marksman"
+	const FLASK := "item:rain_flask"
+	const OIL := "item:lamp_oil"
+	var stock := {"rain_flask": 2, "lamp_oil": 2}
+	var base := Combat.with_inventory(_lake_tactics_state(), stock, EmberItemCatalog.definitions())
+	_keep_alive(base, [WISP, ARCHER, "mira", "protagonist"])
+	base.grid.focus = {}
+	for tile: Dictionary in base.grid.cells.values():
+		tile.tags = []
+		tile.group = ""
+		tile.elevation = 0
+		tile.blocked = false
+	_set_unit_value(base, ARCHER, "moveRange", 0)
+	_set_unit_value(base, WISP, "moveRange", 0)
+	_set_cell(base, ARCHER, Vector2i(0, 2))
+	for item: String in [FLASK, OIL]:
+		var state := base.duplicate(true)
+		var maker := ARCHER if item == FLASK else WISP
+		var caster := WISP if item == FLASK else ARCHER
+		var reaction := Combat.SURFACE_SPARK if item == FLASK else "ignite_leaves"
+		_set_cell(state, WISP, Vector2i(0, 3) if item == FLASK else Vector2i(0, 1))
+		_set_cell(state, "mira", Vector2i(4, 2) if item == FLASK else Vector2i(3, 2))
+		_set_cell(state, "protagonist", Vector2i(3, 3) if item == FLASK else Vector2i(5, 4))
+		_force_turn(state, maker)
+		_set_unit_value(state, caster, "nextAt", 1.0)
+		_set_unit_value(state, "mira", "nextAt", 5.0)
+		var start := state.duplicate(true)
+		var setup := Grid.enemy_command(state, true)
+		var prepared := Combat.commit(state, setup)
+		var expected_id := Combat.item_id_from_command(item)
+		if setup.get("actionId") != item or Combat.current_unit_id(prepared) != caster \
+				or int(prepared.units[maker].carriedItems.get(expected_id, 0)) != 0 \
+				or prepared.units[caster].carriedItems != state.units[caster].carriedItems \
+				or prepared.inventory != stock or state != start or Combat.commit(prepared, setup) != prepared:
+			errors.append("the setup item did not use its own stock exactly once: " + str(setup.get("summary", "")))
+			continue
+		var followup := Grid.enemy_command(prepared, true)
+		var result := Combat.commit(prepared, followup)
+		if followup.get("actionId") != reaction or result.turn != state.turn + 2 or result.inventory != stock:
+			errors.append("the other enemy did not complete %s: %s" % [item, followup.get("summary", "")])
+		elif item == FLASK and (result.units.mira.hp >= state.units.mira.hp \
+				or result.units.protagonist.hp >= state.units.protagonist.hp):
+			errors.append("the flask did not create a conductive chain to both heroes")
+		elif item == OIL:
+			if "burning_oil" not in Terrain.cell_definition(result, setup.targetCell).tags:
+				errors.append("the archer did not ignite the oil spilled by the wisp")
+			else:
+				_force_turn(result, "mira")
+				var defend := Grid.command_preview(result, "defend", "mira", setup.targetCell)
+				var scorched := Combat.commit(result, defend)
+				if scorched.units.mira.cell != setup.targetCell or scorched.units.mira.hp != result.units.mira.hp - 2:
+					errors.append("the enemy's ignited oil did not deal standard surface damage")
+		var mobile := state.duplicate(true)
+		_set_unit_value(mobile, maker, "moveRange", 2)
+		_set_unit_value(mobile, caster, "moveRange", 2)
+		var mobile_setup := Grid.enemy_command(mobile)
+		var mobile_prepared := Combat.commit(mobile, mobile_setup)
+		var mobile_followup := Grid.enemy_command(mobile_prepared)
+		var mobile_result := Combat.commit(mobile_prepared, mobile_followup)
+		if mobile_setup.get("actionId") != item or mobile_followup.get("actionId") != reaction \
+				or mobile_result.turn != mobile.turn + 2:
+			errors.append("the mobile enemies did not complete %s together through the action planner" % item)
+		var no_caster_mp := state.duplicate(true)
+		_set_unit_value(no_caster_mp, caster, "mp", 0)
+		if Grid.enemy_command(no_caster_mp).get("actionId") == item:
+			errors.append("an enemy used %s when its partner could not continue the combo" % item)
+		var unstocked := state.duplicate(true)
+		unstocked.units[maker].carriedItems.clear()
+		if not Combat.valid_target_cells(unstocked, item).is_empty() or Grid.enemy_command(unstocked).get("actionId") == item:
+			errors.append("an enemy used the hero bag when its own stock was empty")
+
+
+func _test_enemy_ice_combo(errors: Array[String]) -> void:
+	const WISP := "lake_storm_wisp"
+	const ARCHER := "lake_marksman"
+	var state := _lake_tactics_state()
+	_keep_alive(state, [WISP, ARCHER, "mira", "protagonist"])
+	state.grid.focus = {}
+	for tile: Dictionary in state.grid.cells.values():
+		tile.tags = []
+		tile.group = ""
+		tile.elevation = 0
+		tile.blocked = false
+	_set_cell(state, WISP, Vector2i(3, 3))
+	_set_cell(state, ARCHER, Vector2i(0, 3))
+	_set_cell(state, "mira", Vector2i(2, 2))
+	_set_cell(state, "protagonist", Vector2i(7, 5))
+	_set_unit_value(state, WISP, "moveRange", 0)
+	_set_unit_value(state, ARCHER, "moveRange", 2)
+	_force_turn(state, WISP)
+	_set_unit_value(state, ARCHER, "nextAt", 1.0)
+	_set_unit_value(state, "mira", "nextAt", 10.0)
+	state.units[WISP].carriedItems.clear()
+	state.units[ARCHER].carriedItems.clear()
+	for cell in [Vector2i(3, 2), Vector2i(4, 2)]:
+		state.grid.cells[Terrain.cell_key(cell)].tags = ["wet"]
+
+	var baseline := state.duplicate(true)
+	var setup := Grid.enemy_command(state, true)
+	var frozen := Combat.commit(state, setup)
+	if setup.get("actionId") != "freeze_surface" or frozen.turn != state.turn + 1 \
+			or not Terrain.is_ice(frozen, Vector2i(3, 2)) or not Terrain.is_ice(frozen, Vector2i(4, 2)) \
+			or Terrain.is_ice(state, Vector2i(3, 2)) or state != baseline:
+		errors.append("the wisp did not prepare connected ice for an ally that must move first: " + str(setup.get("summary", "")))
+		return
+	var expected: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(4, 2), Vector2i(5, 2)]
+	var shove: Dictionary
+	for seed in range(1, 32):
+		frozen.rngSeed = seed
+		shove = Grid.enemy_command(frozen)
+		if shove.get("hit", false):
+			break
+	var slid := Combat.commit(frozen, shove)
+	if shove.get("actorId") != ARCHER or shove.get("actionId") != "gust" \
+			or shove.get("iceSlides", {}).get("mira") != expected or slid.units.mira.cell != expected[-1] \
+			or slid.units[ARCHER].cell == state.units[ARCHER].cell or slid.turn != state.turn + 2:
+		errors.append("the archer did not move, use Gust, and commit the full ice path: " + str(shove.get("summary", "")))
+
+	var scored_setup := int(setup.aiDecision.alternatives[0].score)
+	for obstacle in ["no_move", "no_mp", "push_resistance", "wall", "target_first"]:
+		var blocked := baseline.duplicate(true)
+		match obstacle:
+			"no_move": blocked.units[ARCHER].moveRange = 0
+			"no_mp": blocked.units[ARCHER].mp = 0
+			"push_resistance": blocked.units.mira.pushResistance = 1
+			"wall": blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(3, 2), Vector2i(4, 2)): true}}
+			"target_first": blocked.units.mira.nextAt = 0.5
+		var command := Grid.enemy_command(blocked, true)
+		if command.get("actionId") == "freeze_surface" and int(command.aiDecision.alternatives[0].score) >= scored_setup:
+			errors.append("the wisp scored a coordinated slide with no legal follow-up: " + obstacle)
+
+
+func _test_enemy_three_step_ice_combo(errors: Array[String]) -> void:
+	const WISP := "lake_storm_wisp"
+	const ARCHER := "lake_marksman"
+	var state := Combat.with_inventory(_lake_tactics_state(), {"rain_flask": 2}, EmberItemCatalog.definitions())
+	_keep_alive(state, [WISP, ARCHER, "mira", "protagonist"])
+	state.grid.focus = {}
+	for tile: Dictionary in state.grid.cells.values():
+		tile.tags = []
+		tile.group = ""
+		tile.elevation = 0
+		tile.blocked = false
+	_set_cell(state, WISP, Vector2i(3, 3))
+	_set_cell(state, ARCHER, Vector2i(1, 2))
+	_set_cell(state, "mira", Vector2i(2, 2))
+	_set_cell(state, "protagonist", Vector2i(7, 4))
+	_set_unit_value(state, WISP, "moveRange", 0)
+	_set_unit_value(state, ARCHER, "moveRange", 0)
+	_force_turn(state, ARCHER)
+	_set_unit_value(state, WISP, "nextAt", 30.0)
+	_set_unit_value(state, "mira", "nextAt", 130.0)
+	_set_unit_value(state, "protagonist", "nextAt", 150.0)
+	var original := state.duplicate(true)
+	var flask := Grid.enemy_command(state)
+	var wet := Combat.commit(state, flask)
+	if flask.get("actionId") != "item:rain_flask" or flask.get("targetCell") != Vector2i(4, 2) \
+			or "wet" in Terrain.cell_definition(wet, state.units.mira.cell).tags \
+			or not "wet" in Terrain.cell_definition(wet, Vector2i(3, 2)).tags \
+			or wet.units[ARCHER].carriedItems.has("rain_flask") or wet.inventory != state.inventory \
+			or state != original or Combat.current_unit_id(wet) != WISP:
+		errors.append("the archer did not plan a puddle in front of the dry target: " + str(flask.get("summary", "")))
+		return
+	var freeze := Grid.enemy_command(wet)
+	var ice := Combat.commit(wet, freeze)
+	if freeze.get("actionId") != "freeze_surface" or Combat.current_unit_id(ice) != ARCHER \
+			or not Terrain.is_ice(ice, Vector2i(3, 2)) or not Terrain.is_ice(ice, Vector2i(5, 2)):
+		errors.append("the wisp did not freeze the archer's new puddle: " + str(freeze.get("summary", "")))
+		return
+	var expected: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(4, 2), Vector2i(5, 2), Vector2i(6, 2)]
+	var shove: Dictionary
+	for seed in range(1, 32):
+		ice.rngSeed = seed
+		shove = Grid.enemy_command(ice)
+		if shove.get("hit", false):
+			break
+	var slid := Combat.commit(ice, shove)
+	if shove.get("actionId") != "gust" or shove.get("iceSlides", {}).get("mira") != expected \
+			or slid.units.mira.cell != expected[-1] or slid.turn != original.turn + 3:
+		errors.append("the archer did not finish its own planned chain: " + str(shove.get("summary", "")))
+
+	var mobile := original.duplicate(true)
+	mobile.units[WISP].cell = Vector2i(6, 4)
+	mobile.units[WISP].moveRange = 2
+	mobile.units[ARCHER].moveRange = 2
+	var mobile_flask := Grid.enemy_command(mobile)
+	var mobile_wet := Combat.commit(mobile, mobile_flask)
+	var mobile_freeze := Grid.enemy_command(mobile_wet)
+	var mobile_ice := Combat.commit(mobile_wet, mobile_freeze)
+	var mobile_gust := Grid.enemy_command(mobile_ice)
+	var mobile_slid := Combat.commit(mobile_ice, mobile_gust)
+	if mobile_flask.get("actionId") != "item:rain_flask" or mobile_freeze.get("actionId") != "freeze_surface" \
+			or mobile_gust.get("actionId") != "gust" or mobile_ice.units[WISP].cell == mobile.units[WISP].cell \
+			or mobile_slid.units[ARCHER].cell == mobile_ice.units[ARCHER].cell \
+			or mobile_slid.units.mira.cell != expected[-1] or mobile_slid.turn != mobile.turn + 3:
+		errors.append("the full chain must work when the wisp and the archer use ordinary movement")
+
+	var evasion := ice.duplicate(true)
+	evasion.units.mira.nextAt = 95.0
+	var escape_cell := Vector2i(1, 0)
+	var escaped := Combat.commit(evasion, Grid.command_preview(evasion, "defend", "mira", escape_cell))
+	var response := Grid.enemy_command(escaped)
+	if escaped.units.mira.cell != escape_cell or Combat.current_unit_id(escaped) != ARCHER \
+			or response.get("iceSlides", {}).has("mira") or not response.get("ok", false):
+		errors.append("the archer must reconsider the ice after the target leaves the lane")
+
+	for problem in ["cold_mp", "push_mp", "late_freezer", "early_target", "no_slide"]:
+		var interrupted := original.duplicate(true)
+		match problem:
+			"cold_mp": interrupted.units[WISP].mp = 4
+			"push_mp": interrupted.units[ARCHER].mp = 3
+			"late_freezer": interrupted.units[WISP].nextAt = 108.0
+			"early_target": interrupted.units.mira.nextAt = 85.0
+			"no_slide": interrupted.units.mira.pushResistance = 1
+		var alternative := Grid.enemy_command(interrupted)
+		if alternative.get("actionId") == "item:rain_flask" and alternative.get("targetCell") == flask.targetCell:
+			errors.append("the archer picked the same freeze setup without a viable chain: " + problem)
 
 
 func _test_announced_charge(errors: Array[String]) -> void:
@@ -613,6 +928,13 @@ func _test_beetle_shove(errors: Array[String]) -> void:
 	var clear := Grid.enemy_command(prepared)
 	if clear.get("moves", {}).get("mira") != Vector2i(1, 2):
 		errors.append("beetle did not apply the authored push effect")
+	var icy := prepared.duplicate(true)
+	icy.grid.cells["1:2"].tags = ["frozen"]
+	var slide := Grid.enemy_command(icy)
+	var expected_path: Array[Vector2i] = [Vector2i(2, 2), Vector2i(1, 2), Vector2i(0, 2)]
+	if slide.get("iceSlides", {}).get("mira") != expected_path \
+			or Combat.commit(icy, slide).units.mira.cell != expected_path[-1]:
+		errors.append("authored beetle charge did not carry the hero slide through the shared area result")
 	var blocked := prepared.duplicate(true)
 	blocked["fieldGeometry"] = {"blocked": {Vector2i(1, 2): true}}
 	var stopped := Grid.enemy_command(blocked)
@@ -808,6 +1130,138 @@ func _test_focus_and_push(errors: Array[String]) -> void:
 		errors.append("grid Steam Break did not push along the attacker-target axis")
 	if not str(preview.get("summary", "")).contains("Жар-фокус"):
 		errors.append("field rule bonus is absent from consequence preview")
+
+
+func _test_ice_push(errors: Array[String]) -> void:
+	var state := Grid.initial_state()
+	_keep_alive(state, ["mira", "raider"])
+	_set_cell(state, "mira", Vector2i(0, 0))
+	_set_cell(state, "raider", Vector2i(1, 0))
+	_force_turn(state, "mira")
+	for x in int(state.grid.width):
+		var tile: Dictionary = state.grid.cells[Grid.cell_key(Vector2i(x, 0))]
+		tile.blocked = false
+		tile.elevation = 0
+		tile.tags = ["frozen"] if x in [2, 3] else []
+	_lock_hit_seed(state, "gust", "raider")
+	var expected_path: Array[Vector2i] = [Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0)]
+	var before := state.duplicate(true)
+	var preview := Combat.preview(state, "gust", "raider")
+	var after := Combat.commit(state, preview)
+	if state != before or preview.get("iceSlides", {}).get("raider") != expected_path \
+			or preview.get("moves", {}).get("raider") != expected_path[-1] or after.units.raider.cell != expected_path[-1]:
+		errors.append("Gust must preview and commit the same slide through ice to the first dry cell")
+	if not Combat.describe_intent(state, "gust", "raider").contains("При попадании цель проскользит по льду до E1"):
+		errors.append("the player-facing Gust preview is missing the conditional slide destination")
+
+	var stopped := state.duplicate(true)
+	stopped["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(3, 0), Vector2i(4, 0)): true}}
+	if Combat.preview(stopped, "gust", "raider").get("moves", {}).get("raider") != Vector2i(3, 0):
+		errors.append("the slide crossed a world wall edge")
+	stopped = state.duplicate(true)
+	stopped.grid.cells["4:0"].blocked = true
+	if Combat.preview(stopped, "gust", "raider").get("moves", {}).get("raider") != Vector2i(3, 0):
+		errors.append("the slide crossed a blocked tile")
+	stopped = state.duplicate(true)
+	_set_unit_value(stopped, "wisp", "hp", 1)
+	_set_cell(stopped, "wisp", Vector2i(3, 0))
+	var short_push := Combat.preview(stopped, "gust", "raider")
+	if short_push.get("moves", {}).get("raider") != Vector2i(2, 0) or short_push.has("iceSlides"):
+		errors.append("an occupied cell must stop the slide on the previous cell")
+	stopped = state.duplicate(true)
+	stopped.grid.cells["2:0"].tags = ["wet"]
+	if Combat.preview(stopped, "gust", "raider").get("moves", {}).get("raider") != Vector2i(2, 0):
+		errors.append("an ordinary push continued across an unfrozen first cell")
+	stopped = state.duplicate(true)
+	for x in range(2, int(stopped.grid.width)):
+		stopped.grid.cells[Grid.cell_key(Vector2i(x, 0))].tags = ["frozen"]
+	if Combat.preview(stopped, "gust", "raider").get("moves", {}).get("raider") != Vector2i(int(stopped.grid.width) - 1, 0):
+		errors.append("the slide continued past the edge of the board")
+
+	var steps := state.duplicate(true)
+	_set_elevation(steps, Vector2i(1, 0), 2)
+	_set_elevation(steps, Vector2i(2, 0), 1)
+	if Combat.preview(steps, "gust", "raider").get("fallDamage", 0) != 0:
+		errors.append("two safe steps during a slide were charged as a single fall")
+	_set_elevation(steps, Vector2i(2, 0), 2)
+	if Combat.preview(steps, "gust", "raider").get("fallDamage", 0) != 2:
+		errors.append("a genuine drop along a slide did not apply the ordinary fall damage")
+
+
+func _test_ice_walk(errors: Array[String]) -> void:
+	var state := Grid.initial_state()
+	_keep_alive(state, ["mira", "raider"])
+	var start := Vector2i(0, 0)
+	var entry := Vector2i(1, 0)
+	var stop := Vector2i(4, 0)
+	var enemy := Vector2i(6, 0)
+	_set_cell(state, "mira", start)
+	_set_cell(state, "raider", enemy)
+	_set_unit_value(state, "mira", "moveRange", 1)
+	_force_turn(state, "mira")
+	for tile: Dictionary in state.grid.cells.values():
+		tile.blocked = true
+	for x in int(state.grid.width):
+		var tile: Dictionary = state.grid.cells[Grid.cell_key(Vector2i(x, 0))]
+		tile.blocked = false
+		tile.elevation = 0
+		tile.tags = ["frozen"] if x in [1, 2, 3] else []
+	var route: Array[Vector2i] = [start, entry, Vector2i(2, 0), Vector2i(3, 0), stop]
+	var before := state.duplicate(true)
+	var field := Grid.movement_field(state, "mira")
+	var aim := Grid.action_plan(state, "__move", entry)
+	if field.costs.get(stop) != 1 or field.costs.has(entry) or not aim.ok \
+			or aim.destination != stop or aim.movementPath != route:
+		errors.append("a click on ice should preview a full one-step slide to the reachable exit")
+	var staged := Grid.stage_move(state, stop)
+	var ending := Grid.command_preview(state, "defend", "mira", stop)
+	if state != before or staged.is_empty() or staged.units.mira.cell != stop \
+			or ending.get("movementPath", []) != route or Combat.commit(state, ending).units.mira.cell != stop:
+		errors.append("staged movement, defense and committed movement diverged on ice")
+	var attack := Grid.action_plan(state, "gust", enemy)
+	if not attack.get("willExecute", false) or attack.destination != stop or attack.movementPath != route:
+		errors.append("auto-approach did not cast from the endpoint reached by sliding")
+	var fallback := Grid.action_plan(state, "strike", enemy)
+	if not fallback.get("fallbackDefend", false) or fallback.destination != stop or fallback.movementPath != route:
+		errors.append("out-of-range auto-approach ran out of steps mid-slide")
+
+	var blocked := state.duplicate(true)
+	blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(2, 0), Vector2i(3, 0)): true}}
+	if Grid.action_plan(blocked, "__move", entry).destination != Vector2i(2, 0):
+		errors.append("walking slide crossed a physical wall")
+	var occupied := state.duplicate(true)
+	_set_cell(occupied, "raider", Vector2i(3, 0))
+	if Grid.action_plan(occupied, "__move", entry).destination != Vector2i(2, 0):
+		errors.append("walking slide crossed an occupied cell")
+	var thawed := state.duplicate(true)
+	thawed.grid.cells["1:0"].tags = ["wet"]
+	if Grid.action_plan(thawed, "__move", entry).destination != entry:
+		errors.append("ordinary movement still slid on the thawed entry")
+	var burning := state.duplicate(true)
+	burning.grid.cells["4:0"].tags = ["burning_oil"]
+	var fire_move := Grid.action_plan(burning, "__move", entry)
+	var fire_defend := Grid.command_preview(burning, "defend", "mira", stop)
+	if fire_move.destination != stop or Combat.commit(burning, fire_defend).units.mira.hp != state.units.mira.hp - 2:
+		errors.append("a slide onto burning oil must use the ordinary end-of-turn ground hazard")
+	var climbing := state.duplicate(true)
+	_set_elevation(climbing, Vector2i(3, 0), 1)
+	if Grid.action_plan(climbing, "__move", entry).destination != Vector2i(2, 0):
+		errors.append("walking slide crossed an uphill ledge")
+	var corner := state.duplicate(true)
+	corner.grid.cells["2:1"].blocked = false
+	_set_unit_value(corner, "mira", "moveRange", 3)
+	if Vector2i(2, 1) in Grid.reachable_cells(corner, "mira"):
+		errors.append("the pathfinder turned on a transit-only ice cell")
+
+	var ai := state.duplicate(true)
+	_set_cell(ai, "raider", start)
+	_set_cell(ai, "mira", enemy)
+	_set_unit_value(ai, "raider", "moveRange", 1)
+	_set_unit_value(ai, "raider", "actions", ["strike"])
+	_force_turn(ai, "raider")
+	var decision := Grid.enemy_command(ai)
+	if decision.get("movementPath", []) != route or Combat.commit(ai, decision).units.raider.cell != stop:
+		errors.append("the AI planned or committed a different one-step slide from a player")
 
 
 func _test_height_rules(errors: Array[String]) -> void:

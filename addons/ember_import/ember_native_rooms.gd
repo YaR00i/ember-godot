@@ -5,6 +5,8 @@ extends RefCounted
 const Plot = preload("res://addons/ember_import/ember_plot_construction.gd")
 const Layout = preload("res://addons/ember_import/ember_building_layout.gd")
 const Facade = preload("res://addons/ember_import/ember_native_facade.gd")
+const PavingMesh = preload("res://scripts/ember_paving_mesh.gd")
+const FLOOR_FINISH_THICKNESS := 0.002
 const TEMPLATE := "res://scenes/ember_workshop_quarry_rooms.tscn"
 const SOURCE_META := &"_ember_room_house"
 const ENTRY := &"ДверьВИнтерьер"
@@ -62,6 +64,7 @@ const STAIR_GUARD := &"ОграждениеПроёма"
 const STAIR_GUARD_EDGES := ["Слева по подъёму", "Справа по подъёму", "У нижнего края"]
 const STAIR_GUARD_STYLES := ["Дерево", "Металл", "Камень"]
 const StairFlight = preload("res://scripts/ember_stair_flight.gd")
+const TowerStair = preload("res://addons/ember_import/ember_tower_stair.gd")
 const BasementView = preload("res://scripts/ember_basement_view.gd")
 const SceneAssets = preload("res://addons/ember_import/ember_scene_asset_library.gd")
 const PORTAL_WIDTH := 1.2
@@ -253,6 +256,13 @@ static func room_height(level: int, depth := STOREY_HEIGHT, storeys := PackedFlo
 	return storeys[level] - (0.15 if level + 1 < storeys.size() else 0.0)
 
 
+static func update_storey_room_heights(rooms: Array, storeys: PackedFloat32Array) -> void:
+	for room: Dictionary in rooms:
+		var level: int = room.get("level", 0)
+		if level >= 0 and level < storeys.size():
+			room.height_m = room_height(level, STOREY_HEIGHT, storeys)
+
+
 static func lowest_level(rooms: Array) -> int:
 	var level := 0
 	for room: Dictionary in rooms: level = mini(level, int(room.get("level", 0)))
@@ -262,6 +272,7 @@ static func lowest_level(rooms: Array) -> int:
 static func level_label(level: int) -> String:
 	if level == 0: return "Первый этаж"
 	if level == 1: return "Второй этаж"
+	if level == 2: return "Третий этаж"
 	if level > 1: return "Этаж %d" % (level + 1)
 	if level == BASEMENT: return "Цоколь (−1)"
 	return "Подземный этаж −%d" % -level
@@ -272,66 +283,152 @@ static func basement_stair(basement: Dictionary, level: int) -> Dictionary:
 	return basement.get("stairs", {}).get(level, {})
 
 
+static func stair_plan(saved: Dictionary) -> Dictionary:
+	if saved.has("flights"): return saved.duplicate(true)
+	var plan := {"flights": {}, "next_id": 1}
+	var legacy: Dictionary = saved.get("upper", {}).duplicate(true)
+	if saved.has("a"): legacy[0] = saved.duplicate(true)
+	for level in legacy:
+		var flight: Dictionary = legacy[level]
+		if not flight.has("a"): continue
+		flight.erase("upper")
+		flight.id = plan.next_id
+		plan.next_id += 1
+		plan.flights[level] = [flight]
+	return plan
+
+
+static func stairs_at(saved: Dictionary, level: int) -> Array:
+	return stair_plan(saved).flights.get(level, [])
+
+
 static func stair_profiles(rooms: Array, stair: Dictionary, basement: Dictionary, storeys := PackedFloat32Array()) -> Dictionary:
 	var depth: float = basement.get("depth", STOREY_HEIGHT)
 	if not is_finite(depth) or depth < STOREY_HEIGHT - 0.001 or depth > BASEMENT_MAX_DEPTH:
 		return {"error": "Глубина цоколя — от 2,95 до 4 м."}
+	var flights: Dictionary = stair_plan(stair).flights
+	for level in range(lowest_level(rooms), 0):
+		var legacy := basement_stair(basement, level)
+		if not legacy.is_empty(): flights[level] = [legacy]
 	var profiles := {}
-	var upper: Dictionary = stair.get("upper", {})
-	var levels: Array[int] = []
-	levels.assign(range(lowest_level(rooms), 1))
-	for level in upper:
-		if level is int and level > 0: levels.append(level)
+	var levels := flights.keys()
 	levels.sort()
-	for level in levels:
-		var plan: Dictionary = basement_stair(basement, level) if level < 0 else (stair if level == 0 else upper.get(level, {}))
-		if not plan.has("a") and level == 0 and plan.has("upper"): continue
-		if plan.is_empty(): continue
-		var profile := stair_profile(rooms, plan.a, plan.b, plan.width, level, depth, storeys)
-		if profile.has("error"): return profile
-		var covered: float = plan.get("covered_run_m", 0.0)
-		if covered != 0.0:
-			var a: Vector2 = profile.a
-			var b: Vector2 = profile.b
-			var length := a.distance_to(b)
-			var clearance := float(profile.rise) * (1.0 - covered / length) - 0.15
-			if not is_finite(covered) or covered < 0.0 or clearance < 2.0:
-				return {"error": "Под перекрытием лестницы должно оставаться не меньше 2 м."}
-			var forward := a.direction_to(b)
-			var side := forward.orthogonal() * (float(profile.width) * 0.5 + 0.10)
-			profile.hole = bounds(stair_strip(a + forward * covered, b, side))
-		profile.covered_run_m = covered
-		profile.guard_styles = stair_guard_styles(plan)
-		profiles[level] = profile
-	for level: int in profiles:
-		if not profiles.has(level + 1): continue
-		var crossing := Geometry2D.intersect_polygons(profiles[level].top, profiles[level + 1].bottom)
-		if not crossing.is_empty():
-			return {"error": "Оставь место между маршами. Уровень: %s." % level_label(level + 1)}
+	for level: int in levels:
+		var group: Array[Dictionary] = []
+		for plan: Dictionary in flights[level]:
+			var profile := _saved_stair_profile(rooms, plan, level, depth, storeys)
+			if profile.has("error"): return profile
+			var conflict := stair_conflict(profile, group, profiles.get(level - 1, []), [])
+			if not conflict.is_empty(): return {"error": conflict}
+			group.append(profile)
+		if not group.is_empty(): profiles[level] = group
 	return profiles
 
 
+static func _saved_stair_profile(rooms: Array, plan: Dictionary, level: int, depth: float,
+		storeys: PackedFloat32Array) -> Dictionary:
+	var profile := stair_profile(rooms, plan.a, plan.b, plan.width, level, depth, storeys, plan.get("turn", Vector2.INF))
+	if profile.has("error"): return profile
+	var covered: float = plan.get("covered_run_m", 0.0)
+	if covered != 0.0:
+		var a: Vector2 = profile.a
+		var b: Vector2 = profile.b
+		var length := a.distance_to(b)
+		var clearance := float(profile.rise) * (1.0 - covered / length) - 0.15
+		if not is_finite(covered) or covered < 0.0 or clearance < 2.0:
+			return {"error": "Под перекрытием лестницы должно оставаться не меньше 2 м."}
+		var forward := a.direction_to(b)
+		var side := forward.orthogonal() * (float(profile.width) * 0.5 + 0.10)
+		profile.hole = bounds(stair_strip(a + forward * covered, b, side))
+	profile.covered_run_m = covered
+	profile.guard_styles = stair_guard_styles(plan)
+	profile.id = plan.get("id", -1)
+	return profile
+
+
+static func stair_conflict(profile: Dictionary, same: Array, below: Array, above: Array, ignore := -1) -> String:
+	for other: Dictionary in same:
+		if ignore >= 0 and other.id == ignore: continue
+		if _stair_areas_block(profile, other, profile.level) or _stair_areas_block(profile, other, profile.level + 1):
+			return "Марш или площадка пересекает другую лестницу между этими этажами."
+	for other: Dictionary in below:
+		if _stair_areas_block(profile, other, profile.level):
+			return "Оставьте место между лестницами на уровне «%s»." % level_label(profile.level)
+	for other: Dictionary in above:
+		if _stair_areas_block(profile, other, profile.level + 1):
+			return "Оставьте место между лестницами на уровне «%s»." % level_label(profile.level + 1)
+	return ""
+
+
+static func _stair_area_at(profile: Dictionary, level: int) -> PackedVector2Array:
+	return profile.bottom if level == profile.level else profile.top
+
+
+static func _stair_areas_block(first: Dictionary, second: Dictionary, level: int) -> bool:
+	# The clear floor at the two ends can be shared. Keep both stair footprints clear.
+	return not Geometry2D.intersect_polygons(first.footprint, _stair_area_at(second, level)).is_empty() \
+		or not Geometry2D.intersect_polygons(second.footprint, _stair_area_at(first, level)).is_empty()
+
+
+static func shared_stair_landings(profile: Dictionary, profiles: Dictionary, ignore := -1) -> Array[Dictionary]:
+	var landings: Array[Dictionary] = []
+	for level: int in [profile.level, profile.level + 1]:
+		for first: int in [level - 1, level]:
+			for other: Dictionary in profiles.get(first, []):
+				if first == profile.level and ignore >= 0 and other.id == ignore: continue
+				if _stair_areas_block(profile, other, level): continue
+				for area in Geometry2D.intersect_polygons(_stair_area_at(profile, level), _stair_area_at(other, level)):
+					landings.append({"level": level, "area": area})
+	return landings
+
+
+static func all_stair_profiles(profiles: Dictionary) -> Array[Dictionary]:
+	var all: Array[Dictionary] = []
+	for level in profiles:
+		if level is int: all.append_array(profiles[level])
+	return all
+
+
+static func stair_holes(profiles: Dictionary, level: int) -> Array[Rect2]:
+	var holes: Array[Rect2] = []
+	for profile: Dictionary in profiles.get(level, []): holes.append_array(stair_profile_holes(profile))
+	return holes
+
+
+static func stair_profile_holes(profile: Dictionary) -> Array[Rect2]:
+	var holes: Array[Rect2] = []
+	if profile.has("holes"): holes.assign(profile.holes)
+	elif profile.has("hole"): holes.append(profile.hole)
+	return holes
+
+
 static func stair_profile(rooms: Array, a: Vector2, b: Vector2, width: float,
-		first := 0, depth := STOREY_HEIGHT, storeys := PackedFloat32Array()) -> Dictionary:
-	if not a.is_finite() or not b.is_finite(): return {"error": "Укажи обе точки лестницы."}
-	var delta := b - a
-	if absf(delta.x) > 0.001 and absf(delta.y) > 0.001:
-		return {"error": "Для прямого марша ставь обе точки на одной линии сетки."}
-	var length := delta.length()
+		first := 0, depth := STOREY_HEIGHT, storeys := PackedFloat32Array(), turn := Vector2.INF) -> Dictionary:
+	if not a.is_finite() or not b.is_finite(): return {"error": "Укажите начало и выход лестницы."}
 	var start_y := level_height(first, depth, storeys)
 	var rise := level_height(first + 1, depth, storeys) - start_y
 	var minimum := maxf(4.75, ceilf(rise / 0.66 * 4.0) / 4.0)
-	if length < minimum or length > 8.0:
-		return {"error": "Длина марша — от %.2f до 8 м." % minimum}
 	if not is_finite(width) or width < 1.25 or width > 2.5: return {"error": "Ширина лестницы — от 1,25 до 2,5 м."}
-	var forward := delta.normalized()
-	var side := forward.orthogonal() * (width * 0.5 + 0.10)
-	var bottom := stair_strip(a - forward * 0.85, b, side)
-	var top := stair_strip(a, b + forward * 0.85, side)
+	var profile := {}
+	if turn.is_finite():
+		if first < 0: return {"error": "Для цоколя используется прямой марш."}
+		profile = _turn_stair_layout(a, turn, b, width, rise, minimum)
+	else:
+		var delta := b - a
+		if absf(delta.x) > 0.001 and absf(delta.y) > 0.001:
+			return {"error": "Для прямого марша ставьте обе точки на одной линии сетки."}
+		if delta.length() < minimum or delta.length() > 8.0:
+			return {"error": "Длина марша — от %.2f до 8 м." % minimum}
+		var forward := delta.normalized()
+		var side := forward.orthogonal() * (width * 0.5 + 0.10)
+		profile = {"bottom": stair_strip(a - forward * 0.85, b, side),
+			"top": stair_strip(a, b + forward * 0.85, side), "footprint": stair_strip(a, b, side)}
+		profile.hole = bounds(profile.footprint)
+	if profile.has("error"): return profile
 	var owners := [-1, -1]
 	for side_index in 2:
 		var level := first + side_index
-		var area := bottom if side_index == 0 else top
+		var area: PackedVector2Array = profile.bottom if side_index == 0 else profile.top
 		for i in rooms.size():
 			var room: Dictionary = rooms[i]
 			if int(room.get("level", 0)) != level: continue
@@ -353,12 +450,56 @@ static func stair_profile(rooms: Array, a: Vector2, b: Vector2, width: float,
 		if wall.level < first or wall.level > first + 1: continue
 		var sweep := door_sweep(wall, passage_options(rooms, wall))
 		if sweep.is_empty(): continue
-		var area := bottom if wall.level == first else top
+		var area: PackedVector2Array = profile.bottom if wall.level == first else profile.top
 		if not Geometry2D.intersect_polygons(sweep, area).is_empty():
 			return {"error": "Межкомнатная дверь заденет лестницу при открывании."}
-	var hole := bounds(stair_strip(a, b, side))
-	return {"a": a, "b": b, "width": width, "owners": owners, "hole": hole,
-		"bottom": bottom, "top": top, "level": first, "start_y": start_y, "rise": rise}
+	return profile.merged({"a": a, "b": b, "width": width, "owners": owners,
+		"level": first, "start_y": start_y, "rise": rise})
+
+
+static func _turn_stair_layout(a: Vector2, turn: Vector2, b: Vector2, width: float,
+		rise: float, minimum: float) -> Dictionary:
+	var incoming := a.direction_to(turn)
+	var outgoing := turn.direction_to(b)
+	if not _stair_axis(a, turn) or not _stair_axis(turn, b) or absf(incoming.dot(outgoing)) > 0.001:
+		return {"error": "Площадка должна соединять два марша под углом 90°."}
+	var half := width * 0.5
+	var first_end := turn - incoming * half
+	var second_start := turn + outgoing * half
+	var first_run := (first_end - a).dot(incoming)
+	var second_run := (b - second_start).dot(outgoing)
+	if minf(first_run, second_run) < 1.5 or maxf(first_run, second_run) > 8.0:
+		return {"error": "Для каждого марша оставьте от 1,5 до 8 м после вычета площадки."}
+	if first_run + second_run < minimum:
+		return {"error": "Оставьте обоим маршам суммарно не меньше %.2f м." % minimum}
+	var mid_y := rise * first_run / (first_run + second_run)
+	var landing := Rect2(turn - Vector2.ONE * half, Vector2.ONE * width)
+	var clearance := landing.grow(0.10)
+	var side_a := incoming.orthogonal() * (half + 0.10)
+	var side_b := outgoing.orthogonal() * (half + 0.10)
+	var leg_a := bounds(stair_strip(a, first_end, side_a))
+	var leg_b := bounds(stair_strip(second_start, b, side_b))
+	# The landing overlaps the cutout rectangles by the railing clearance.
+	var opening := _join_stair_areas(clearance, leg_a, leg_b)
+	var lower := _join_stair_areas(clearance, leg_a.expand(a - incoming * 0.85), leg_b)
+	var upper := _join_stair_areas(clearance, leg_a, leg_b.expand(b + outgoing * 0.85))
+	if opening.is_empty() or lower.is_empty() or upper.is_empty():
+		return {"error": "Не удалось собрать площадку и проём лестницы."}
+	return {"bottom": lower, "top": upper, "turn": turn, "landing": landing, "landing_y": mid_y,
+		"first_end": first_end, "second_start": second_start, "holes": [clearance, leg_a, leg_b],
+		"footprint": opening}
+
+
+static func _stair_axis(a: Vector2, b: Vector2) -> bool:
+	var delta := b - a
+	return delta.length_squared() > 0.001 and (absf(delta.x) < 0.001 or absf(delta.y) < 0.001)
+
+
+static func _join_stair_areas(landing: Rect2, first: Rect2, second: Rect2) -> PackedVector2Array:
+	var lower := Geometry2D.merge_polygons(_rect_outline(landing), _rect_outline(first))
+	if lower.size() != 1: return PackedVector2Array()
+	var joined := Geometry2D.merge_polygons(lower[0], _rect_outline(second))
+	return joined[0] if joined.size() == 1 else PackedVector2Array()
 
 
 static func _stair_inside_room(area: PackedVector2Array, room: PackedVector2Array) -> bool:
@@ -376,6 +517,7 @@ static func _rect_outline(rect: Rect2) -> PackedVector2Array:
 
 
 static func parts_around_hole(points: PackedVector2Array, hole: Rect2) -> Array[PackedVector2Array]:
+	hole = hole.intersection(bounds(points))
 	if not hole.has_area(): return [points]
 	var rect := bounds(points).grow(0.001)
 	var min_x := rect.position.x
@@ -390,6 +532,64 @@ static func parts_around_hole(points: PackedVector2Array, hole: Rect2) -> Array[
 		Rect2(hole.position.x, hole.end.y, hole.size.x, max_z - hole.end.y)]:
 		parts.append_array(Geometry2D.intersect_polygons(points, _rect_outline(zone)))
 	return parts
+
+
+static func parts_around_opening(points: PackedVector2Array, stair_holes: Array[Rect2],
+		opening: PackedVector2Array) -> Array[PackedVector2Array]:
+	var surfaces: Array[PackedVector2Array] = [points]
+	for hole in stair_holes:
+		var remaining: Array[PackedVector2Array] = []
+		for part in surfaces: remaining.append_array(parts_around_hole(part, hole))
+		surfaces = remaining
+	if opening.is_empty() or Geometry2D.intersect_polygons(points, opening).is_empty(): return surfaces
+	var extents := bounds(points).grow(0.01)
+	var cuts: Array[float] = [extents.position.x, extents.end.x]
+	for point in opening:
+		if point.x > extents.position.x and point.x < extents.end.x and not cuts.has(point.x):
+			cuts.append(point.x)
+	cuts.sort()
+	# Between consecutive opening vertices any hole in a strip reaches a strip edge.
+	# The resulting polygons can each be drawn and used for collision as solid pieces.
+	var parts: Array[PackedVector2Array] = []
+	for i in range(1, cuts.size()):
+		var strip := _rect_outline(Rect2(cuts[i - 1], extents.position.y, cuts[i] - cuts[i - 1], extents.size.y))
+		for surface in surfaces:
+			for piece in Geometry2D.intersect_polygons(surface, strip):
+				parts.append_array(Geometry2D.clip_polygons(piece, opening))
+	return parts
+
+
+static func floor_opening_error(opening: PackedVector2Array, rooms: Array, profiles: Dictionary) -> String:
+	if opening.is_empty(): return ""
+	var error := Layout.contour_error(opening, true, 0.5, 24)
+	if not error.is_empty(): return error.replace("Стены", "Края").replace("Стена", "Сторона")
+	for level in [0, 1]:
+		var owner := _opening_room(rooms, opening, level, 1.0 if level == 1 else 0.20)
+		if owner < 0:
+			if level == 1: return "Оставьте вокруг проёма не меньше 1 м до стен комнаты второго этажа."
+			return "Проём должен находиться внутри одной комнаты первого этажа."
+		var room: Dictionary = rooms[owner]
+		for item: Dictionary in room.get("items", []):
+			if level == 0 and item.get("tool", "") != "pendant": continue
+			var size := item_bounds(item)
+			var occupied := Rect2(item_origin(item, room) - size * 0.5, size).grow(0.08)
+			if not Geometry2D.intersect_polygons(opening, _rect_outline(occupied)).is_empty():
+				return "Проём задевает предмет или светильник. Перенесите его."
+	for profile in all_stair_profiles(profiles):
+		if profile.level not in [0, 1]: continue
+		for area: PackedVector2Array in [profile.bottom, profile.top]:
+			if not Geometry2D.intersect_polygons(opening, area).is_empty():
+				return "Проём задевает лестницу или её площадку."
+	return ""
+
+
+static func _opening_room(rooms: Array, opening: PackedVector2Array, level: int, margin: float) -> int:
+	for i in rooms.size():
+		var room: Dictionary = rooms[i]
+		if int(room.get("level", 0)) != level or is_platform(room): continue
+		for interior in Geometry2D.offset_polygon(outline(room), -margin, Geometry2D.JOIN_MITER):
+			if Geometry2D.clip_polygons(opening, interior).is_empty(): return i
+	return -1
 
 
 static func node_under(node: Node3D, branch: Node3D) -> Transform3D:
@@ -422,9 +622,6 @@ static func _add_interior_stair(root: Node3D, profile: Dictionary) -> void:
 	var b: Vector2 = profile.b
 	var forward := a.direction_to(b)
 	var length := a.distance_to(b)
-	var count := ceili(float(profile.rise) / (STOREY_HEIGHT / 16.0))
-	var rise := float(profile.rise) / count
-	var tread := length / count
 	var half := float(profile.width) * 0.5
 	var flight := StairFlight.new()
 	match int(profile.level):
@@ -432,10 +629,22 @@ static func _add_interior_stair(root: Node3D, profile: Dictionary) -> void:
 		BASEMENT: flight.name = "ЛестницаВЦоколь"
 		_: flight.name = "ЛестницаНаУровень%d" % profile.level
 	flight.position = Vector3(a.x, profile.start_y, a.y)
-	flight.rotation.y = atan2(forward.x, forward.y)
-	root.add_child(flight)
+	root.add_child(flight, true)
 	var wood := Plot.wall_finish(Color("9b7253"), 14, 1.0)
 	var dark := Plot.wall_finish(Color("70523d"), 14, 1.0)
+	if profile.has("turn"):
+		_add_turn_stair(flight, profile, dark, wood)
+		return
+	flight.rotation.y = atan2(forward.x, forward.y)
+	_add_stair_steps(flight, half, length, profile.rise, dark, wood)
+	_add_stair_guard(flight, half, length, profile, dark, wood)
+
+
+static func _add_stair_steps(flight: StaticBody3D, half: float, length: float, height: float,
+		dark: Material, wood: Material) -> void:
+	var count := ceili(height / (STOREY_HEIGHT / 16.0))
+	var rise := height / count
+	var tread := length / count
 	for i in count:
 		var from := i * tread
 		var to := (i + 1) * tread
@@ -444,7 +653,65 @@ static func _add_interior_stair(root: Node3D, profile: Dictionary) -> void:
 			Vector3(half, high - 0.045, to), dark, 1.0, false)
 		Plot.add_wall_box(flight, "Проступь%d" % i, Vector3(-half, high - 0.045, from),
 			Vector3(half, high, to), wood, 1.0)
-	_add_stair_guard(flight, half, length, profile, dark, wood)
+
+
+static func _add_turn_stair(root: StaticBody3D, profile: Dictionary, dark: Material, wood: Material) -> void:
+	var a: Vector2 = profile.a
+	var b: Vector2 = profile.b
+	var turn: Vector2 = profile.turn
+	var mid_y: float = profile.landing_y
+	var half := float(profile.width) * 0.5
+	for span: Dictionary in [{"a": a, "b": profile.first_end, "y": 0.0, "rise": mid_y},
+			{"a": profile.second_start, "b": b, "y": mid_y, "rise": profile.rise - mid_y}]:
+		var first: Vector2 = span.a - a
+		var delta: Vector2 = span.b - span.a
+		var leg := StairFlight.new()
+		leg.name = "Марш"
+		leg.position = Vector3(first.x, span.y, first.y)
+		leg.rotation.y = atan2(delta.x, delta.y)
+		root.add_child(leg, true)
+		_add_stair_steps(leg, half, delta.length(), span.rise, dark, wood)
+	var deck := Plot.make_polygon_slab("ПлощадкаПоворота", Transform2D(0, -a) * _rect_outline(profile.landing),
+		mid_y - 0.14, mid_y, wood)
+	root.add_child(deck)
+	var platform_guard := Node3D.new()
+	platform_guard.name = "ОграждениеПлощадки"
+	platform_guard.position.y = mid_y
+	root.add_child(platform_guard)
+	for normal in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		if normal == turn.direction_to(a) or normal == turn.direction_to(b): continue
+		var midpoint: Vector2 = turn - a + normal * half
+		var side: Vector2 = normal.orthogonal() * half
+		_add_stair_guard_panel(platform_guard, [midpoint - side, midpoint + side], 0, dark, wood)
+	var rail := Node3D.new()
+	rail.name = STAIR_GUARD
+	rail.position.y = profile.rise
+	root.add_child(rail)
+	var styles := stair_guard_styles(profile)
+	for guard in turn_stair_guards(profile):
+		_add_stair_guard_panel(rail, [guard.a - a, guard.b - a], styles[guard.edge], dark, wood)
+
+
+static func turn_stair_guards(profile: Dictionary) -> Array[Dictionary]:
+	var outline: PackedVector2Array = profile.footprint
+	var a: Vector2 = profile.a
+	var b: Vector2 = profile.b
+	var turn: Vector2 = profile.turn
+	var incoming := a.direction_to(turn)
+	var outgoing := turn.direction_to(b)
+	var guards: Array[Dictionary] = []
+	for i in outline.size():
+		var first := outline[i]
+		var last := outline[(i + 1) % outline.size()]
+		if absf((first - b).dot(outgoing)) < 0.001 and absf((last - b).dot(outgoing)) < 0.001: continue
+		var center := first.lerp(last, 0.5)
+		var nearest_a := Geometry2D.get_closest_point_to_segment(center, a, turn)
+		var nearest_b := Geometry2D.get_closest_point_to_segment(center, turn, b)
+		var side := incoming.orthogonal().dot(center - nearest_a) if center.distance_to(nearest_a) < center.distance_to(nearest_b) \
+			else outgoing.orthogonal().dot(center - nearest_b)
+		var edge := 2 if absf((first - a).dot(incoming)) < 0.001 and absf((last - a).dot(incoming)) < 0.001 else int(side < 0.0)
+		guards.append({"a": first, "b": last, "edge": edge})
+	return guards
 
 
 static func stair_guard_runs(half: float, length: float) -> Array:
@@ -471,16 +738,19 @@ static func _add_stair_guard(flight: Node3D, half: float, length: float, profile
 	var runs := stair_guard_runs(half, length - rail.position.z)
 	var styles := stair_guard_styles(profile)
 	for i in runs.size():
-		var panel := StaticBody3D.new()
-		panel.name = "Секция%d" % (i + 1)
-		rail.add_child(panel)
-		var run: Array = runs[i]
-		var style := styles[i]
-		if style == 0:
-			_add_wood_stair_guard(panel, run[0], run[1], dark, wood)
-		else:
-			panel.position.y = -Plot.BALCONY_TOP
-			Plot.add_railings(panel, [run], 1.0, Plot.RAIL_METAL if style == 1 else Plot.RAIL_STONE)
+		_add_stair_guard_panel(rail, runs[i], styles[i], dark, wood)
+
+
+static func _add_stair_guard_panel(rail: Node3D, run: Array, style: int,
+		dark: Material, wood: Material) -> void:
+	var panel := StaticBody3D.new()
+	panel.name = "Секция%d" % (rail.get_child_count() + 1)
+	rail.add_child(panel)
+	if style == 0:
+		_add_wood_stair_guard(panel, run[0], run[1], dark, wood)
+	else:
+		panel.position.y = -Plot.BALCONY_TOP
+		Plot.add_railings(panel, [run], 1.0, Plot.RAIL_METAL if style == 1 else Plot.RAIL_STONE)
 
 
 static func _add_wood_stair_guard(panel: StaticBody3D, a: Vector2, b: Vector2, dark: Material, wood: Material) -> void:
@@ -721,7 +991,8 @@ static func _has_passage(edge: Dictionary) -> bool:
 const MIN_PASSAGE_WIDTH := 0.95
 const MAX_PASSAGE_WIDTH := 3.0
 const PASSAGE_HEIGHT := 2.18
-const DOOR_VARIANTS := ["Открытый проём", "Тёплое дерево", "Сине-зелёная дверь"]
+const PASSAGE_VARIANTS := ["Прямой проём", "Дверь · тёплое дерево", "Сине-зелёная дверь", "Открытая арка"]
+const PASSAGE_ARCH_VARIANT := 3
 const DOOR_COLORS := [Color("85593e"), Color("42676b")]
 const DOOR_GAP := 0.012
 
@@ -731,8 +1002,9 @@ static func passage_options(rooms: Array, wall: Dictionary) -> Dictionary:
 	for passage: Dictionary in rooms[wall.owners[0]].get("passages", []):
 		if _same_passage_edge(passage, wall):
 			return {"center": passage.center, "width": passage.width, "height": PASSAGE_HEIGHT, "bottom": 0.0,
-				"door": passage.get("door", 0), "swing": passage.get("swing", 0)}
-	return {"center": length * 0.5, "width": PORTAL_WIDTH, "height": PASSAGE_HEIGHT, "bottom": 0.0, "door": 0, "swing": 0}
+				"door": passage.get("door", 0), "swing": passage.get("swing", 0), "top_shape": passage.get("top_shape", 0)}
+	return {"center": length * 0.5, "width": PORTAL_WIDTH, "height": PASSAGE_HEIGHT, "bottom": 0.0,
+		"door": 0, "swing": 0, "top_shape": 0}
 
 
 static func _same_passage_edge(passage: Dictionary, wall: Dictionary) -> bool:
@@ -745,6 +1017,9 @@ static func passage_error(rooms: Array, wall: Dictionary, options: Dictionary) -
 			float(options.width) < MIN_PASSAGE_WIDTH or float(options.width) > MAX_PASSAGE_WIDTH or \
 			not Plot.opening_position_fits(options, length):
 		return "Оставь по 25 см кладки у концов стены. Ширина прохода — от 0,95 до 3 м."
+	var shape := int(options.get("top_shape", 0))
+	if shape not in [0, Plot.TOP_ARCH] or (shape == Plot.TOP_ARCH and int(options.get("door", 0)) > 0):
+		return "Выбери прямой проём, дверь или открытую арку."
 	var a: Vector2 = wall.a
 	var direction := a.direction_to(wall.b)
 	var sweep := door_sweep(wall, options)
@@ -781,6 +1056,7 @@ static func set_passage(rooms: Array, wall: Dictionary, options: Dictionary) -> 
 	var entry := {"a": wall.a, "b": wall.b, "other": wall.owners[1], "center": options.center, "width": options.width,
 		"door": clampi(int(options.get("door", 0)), 0, DOOR_COLORS.size()),
 		"swing": clampi(int(options.get("swing", 0)), 0, 1)}
+	if int(options.get("top_shape", 0)) == Plot.TOP_ARCH: entry.top_shape = Plot.TOP_ARCH
 	if index >= 0: list[index] = entry
 	else: list.append(entry)
 	room.passages = list
@@ -799,7 +1075,8 @@ static func saved_passage_error(rooms: Array, edges: Array = []) -> String:
 	return ""
 
 
-static func split_room(rooms: Array, index: int, a: Vector2, b: Vector2, fixed: Array[Vector2]) -> Dictionary:
+static func split_room(rooms: Array, index: int, a: Vector2, b: Vector2, fixed: Array[Vector2],
+		access_check := Callable()) -> Dictionary:
 	if index < 0 or index >= rooms.size() or is_platform(rooms[index]):
 		return {"error": "Выбери комнату с полом и потолком."}
 	if rooms.size() >= 32: return {"error": "В интерьере можно построить до 32 комнат и площадок."}
@@ -810,7 +1087,7 @@ static func split_room(rooms: Array, index: int, a: Vector2, b: Vector2, fixed: 
 	var shapes := _split_outline(points, a, b)
 	if shapes.is_empty(): return {"error": "Соедини две точки на границе, проведя стену внутри комнаты."}
 	for shape: PackedVector2Array in shapes:
-		var error := Layout.contour_error(shape, true, 0.125)
+		var error := Layout.contour_error(shape, true, 0.125, maxi(Layout.CONTOUR_LIMIT, points.size() + 2))
 		if not error.is_empty(): return {"error": error}
 		var size := bounds(shape).size
 		if minf(size.x, size.y) < 3.0 - 0.001:
@@ -883,7 +1160,14 @@ static func split_room(rooms: Array, index: int, a: Vector2, b: Vector2, fixed: 
 		options.door = 1
 		for swing in [0, 1]:
 			options.swing = swing
+			if (set_passage(updated, wall, options).is_empty() and
+					(not access_check.is_valid() or access_check.call(updated).is_empty())):
+				return {"rooms": updated, "wall": wall}
+		if access_check.is_valid():
+			options.door = 0
 			if set_passage(updated, wall, options).is_empty():
+				var error: String = access_check.call(updated)
+				if not error.is_empty(): return {"error": error}
 				return {"rooms": updated, "wall": wall}
 		return {"error": "Оставь свободное место для открывания двери в новой стене."}
 	return {"error": "Не удалось построить общую стену между комнатами."}
@@ -905,8 +1189,11 @@ static func _split_outline(points: PackedVector2Array, a: Vector2, b: Vector2) -
 			if end.distance_to(from) > 0.001 and end.distance_to(to) > 0.001 and \
 					end.distance_to(Geometry2D.get_closest_point_to_segment(end, from, to)) < 0.001:
 				expanded.append(end)
-	var first := expanded.find(a)
-	var last := expanded.find(b)
+	var first := -1
+	var last := -1
+	for i in expanded.size():
+		if expanded[i].distance_to(a) < 0.001: first = i
+		if expanded[i].distance_to(b) < 0.001: last = i
 	if first < 0 or last < 0 or first == last: return []
 	if first > last:
 		var swap := first
@@ -923,15 +1210,23 @@ static func shift_shared_wall(rooms: Array, wall: Dictionary, offset: float, fix
 	var shift := direction.orthogonal() * offset
 	var first := _shift_wall_end(rooms, wall, a, direction, shift)
 	var last := _shift_wall_end(rooms, wall, b, -direction, shift)
+	var cut := {}
+	if keep_perimeter:
+		cut = _shift_partition_cut(rooms, wall, shift)
+		if cut.is_empty(): return {"error": "Граница не помещается внутри контура этих комнат."}
+		first = cut.a
+		last = cut.b
 	if (last - first).dot(direction) < 1.999:
 		return {"error": "Оставь общей стене хотя бы 2 м для прохода."}
 	var updated := rooms.duplicate(true)
 	var outlines := {}
 	for index: int in wall.owners:
 		var old := outline(rooms[index])
-		var shape := _move_wall_points(old, a, b, first, last)
+		var shape: PackedVector2Array = cut.parts[index] if keep_perimeter else _move_wall_points(old, a, b, first, last)
+		if keep_perimeter and Geometry2D.is_polygon_clockwise(old) != Geometry2D.is_polygon_clockwise(shape):
+			shape.reverse()
 		outlines[index] = shape
-		var error := Layout.contour_error(shape, true, 0.125)
+		var error := Layout.contour_error(shape, true, 0.125, maxi(Layout.CONTOUR_LIMIT, old.size() + 2))
 		if not error.is_empty(): return {"error": error, "outlines": outlines}
 		var box := bounds(shape)
 		if minf(box.size.x, box.size.y) < 3 or maxf(box.size.x, box.size.y) > 16:
@@ -958,14 +1253,6 @@ static func shift_shared_wall(rooms: Array, wall: Dictionary, offset: float, fix
 			if other != index and int(updated[other].get("level", 0)) == int(updated[index].get("level", 0)) \
 					and not Geometry2D.intersect_polygons(outlines[index], outline(updated[other])).is_empty():
 				return {"error": "После сдвига комнаты пересекаются.", "outlines": outlines}
-	if keep_perimeter:
-		var left: int = wall.owners[0]
-		var right: int = wall.owners[1]
-		var before := Geometry2D.merge_polygons(outline(rooms[left]), outline(rooms[right]))
-		var after := Geometry2D.merge_polygons(outlines[left], outlines[right])
-		if before.size() != 1 or after.size() != 1 or not Geometry2D.clip_polygons(before[0], after[0]).is_empty() \
-				or not Geometry2D.clip_polygons(after[0], before[0]).is_empty():
-			return {"error": "Выбранный сдвиг меняет внешний контур комнат.", "outlines": outlines}
 	var remaining := shared_walls(updated)
 	var matches := remaining.filter(func(edge: Dictionary):
 		return edge.owners == wall.owners and (
@@ -999,6 +1286,39 @@ static func shift_shared_wall(rooms: Array, wall: Dictionary, offset: float, fix
 	var passage_issue := saved_passage_error(updated, remaining)
 	if not passage_issue.is_empty(): return {"error": passage_issue, "outlines": outlines}
 	return {"rooms": updated, "outlines": outlines, "a": first, "b": last, "wall": adjusted}
+
+
+static func _shift_partition_cut(rooms: Array, wall: Dictionary, shift: Vector2) -> Dictionary:
+	var boundary := Geometry2D.merge_polygons(outline(rooms[wall.owners[0]]), outline(rooms[wall.owners[1]]))
+	if boundary.size() != 1: return {}
+	var perimeter: PackedVector2Array = boundary[0]
+	var center: Vector2 = (wall.a + wall.b) * 0.5 + shift
+	if not Geometry2D.is_point_in_polygon(center, perimeter): return {}
+	var direction := Vector2(wall.a).direction_to(wall.b)
+	var from := -INF
+	var to := INF
+	for i in perimeter.size():
+		var a := perimeter[i]
+		var b := perimeter[(i + 1) % perimeter.size()]
+		var hit: Variant = Geometry2D.line_intersects_line(center, direction, a, b - a)
+		if not hit is Vector2 or Vector2(hit).distance_to(Geometry2D.get_closest_point_to_segment(hit, a, b)) > 0.001: continue
+		if Vector2(hit).distance_to(a) < 0.001: hit = a
+		elif Vector2(hit).distance_to(b) < 0.001: hit = b
+		var distance := direction.dot(Vector2(hit) - center)
+		if distance < 0.0: from = maxf(from, distance)
+		else: to = minf(to, distance)
+	if not is_finite(from) or not is_finite(to): return {}
+	var first := center + direction * from
+	var last := center + direction * to
+	var shapes := _split_outline(perimeter, first, last)
+	if shapes.size() != 2: return {}
+	var normal := partition_normal(wall)
+	var positive := partition_owner(rooms, wall, 1.0)
+	var negative := partition_owner(rooms, wall, -1.0)
+	if positive < 0 or negative < 0 or positive == negative: return {}
+	var on_positive := Geometry2D.is_point_in_polygon(center + normal * 0.02, shapes[0])
+	return {"a": first, "b": last, "parts": {positive: shapes[0 if on_positive else 1],
+		negative: shapes[1 if on_positive else 0]}}
 
 
 static func _shift_wall_end(rooms: Array, wall: Dictionary, endpoint: Vector2, inward: Vector2, shift: Vector2) -> Vector2:
@@ -1054,7 +1374,7 @@ static func _move_wall_points(points: PackedVector2Array, a: Vector2, b: Vector2
 	return next
 
 
-static func slide_shell_wall(points: PackedVector2Array, edge: int, offset: float) -> Dictionary:
+static func slide_shell_wall(points: PackedVector2Array, edge: int, offset: float, section_only := false) -> Dictionary:
 	var count := points.size()
 	if count < 3 or edge < 0 or edge >= count or not is_finite(offset):
 		return {"error": "Выберите прямую секцию наружной стены."}
@@ -1062,15 +1382,19 @@ static func slide_shell_wall(points: PackedVector2Array, edge: int, offset: floa
 	var head := edge
 	var tail := (edge + 1) % count
 	# Seams between adjacent window and door sections move with the same wall.
-	while posmod(head - 1, count) != tail and points[posmod(head - 1, count)].direction_to(points[head]).dot(direction) > 0.99999:
-		head = posmod(head - 1, count)
-	while (tail + 1) % count != head and points[tail].direction_to(points[(tail + 1) % count]).dot(direction) > 0.99999:
-		tail = (tail + 1) % count
+	if not section_only:
+		while posmod(head - 1, count) != tail and points[posmod(head - 1, count)].direction_to(points[head]).dot(direction) > 0.99999:
+			head = posmod(head - 1, count)
+		while (tail + 1) % count != head and points[tail].direction_to(points[(tail + 1) % count]).dot(direction) > 0.99999:
+			tail = (tail + 1) % count
 	var a := points[head]
 	var b := points[tail]
 	var shift := direction.orthogonal() * offset
 	var first: Variant = Geometry2D.line_intersects_line(a + shift, direction, a, a - points[posmod(head - 1, count)])
 	var last: Variant = Geometry2D.line_intersects_line(b + shift, direction, b, b - points[(tail + 1) % count])
+	if section_only:
+		if first == null: first = a + shift
+		if last == null: last = b + shift
 	if not first is Vector2 or not last is Vector2 or Vector2(last - first).dot(direction) < Layout.CONTOUR_MIN_EDGE:
 		return {"error": "Сдвиг складывает соседние стены."}
 	var next := points.duplicate()
@@ -1096,7 +1420,7 @@ static func reshape_shell_rooms(rooms: Array, move: Dictionary, shell: PackedVec
 	var updated := rooms.duplicate(true)
 	for room: Dictionary in updated:
 		var level := int(room.get("level", 0))
-		if level < 0 or (level == 1 and not upper_layout.is_empty()): continue
+		if level < 0 or not storey_layout(upper_layout, level).is_empty(): continue
 		var original := outline(room)
 		var moved := _move_wall_points(original, move.a, move.b, move.first, move.last)
 		if moved == original: continue
@@ -1182,7 +1506,7 @@ static func room_window(rooms: Array, edge: Dictionary) -> Dictionary:
 	return {}
 
 
-static func window_layout_error(rooms: Array, depth: float) -> String:
+static func window_layout_error(rooms: Array, depth: float, storeys := PackedFloat32Array()) -> String:
 	var peers := {}
 	var walls := {}
 	for index in rooms.size():
@@ -1196,7 +1520,7 @@ static func window_layout_error(rooms: Array, depth: float) -> String:
 			if match_index < 0: return "Окну нужна прежняя наружная стена. Перенеси или убери окно перед правкой стены."
 			var edge: Dictionary = walls[level][match_index]
 			var opening: Dictionary = window.opening
-			if not Plot.opening_fits(opening, room_height(level, depth)) or not Plot.opening_position_fits(opening, edge.a.distance_to(edge.b)):
+			if not Plot.opening_fits(opening, room_height(level, depth, storeys)) or not Plot.opening_position_fits(opening, edge.a.distance_to(edge.b)):
 				return "Проём окна не помещается в стене."
 			var peer: String = opening.daylight.get("peer", "")
 			if not peer.is_empty():
@@ -1219,14 +1543,17 @@ static func exterior_exit(rooms: Array, edge: Dictionary) -> Dictionary:
 	return saved if not saved.is_empty() and _same_wall_span(saved, edge) else {}
 
 
-static func balcony_exit_error(rooms: Array, stair := {}) -> String:
-	return _exterior_exit_error(rooms, 1, "balcony_exit", [_rect_outline(stair.hole)] if stair.has("hole") else [])
+static func balcony_exit_error(rooms: Array, profiles := {}) -> String:
+	var blocked: Array = []
+	for hole in stair_holes(profiles, 0): blocked.append(_rect_outline(hole))
+	for stair: Dictionary in profiles.get(1, []): blocked.append(stair.bottom)
+	return _exterior_exit_error(rooms, 1, "balcony_exit", blocked)
 
 
 static func basement_exit_error(rooms: Array, profiles := {}) -> String:
 	var blocked: Array = []
-	if profiles.has(BASEMENT): blocked.append(profiles[BASEMENT].bottom)
-	if profiles.has(BASEMENT - 1): blocked.append(profiles[BASEMENT - 1].top)
+	for stair: Dictionary in profiles.get(BASEMENT, []): blocked.append(stair.bottom)
+	for stair: Dictionary in profiles.get(BASEMENT - 1, []): blocked.append(stair.top)
 	return _exterior_exit_error(rooms, BASEMENT, BASEMENT_EXIT_KEY, blocked)
 
 
@@ -1270,24 +1597,94 @@ static func balcony_opening(exit: Dictionary, span: float) -> Dictionary:
 	return {"center": float(exit.station) * span, "width": PORTAL_WIDTH, "height": PASSAGE_HEIGHT, "bottom": 0.0, "casing": true}
 
 
+static func storey_layout(upper_layout: Dictionary, level: int) -> Dictionary:
+	if level == 1: return upper_layout
+	return upper_layout.get("higher_storeys", {}).get(level, {})
+
+
 static func shell_at(level: int, shell: PackedVector2Array, upper_layout := {}) -> PackedVector2Array:
-	return upper_layout.get("walls", shell) if level == 1 else shell
+	return storey_layout(upper_layout, level).get("walls", shell)
+
+
+static func round_tower_room_plan(shell: PackedVector2Array, center: Vector2, facing: Vector2,
+		half_hall: float, storeys: PackedFloat32Array, doors: bool) -> Dictionary:
+	var extent := bounds(shell).size.length() + 1.0
+	var frame := Transform2D(facing.angle(), center)
+	var rooms: Array = []
+	for level in storeys.size():
+		for span: Vector2 in [Vector2(-half_hall, half_hall), Vector2(-extent, -half_hall), Vector2(half_hall, extent)]:
+			var zone := frame * _rect_outline(Rect2(-extent, span.x, 2.0 * extent, span.y - span.x))
+			var clipped := Geometry2D.intersect_polygons(zone, shell)
+			if clipped.size() != 1: return {"error": "Боковые комнаты не помещаются вокруг лестницы."}
+			rooms.append({"level": level, "points": clipped[0], "items": [], "ceiling": 0, "floor": 0,
+				"height_m": room_height(level, STOREY_HEIGHT, storeys)})
+		if not doors: continue
+		for wall: Dictionary in partitions(rooms, level):
+			var options := passage_options(rooms, wall).merged({"door": 1}, true)
+			var sweep := door_sweep(wall, options)
+			if absf((bounds(sweep).get_center() - center).dot(facing.orthogonal())) < half_hall:
+				options.swing = 1
+			var issue := set_passage(rooms, wall, options)
+			if not issue.is_empty(): return {"error": issue}
+	return {"rooms": rooms}
 
 
 static func build(rooms: Array, stair := {}, basement := {}, shell := PackedVector2Array(),
-		storeys := PackedFloat32Array(), upper_layout := {}) -> Node3D:
+		storeys := PackedFloat32Array(), upper_layout := {}, roof_open := false, floor_only := false) -> Node3D:
 	if not shell.is_empty() or not stair.is_empty() or not basement.is_empty() or not storeys.is_empty():
-		return _build_contour_rooms(rooms, stair, basement, shell, storeys, upper_layout)
+		return _build_contour_rooms(rooms, stair, basement, shell, storeys, upper_layout, roof_open, floor_only)
 	for room in rooms:
 		if room.has("points") or room.has("passages") or room.has("windows") or int(room.get("level", 0)) != 0:
 			return _build_contour_rooms(rooms)
 	return _build_rectangular_rooms(rooms)
 
 
+static func room_access_error(rooms: Array, shell: PackedVector2Array, layout: Dictionary, landings := {}) -> String:
+	var spiral: Dictionary = layout.get("tower_spiral", {})
+	if spiral.is_empty() and landings.is_empty(): return ""
+	for wall: Dictionary in _wall_edges(rooms):
+		var zones: Array = landings.get(wall.level, [])
+		if spiral.is_empty() and zones.is_empty(): continue
+		if wall.level < 0 or (wall.owners.size() == 1 and _on_shell(wall, shell_at(wall.level, shell, layout))):
+			continue
+		var options := passage_options(rooms, wall) if _has_passage(wall) else {}
+		var issue := wall_access_error(wall, options, spiral, zones)
+		if not issue.is_empty(): return issue
+	return ""
+
+
+static func wall_access_error(wall: Dictionary, options: Dictionary, spiral: Dictionary, landings: Array) -> String:
+	if spiral.is_empty() and landings.is_empty(): return ""
+	var a: Vector2 = wall.a
+	var b: Vector2 = wall.b
+	var sweep := door_sweep(wall, options)
+	if not spiral.is_empty():
+		var center: Vector2 = spiral.center
+		var radius := float(spiral.radius) + TowerStair.EDGE_CLEARANCE + 0.14
+		if Geometry2D.get_closest_point_to_segment(center, a, b).distance_to(center) < radius:
+			return "Перегородка перекрывает винтовую лестницу. Отодвинь её от площадки."
+		if not sweep.is_empty() and _wall_clearance(sweep, center) < radius:
+			return "Дверь открывается на винтовую лестницу. Смести проём или измени сторону открывания."
+	if landings.is_empty(): return ""
+	var strip := stair_strip(a, b, a.direction_to(b).orthogonal() * 0.09)
+	for zone: PackedVector2Array in landings:
+		if not Geometry2D.intersect_polygons(strip, zone).is_empty():
+			return "Перегородка перекрывает выход из перехода между корпусами."
+		if not sweep.is_empty() and not Geometry2D.intersect_polygons(sweep, zone).is_empty():
+			return "Дверь открывается поперёк выхода из перехода между корпусами."
+	return ""
+
+
 static func _build_contour_rooms(rooms: Array, stair := {}, basement := {}, shell := PackedVector2Array(),
-		storeys := PackedFloat32Array(), upper_layout := {}) -> Node3D:
+		storeys := PackedFloat32Array(), upper_layout := {}, roof_open := false, floor_only := false) -> Node3D:
 	var profiles := stair_profiles(rooms, stair, basement, storeys)
 	if profiles.has("error"): return null
+	var opening: PackedVector2Array = upper_layout.get("opening", PackedVector2Array())
+	var spiral: Dictionary = upper_layout.get("tower_spiral", {})
+	var roof_landing := upper_layout.has("roof_landing")
+	if not spiral.is_empty() and (not opening.is_empty() or not all_stair_profiles(profiles).is_empty()): return null
+	if not floor_opening_error(opening, rooms, profiles).is_empty(): return null
+	var hall := _opening_room(rooms, opening, 0, 0.20) if not opening.is_empty() else -1
 	var depth: float = basement.get("depth", STOREY_HEIGHT)
 	var root := Node3D.new()
 	root.name = NAME
@@ -1302,15 +1699,27 @@ static func _build_contour_rooms(rooms: Array, stair := {}, basement := {}, shel
 		piece.name = "Комната%d" % (i + 1)
 		var level := int(room.get("level", 0))
 		var ceiling_y: float = room.get("height_m", room_height(level, depth, storeys))
+		if i == hall:
+			ceiling_y = room_height(0, depth, storeys)
+			piece.set_meta(BasementView.HALL_ROOM_META, true)
 		piece.position = Vector3(rect.position.x, level_height(level, depth, storeys), rect.position.y)
 		root.add_child(piece)
-		var floor_hole := _room_stair_hole(profiles.get(level - 1, {}), i, 1, rect.position)
-		var ceiling_hole := _room_stair_hole(profiles.get(level, {}), i, 0, rect.position)
-		var shared_deck := level == 1 and not upper_layout.is_empty()
-		if room.has("points") or level < 0 or floor_hole.has_area() or ceiling_hole.has_area() or shared_deck:
+		var floor_holes := _room_stair_holes(profiles.get(level - 1, []), i, 1, rect.position)
+		var ceiling_holes := _room_stair_holes(profiles.get(level, []), i, 0, rect.position)
+		var shared_deck := not storey_layout(upper_layout, level).is_empty()
+		var open_top := roof_open and level == maxi(0, storeys.size() - 1)
+		var local_opening := Transform2D(0, -rect.position) * opening if level in [0, 1] else PackedVector2Array()
+		if room.has("points") or level < 0 or not floor_holes.is_empty() or not ceiling_holes.is_empty() or shared_deck or open_top or i == hall:
 			for j in points.size(): points[j] -= rect.position
-			var floors := parts_around_hole(points, floor_hole)
-			var ceilings := [] if is_platform(room) else parts_around_hole(points, ceiling_hole)
+			var tower_cut := spiral.merged({"center": Vector2(spiral.center) - rect.position}, true) if not spiral.is_empty() else {}
+			var floors := parts_around_opening(points, floor_holes, local_opening if level == 1 else PackedVector2Array())
+			if level > 0 and not tower_cut.is_empty(): floors = TowerStair.floor_parts(points, tower_cut)
+			var ceilings: Array = []
+			if not is_platform(room) and not open_top:
+				if not tower_cut.is_empty() and (level < storeys.size() - 1 or roof_landing):
+					ceilings = TowerStair.floor_parts(points, tower_cut)
+				else:
+					ceilings = parts_around_opening(points, ceiling_holes, local_opening if i == hall else PackedVector2Array())
 			var floor_tint: Color = FLOOR_COLORS[room.floor]
 			var material := Plot.wall_finish(floor_tint.darkened(0.3), 0, 1.0)
 			var phase: Vector2 = room.get("floor_origin", rect.position) - rect.position
@@ -1332,18 +1741,16 @@ static func _build_contour_rooms(rooms: Array, stair := {}, basement := {}, shel
 		for item: Dictionary in room.get("wall_items", []):
 			var mount := make_wall_item(piece, item)
 			if mount != null: piece.add_child(mount, true)
-	if not upper_layout.is_empty():
-		var deck := Node3D.new()
-		deck.name = "ПерекрытиеВторогоЭтажа"
-		deck.position.y = level_height(1, depth, storeys)
+	if floor_only: return root
+	for level in range(1, maxi(2, storeys.size())):
+		var layout := storey_layout(upper_layout, level)
+		if layout.is_empty(): continue
+		var deck := make_shared_upper_deck(layout, stair_holes(profiles, level - 1),
+			level_height(level, depth, storeys), level, spiral)
+		if deck == null:
+			root.free()
+			return null
 		root.add_child(deck)
-		var material := Plot.wall_finish(Color("beb29a"), 0, 1.0)
-		for polygon in parts_around_hole(upper_layout.deck, profiles.get(0, {}).get("hole", Rect2())):
-			var slab := Plot.make_polygon_slab("Настил", polygon, -Plot.FLOOR_TOP_M, 0.0, material)
-			if slab == null:
-				root.free()
-				return null
-			deck.add_child(slab, true)
 	var walls := Node3D.new()
 	walls.name = "Стены"
 	root.add_child(walls)
@@ -1394,7 +1801,14 @@ static func _build_contour_rooms(rooms: Array, stair := {}, basement := {}, shel
 		_apply_partition_finishes(partitions[index], rooms, edges[index])
 	for edge: Dictionary in platform_edges(rooms):
 		_add_platform_rail(root.get_child(edge.owners[0]), edge, platform_rail_style(rooms, edge))
-	for profile: Dictionary in profiles.values(): _add_interior_stair(root, profile)
+	for profile in all_stair_profiles(profiles): _add_interior_stair(root, profile)
+	if not spiral.is_empty():
+		for level in range(storeys.size() - 1):
+			root.add_child(TowerStair.flight(spiral, level_height(level, depth, storeys), storeys[level]), true)
+		if roof_landing:
+			var last := storeys.size() - 1
+			var rise := storeys[last] + float(upper_layout.roof_landing)
+			root.add_child(TowerStair.flight(spiral, level_height(last, depth, storeys), rise), true)
 	if lowest_level(rooms) < 0:
 		root.set_script(BasementView)
 		root.set_meta(BasementView.FLOOR_META, level_height(lowest_level(rooms), depth))
@@ -1436,11 +1850,15 @@ static func _add_platform_rail(piece: Node3D, edge: Dictionary, style: int) -> v
 	Plot.add_railings(panel, [[Vector2.ZERO, Vector2(a.distance_to(b), 0.0)]], 1.0, styles[style])
 
 
-static func _room_stair_hole(profile: Dictionary, room: int, side: int, origin: Vector2) -> Rect2:
-	if profile.is_empty() or profile.owners[side] != room: return Rect2()
-	var hole: Rect2 = profile.hole
-	hole.position -= origin
-	return hole
+static func _room_stair_holes(profiles: Array, room: int, side: int, origin: Vector2) -> Array[Rect2]:
+	var holes: Array[Rect2] = []
+	for profile: Dictionary in profiles:
+		if profile.owners[side] != room: continue
+		for cut in stair_profile_holes(profile):
+			var hole := cut
+			hole.position -= origin
+			holes.append(hole)
+	return holes
 
 
 static func _apply_partition_finishes(wall: Node3D, rooms: Array, edge: Dictionary) -> void:
@@ -1588,6 +2006,52 @@ static func covering_materials(kind: String) -> Array:
 	return ids.map(func(id: int): return Plot.WALL_FINISHES[id])
 
 
+static func upper_floor_materials() -> Array:
+	return covering_materials("floor") + [Plot.WALL_FINISHES[6]]
+
+
+static func upper_floor_regions(deck: PackedVector2Array, walls: PackedVector2Array,
+		patch := PackedVector2Array()) -> Dictionary:
+	var zones := PavingMesh.partition(PavingMesh.triangles(deck), walls)
+	var inside: Array[PackedVector2Array] = zones.inside
+	var outside: Array[PackedVector2Array] = zones.outside
+	var custom: Array[PackedVector2Array] = []
+	if not patch.is_empty():
+		var room_cut := PavingMesh.partition(inside, patch)
+		var terrace_cut := PavingMesh.partition(outside, patch)
+		custom.append_array(room_cut.inside)
+		custom.append_array(terrace_cut.inside)
+		inside = room_cut.outside
+		outside = terrace_cut.outside
+	return {"interior": inside, "terrace": outside, "custom": custom}
+
+
+static func make_upper_floor_slab(title: String, deck: PackedVector2Array, walls: PackedVector2Array,
+		finish: Dictionary, height: float, frame := Transform2D.IDENTITY) -> Node3D:
+	var neutral := Plot.wall_finish(Color("beb29a"), 0, 1.0)
+	var top_regions: Array[Dictionary] = []
+	if not finish.is_empty():
+		var inverse := frame.affine_inverse()
+		var patch: PackedVector2Array = finish.get("points", PackedVector2Array()) if finish.has("custom") else PackedVector2Array()
+		var regions := upper_floor_regions(deck, walls, frame * patch)
+		var materials := upper_floor_materials()
+		for zone in regions:
+			if regions[zone].is_empty(): continue
+			var path: String = finish.get(zone, "")
+			var index := materials.find_custom(func(item: Dictionary): return item.texture == path)
+			var material := neutral
+			var uv := Callable()
+			if index >= 0:
+				var profile: Dictionary = materials[index]
+				material = Plot.wall_finish(Color.WHITE, 0, 1.0)
+				material.albedo_texture = load(profile.texture) as Texture2D
+				var repeat: float = profile.repeat_m
+				uv = func(point: Vector2) -> Vector2: return (inverse * point) / repeat
+			top_regions.append({"parts": regions[zone], "material": material, "uv": uv})
+	return Plot.make_polygon_slab(title, deck, height - Plot.FLOOR_TOP_M,
+		height + FLOOR_FINISH_THICKNESS, neutral, Callable(), top_regions)
+
+
 static func covering_key(kind: String) -> StringName:
 	return StringName(kind + "_covering")
 
@@ -1597,7 +2061,8 @@ static func floor_underlay(style: int) -> StandardMaterial3D:
 	return Plot.wall_finish(color.darkened(0.3), 0, 1.0)
 
 
-static func covering_visuals(rooms: Array, index: int, profiles: Dictionary, kind: String, depth: float) -> Array[MeshInstance3D]:
+static func covering_visuals(rooms: Array, index: int, profiles: Dictionary, kind: String, depth: float,
+		opening := PackedVector2Array(), storeys := PackedFloat32Array(), upper_layout := {}) -> Array[MeshInstance3D]:
 	var room: Dictionary = rooms[index]
 	if kind == "ceiling" and is_platform(room): return []
 	var points := outline(room)
@@ -1607,11 +2072,45 @@ static func covering_visuals(rooms: Array, index: int, profiles: Dictionary, kin
 	var level: int = room.get("level", 0)
 	var ceiling := kind == "ceiling"
 	var side := 0 if ceiling else 1
-	var hole := _room_stair_hole(profiles.get(level if ceiling else level - 1, {}), index, side, origin)
+	var holes := _room_stair_holes(profiles.get(level if ceiling else level - 1, []), index, side, origin)
+	var cuts_ceiling := ceiling and level == 0 and not opening.is_empty() and _opening_room(rooms, opening, 0, 0.20) == index
+	var cut := Transform2D(0, -origin) * opening if cuts_ceiling or (not ceiling and level == 1) else PackedVector2Array()
+	var height := room_height(level, depth, storeys)
+	if not cuts_ceiling: height = room.get("height_m", height)
 	var visuals: Array[MeshInstance3D] = []
-	for part in parts_around_hole(points, hole):
-		visuals.append(_ceiling_covering(part, room, phase, room.get("height_m", room_height(level, depth))) if ceiling 			else _floor_covering(part, room, phase))
+	var parts := parts_around_opening(points, holes, cut)
+	var spiral: Dictionary = upper_layout.get("tower_spiral", {})
+	var at_shaft := (level < storeys.size() - 1 or upper_layout.has("roof_landing")) if ceiling else level > 0
+	if not spiral.is_empty() and at_shaft:
+		parts = TowerStair.floor_parts(points, spiral.merged({"center": Vector2(spiral.center) - origin}, true))
+	for part in parts:
+		if ceiling: visuals.append(_ceiling_covering(part, room, phase, height))
+		else: visuals.append(_floor_covering(part, room, phase))
 	return visuals
+
+
+static func make_shared_upper_deck(layout: Dictionary, holes: Array[Rect2], y: float, level := 1, spiral := {}) -> Node3D:
+	var deck := Node3D.new()
+	deck.name = "ПерекрытиеВторогоЭтажа" if level == 1 else ("ПерекрытиеТретьегоЭтажа" if level == 2 else "ПерекрытиеЭтажа%d" % (level + 1))
+	deck.position.y = y
+	var material := Plot.wall_finish(Color("beb29a"), 0, 1.0)
+	var finish: Dictionary = layout.get("finish", {})
+	var opening: PackedVector2Array = layout.get("opening", PackedVector2Array())
+	var parts := parts_around_opening(layout.deck, holes, opening) if spiral.is_empty() else TowerStair.floor_parts(layout.deck, spiral)
+	for polygon in parts:
+		var slab := Plot.make_polygon_slab("Настил", polygon, -Plot.FLOOR_TOP_M, 0.0, material) if finish.is_empty() \
+			else make_upper_floor_slab("Настил", polygon, layout.walls, finish, 0.0)
+		if slab == null:
+			deck.free()
+			return null
+		deck.add_child(slab, true)
+	if not opening.is_empty():
+		deck.set_meta(BasementView.GALLERY_DECK_META, true)
+		for i in opening.size():
+			_add_platform_rail(deck, {"a": opening[i], "b": opening[(i + 1) % opening.size()]}, 1)
+	if not spiral.is_empty():
+		Plot.add_rounded_railing(deck, TowerStair.landing_edge(spiral), 0.0)
+	return deck
 
 
 static func _covering_texture(room: Dictionary, kind: String) -> Texture2D:
@@ -2070,9 +2569,9 @@ static func flues(rooms: Array, roof: Node3D, profiles: Dictionary, depth: float
 			if not is_finite(roof_y) or roof_y < start:
 				if shafts != null: shafts.free()
 				return {"error": "У печи нет свободного выхода через крышу. Переставь печь или поправь кровлю."}
-			for profile: Dictionary in profiles.values():
+			for profile in all_stair_profiles(profiles):
 				if int(profile.level) < level: continue
-				if not area.grow(0.12).intersects(profile.hole): continue
+				if not stair_profile_holes(profile).any(func(hole: Rect2): return area.grow(0.12).intersects(hole)): continue
 				if shafts != null: shafts.free()
 				return {"error": "Дымоход пересекает лестничный проём."}
 			for above: Dictionary in rooms:

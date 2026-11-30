@@ -14,19 +14,13 @@ const GUIDE := &"ember_bank_guide_road"
 
 static func stage(site: Site, plan: Resource, layout: Dictionary, gap: float, ids: PackedStringArray,
 		previous := {}) -> Dictionary:
-	if gap < 5.0: return {"error": "Для каменного канала оставьте между улицами не менее 5 м."}
-	var axis := Site.Math.road_curve(layout.center)
+	var shape := draft_boundary(layout, gap, site.terrain.vertex_spacing)
+	if shape.has("error"): return shape
+	var axis: Curve2D = shape.axis
+	var profile: Curve = shape.profile
+	var radius: float = shape.radius
+	var boundary: PackedVector2Array = shape.outline
 	var length := axis.get_baked_length()
-	var widths: PackedFloat32Array = layout.get("gap_profile_m", PackedFloat32Array())
-	for width: float in widths:
-		if width != 0.0 and width < 5.0: return {"error": "Оставьте не менее 5 м между береговыми улицами."}
-	var profile := Site.Math.path_value_profile(layout.center.points_m, widths, axis, gap, 5.0, Site.Math.MAX_BANK_GAP)
-	var radius := gap * WATER_WIDTH_FRACTION * 0.5
-	var widest := radius
-	for width: float in widths: widest = maxf(widest, width * WATER_WIDTH_FRACTION * 0.5)
-	var end_margin := site.terrain.vertex_spacing * 1.8 + COPING
-	if length < maxf(10.0, (widest + end_margin) * 2.0 + 2.0):
-		return {"error": "Удлините канал, чтобы поместились оба торца."}
 	var height := INF
 	var highest := -INF
 	var rows := ceili(length / 0.25)
@@ -46,7 +40,6 @@ static func stage(site: Site, plan: Resource, layout: Dictionary, gap: float, id
 		return {"error": "Поднимите береговые улицы выше существующего уровня воды."}
 	if level + site.props.global_position.y < sea + 0.05:
 		return {"error": "Поднимите участок под каналом выше уровня моря."}
-	var boundary := _rim(axis, radius, end_margin, profile)
 	var profiles: Array[Dictionary] = []
 	for id in ids:
 		profiles.append(plan.regions[plan.index_of(id)])
@@ -57,18 +50,23 @@ static func stage(site: Site, plan: Resource, layout: Dictionary, gap: float, id
 	var surface := _flat_mesh(site, boundary, level)
 	if pavement == null or surface == null:
 		return {"error": "Не удалось построить покрытие на этой линии. Разнесите точки канала."}
-	var error := Water.conflict(site, plan, boundary, {"axis": axis, "start": level, "finish": level,
-		"width": widest * 2.0, "lake": {}})
-	if not error.is_empty(): return {"error": error}
+	var old: Path3D = previous.get("node")
+	var old_outline: PackedVector2Array = old.get_meta(Water.FOOTPRINT, PackedVector2Array()) if old != null else PackedVector2Array()
+	var issue := Water.conflict_detail(site, plan, boundary, {"axis": axis, "start": level, "finish": level,
+		"width": shape.widest * 2.0, "lake": {}}, {}, old_outline)
+	if not issue.is_empty(): return issue
 	for target in Water.targets(site, ""):
 		if previous.get("exclude", {}).has(target.id): continue
-		if not Geometry2D.intersect_polygons(boundary, target.outline).is_empty():
-			return {"error": "Новый канал пересекает существующее русло."}
+		var overlap := Geometry2D.intersect_polygons(boundary, target.outline)
+		if not overlap.is_empty():
+			return {"error": "Канал пересекает существующее русло.", "blocker": target.get("node"),
+				"outline": target.outline, "point": overlap[0][0], "label": "Существующее русло"}
 	for lake in Water._lake_meshes(site):
 		var at := site.coords(lake.global_position)
 		var lake_data := Water._mesh_lake_at(site, lake, at)
 		if not lake_data.is_empty() and not Geometry2D.intersect_polygons(boundary, lake_data.outline).is_empty():
-			return {"error": "Новый канал пересекает озеро. Соедините их отдельным руслом."}
+			return {"error": "Канал пересекает озеро. Соедините их отдельным руслом.",
+				"blocker": lake, "outline": lake_data.outline, "label": "Озеро"}
 	var patch := _excavate(site, boundary, level, previous.get("heights", {}))
 	if patch.has("error"): return patch
 
@@ -113,7 +111,6 @@ static func stage(site: Site, plan: Resource, layout: Dictionary, gap: float, id
 	_add_surface(quay, "ПодводныйЦоколь", _flat_mesh(site, boundary, level - DEPTH + 0.035), false)
 	_add_surface(quay, "Променад", pavement)
 	if previous.has("node"):
-		var old: Path3D = previous.node
 		var old_bank := old.get_node("Берега") as Banks
 		var old_water := old.get_node("Вода") as MeshInstance3D
 		canal.name = old.name
@@ -128,6 +125,23 @@ static func stage(site: Site, plan: Resource, layout: Dictionary, gap: float, id
 			canal.free()
 			return {"error": "Не удалось восстановить открытые торцы канала."}
 	return {"node": canal, "patch": patch}
+
+
+static func draft_boundary(layout: Dictionary, gap: float, spacing: float) -> Dictionary:
+	if gap < 5.0: return {"error": "Для каменного канала оставьте между улицами не менее 5 м."}
+	var axis := Site.Math.road_curve(layout.center)
+	var widths: PackedFloat32Array = layout.get("gap_profile_m", PackedFloat32Array())
+	var radius := gap * WATER_WIDTH_FRACTION * 0.5
+	var widest := radius
+	for width: float in widths:
+		if width != 0.0 and width < 5.0: return {"error": "Оставьте не менее 5 м между береговыми улицами."}
+		widest = maxf(widest, width * WATER_WIDTH_FRACTION * 0.5)
+	var margin := spacing * 1.8 + COPING
+	if axis.get_baked_length() < maxf(10.0, (widest + margin) * 2.0 + 2.0):
+		return {"error": "Удлините канал, чтобы поместились оба торца."}
+	var profile := Site.Math.path_value_profile(layout.center.points_m, widths, axis, gap, 5.0, Site.Math.MAX_BANK_GAP)
+	return {"axis": axis, "profile": profile, "radius": radius, "widest": widest,
+		"outline": _rim(axis, radius, margin, profile)}
 
 
 static func _rim(axis: Curve2D, radius: float, end_margin: float, profile: Curve = null) -> PackedVector2Array:

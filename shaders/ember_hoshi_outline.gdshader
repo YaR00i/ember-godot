@@ -6,6 +6,7 @@ uniform vec3 outline_color : source_color = vec3(0.2,0.16,0.27);
 uniform float outline_strength = 0.45;
 uniform float outline_width = 0.35;
 uniform float alpha_cutoff = 0.5;
+uniform bool opaque_base = false;
 uniform int surface_role = 0;
 uniform float outline_world_width = 0.0;
 uniform vec3 outline_tint = vec3(0.42, 0.40, 0.47);
@@ -43,7 +44,7 @@ void fragment() {
 	}
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	ALPHA = texel.a * step(0.001, outline_strength) * step(0.001, outline_size_scale);
+	ALPHA = (opaque_base ? 1.0 : texel.a) * step(0.001, outline_strength) * step(0.001, outline_size_scale);
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 }
 void light() {

@@ -11,6 +11,8 @@ const LEGACY_SLOTS := ["head", "body"]
 const RARITIES := ["common", "uncommon", "rare", "epic"]
 const USE_TARGETS := ["explore", "arena", "both"]
 const Equipment = preload("res://scripts/ember_equipment.gd")
+const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
+const CombatActions = preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
 
 
 static func document(item_id: String) -> Dictionary:
@@ -35,6 +37,14 @@ static func icon_ids() -> Array[String]:
 
 static func exists(item_id: String) -> bool:
 	return not owner(item_id).is_empty()
+
+
+static func combat_action_options() -> Dictionary:
+	var result := {}
+	for action in CombatActions.resources():
+		if Combat.supports_item_action(action.to_definition()):
+			result[action.action_id] = action.display_name
+	return result
 
 
 static func suggested_id(source: String) -> String:
@@ -62,6 +72,10 @@ static func normalized_document(raw: Dictionary) -> Dictionary:
 	result["combatRange"] = clampi(roundi(float(raw.get("combatRange", 1))), 0, 99)
 	result["unsellable"] = bool(raw.get("unsellable", false))
 	result["notesRu"] = str(raw.get("notesRu", "")).strip_edges()
+	if raw.has("combatActionId"):
+		result["combatActionId"] = str(raw.combatActionId).strip_edges()
+	if raw.has("animationItemId"):
+		result["animationItemId"] = str(raw.animationItemId).strip_edges()
 	var tags: Array[String] = []
 	var raw_tags: Variant = raw.get("tags", [])
 	if typeof(raw_tags) == TYPE_ARRAY or typeof(raw_tags) == TYPE_PACKED_STRING_ARRAY:
@@ -106,20 +120,27 @@ static func validation_errors(raw: Dictionary) -> Array[String]:
 		errors.append("Броне нужен слот брони. Старый головной убор хранится в сумке до изменения типа.")
 	if raw.has("allowedHeroIds") and typeof(raw.allowedHeroIds) not in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
 		errors.append("Список героев должен содержать ID; пустой список разрешает экипировку всем.")
+	var animation_item_id := str(value.get("animationItemId", ""))
+	if value.kind == "weapon_jrpg" and not animation_item_id.is_empty():
+		var base_weapon := Catalog.definition(animation_item_id)
+		if animation_item_id == value.id or base_weapon.get("kind", "") != "weapon_jrpg" \
+				or not str(base_weapon.get("animationItemId", "")).is_empty():
+			errors.append("Для модели и хвата выберите существующее базовое оружие.")
 	if raw.has("combatDelay") and int(value.get("combatDelay", 100)) < 1:
 		errors.append("Задержка применения в бою должна быть не меньше 1.")
 	if str(value.get("rarity", "")) not in RARITIES:
 		errors.append("Выберите редкость.")
 	if str(value.get("useIn", "")) not in USE_TARGETS:
 		errors.append("Выберите режим использования.")
-	if (
-		str(value.get("kind", "")) == "consumable"
-		and str(value.get("useIn", "")) in ["arena", "both"]
-		and int(value.get("hpRestore", 0)) <= 0
-		and int(value.get("mpRestore", 0)) <= 0
-		and int(value.get("reviveHp", 0)) <= 0
-	):
-		errors.append("Боевому расходнику нужен эффект HP, MP или воскрешения.")
+	var combat_action_id := str(value.get("combatActionId", ""))
+	if not combat_action_id.is_empty() and value.kind == "consumable":
+		if value.useIn != "arena" or Combat.item_restores_resources(value):
+			errors.append("Предмет с приёмом используется только в бою. Уберите отдельные эффекты HP, MP и воскрешения.")
+		var action := CombatActions.resource(combat_action_id)
+		if action == null or not Combat.supports_item_action(action.to_definition()) or not action.validation_errors().is_empty():
+			errors.append("Выберите приём по бойцу, клетке или области, который выполняется одним бойцом.")
+	elif value.kind == "consumable" and value.useIn in ["arena", "both"] and not Combat.item_restores_resources(value):
+		errors.append("Боевому расходнику нужен приём, восстановление HP/MP или воскрешение.")
 	var icon_id := str(value.get("iconId", ""))
 	var contents: Variant = raw.get("openContents",{})
 	if not contents is Dictionary:

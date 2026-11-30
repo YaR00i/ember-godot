@@ -46,6 +46,46 @@ const PATCH_CHANNELS := {"before": TYPE_PACKED_INT32_ARRAY, "after": TYPE_PACKED
 	"before_waters": TYPE_PACKED_INT32_ARRAY, "before_colors": TYPE_PACKED_BYTE_ARRAY}
 const V3_CHANNELS := ["before_tops","before_bases","before_waters","before_colors"]
 
+
+static func _free_gates_valid(region: Dictionary) -> bool:
+	if region.get("kind") != "construction" or not region.get("free_placement", false): return false
+	var gates: Variant = region.free_gates
+	var outline: Variant = region.get("plot_outline_m", PackedVector2Array())
+	if not gates is Array or gates.size() > 12 or not outline is PackedVector2Array: return false
+	var edge_count: int = outline.size() if not outline.is_empty() else 4
+	for gate: Variant in gates:
+		if not gate is Dictionary: return false
+		var edge: Variant = gate.get("edge")
+		var fraction: Variant = gate.get("fraction")
+		if not edge is int or edge < 0 or edge >= edge_count: return false
+		if not (fraction is float or fraction is int) or not (fraction > 0.0 and fraction < 1.0): return false
+	if not region.get("plot_frame") is Transform2D or not region.get("plot_size_m") is Vector2i:
+		return false
+	return not Influence.free_fence_layout(region, Influence.STREET_GATE_WIDTH_M * 0.5 + 0.16).has("error")
+
+
+static func _river_sections_valid(region: Dictionary) -> bool:
+	var water: Variant = region.get("native_water", {})
+	var points: Variant = region.get("points_m")
+	if not water is Dictionary or not points is PackedVector2Array: return false
+	var fit: Variant = water.get("bank_fit", PackedVector2Array())
+	if not fit is PackedVector2Array or fit.size() > 200: return false
+	var last := Vector2(0.0, INF)
+	for knot: Vector2 in fit:
+		if not knot.is_finite() or knot.x <= last.x or knot.x >= 1.0 or knot.y > last.y: return false
+		last = knot
+	for field in ["point_depths", "point_shores"]:
+		var values: Variant = water.get(field, {})
+		if not values is Dictionary: return false
+		var minimum := 0.25 if field == "point_depths" else 0.5
+		for index: Variant in values:
+			if not index is int or index < 0 or index >= points.size(): return false
+			var value: Variant = values[index]
+			if not (value is float or value is int) or not (float(value) >= minimum and float(value) <= 8.0):
+				return false
+	return true
+
+
 static func read(node: Node) -> Variant:
 	return node.get_meta(META) if is_instance_valid(node) and node.has_meta(META) else null
 
@@ -263,17 +303,32 @@ func validation_errors(extent := Vector2i.ZERO) -> Array[String]:
 		if region.has("plot_frame") or region.has("plot_size_m"):
 			var frame: Variant = region.get("plot_frame")
 			var size: Variant = region.get("plot_size_m")
+			var outline: Variant = region.get("plot_outline_m", PackedVector2Array())
 			if region.get("kind") != "construction" or not frame is Transform2D or not frame.is_finite() \
 					or not size is Vector2i or size.x < 1 or size.y < 1 or size.x > MAX_WORLD_M or size.y > MAX_WORLD_M:
 				errors.append("У локальной сетки участка должны быть положение и размер в метрах.")
+			elif region.has("plot_outline_m") and (not region.get("free_placement", false) or not outline is PackedVector2Array
+					or not Influence.plot_outline_error(outline).is_empty()):
+				errors.append("Свободный контур участка должен содержать корректные точки локальной сетки.")
 			elif not frame.x.is_normalized() or not frame.y.is_equal_approx(frame.x.orthogonal() * -1.0) \
-					or bounds != Influence.plot_bounds(frame, size):
+					or bounds != Influence.plot_bounds(frame, size, outline):
 				errors.append("Локальная сетка участка должна сохранять метровый шаг и прямой угол.")
+		elif region.has("plot_outline_m"):
+			errors.append("Свободному контуру нужна локальная сетка участка.")
+		if region.has("entrance_edge"):
+			var edge: Variant = region.entrance_edge
+			var outline: Variant = region.get("plot_outline_m", PackedVector2Array())
+			var count: int = outline.size() if outline is PackedVector2Array and not outline.is_empty() else 4
+			if region.get("kind") != "construction" or not region.get("free_placement", false) \
+					or not edge is int or edge < 0 or edge >= count:
+				errors.append("Выберите сторону свободного участка для входа.")
 		if region.has("entrance_fraction"):
 			var entrance: Variant = region.entrance_fraction
 			if region.get("kind") != "construction" or not (entrance is float or entrance is int) \
 					or not (float(entrance) > 0.0 and float(entrance) < 1.0):
 				errors.append("Вход должен находиться внутри передней границы участка.")
+		if region.has("free_gates") and not _free_gates_valid(region):
+			errors.append("Для калиток нужны свободный участок и места вдали от углов и соседних калиток.")
 		if not region.get("parameters") is Dictionary: errors.append("Нет параметров рельефа области.")
 		else:
 			var kind: Variant = region.get("kind", "generation")
@@ -321,6 +376,8 @@ func validation_errors(extent := Vector2i.ZERO) -> Array[String]:
 				elif bounds is Rect2i:
 					for point in region.points_m:
 						if not Rect2(bounds).has_point(point): errors.append("Границы не охватывают линию."); break
+			if kind == "river" and not _river_sections_valid(region):
+				errors.append("Глубина и откос должны быть в допустимых пределах и ссылаться на точки русла.")
 	if patches.size() > MAX_PATCHES: errors.append("Слишком большой локальный слой; уменьшите области.")
 	var count := 0; var placement_ids := {}
 	for region_id in object_layers:
@@ -398,7 +455,7 @@ func translated(offset_m: Vector2i) -> Resource:
 			var frame: Transform2D = region.plot_frame
 			frame.origin += Vector2(offset_m)
 			region.plot_frame = frame
-			region.bounds = Influence.plot_bounds(frame, region.plot_size_m)
+			region.bounds = Influence.plot_bounds(frame, region.plot_size_m, region.get("plot_outline_m", PackedVector2Array()))
 		else:
 			region.bounds = Rect2i(region.bounds.position + offset_m, region.bounds.size)
 		if Influence.plan_is_path(region):

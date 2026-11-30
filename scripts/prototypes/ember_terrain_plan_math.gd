@@ -1,6 +1,7 @@
 @tool
 extends RefCounted
 const Sections=preload("res://scripts/prototypes/ember_terrain_sections.gd")
+const BuildingLayout = preload("res://addons/ember_import/ember_building_layout.gd")
 const MAX_WORLD_M:=int(float(Sections.MAX_AXIS*Sections.CELLS)/16)
 const MIN_BANK_GAP := 2.0
 const MAX_BANK_GAP := 24.0
@@ -10,7 +11,7 @@ static func plan_is_path(region: Dictionary) -> bool:
 
 static func plan_controls(region: Dictionary) -> PackedVector2Array:
 	if plan_is_path(region): return region.points_m.duplicate()
-	return rectangle_points(plot_rect(region), plot_frame(region))
+	return plot_frame(region) * plot_outline(region)
 
 static func plot_frame(region: Dictionary) -> Transform2D:
 	return region.get("plot_frame", Transform2D.IDENTITY)
@@ -20,19 +21,70 @@ static func plot_rect(region: Dictionary) -> Rect2:
 		return Rect2(Vector2.ZERO, Vector2(region.plot_size_m))
 	return Rect2(region.bounds)
 
+
+static func plot_outline(region: Dictionary) -> PackedVector2Array:
+	if region.has("plot_outline_m"): return region.plot_outline_m
+	return rectangle_points(plot_rect(region))
+
+
+static func outline_rect(points: PackedVector2Array) -> Rect2:
+	var rect := Rect2(points[0], Vector2.ZERO)
+	for point in points: rect = rect.expand(point)
+	return rect
+
+
+static func plot_outline_error(points: PackedVector2Array) -> String:
+	var error := BuildingLayout.contour_error(points, true, 1.0, 24)
+	if not error.is_empty(): return error.replace("Стены", "Стороны").replace("Стена должна", "Сторона должна")
+	if Geometry2D.is_polygon_clockwise(points): return "Переместите угол без переворота контура."
+	var span := outline_rect(points).size
+	if minf(span.x, span.y) < 4.0 or maxf(span.x, span.y) > 24.0:
+		return "Габариты свободного контура должны быть от 4 до 24 м."
+	return ""
+
+
+static func set_plot_outline(region: Dictionary, points: PackedVector2Array) -> void:
+	region.plot_outline_m = points
+	region.bounds = plot_bounds(plot_frame(region), region.plot_size_m, points)
+
+
+static func rotate_plot(region: Dictionary, radians: float) -> Dictionary:
+	var next := region.duplicate(true)
+	var pivot := outline_rect(plot_outline(region)).get_center()
+	var frame := Transform2D(radians, Vector2.ZERO)
+	frame.origin = plot_frame(region) * pivot - frame.basis_xform(pivot)
+	next.plot_frame = frame
+	next.bounds = plot_bounds(frame, next.plot_size_m, next.get("plot_outline_m", PackedVector2Array()))
+	return next
+
 static func rectangle_points(rect: Rect2, frame := Transform2D.IDENTITY) -> PackedVector2Array:
 	return PackedVector2Array([frame * rect.position, frame * Vector2(rect.end.x, rect.position.y),
 		frame * rect.end, frame * Vector2(rect.position.x, rect.end.y)])
 
-static func plot_bounds(frame: Transform2D, size: Vector2i) -> Rect2i:
-	var corners := rectangle_points(Rect2(Vector2.ZERO, Vector2(size)), frame)
-	var box := Rect2(corners[0], Vector2.ZERO)
-	for corner in corners:
-		box = box.expand(corner)
+static func plot_bounds(frame: Transform2D, size: Vector2i, points := PackedVector2Array()) -> Rect2i:
+	var box := outline_rect(frame * points) if not points.is_empty() else outline_rect(rectangle_points(Rect2(Vector2.ZERO, Vector2(size)), frame))
 	return Rect2i(Vector2i(box.position.floor()), Vector2i(box.end.ceil() - box.position.floor()))
 
-static func plot_has_point(region: Dictionary, point: Vector2) -> bool:
-	return plot_rect(region).has_point(plot_frame(region).affine_inverse() * point)
+static func plot_has_point(region: Dictionary, point: Vector2, tolerance := 0.0) -> bool:
+	var local := plot_frame(region).affine_inverse() * point
+	if region.has("plot_outline_m"):
+		var outline: PackedVector2Array = region.plot_outline_m
+		if Geometry2D.is_point_in_polygon(local, outline): return true
+		if tolerance > 0.0:
+			for i in outline.size():
+				var near := Geometry2D.get_closest_point_to_segment(local, outline[i], outline[(i + 1) % outline.size()])
+				if local.distance_to(near) <= tolerance: return true
+		return false
+	return plot_rect(region).grow(tolerance).has_point(local)
+
+
+static func plot_encloses(region: Dictionary, points: PackedVector2Array, tolerance := 0.001) -> bool:
+	var local := plot_frame(region).affine_inverse() * points
+	if region.has("plot_outline_m"):
+		var boundary := Geometry2D.offset_polygon(region.plot_outline_m, tolerance)
+		return not boundary.is_empty() and Geometry2D.clip_polygons(local, boundary[0]).is_empty()
+	var rect := plot_rect(region).grow(tolerance)
+	return not Array(local).any(func(point: Vector2): return not rect.has_point(point))
 
 static func plan_anchor(region: Dictionary) -> Vector2:
 	if not plan_is_path(region): return plot_frame(region) * plot_rect(region).get_center()
@@ -45,6 +97,12 @@ static func plan_edit(region: Dictionary, index: int, delta: Vector2, translate:
 		var frame := plot_frame(region)
 		var local_delta := frame.affine_inverse().basis_xform(delta).snapped(Vector2.ONE)
 		var size: Vector2i = region.plot_size_m
+		if not translate and region.has("plot_outline_m"):
+			var outline := plot_outline(next)
+			if index >= 0 and index < outline.size():
+				outline[index] += local_delta
+				set_plot_outline(next, outline)
+			return next
 		if translate:
 			frame.origin += frame.basis_xform(local_delta)
 		else:
@@ -57,7 +115,7 @@ static func plan_edit(region: Dictionary, index: int, delta: Vector2, translate:
 			size = Vector2i((moved - opposite).abs())
 		next.plot_frame = frame
 		next.plot_size_m = size
-		next.bounds = plot_bounds(frame, size)
+		next.bounds = plot_bounds(frame, size, next.get("plot_outline_m", PackedVector2Array()))
 		return next
 	var path := plan_is_path(region)
 	delta = delta.snapped(Vector2.ONE*(0.25 if path and region.has("support_placement_id") else 0.5 if path else 1.0))
@@ -646,7 +704,7 @@ static func parallel_roads(guide: PackedVector2Array, width: float, gap: float, 
 	if not Geometry2D.intersect_polygons(outlines[0], outlines[1]).is_empty():
 		return {"error": "На этой трассе улицы пересекаются. Разнесите точки или уменьшите промежуток."}
 	var center := {"points_m": guide, "corner_radii_m": center_radii, "parameters": {"width_m": 1.0}}
-	return {"roads": roads, "center": center, "gap_profile_m": gaps.duplicate()}
+	return {"roads": roads, "outlines": outlines, "center": center, "gap_profile_m": gaps.duplicate()}
 
 
 static func path_bounds(points: PackedVector2Array, width_m: float, edge_m: float, extent: Vector2i) -> Rect2i:
@@ -850,17 +908,55 @@ static func street_plot_candidates(road: Dictionary, regions: Array, extent: Vec
 	return result
 
 
+static func free_entrance_at(plot: Dictionary, point: Vector2) -> Dictionary:
+	var local := plot_frame(plot).affine_inverse() * point
+	var outline := plot_outline(plot)
+	var nearest := INF
+	var entrance := {}
+	for edge in outline.size():
+		var a := outline[edge]
+		var b := outline[(edge + 1) % outline.size()]
+		var length := a.distance_to(b)
+		var margin := STREET_GATE_WIDTH_M * 0.5 + 0.081
+		if length <= margin * 2.0: continue
+		var along := a.direction_to(b)
+		var distance := clampf((local - a).dot(along), margin, length - margin)
+		var gap := local.distance_squared_to(a + along * distance)
+		if gap >= nearest: continue
+		nearest = gap
+		entrance = {"entrance_edge": edge, "entrance_fraction": distance / length}
+	return entrance
+
+
 static func street_frontage(road: Dictionary, plot: Dictionary) -> Dictionary:
 	var frame := plot_frame(plot)
 	if plot.get("free_placement", false):
-		var local_rect := plot_rect(plot)
-		var local_gate := Vector2(lerpf(local_rect.position.x, local_rect.end.x, plot.get("entrance_fraction", 0.5)), local_rect.position.y)
+		var outline := plot_outline(plot)
+		var gates := free_plot_gates(plot)
+		if gates.is_empty(): return {}
+		var edge: int = gates[0].edge
+		if edge < 0 or edge >= outline.size(): return {}
+		var a := outline[edge]
+		var b := outline[(edge + 1) % outline.size()]
+		var local_gate := a.lerp(b, gates[0].fraction)
 		var half := STREET_GATE_WIDTH_M * 0.5
-		if minf(local_gate.x - local_rect.position.x, local_rect.end.x - local_gate.x) < half + 0.08: return {}
-		var local_left := PackedVector2Array([local_rect.position, local_gate - Vector2.RIGHT * half])
-		var local_right := PackedVector2Array([local_gate + Vector2.RIGHT * half, Vector2(local_rect.end.x, local_gate.y)])
+		if minf(a.distance_to(local_gate), b.distance_to(local_gate)) < half + 0.08: return {}
+		var along := a.direction_to(b)
+		var local_left := PackedVector2Array([a, local_gate - along * half])
+		var local_right := PackedVector2Array([local_gate + along * half, b])
+		var approach := frame * PackedVector2Array([local_gate, local_gate + along.orthogonal() * 0.9])
+		var gate_axis := approach[0].direction_to(approach[1])
+		if not road.is_empty():
+			var curve := road_curve(road)
+			var center := curve.get_closest_point(approach[0])
+			var approach_distance := approach[0].distance_to(center)
+			var outward := approach[0].direction_to(center)
+			if approach_distance > 0.05 and outward.dot(gate_axis) > 0.45:
+				var station := curve.get_closest_offset(center)
+				var width := road_width_on_line(road, station / maxf(curve.get_baked_length(), 0.001))
+				approach[1] = center - outward * minf(width * 0.35, approach_distance * 0.6)
 		return {"runs": [frame * local_left, frame * local_right],
-			"approach": frame * PackedVector2Array([local_gate, local_gate - Vector2.DOWN * 0.9])}
+			"approach": approach, "gate_axis": gate_axis}
 	if road.is_empty(): return {}
 	var inverse := frame.affine_inverse()
 	var local := road.duplicate()
@@ -943,6 +1039,45 @@ static func _street_normal(curve: Curve2D, station: float) -> Vector2:
 	var tangent := curve.sample_baked(maxf(0.0, station - 0.25)).direction_to(
 		curve.sample_baked(minf(curve.get_baked_length(), station + 0.25)))
 	return Vector2(-tangent.y, tangent.x)
+
+
+static func free_plot_gates(plot: Dictionary) -> Array:
+	return plot.get("free_gates", [{"edge": plot.get("entrance_edge", 0),
+		"fraction": plot.get("entrance_fraction", 0.5)}])
+
+
+static func free_gate_center(plot: Dictionary, gate: Dictionary) -> Vector2:
+	var outline := plot_outline(plot)
+	var edge: int = gate.edge
+	if edge < 0 or edge >= outline.size(): return Vector2.INF
+	return plot_frame(plot) * outline[edge].lerp(outline[(edge + 1) % outline.size()], gate.fraction)
+
+
+static func free_fence_layout(plot: Dictionary, clearance: float) -> Dictionary:
+	var outline := plan_controls(plot)
+	var runs: Array[PackedVector2Array] = []
+	var openings: Array[PackedVector2Array] = []
+	var gates := free_plot_gates(plot)
+	for edge in outline.size():
+		var a := outline[edge]
+		var b := outline[(edge + 1) % outline.size()]
+		var length := a.distance_to(b)
+		var along := a.direction_to(b)
+		var sites := gates.filter(func(gate: Dictionary): return gate.edge == edge)
+		sites.sort_custom(func(left: Dictionary, right: Dictionary): return left.fraction < right.fraction)
+		var last := 0.0
+		for gate: Dictionary in sites:
+			var station: float = gate.fraction * length
+			var left := station - clearance
+			var right := station + clearance
+			if left - last < 0.06 or length - right < 0.06:
+				return {"error": "Калитки слишком близко друг к другу или к углу участка."}
+			runs.append(PackedVector2Array([a + along * last, a + along * left]))
+			var center := a + along * station
+			openings.append(PackedVector2Array([center, center + along.orthogonal()]))
+			last = right
+		runs.append(PackedVector2Array([a + along * last, b]))
+	return {"runs": runs, "openings": openings}
 
 
 static func street_plot_envelope(plot: Dictionary, frontage: Dictionary) -> PackedVector2Array:

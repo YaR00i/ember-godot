@@ -25,6 +25,7 @@ weight_class = 1
 frozen_resistance = 1
 burning_resistance = 1
 action_ids = PackedStringArray("spark", "chill", "enemy_strike")
+combat_consumables = Dictionary[String, int]({"lamp_oil": 1})
 ai_profile_id = "opportunist"
 max_mp = 18
 loot_table = ExtResource("2_loot")

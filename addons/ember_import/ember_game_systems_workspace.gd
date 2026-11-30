@@ -3,7 +3,9 @@ extends VBoxContainer
 ## Native navigation prototype: browsing never writes gameplay Resources.
 
 const Catalog = preload("res://addons/ember_import/ember_game_systems_catalog.gd")
-const ItemVisuals = preload("res://scripts/ember_item_visuals.gd")
+const RecordPreview = preload("res://addons/ember_import/ember_game_systems_record_preview.gd")
+const EffectPreview = preload("res://addons/ember_import/ember_game_systems_effect_preview.gd")
+const CombatDraftPreview = preload("res://addons/ember_import/ember_game_systems_combat_preview.gd")
 const ItemStore = preload("res://addons/ember_import/ember_item_store.gd")
 const Session = preload("res://addons/ember_import/ember_game_systems_session.gd")
 const Store = preload("res://addons/ember_import/ember_game_systems_store.gd")
@@ -44,6 +46,8 @@ var _module_picker: OptionButton
 var _check_button: Button
 var _split: SplitContainer
 var _detail_scroll: ScrollContainer
+var _detail_split: SplitContainer
+var _draft_preview_scroll: ScrollContainer
 var _refresh_button: Button
 var _draft_actions: Control
 
@@ -206,19 +210,32 @@ func setup() -> void:
 	_list.item_selected.connect(_on_selected)
 	_list.item_activated.connect(_open_editor)
 	library.add_child(_list)
+	_detail_split = SplitContainer.new()
+	_detail_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_detail_split.size_flags_stretch_ratio = 0.58
+	split.add_child(_detail_split)
 	var scroll := ScrollContainer.new()
 	_detail_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.custom_minimum_size.x = 300
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_stretch_ratio = 0.58
+	scroll.size_flags_stretch_ratio = 0.60
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	split.add_child(scroll)
+	_detail_split.add_child(scroll)
 	_detail = VBoxContainer.new()
 	_detail.name = "GameSystemsDetail"
 	_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_detail.add_theme_constant_override("separation", 12)
 	scroll.add_child(_detail)
+	_draft_preview_scroll = ScrollContainer.new()
+	_draft_preview_scroll.name = "GameSystemsDraftPreviewScroll"
+	_draft_preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_draft_preview_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_draft_preview_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_draft_preview_scroll.size_flags_stretch_ratio = 0.40
+	_draft_preview_scroll.hide()
+	_detail_split.add_child(_draft_preview_scroll)
 	_build_dialogs()
 	_session.published.connect(_on_published)
 	select_module(_module)
@@ -245,6 +262,12 @@ func _fit_library_layout() -> void:
 		_split.split_offset = 0
 	_library.custom_minimum_size.y = 140.0 if vertical else 0.0
 	_library.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var draft_width := room.x - (0.0 if compact else float(_navigation.get_combined_minimum_size().x) + 16.0)
+	var stack_preview := _draft_preview_scroll.visible and draft_width < 640.0
+	if _detail_split.vertical != stack_preview:
+		_detail_split.vertical = stack_preview
+		_detail_split.split_offset = 0
+	_draft_preview_scroll.custom_minimum_size = Vector2(0, 170) if stack_preview else Vector2(286, 0)
 	for index in _module_picker.item_count:
 		if str(_module_picker.get_item_metadata(index)) == _module: _module_picker.select(index)
 
@@ -404,14 +427,9 @@ func _show_detail(record: Dictionary) -> void:
 	if not str(record.description).is_empty(): _detail.add_child(_label(str(record.description), 14))
 	var data: Dictionary = record.data
 	if _module in ["item", "equipment"]:
-		var icon := TextureRect.new()
-		icon.custom_minimum_size = Vector2(64, 64)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.texture = ItemVisuals.icon_texture(str(data.get("iconId", "")))
-		_detail.add_child(icon)
+		var preview := RecordPreview.new()
+		_detail.add_child(preview)
+		preview.setup_item.call_deferred(data)
 		var kind_name := str({"material": "Материал", "consumable": "Расходник", "key": "Ключевой предмет", "armor": "Броня", "accessory": "Аксессуар", "weapon_jrpg": "Оружие", "weapon_arena": "Оружие арены"}.get(str(data.get("kind", "")), data.get("kind", "")))
 		_detail.add_child(_label("Тип: %s  ·  Стек: %d" % [kind_name, int(data.get("stackMax", 1))], 14))
 		if not Catalog.Equipment.slot_for_item(data).is_empty():
@@ -420,9 +438,19 @@ func _show_detail(record: Dictionary) -> void:
 			_note("Пять слотов: оружие, броня, обувь и два аксессуара. Примерка в редакторе показывает результат замены для выбранного героя.")
 		for pair in [["atk", "Атака"], ["def", "Защита"], ["hpBonus", "Бонус max HP"], ["mpBonus", "Бонус max MP"], ["hpRestore", "Лечение HP"], ["mpRestore", "Восстановление MP"], ["reviveHp", "Воскрешение HP"]]:
 			if int(data.get(pair[0], 0)) != 0: _detail.add_child(_label("%s: %d" % [pair[1], int(data[pair[0]])], 14))
-	if _module in ["start", "status", "effect", "action", "unit", "ai", "loot", "encounter"] and record.get("resource") != null:
-		_note(str(record.resource.call("behavior_summary")))
 	var resource := record.get("resource") as Resource
+	if _module == "unit" and resource is EmberCombatUnitResource:
+		var preview := RecordPreview.new()
+		_detail.add_child(preview)
+		var scene := EditorInterface.get_edited_scene_root() if Engine.is_editor_hint() else null
+		preview.setup_unit.call_deferred(resource, scene)
+	if _module == "effect" and resource is EmberCombatEffectResource:
+		var preview := EffectPreview.new()
+		preview.name = "LibraryEffectPreview"
+		_detail.add_child(preview)
+		preview.setup(resource)
+	if resource != null and _module in ["start", "status", "effect", "action", "unit", "ai", "loot", "encounter"]:
+		_note(str(resource.call("behavior_summary")))
 	var errors: Array = []
 	if _module in ["item", "equipment"]:
 		errors = ItemStore.validation_errors(data)
@@ -430,6 +458,13 @@ func _show_detail(record: Dictionary) -> void:
 		errors = resource.call("validation_errors", Catalog.Actions.ids()) if _module == "unit" else resource.call("validation_errors")
 	_detail.add_child(_label("Проверка записи", 16))
 	_detail.add_child(_label("• " + "\n• ".join(errors) if not errors.is_empty() else "Ошибок проверки данных не найдено.", 14))
+	if _module == "parameter":
+		var edit_parameter := Button.new()
+		edit_parameter.name = "GameSystemsEditDraft"
+		edit_parameter.text = "Редактировать параметр"
+		edit_parameter.pressed.connect(begin_edit)
+		_detail.add_child(edit_parameter)
+		return
 	var open := Button.new()
 	open.name = "GameSystemsOpenEditor"
 	open.text = "Открыть лабораторию" if _module == "lab" else "Открыть существующий редактор"
@@ -679,6 +714,13 @@ func _mount_draft() -> void:
 	_new_button.hide()
 	_copy_button.hide()
 	_refresh_button.hide()
+	if _session.module in ["action", "effect"]:
+		var preview := CombatDraftPreview.new()
+		_draft_preview_scroll.add_child(preview)
+		preview.setup(_session)
+		_detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		_draft_preview_scroll.show()
+		_fit_library_layout.call_deferred()
 	_draft_editor.connect("save_requested", _save_draft)
 	_draft_editor.connect("discard_requested", _close_draft)
 
@@ -687,6 +729,13 @@ func _clear_draft_actions() -> void:
 		_draft_actions.get_parent().remove_child(_draft_actions)
 		_draft_actions.queue_free()
 	_draft_actions = null
+	if _draft_preview_scroll != null:
+		_detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_draft_preview_scroll.hide()
+		for child in _draft_preview_scroll.get_children():
+			_draft_preview_scroll.remove_child(child)
+			child.queue_free()
+		_fit_library_layout.call_deferred()
 	if _library != null: _library.show()
 	if _new_button != null: _new_button.show()
 	if _copy_button != null: _copy_button.show()

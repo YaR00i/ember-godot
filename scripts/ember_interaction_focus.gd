@@ -66,7 +66,8 @@ func _process(_dt: float) -> void:
 		bounds = bounds.merge(box) if has_mesh else box
 		has_mesh = true
 	var anchor := bounds.position + Vector3(bounds.size.x*0.5, bounds.size.y+3.0, bounds.size.z*0.5)
-	_label.text = "[F]  " + focused.prompt()
+	var caption: String = focused.prompt_for(player.controlled_hero_id) if focused is EmberInteract else focused.prompt()
+	_label.text = "[F]  " + caption
 	_label.visible = true
 	var camera := get_viewport().get_camera_3d()
 	_badge.visible = camera != null and not camera.is_position_behind(anchor)

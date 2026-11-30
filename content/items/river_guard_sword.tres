@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "river_guard_sword"
+definition = {
+  "allowedHeroIds": [
+    "protagonist"
+  ],
+  "animationItemId": "sword",
+  "atk": 1,
+  "hpBonus": 3,
+  "iconId": "blade",
+  "id": "river_guard_sword",
+  "kind": "weapon_jrpg",
+  "name": "Riverguard sword",
+  "nameRu": "Меч речного стража",
+  "notesRu": "Клинок для Кая. Даёт немного физической атаки и запас HP.",
+  "rarity": "uncommon",
+  "sellPrice": 5,
+  "slot": "weapon",
+  "stackMax": 1,
+  "useIn": "both"
+}

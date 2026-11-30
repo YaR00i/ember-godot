@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_double_bed/source.glb" id="1_ruiwc"]
+
+[node name="residential_double_bed" type="Node3D" unique_id=1053075100]
+metadata/ember_import_source = "res://content/mesh_models/residential_double_bed/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "bed",
+"title": "Двуспальная кровать"
+}
+
+[node name="Source" parent="." unique_id=1203506813 instance=ExtResource("1_ruiwc")]
+
+[editable path="Source"]

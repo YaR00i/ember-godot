@@ -1,0 +1,18 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Мост на время"
+document = {
+"nodes": [
+{"id": "plate", "kind": "plate", "label": "Плита у моста", "position": Vector2(40, 40)},
+{"id": "wait", "kind": "hold", "label": "Держать 5 секунд после схода", "hold_seconds": 5.0, "position": Vector2(350, 40)},
+{"id": "bridge", "kind": "drive", "label": "Мост", "return_on_off": true, "template_requirements": {"stop": 1}, "position": Vector2(660, 40)}
+],
+"links": [
+{"from": "plate", "to": "wait", "port": 0},
+{"from": "wait", "to": "bridge", "port": 0}
+]
+}

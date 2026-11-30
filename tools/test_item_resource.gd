@@ -5,6 +5,10 @@ const Fixture = preload("res://tools/fixtures/ember_party_test_fixture.gd")
 const Catalog = preload("res://scripts/ember_item_catalog.gd")
 const Store = preload("res://addons/ember_import/ember_item_store.gd")
 const ItemEditor = preload("res://addons/ember_import/ember_item_editor.gd")
+const GameStore = preload("res://addons/ember_import/ember_game_systems_store.gd")
+const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
+const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
+const Terrain = preload("res://scripts/prototypes/ember_combat_terrain.gd")
 const ShopEditor = preload("res://addons/ember_import/ember_shop_editor.gd")
 const ITEM_ID := "catalog_fixture_tonic"
 var _setup: Dictionary
@@ -26,6 +30,8 @@ func _run() -> void:
 		return
 	_test_native_catalog(errors)
 	_test_editor_history(errors)
+	_test_weapon_animation_source(errors)
+	_test_combat_action_source(errors)
 	_test_retired_save_ids(errors)
 	Fixture.verify_sources(_setup, errors)
 	if not errors.is_empty():
@@ -135,6 +141,117 @@ func _test_editor_history(errors: Array[String]) -> void:
 	history.free()
 	context.free()
 	if FileAccess.get_sha256(_setup.poison_path) != _setup.poison_sha: errors.append("item authoring touched the legacy poison catalog")
+
+
+func _test_weapon_animation_source(errors: Array[String]) -> void:
+	var history := UndoRedo.new()
+	var actions := EmberObjectInspectorActions.new()
+	actions.configure(history)
+	var context := Node.new()
+	var editor := ItemEditor.new() as EmberItemEditor
+	root.add_child(editor)
+	var draft := Catalog.definition("river_guard_sword")
+	draft.id = "catalog_fixture_weapon"
+	editor.setup_document(draft)
+	var source := editor.find_child("ItemAnimationSource", true, false) as LineEdit
+	if source == null or source.text != "sword" or not source.is_visible_in_tree():
+		errors.append("weapon edit did not expose the base model and grip")
+	else:
+		source.text = "herb"
+		if Store.validation_errors(editor.call("_document")).is_empty():
+			errors.append("animation source accepted a non-weapon")
+		source.text = "sword"
+		if not actions.save_item(editor.call("_document"), context):
+			errors.append("weapon visual source could not be published")
+		else:
+			editor.free()
+			editor = ItemEditor.new() as EmberItemEditor
+			root.add_child(editor)
+			editor.setup(draft.id, "unused")
+			source = editor.find_child("ItemAnimationSource", true, false) as LineEdit
+			if source == null or source.text != "sword":
+				errors.append("weapon visual source was lost on reopen")
+			if source != null:
+				var saved_sha := FileAccess.get_sha256(Catalog.native_path(draft.id))
+				source.text = "staff"
+				(editor.find_child("CancelItem", true, false) as Button).pressed.emit()
+				if FileAccess.get_sha256(Catalog.native_path(draft.id)) != saved_sha:
+					errors.append("discarding an animation source change wrote the native item")
+			history.undo()
+			if not Catalog.definition(draft.id).is_empty():
+				errors.append("Undo did not restore the absent weapon")
+			history.redo()
+			if Catalog.definition(draft.id).get("animationItemId", "") != "sword":
+				errors.append("Redo lost the base model reference")
+	editor.free()
+	history.clear_history(false)
+	history.free()
+	context.free()
+
+
+func _test_combat_action_source(errors: Array[String]) -> void:
+	var effect := GameStore.blank("effect", "catalog_fixture_ice_patch", "Лёд для проверки") as EmberCombatEffectResource
+	effect.description = "Добавляет лёд на одну клетку."
+	effect.operation = EmberCombatEffectResource.Operation.CELL_PATCH
+	effect.add_cell_tags = PackedStringArray(["frozen"])
+	var effect_path := GameStore.path_for("effect", effect.effect_id)
+	if GameStore.write("effect", effect, effect_path) != OK:
+		errors.append("author could not save a custom surface effect")
+		return
+	var action := GameStore.blank("action", "catalog_fixture_ice_flask", "Поставить лёд") as EmberCombatActionResource
+	action.hint = "Замораживает выбранную клетку."
+	action.requirements_text = "Видимая клетка."
+	action.target = EmberCombatActionResource.Target.CELL
+	action.effect = EmberCombatActionResource.Effect.EFFECT_CHAIN
+	action.scaling = EmberCombatActionResource.Scaling.NONE
+	action.area_shape = EmberCombatActionResource.AreaShape.POINT
+	action.effect_steps = [load(effect_path)]
+	if GameStore.write("action", action, GameStore.path_for("action", action.action_id)) != OK:
+		errors.append("author could not publish the custom cell action")
+		return
+	var draft := Catalog.definition("rain_flask")
+	draft.id = "catalog_fixture_tactical"
+	var editor := ItemEditor.new() as EmberItemEditor
+	root.add_child(editor)
+	editor.setup_document(draft)
+	var options := editor.find_child("ItemCombatAction", true, false) as OptionButton
+	if options == null or options.get_selected_metadata() != draft.combatActionId:
+		errors.append("item authoring did not expose the selected native action")
+	else:
+		for index in options.item_count:
+			if options.get_item_metadata(index) == action.action_id:
+				options.select(index)
+				options.item_selected.emit(index)
+				break
+		var document: Dictionary = editor.call("_document")
+		if document.combatActionId != action.action_id or Store.write_document(document) != OK:
+			errors.append("the custom cell action could not be assigned and published")
+		else:
+			var item := Catalog.definition(draft.id)
+			var command := "item:" + str(draft.id)
+			var state := Grid.initial_state()
+			state = Combat.with_inventory(state, {draft.id: 1}, {draft.id: item})
+			var cells := Combat.valid_target_cells(state, command)
+			var empty := Vector2i(-1, -1)
+			for cell in cells:
+				if Grid.action_occupant_id(state, command, cell).is_empty():
+					empty = cell
+					break
+			var preview := Combat.preview(state, command, "", Combat.INVALID_CELL, empty)
+			var committed := Combat.commit(state, preview)
+			if item.get("combatActionId", "") != action.action_id or not preview.get("ok", false) \
+					or "frozen" not in Terrain.cell_definition(committed, empty).get("tags", []) \
+					or committed.inventory.has(draft.id):
+				errors.append("the saved custom item did not project its surface from the catalog")
+		for invalid in ["frost_line", "lift_throw", "missing_action"]:
+			var bad := document.duplicate()
+			bad.combatActionId = invalid
+			if Store.validation_errors(bad).is_empty():
+				errors.append("unsupported item action passed validation: " + invalid)
+		document.useIn = "both"
+		if Store.validation_errors(document).is_empty():
+			errors.append("battle-bound action was accepted for exploration")
+	editor.free()
 
 
 func _assert_runtime(errors: Array[String], heal: int, sell_price: int) -> void:

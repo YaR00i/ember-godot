@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1_action"]
+
+[resource]
+script = ExtResource("1_action")
+action_id = "storm_charge_discharge"
+display_name = "Разрядить заряд"
+hint = "Проводит разряд по мокрой поверхности или мокрому врагу. Может задеть союзников в той же луже."
+requirements_text = "Нужна видимая мокрая клетка или мокрый враг в пределах 3 клеток."
+menu_group = 1
+element = 3
+target = 4
+effect = 3
+power = 6
+accuracy_modifier = 20
+scaling = 2
+delay = 115
+range_cells = 3
+ui_color = Color(1, 0.88, 0.48, 1)

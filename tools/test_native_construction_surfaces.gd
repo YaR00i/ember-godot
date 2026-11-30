@@ -7,6 +7,9 @@ const Levels = preload("res://addons/ember_import/ember_native_level.gd")
 const Water = preload("res://addons/ember_import/ember_native_watercourse.gd")
 const Canal = preload("res://addons/ember_import/ember_native_canal.gd")
 const RoadFinish = preload("res://scripts/ember_native_road_finish.gd")
+const Roadside = preload("res://addons/ember_import/ember_native_roadside.gd")
+const ConnectedWater = preload("res://world_look/ember_connected_water.gd")
+const Runoff = preload("res://world_look/ember_runoff_terrain.gd")
 const CanalPaving = preload("res://scripts/ember_canal_paving.gd")
 
 var errors: Array[String] = []
@@ -121,7 +124,15 @@ func _run() -> void:
 	_check_sloped_gate()
 	_check_facade_balcony_door(site)
 	await _check_contour_storeys(site)
+	await _check_linked_house_height(site)
+	await _check_house_compound(site)
 	_check_independent_room_deck()
+	await _check_free_rampart(site)
+	await _check_gallery_collision()
+	await _check_multiple_stair_openings()
+	await _check_turn_stair_landing()
+	await _check_shared_stair_landing()
+	await _check_room_arch()
 	_check_room_placement_surfaces()
 	_check_room_templates()
 	_check_auto_furnishing()
@@ -133,10 +144,299 @@ func _run() -> void:
 	await _check_closed_contour_rounding(site)
 	_check_quay_contacts(site)
 	_check_point_profiles(site, map)
+	_check_free_plot_gates(site)
+	_check_free_construction_shapes(site)
+	_check_asset_placement(site)
+	_check_same_lake_return(site)
+	_check_bank_level_fit(site)
 	_check_canal_paving(site)
+	_check_road_finish_transitions()
 	_check_authored_route_geometry()
 	if errors.is_empty(): print("NATIVE CONSTRUCTION SURFACES PASS")
 	quit(0 if errors.is_empty() else 1)
+
+
+func _check_road_finish_transitions() -> void:
+	var props := Node3D.new()
+	root.add_child(props)
+	var sample := func(point: Vector2) -> Dictionary:
+		return {"solid": true, "position": Vector3(point.x, 6.0, point.y)}
+	var street := {"id": "ground", "kind": "road",
+		"points_m": PackedVector2Array([Vector2(10, 20), Vector2(20, 20)]),
+		"parameters": {"width_m": 3.0, "surface": "paving"}}
+	var ramp := {"id": "ramp", "kind": "road",
+		"points_m": PackedVector2Array([Vector2(20, 20), Vector2(28, 20)]),
+		"parameters": street.parameters, "road_lift_m": PackedFloat32Array([0.0, 1.0]),
+		"road_end_join": {"host": "ground", "end": 1}}
+	var roads: Array[Dictionary] = [street, ramp]
+	var sloped: MeshInstance3D
+	for road in roads:
+		var built := Site.Plot.make_surface_road(road, sample, 1.0, Callable(), false)
+		check(built.has("node"), "fixture builds road " + str(road.id))
+		if not built.has("node"):
+			props.free()
+			return
+		var mesh: MeshInstance3D = built.node
+		mesh.set_meta(RoadFinish.ROAD, road.id)
+		props.add_child(mesh)
+		sloped = mesh
+	RoadFinish.rebuild(props, roads)
+	var seam := sloped.get_node_or_null(NodePath(RoadFinish.SEAMS)) as MeshInstance3D
+	check(seam != null, "ramp retains its road junction")
+	if seam == null:
+		props.free()
+		return
+	var vertices := seam.mesh.get_faces().size()
+	var pad := Node3D.new()
+	pad.set_meta(Site.Plan.LEVEL_META, {"id": "pad", "rect": Rect2(15, 16, 5, 8), "height": 6.0625})
+	props.add_child(pad)
+	RoadFinish.rebuild(props, roads)
+	seam = sloped.get_node_or_null(NodePath(RoadFinish.SEAMS)) as MeshInstance3D
+	check(seam != null and seam.mesh.get_faces().size() == vertices, "platform and ramp share a single transverse junction")
+	var house := Node3D.new()
+	props.add_child(house)
+	var apron := Node3D.new()
+	apron.name = "КаменнаяОтмостка"
+	house.add_child(apron)
+	var slab := Site.Plot.make_polygon_slab("Плитка",
+		Site.Math.rectangle_points(Rect2(28, 35, 4, 4)), 5.9, 6.07, StandardMaterial3D.new(), func(at: Vector2): return at)
+	apron.add_child(slab)
+	var approach := Node3D.new()
+	approach.name = "Подход"
+	house.add_child(approach)
+	var route := {"id": "walk", "points_m": PackedVector2Array([Vector2(30, 30), Vector2(30, 38)]),
+		"parameters": {"width_m": 1.2, "surface": "paving"}}
+	var path: MeshInstance3D = Site.Plot.make_surface_road(route, sample, 1.0, Callable(), false).node
+	path.name = "Дорожка"
+	approach.add_child(path)
+	RoadFinish.rebuild(props, roads)
+	var curb := path.get_node_or_null(NodePath(RoadFinish.CURBS)) as MeshInstance3D
+	var entry := path.get_node_or_null(NodePath(RoadFinish.SEAMS)) as MeshInstance3D
+	check(curb != null and path.to_global(curb.get_aabb().end).z <= 35.08,
+		"entry curbs end where the stone apron begins")
+	check(entry != null and absf(path.to_global(entry.get_aabb().get_center()).z - 35.0) < 0.12,
+		"entry has one cross seam at the apron")
+	props.free()
+
+
+func _check_free_plot_gates(site: Site) -> void:
+	var plan := site.read_plan()
+	var boundary := PackedVector2Array([Vector2(80, 70), Vector2(90, 70), Vector2(91, 78), Vector2(80, 79)])
+	var result := site.make_lot_from_outline("gate_plot", plan.regions, boundary)
+	check(result.has("region"), "free plot for multiple gates: " + str(result.get("error", "")))
+	if not result.has("region"): return
+	var plot: Dictionary = result.region
+	plot.free_gates = [{"edge": 0, "fraction": 0.5}, {"edge": 2, "fraction": 0.5}]
+	plan.regions.append(plot)
+	plan.upgrade_local_layers()
+	check(plan.validation_errors(site.extent).is_empty(), "two gates fit their plot")
+	var file := "user://free-plot-gates.tres"
+	check(ResourceSaver.save(plan, file) == OK, "save plot with two gates")
+	var reopened := ResourceLoader.load(file, "", ResourceLoader.CACHE_MODE_IGNORE)
+	var saved: Dictionary = reopened.regions[reopened.index_of(plot.id)]
+	var fence := site.make_lot_fence(saved, {})
+	check(saved.free_gates == plot.free_gates and fence.has("node"), "reopened plot builds both gates")
+	if fence.has("node"):
+		check(fence.node.find_children("Gate*", "StaticBody3D", false, false).size() == 2, "two separate gate openings")
+		fence.node.free()
+	plot.free_gates[1] = plot.free_gates[0].duplicate()
+	check(not plan.validation_errors(site.extent).is_empty(), "overlapping gates are rejected")
+
+
+func _check_free_construction_shapes(site: Site) -> void:
+	var points := PackedVector2Array([Vector2(78, 64), Vector2(84, 65), Vector2(84, 71), Vector2(78, 70)])
+	var wall_data := site.retaining_path(points, 0, 0.8, true)
+	check(wall_data.has("edge"), "closed masonry on flat terrain: " + str(wall_data.get("error", "")))
+	if not wall_data.has("edge"): return
+	var edge: PackedVector3Array = wall_data.edge
+	check(edge[0].is_equal_approx(edge[-1]), "closed masonry joins at the first sample")
+	var wall := site.make_retaining_path(wall_data)
+	var row := Node3D.new()
+	row.name = "FreeRow"
+	var settings := {"id": "free_row_fixture", "host": "", "edge": -1, "side": 1, "kind": "lamp",
+		"path_m": points, "closed": true, "offset": 0.0, "start": 0.0, "end": 1.0,
+		"spacing": 3.0, "variant": 1, "skipped": PackedInt32Array(), "gaps": []}
+	row.set_meta(Roadside.TAG, settings)
+	var fixture := Node3D.new()
+	Site.Plot.attach(fixture, fixture, wall)
+	Site.Plot.attach(fixture, fixture, row)
+	var packed := PackedScene.new()
+	var file := "user://free-construction-shapes.tscn"
+	check(packed.pack(fixture) == OK and ResourceSaver.save(packed, file) == OK, "save wall and free row")
+	var saved := ResourceLoader.load(file, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if saved != null:
+		var reopened := saved.instantiate()
+		var stored := reopened.get_node("FreeRow")
+		var stairs_wall := reopened.get_node(str(wall.name))
+		var layout := Roadside.layout(site, [], stored.get_meta(Roadside.TAG))
+		check(layout.get("usable", 0) > 1 and stored.get_meta(Roadside.TAG) == settings,
+			"reopened free row keeps points, closure, spacing and variant")
+		check(stairs_wall.get_meta(Site.TERRACE).points == points and stairs_wall.get_meta(Site.TERRACE).closed
+			and stairs_wall.get_node("Кладка").find_children("*", "CollisionShape3D", true, false).size() == 1,
+			"reopened curved masonry preserves its closed path and collision")
+		reopened.free()
+	else:
+		check(false, "reopen wall and free row")
+	fixture.free()
+
+
+func _check_asset_placement(site: Site) -> void:
+	var polygon := PackedVector2Array([Vector2(70, 64), Vector2(77, 64), Vector2(77, 72),
+		Vector2(74, 69), Vector2(70, 72)])
+	var settings := {"id": "asset_area_fixture", "host": "", "edge": -1, "side": 1, "kind": "asset",
+		"asset_id": "vox_vil_lamp", "path_m": polygon, "area": true, "seed": 13, "vary_yaw": true,
+		"offset": 0.0, "start": 0.0, "end": 1.0, "spacing": 2.0, "variant": 0,
+		"skipped": PackedInt32Array(), "gaps": []}
+	check(Roadside.asset_entries().any(func(entry: Dictionary): return entry.id == settings.asset_id),
+		"area uses the ready asset library")
+	var layout := Roadside.layout(site, [], settings)
+	check(layout.get("usable", 0) > 2, "concave asset area places objects: %s" % layout.get("error", ""))
+	if layout.get("usable", 0) <= 2: return
+	check(layout.slots.all(func(slot: Dictionary): return Geometry2D.is_point_in_polygon(slot.point, polygon)),
+		"placement respects concave boundary")
+	check(Roadside.layout(site, [], settings).slots == layout.slots, "same seed preserves exact placement")
+	var shuffled := Roadside.layout(site, [], settings.merged({"seed": 24}, true))
+	check(shuffled.get("slots", []) != layout.slots, "seed changes layout")
+	var line := Roadside.layout(site, [], settings.merged({"area": false,
+		"path_m": PackedVector2Array([Vector2(70, 64), Vector2(77, 64)])}, true))
+	check(line.get("usable", 0) > 2, "the same library model works on a free line")
+	var dense := settings.merged({"spacing": 1.5, "path_m": PackedVector2Array([Vector2(80, 74),
+		Vector2(102, 74), Vector2(102, 96), Vector2(80, 96)])}, true)
+	check(Roadside.layout(site, [], dense).has("error"), "large group reports an explicit limit")
+	var group := Node3D.new()
+	group.set_meta(Roadside.TAG, settings)
+	var packed := PackedScene.new()
+	var path := "user://native-asset-area.tscn"
+	check(packed.pack(group) == OK and ResourceSaver.save(packed, path) == OK, "save asset area")
+	group.free()
+	var saved := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	check(saved != null, "reopen asset area")
+	if saved == null: return
+	var reopened := saved.instantiate()
+	site.props.add_child(reopened)
+	check(Site.Plan.read(site.map) == null, "asset area fixture uses a map without a construction plan")
+	site.map._rebuild_native_road_finish()
+	var children := reopened.get_children(true)
+	check(children.size() == layout.usable and reopened.get_meta(Roadside.TAG) == settings,
+		"reopen restores the same asset layout")
+	check(children.all(func(child: Node): return child.scene_file_path == Roadside.asset_path(settings.asset_id)),
+		"area instantiates the original model scenes")
+	reopened.free()
+
+
+func _check_same_lake_return(site: Site) -> void:
+	var lake := MeshInstance3D.new()
+	lake.name = "HiddenLake"
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(14.0, 14.0)
+	lake.mesh = mesh
+	lake.position = Vector3(84, 5.65, 90)
+	lake.hide()
+	site.props.add_child(lake)
+	for x in range(158, 179):
+		for z in range(170, 191):
+			site.terrain.data.set_height(Vector3(x * 0.5, 0.0, z * 0.5), 4.5)
+	var simulation := ConnectedWater.new()
+	simulation.name = "ConnectedWater"
+	simulation.map = site.map
+	simulation.water_mode = ConnectedWater.WaterMode.OFF
+	root.add_child(simulation)
+	simulation.runoff_source = simulation.get_path_to(lake)
+	var path := site.props.get_path_to(lake)
+	var points := PackedVector2Array([Vector2(80, 86), Vector2(73, 85), Vector2(67, 90),
+		Vector2(73, 95), Vector2(80, 94)])
+	var settings := {"width_m": 2.2, "depth_m": 0.55, "shore_m": 0.65, "source_m": 5.7, "end_m": 5.6,
+		"authored_lake_ends": true}
+	var picked := Water.pick_surface(site, Vector3(80, 9, 86), Vector3.DOWN, Vector3(80, 4.5, 86), 15.0, [], true)
+	check(is_equal_approx(Vector3(picked.get("position", Vector3.ZERO)).y, 5.65), "river can pick the hidden authored lake")
+	check(Water.lake_at(site, Vector2(78, 83.5), true).is_empty(), "dry corner of hidden lake does not anchor the river")
+	var river := Water.profile(site, points, settings, {})
+	check(river.get("same_lake", false) and river.lake.path == path and river.receiving_lake.path == path
+		and is_equal_approx(river.start, 5.65) and is_equal_approx(river.finish, 5.65),
+		"returning reach follows one lake at both ends: %s" % river.get("error", ""))
+	var inside := Water.profile(site, PackedVector2Array([points[0], points[-1]]), settings, {})
+	check(inside.has("error"), "a route wholly inside the lake is rejected")
+	var parameters: Dictionary = Site.Math.RIVER_DEFAULTS.merged({"width_m": 2.2, "depth_m": 0.55, "shore_m": 0.65}, true)
+	var region := {"id": "river_return", "name": "Return to lake", "kind": "river", "enabled": true,
+		"points_m": points, "parameters": parameters, "river_join": {},
+		"native_water": {"source_m": 5.7, "end_m": 5.6, "authored_lake_ends": true}}
+	var plan := site.read_plan()
+	var staged := Water.stage_edit(site, plan, region, false)
+	check(staged.has("changes"), "same-lake reach creates a cut and water mesh: %s" % staged.get("error", ""))
+	if staged.has("changes"):
+		var node: Node3D = staged.changes[0].new
+		site.props.add_child(node)
+		Water.apply(site.terrain, staged.transaction, true)
+		check(node.has_node("Вода") and staged.transaction.cells.size() > 0, "same-lake reach has a generated surface and terrain cut")
+		var visual := node.get_node("Вода") as MeshInstance3D
+		check(Runoff.profiles_for(site, simulation, plan).size() == 1, "same-lake reach contributes a runoff profile")
+		site.map.set_meta(Site.Plan.META, plan)
+		simulation._hide_replaced_water()
+		check(not visual.visible, "the runoff surface replaces the original river mesh")
+		simulation.runoff_bounds = Rect2(1, 1, 15, 15)
+		check(Runoff.profiles_for(site, simulation, plan).is_empty(), "the runoff does not take over reaches outside its bounds")
+		site.map.remove_meta(Site.Plan.META)
+		var file := "user://native-lake-return.tres"
+		check(ResourceSaver.save(plan, file) == OK, "save same-lake plan")
+		var saved := ResourceLoader.load(file, "", ResourceLoader.CACHE_MODE_IGNORE)
+		check(saved != null and saved.regions[-1].native_water.source_path == path and saved.regions[-1].native_water.end_path == path,
+			"reopened plan preserves both links to one lake")
+		if saved != null:
+			var update := Water.stage_level(site, saved, path, 5.55)
+			check(update.has("changes") and is_equal_approx(update.profiles[region.id].start, 5.55)
+				and is_equal_approx(update.profiles[region.id].finish, 5.55), "both links track a lake level edit")
+			if update.has("changes"): update.changes[0].new.free()
+		Water.apply(site.terrain, staged.transaction, false)
+		node.free()
+	simulation.free()
+	lake.free()
+
+
+func _check_bank_level_fit(site: Site) -> void:
+	var points := PackedVector2Array([Vector2(73, 49), Vector2(88, 49), Vector2(103, 49)])
+	var parameters: Dictionary = Site.Math.RIVER_DEFAULTS.merged({"width_m": 3.0, "shore_m": 1.0}, true)
+	var water := {"source_m": 6.65, "end_m": 5.45}
+	var settings := parameters.merged(water, true)
+	var original := Water.profile(site, points, settings, {})
+	check(original.has("axis") and not Water._bank_support_issue(site, original, {}, {}).is_empty(),
+		"high river reproduces a low bank before fitting")
+	if not original.has("axis"): return
+	var locked := original.merged({"finish": 6.55, "receiving_lake": {"level": 6.55}}, true)
+	var blocked := Water.fit_to_banks(site, locked, {})
+	check(blocked.has("error") and blocked.has("point"), "low ground at a fixed receiving level asks for terrain correction")
+	var fit := Water.fit_to_banks(site, original, {})
+	check(fit.has("bank_fit"), "river fit creates a height profile over the dry bank: %s" % fit.get("error", ""))
+	if not fit.has("bank_fit"): return
+	var first_cell := Vector3(75.0, 0.0, 49.0)
+	var original_height := site.terrain.data.get_height(first_cell)
+	var region := {"id": "river_fit", "name": "Fitted bank", "kind": "river", "enabled": true,
+		"points_m": points, "parameters": parameters, "native_water": water.merged(fit, true)}
+	var plan := site.read_plan()
+	var staged := Water.stage_edit(site, plan, region, false)
+	check(staged.has("changes") and site.terrain.data.get_height(first_cell) == original_height,
+		"preparing a fitted river leaves the ground untouched: %s" % staged.get("error", ""))
+	if not staged.has("changes"): return
+	var path := "user://native-bank-fit.tres"
+	check(ResourceSaver.save(plan, path) == OK, "save fitted river profile")
+	var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	var restored: Dictionary = reopened.regions[reopened.index_of(region.id)]
+	check(restored.native_water.bank_fit == fit.bank_fit, "saved river retains the fitted heights")
+	var runtime := Water.starting_profile(points, restored.parameters.merged(restored.native_water, true))
+	var curve: Dictionary = staged.profiles[region.id]
+	var last := INF
+	var lowered := false
+	for index in 121:
+		var station := float(index) * 0.25
+		var level := Water.level_at(curve, station)
+		check(level <= last + 0.0001 and is_equal_approx(level, Water.level_at(runtime, station)),
+			"game uses the same descending profile as the editor at %.2f m" % station)
+		lowered = lowered or Water.level_at(original, station) > level + 0.05
+		last = level
+	check(lowered, "fit changes the water by a visible amount")
+	Water.apply(site.terrain, staged.transaction, true)
+	Water.apply(site.terrain, staged.transaction, false)
+	check(site.terrain.data.get_height(first_cell) == original_height, "undo restores the fitted river cut")
+	staged.changes[0].new.free()
 
 
 func _check_point_profiles(site: Site, map: EmberMapLoader) -> void:
@@ -208,12 +508,16 @@ func _check_point_profiles(site: Site, map: EmberMapLoader) -> void:
 				canal.node.free()
 
 	var river_settings := {"width_m": 3.0, "depth_m": 0.65, "shore_m": 1.1, "source_m": 5.3, "end_m": 5.0,
-		"point_widths": {1: 6.0}, "point_levels": {1: 5.12}}
+		"point_widths": {1: 6.0}, "point_levels": {1: 5.12}, "point_depths": {1: 1.4}, "point_shores": {1: 2.8}}
 	var river := Water.profile(site, PackedVector2Array([Vector2(55, 60), Vector2(71, 60), Vector2(87, 60)]), river_settings, {})
 	check(river.has("axis") and not river.has("error"), "river point profile %s" % river.get("error", ""))
 	if river.has("axis") and not river.has("error"):
 		check(is_equal_approx(Water.width_at(river, 16.0), 6.0)
 			and absf(Water.level_at(river, 16.0) - 5.12) < 0.02, "river width and height use the same point")
+		check(is_equal_approx(Water.section_at(river, "depth", 16.0), 1.4)
+			and is_equal_approx(Water.section_at(river, "shore", 16.0), 2.8)
+			and Water.section_at(river, "depth", 8.0) > 0.65 and not Water.protected_bank(river).is_empty(),
+			"depth and bank slope interpolate along the same river")
 	var platform := Levels.stage(site, "raised_platform", Rect2(104, 46, 6, 6), 7.5, null)
 	check(platform.has("node") and is_equal_approx(float(platform.get("heights", {}).get(Vector2i(213, 96), 0.0)), 7.5),
 		"raising a platform updates Terrain3D base")
@@ -388,7 +692,8 @@ func _check_authored_route_geometry() -> void:
 		var cable_path := cable.get_node("RoutePath") as Path3D
 		var next := cable_path.curve.duplicate() as Curve3D
 		next.set_point_position(1, next.get_point_position(1) + Vector3.UP * 3.0)
-		check(actions.replace_traversal_curve(scene, cable_path, next), "edited cable point accepted")
+		var widths := PackedFloat32Array([0.0, 2.4, 0.0])
+		check(actions.replace_traversal_curve(scene, cable_path, next, widths), "edited cable point and width accepted")
 		check(history.undo() and is_zero_approx(cable_path.curve.get_point_position(1).y) and history.redo(),
 			"cable point undo and redo")
 		var file := "user://native-route-exact-points.tscn"
@@ -404,9 +709,12 @@ func _check_authored_route_geometry() -> void:
 			var along: Vector3 = route.route_point(0.5)
 			var grip: Vector3 = route._cable_point(0.5)
 			var mesh := (route.get_node("RouteLine") as MeshInstance3D).mesh
+			var radius: float = route.width_at(0.5) * 0.5
 			check(controls.to_global(controls.curve.get_point_position(1)).is_equal_approx(anchors[1] + Vector3.UP * 3.0)
-				and along.is_equal_approx(grip) and absf(route.to_global(mesh.get_aabb().end).y - (along.y + 0.6)) < 0.03,
-				"edited points, cable hands and mesh share the saved elevated line")
+				and along.is_equal_approx(grip) and absf(route.to_global(mesh.get_aabb().end).y - (along.y + radius)) < 0.12
+				and route.point_widths == widths and absf(radius - 1.2) < 0.02
+				and is_equal_approx(float(route.width_at(0.0)), 1.2),
+				"edited points, cable hands and mesh share the saved line with an interpolated width")
 			reopened.free()
 		else:
 			check(false, "reopen scene with authored routes")
@@ -576,6 +884,476 @@ func _check_contour_storeys(site: Site) -> void:
 	house.free()
 
 
+func _check_linked_house_height(site: Site) -> void:
+	var lot := {"id": "linked_height", "kind": "construction", "bounds": Rect2i(56, 76, 22, 22)}
+	var shell := Site.Math.rectangle_points(Rect2(0, 0, 16, 12))
+	var opening := Site.Math.rectangle_points(Rect2(5.5, 3.0, 5.0, 5.0))
+	var styles := {Site.HOUSE_PHASE: Site.HousePhase.ROOF, "stone_apron": false,
+		"floor_heights_m": PackedFloat32Array([3, 3]),
+		Site.CONTOUR: {"frame": Transform2D(0.0, Vector2(59, 79)), "points": shell,
+			Site.UPPER_FLOOR: shell, Site.UPPER_CONTOUR: {"points": shell}, Site.FLOOR_OPENING: opening}}
+	var outside := site.make_house(lot, {}, styles)
+	check(outside.has("node"), "the linked height test has an exterior shell")
+	if not outside.has("node"): return
+	var shared := site.with_shared_interior(outside.node)
+	outside.node.free()
+	check(shared.has("node"), "the shell has a linked room plan " + str(shared.get("error", "")))
+	if not shared.has("node"): return
+	var house: Node3D = shared.node
+	var branch := house.get_node(NodePath(Site.Rooms.NAME))
+	var stair := {"a": Vector2(2.75, 2.5), "b": Vector2(2.75, 8), "width": 1.5}
+	branch.set_meta(Site.Rooms.STAIR_META, stair)
+	var original_rooms := Site.Rooms.read(house)
+	var heights := PackedFloat32Array([3.5, 3.75])
+	var moved := site.make_house(lot, {}, styles.merged({"floor_heights_m": heights}, true), house)
+	check(moved.has("node"), "the saved stair fits a rise of 3.5 m " + str(moved.get("error", "")))
+	if moved.has("node"):
+		var fresh: Node3D = moved.node
+		var plan := Site.Rooms.read(fresh)
+		check(fresh.get_meta(Site.Rooms.SHELL_STOREYS_META) == heights
+			and is_equal_approx(plan[0].height_m, 3.35) and is_equal_approx(plan[1].height_m, 3.75)
+			and Site.Rooms.read_stair(fresh) == stair
+			and Site.shared_room_layout(fresh.get_meta(Site.STYLES)).opening == opening,
+			"ceilings, stored stair points and gallery opening are rebuilt together")
+		fresh.position = Vector3(60, 26, 80)
+		site.props.add_child(fresh)
+		await physics_frame
+		await physics_frame
+		var support := fresh.get_world_3d().direct_space_state
+		var ray := func(at: Vector2) -> Dictionary:
+			return support.intersect_ray(PhysicsRayQueryParameters3D.create(fresh.to_global(Vector3(at.x, 3.7, at.y)),
+				fresh.to_global(Vector3(at.x, 3.25, at.y))))
+		var landing: Dictionary = ray.call(Vector2(2.75, 8.5))
+		check(landing.has("position") and is_equal_approx(fresh.to_local(landing.position).y, 3.5)
+			and ray.call(Vector2(8, 5.5)).is_empty(), "the gallery moves without closing the hall opening")
+		fresh.free()
+	var rejected := site.make_house(lot, {}, styles.merged({"floor_heights_m": PackedFloat32Array([4.5, 3])}, true), house)
+	check(rejected.has("error") and str(rejected.error).contains("Длина марша")
+		and Site.Rooms.read(house) == original_rooms and Site.Rooms.read_stair(house) == stair,
+		"an unsafe rise is rejected without changing the installed house")
+	if rejected.has("node"): rejected.node.free()
+	house.free()
+
+
+func _check_house_compound(site: Site) -> void:
+	var frame := Transform2D(0.0, Vector2(59, 79))
+	var lot := {"id": "compound", "kind": "construction", "bounds": Rect2i(56, 76, 40, 28)}
+	var outline := Site.Math.rectangle_points(Rect2(0, 0, 12, 10))
+	var styles := {Site.HOUSE_PHASE: Site.HousePhase.ROOF, "stone_apron": false,
+		Site.CONTOUR_ROOF: {"form": Site.Plot.ContourRoof.GABLE, "rise_m": 2.0},
+		Site.CONTOUR: {"frame": frame, "points": outline}}
+	var shell := site.make_house(lot, {}, styles)
+	if not shell.has("node"):
+		check(false, "compound has a base shell " + str(shell.get("error", "")))
+		return
+	var shared := site.with_shared_interior(shell.node)
+	shell.node.free()
+	check(shared.has("node"), "compound has a linked interior")
+	if not shared.has("node"): return
+	var house: Node3D = shared.node
+	var dormer_at := Vector2(25.5, 2.5)
+	var plan := {"volumes": {1: {"id": 1, "tower": false, "rect": Rect2(14, 1, 7, 8), "height_m": 2.7,
+			"roof": {"form": Site.Plot.ContourRoof.GABLE, "rise_m": 1.1}},
+		2: {"id": 2, "tower": true, "rect": Rect2(24, 1, 6, 8), "height_m": 6.15,
+			"roof": {"form": Site.Plot.ContourRoof.HIPPED, "rise_m": 1.85, "dormer_at": dormer_at}}}, "links": [], "next_id": 3}
+	var standalone := site.make_house(lot, {}, styles.merged({Site.COMPOUND: plan}, true), house)
+	house.free()
+	check(standalone.has("node"), "wing and tower fit the same lot " + str(standalone.get("error", "")))
+	if not standalone.has("node"): return
+	house = standalone.node
+	var endpoint := func(id: int, x: float) -> Dictionary:
+		var body := Site.compound_body(house, id)
+		for wall: Node3D in body.get_children():
+			if not wall.has_node("Wall"): continue
+			var edge := Site._compound_wall_outline(house, wall)
+			if not is_equal_approx(edge[0].x, x) or not is_equal_approx(edge[1].x, x): continue
+			return {"id": id, "wall": wall.name, "station": absf(edge[0].y - 5.0)}
+		return {}
+	var first: Dictionary = endpoint.call(0, 12.0)
+	var wing_entry: Dictionary = endpoint.call(1, 14.0)
+	var wing_exit: Dictionary = endpoint.call(1, 21.0)
+	var tower: Dictionary = endpoint.call(2, 24.0)
+	check(not first.is_empty() and not wing_entry.is_empty() and not wing_exit.is_empty() and not tower.is_empty(),
+		"both connectors have facing walls")
+	if first.is_empty() or wing_entry.is_empty() or wing_exit.is_empty() or tower.is_empty():
+		house.free()
+		return
+	plan.links = [{"from": first, "to": wing_entry, "width": 1.8}, {"from": wing_exit, "to": tower, "width": 1.8}]
+	var proposed := site.make_house(lot, {}, styles.merged({Site.COMPOUND: plan}, true), house)
+	check(proposed.has("node"), "both covered connectors build " + str(proposed.get("error", "")))
+	house.free()
+	if not proposed.has("node"): return
+	house = proposed.node
+	var cutaway := house.get_node("ВнутриДома") as EmberCutawayVolume
+	check(cutaway.connected_entry_outlines.size() == 1
+		and Geometry2D.is_point_in_polygon(Vector2(13, 5), cutaway.connected_entry_outlines[0])
+		and Geometry2D.is_point_in_polygon(Vector2(22.5, 5), cutaway.connected_entry_outlines[0])
+		and not cutaway.connected_cover_paths.is_empty() and not Site.compound_body(house, 2).has_node("ВнутриДома"),
+		"the whole connected interior has one camera zone including both corridors")
+	site.props.add_child(house)
+	await physics_frame
+	await physics_frame
+	var tower_body := Site.compound_body(house, 2)
+	var wing_styles: Dictionary = Site.compound_body(house, 1).get_meta(Site.STYLES)
+	var tower_styles: Dictionary = tower_body.get_meta(Site.STYLES)
+	check(is_equal_approx(Site.contour_roof_base(wing_styles, 0.0), 2.7)
+		and is_equal_approx(Site.contour_roof_base(tower_styles, 0.0), 6.15)
+		and is_equal_approx(float(wing_styles[Site.CONTOUR_ROOF].rise_m), 1.1)
+		and int(tower_styles[Site.CONTOUR_ROOF].form) == Site.Plot.ContourRoof.HIPPED
+		and is_equal_approx(float(house.get_meta(Site.STYLES)[Site.CONTOUR_ROOF].rise_m), 2.0),
+		"compound bodies have independent eaves and ridge profiles")
+	var target := site.contour_dormer_target(tower_body)
+	var slope_shape := tower_body.get_node_or_null("PlotRoof/SlopesShape") as CollisionShape3D
+	var dormer := tower_body.get_node_or_null("PlotRoof/Dormer")
+	check(not target.has("error") and slope_shape != null and dormer != null
+		and dormer.has_node("WindowPane") and not house.has_node("PlotRoof/Dormer"),
+		"the selected slope has a glazed dormer on the tower alone")
+	if not target.has("error") and slope_shape != null:
+		var frame_in_props: Transform2D = target.frame
+		var triangles: PackedVector3Array = (slope_shape.shape as ConcavePolygonShape3D).get_faces()
+		check(not _slope_covers_point(triangles, frame_in_props * dormer_at)
+			and _slope_covers_point(triangles, frame_in_props * (dormer_at + Vector2(1.2, 0))),
+			"the dormer aperture is open in the roof mesh collision and covered on either side")
+		check(Site.Plot.ContourRoof.dormer_layout(target.faces, Vector2(27.0, 5.0)).is_empty(),
+			"a dormer cannot cut across a ridge")
+	var space := house.get_world_3d().direct_space_state
+	var lane := PhysicsRayQueryParameters3D.create(house.to_global(Vector3(10, 1.0, 5)), house.to_global(Vector3(26, 1.0, 5)))
+	check(space.intersect_ray(lane).is_empty(), "there is no collision across the four connector openings")
+	for x: float in [11.8, 12.8, 14.2, 20.8, 22.5, 24.2, 26]:
+		var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			house.to_global(Vector3(x, 0.3, 5)), house.to_global(Vector3(x, -0.08, 5))))
+		check(floor_hit.has("position") and absf(house.to_local(floor_hit.position).y) < 0.02, "connector floor is continuous")
+	var move := site.house_move_preview(lot, house, frame.origin + Vector2(8, 5))
+	var translated := site.move_shared_house(lot, {}, house, move) if move.fits and move.changed else {}
+	check(translated.has("node") and translated.node.position.is_equal_approx(house.position + Vector3(2, 0, 0))
+		and Site.compound_plan(translated.node) == Site.compound_plan(house)
+		and Site.Plot.placed_opening_kind(Site.compound_wall(translated.node, tower)) == Site.Plot.WALL_PASSAGE,
+		"moving the host rebuilds both connectors and keeps the linked bodies together " + str(translated.get("error", "")))
+	if translated.has("node"): translated.node.free()
+	var outside := site.house_move_preview(lot, house, frame.origin + Vector2(15, 5))
+	check(not outside.fits, "the far tower prevents moving the compound off the lot")
+	plan.links.pop_back()
+	var unlinked := site.make_house(lot, {}, styles.merged({Site.COMPOUND: plan}, true), house)
+	check(unlinked.has("node") and Site.Plot.placed_opening_kind(Site.compound_wall(unlinked.node, wing_exit)) == Site.Plot.WALL_SOLID,
+		"removing a connector restores the uncut wall")
+	if unlinked.has("node"): unlinked.node.free()
+	await _check_upper_compound(site, lot, house, styles)
+	house.free()
+
+
+func _check_upper_compound(site: Site, lot: Dictionary, previous: Node3D, styles: Dictionary) -> void:
+	var draft := styles.duplicate(true)
+	var outline: PackedVector2Array = draft[Site.CONTOUR].points
+	draft[Site.CONTOUR][Site.UPPER_FLOOR] = outline
+	draft[Site.CONTOUR][Site.UPPER_CONTOUR] = {"points": outline}
+	draft["floor_heights_m"] = PackedFloat32Array([3.0, 3.0])
+	var plan := Site.compound_plan(previous)
+	for volume: Dictionary in plan.volumes.values():
+		volume.upper_floor_m = 3.0
+		volume.height_m = maxf(Site.compound_volume_height(volume), 5.5)
+	draft[Site.COMPOUND] = plan
+	var result := site.make_house(lot, {}, draft, previous)
+	check(result.has("node"), "a second storey fits each body: " + str(result.get("error", "")))
+	if not result.has("node"): return
+	var house: Node3D = result.node
+	var upper: Array = plan.links.duplicate(true)
+	for link: Dictionary in upper:
+		link.level = 1
+		for endpoint: Dictionary in [link.from, link.to]:
+			var edge := Site._compound_wall_outline(house, Site.compound_wall(house, endpoint))
+			var body := Site.compound_body(house, endpoint.id)
+			for wall: Node3D in body.get_children():
+				if int(wall.get_meta(Site.Plot.LEVEL_META, 0)) != 1 or not wall.has_node("Wall"): continue
+				if Site._compound_wall_outline(house, wall) == edge:
+					endpoint.wall = wall.name
+					break
+	var bridge := site.compound_link_layout(lot, house, upper[0])
+	check(not bridge.has("error") and is_equal_approx(float(bridge.get("elevation", 0.0)), 3.0),
+		"a bridge can be stacked above an existing ground-floor link")
+	var tower_wall := Site._compound_wall_outline(house, Site.compound_wall(house, upper[1].to))
+	upper[1].to.station = absf(tower_wall[0].y - 6.5)
+	var bent := site.compound_link_layout(lot, house, upper[1])
+	check(not bent.has("error") and bent.get("path", PackedVector2Array()).size() == 4
+		and Vector2(bent.path[-1]).is_equal_approx(Vector2(24.0, 6.5)),
+		"offset doors get two bends and finish at the selected tower opening")
+	var right_angle := Site._compound_route(Vector2.ZERO, Vector2(3, 4),
+		Vector2.RIGHT, Vector2.UP, 1.8, true)
+	check(right_angle.get("path", PackedVector2Array()).size() == 3
+		and right_angle.path[1].is_equal_approx(Vector2(3, 0)),
+		"perpendicular doorways get one turn facing both thresholds")
+	check(Site._compound_route(Vector2.ZERO, Vector2(1, 2), Vector2.RIGHT, Vector2.LEFT, 1.8, true).has("error"),
+		"the bend rejects a gap narrower than its two approaches")
+	var void_layout := Site.shared_room_layout(draft).merged(
+		{"opening": Site.Math.rectangle_points(Rect2(11.4, 4.4, 0.4, 1.2))}, true)
+	plan.links.append_array(upper)
+	var connected := site.make_house(lot, {}, draft, house)
+	house.free()
+	check(connected.has("node"), "both upper connectors build: " + str(connected.get("error", "")))
+	if not connected.has("node"): return
+	house = connected.node
+	check(not Site.compound_gallery_error(house, void_layout, {}).is_empty(),
+		"editing a gallery cannot take away the landing of its bridge")
+	site.props.remove_child(previous)
+	site.props.add_child(house)
+	await physics_frame
+	await physics_frame
+	var space := house.get_world_3d().direct_space_state
+	var ground_lane := [Vector3(10, 0, 5), Vector3(26, 0, 5)]
+	var upper_lane := [Vector3(10, 3, 5), Vector3(22.5, 3, 5), Vector3(22.5, 3, 6.5), Vector3(26, 3, 6.5)]
+	for lane: Array in [ground_lane, upper_lane]:
+		for i in range(1, lane.size()):
+			var walk := PhysicsRayQueryParameters3D.create(
+				house.to_global(lane[i - 1] + Vector3.UP), house.to_global(lane[i] + Vector3.UP))
+			check(space.intersect_ray(walk).is_empty(), "the bridge openings and turns leave a clear lane")
+	for at: Vector3 in [Vector3(12.8, 0, 5), Vector3(22.5, 0, 5), Vector3(12.8, 3, 5), Vector3(22.5, 3, 5.75)]:
+		var deck := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			house.to_global(at + Vector3.UP * 0.3), house.to_global(at - Vector3.UP * 0.08)))
+		check(deck.has("position") and absf(house.to_local(deck.position).y - at.y) < 0.02,
+			"the bridge deck stays continuous through the turn")
+	await _check_round_compound(site, lot, house, draft)
+	house.free()
+
+
+func _check_round_compound(site: Site, lot: Dictionary, previous: Node3D, styles: Dictionary) -> void:
+	var draft := styles.duplicate(true)
+	var plan := Site.compound_plan(previous)
+	var link: Dictionary = plan.links[-1]
+	plan.links = plan.links.filter(func(item: Dictionary): return item.from.id != 2 and item.to.id != 2)
+	var volume: Dictionary = plan.volumes[2]
+	volume.rect = Rect2(24.0, 2.5, 6.0, 6.0)
+	volume.round_facing = Vector2.LEFT
+	volume.erase("roof")
+	volume.spiral_radius = Site.Rooms.TowerStair.DEFAULT_RADIUS
+	volume[Site.TOWER_LEVELS] = 3
+	volume.height_m = 8.5
+	var outline := Site.compound_outline(volume)
+	var center := Vector2(27.0, 5.5)
+	check(outline.size() > 40 and Array(outline).all(func(point: Vector2): return absf(point.distance_to(center) - 3.0) < 0.01),
+		"the body uses a sampled circle with one docking chord")
+	draft[Site.COMPOUND] = plan
+	var shell := site.make_house(lot, {}, draft, previous)
+	check(shell.has("node"), "round tower supports rooms and an upper deck: " + str(shell.get("error", "")))
+	if not shell.has("node"): return
+	var house: Node3D = shell.node
+	var tower := Site.compound_body(house, 2)
+	check(tower.get_meta(Site.Rooms.SHELL_FLOORS_META) == 3
+		and tower.find_children("ВинтовойМарш*", "StaticBody3D", true, false).size() == 2,
+		"one spiral reaches every level of the tower")
+	var dock := tower.get_node(NodePath(Site.contour_wall_name(0, 1))) as Node3D
+	var arcs := 0
+	for wall: Node in tower.get_children():
+		if int(wall.get_meta(Site.Plot.LEVEL_META, 0)) == 1 and wall.has_node("Wall/ArcShape"): arcs += 1
+	check(arcs == 4, "curved upper walls own arc collision and leave a flat docking section")
+	link.to.wall = dock.name
+	link.to.station = Site.Plot.wall_end(dock) * 0.5
+	var preview := site.compound_link_layout(lot, house, link)
+	check(not preview.has("error"), "route meets the round tower's upper dock: " + str(preview.get("error", "")))
+	plan.links.append(link)
+	var built := site.make_house(lot, {}, draft, house)
+	house.free()
+	check(built.has("node"), "the round tower and its upper link rebuild together: " + str(built.get("error", "")))
+	if not built.has("node"): return
+	house = built.node
+	site.props.remove_child(previous)
+	site.props.add_child(house)
+	await physics_frame
+	await physics_frame
+	var space := house.get_world_3d().direct_space_state
+	var threshold := Vector2(preview.path[-1])
+	var entry_ray := PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(threshold.x - 0.55, 4.0, threshold.y)),
+		house.to_global(Vector3(center.x, 4.0, center.y)))
+	check(space.intersect_ray(entry_ray).is_empty(), "the opening crosses the chord and reaches the round room")
+	var rear := PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(center.x, 4.0, center.y)), house.to_global(Vector3(center.x + 4.0, 4.0, center.y)))
+	check(not space.intersect_ray(rear).is_empty(), "the curved wall keeps its collision")
+	var deck := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(threshold.x, 3.35, threshold.y)), house.to_global(Vector3(threshold.x, 2.9, threshold.y))))
+	check(deck.has("position") and absf(house.to_local(deck.position).y - 3.0) < 0.02,
+		"round room and bridge share a continuous upper floor")
+	var spiral := Site.compound_spiral_profile(volume, volume.spiral_radius)
+	var stair_point := center + Vector2.from_angle(TAU) * 1.4
+	var ramp := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(stair_point.x, 2.9, stair_point.y)),
+		house.to_global(Vector3(stair_point.x, 1.0, stair_point.y))))
+	check(ramp.has("position") and house.to_local(ramp.position).y < 2.9,
+		"the opening is cut through the intermediate floor above the stair")
+	await _check_tower_roof_landing(site, lot, house, draft, center)
+	await _check_tower_roof_landing(site, lot, house, draft, center, Site.Plot.RAIL_CRENEL)
+	house.free()
+
+	var wide := Site.compound_outline({"id": 1, "tower": true, "round_facing": Vector2.LEFT, "rect": Rect2(-6, -6, 12, 12)})
+	var heights := PackedFloat32Array([3, 3, 3, 3])
+	var open_rooms := Site.Rooms.round_tower_room_plan(wide, Vector2.ZERO, Vector2.LEFT, 2.5, heights, false)
+	var door_rooms := Site.Rooms.round_tower_room_plan(wide, Vector2.ZERO, Vector2.LEFT, 2.5, heights, true)
+	check(open_rooms.has("rooms") and door_rooms.has("rooms") and open_rooms.rooms.size() == 12
+		and Site.Rooms.partitions(door_rooms.rooms, 3).size() == 2,
+		"a wider four-storey tower has two usable side rooms on each floor")
+	if door_rooms.has("rooms"):
+		for wall: Dictionary in Site.Rooms.partitions(door_rooms.rooms, 3):
+			check(Site.Rooms.passage_options(door_rooms.rooms, wall).door == 1, "upper side rooms support ordinary swing doors")
+		var floor := {"walls": wide, "deck": wide}
+		var layout := floor.merged({"higher_storeys": {2: floor, 3: floor}, Site.TOWER_SPIRAL: {
+			"center": Vector2.ZERO, "facing": Vector2.LEFT, "radius": Site.Rooms.TowerStair.DEFAULT_RADIUS}}, true)
+		var interior := Site.Rooms.build(door_rooms.rooms, {}, {}, wide, heights, layout)
+		check(interior != null and interior.find_children("ВинтовойМарш*", "StaticBody3D", true, false).size() == 3
+			and interior.find_children("МежкомнатнаяДверь*", "Area3D", true, false).size() == 8,
+			"all four floors share a working stair shaft with two furnished doorways per floor")
+		if interior != null: interior.free()
+	_check_manual_tower_rooms(wide)
+
+
+func _check_tower_roof_landing(site: Site, lot: Dictionary, previous: Node3D, styles: Dictionary, center: Vector2,
+		edge_style := Site.Plot.RAIL_METAL) -> void:
+	var draft := styles.duplicate(true)
+	draft[Site.COMPOUND].volumes[2].roof = {Site.ROOF_LANDING: true, "deck_height_m": 0.22}
+	if edge_style == Site.Plot.RAIL_CRENEL: draft[Site.COMPOUND].volumes[2].roof[Site.ROOF_LANDING_EDGE] = edge_style
+	var rebuilt := site.make_house(lot, {}, draft, previous)
+	check(rebuilt.has("node"), "tower rebuild supports an accessible roof: " + str(rebuilt.get("error", "")))
+	if not rebuilt.has("node"): return
+	var house: Node3D = rebuilt.node
+	if previous.get_parent() == site.props: site.props.remove_child(previous)
+	site.props.add_child(house)
+	await physics_frame
+	await physics_frame
+	var tower := Site.compound_body(house, 2)
+	var roof := tower.get_node("PlotRoof")
+	var rays := house.get_world_3d().direct_space_state
+	var landing_y := 8.72
+	var landing := rays.intersect_ray(PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(center.x - 1.35, landing_y + 0.3, center.y)),
+		house.to_global(Vector3(center.x - 1.35, landing_y - 0.3, center.y))))
+	var shaft := rays.intersect_ray(PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(center.x + 1.35, landing_y + 0.3, center.y)),
+		house.to_global(Vector3(center.x + 1.35, landing_y - 0.3, center.y))))
+	check(landing.has("collider") and roof.is_ancestor_of(landing.collider)
+		and absf(house.to_local(landing.position).y - landing_y) < 0.02 and shaft.is_empty(),
+		"roof has a walkable landing at deck height and an open stair shaft")
+	check(roof.find_children("RailingShape", "CollisionShape3D", true, false).size() == 2
+		and tower.find_children("ВинтовойМарш*", "StaticBody3D", true, false).size() == 3,
+		"both roof edges have physical guards and the same stair continues by one flight")
+	var perimeter := rays.intersect_ray(PhysicsRayQueryParameters3D.create(
+		house.to_global(Vector3(center.x + 2.5, landing_y + 0.85, center.y)),
+		house.to_global(Vector3(center.x + 3.6, landing_y + 0.85, center.y))))
+	check(perimeter.has("collider") and roof.is_ancestor_of(perimeter.collider),
+		"the outer edge blocks walking for either guard style, including between teeth")
+	if edge_style == Site.Plot.RAIL_CRENEL and perimeter.has("collider"):
+		check(perimeter.collider.has_node("Crenellations") and perimeter.collider.has_node("StoneBorder")
+			and roof.find_children("Railings", "MeshInstance3D", true, false).size() == 1,
+			"crenellated stone follows the roof perimeter with a narrow rail around the shaft")
+	house.free()
+
+
+func _check_manual_tower_rooms(outline: PackedVector2Array) -> void:
+	var rooms: Array = []
+	for level in 3:
+		rooms.append({"level": level, "points": outline, "floor": 0, "ceiling": 0, "items": []})
+	var floor := {"walls": outline, "deck": outline}
+	var spiral := {"center": Vector2.ZERO, "facing": Vector2.LEFT, "radius": 1.95}
+	var layout := floor.merged({"higher_storeys": {2: floor}, Site.TOWER_SPIRAL: spiral}, true)
+	var access := func(plan: Array) -> String: return Site.Rooms.room_access_error(plan, outline, layout)
+	for level in [1, 2]:
+		var z := 2.5 if level == 1 else -2.5
+		var ends := PackedVector2Array()
+		for i in outline.size():
+			var hit: Variant = Geometry2D.segment_intersects_segment(Vector2(-6.5, z), Vector2(6.5, z),
+				outline[i], outline[(i + 1) % outline.size()])
+			if hit is Vector2:
+				var next := outline[(i + 1) % outline.size()]
+				if hit.distance_to(outline[i]) < 0.125: hit = outline[i]
+				elif hit.distance_to(next) < 0.125: hit = next
+				ends.append(hit)
+		check(ends.size() == 2, "manual cut intersects the circular shell at two points")
+		if ends.size() != 2: return
+		var result := Site.Rooms.split_room(rooms, level, ends[0], ends[1], [], access)
+		check(result.has("rooms"), "normal knife splits a densely sampled tower floor: " + str(result.get("error", "")))
+		if not result.has("rooms"): return
+		rooms = result.rooms
+		if level == 2:
+			var options := Site.Rooms.passage_options(rooms, result.wall)
+			options.door = 0
+			check(Site.Rooms.set_passage(rooms, result.wall, options).is_empty(), "standard open passage fits tower partition")
+	check(Site.Rooms.partitions(rooms, 0).is_empty() and Site.Rooms.partitions(rooms, 1).size() == 1
+		and Site.Rooms.partitions(rooms, 2).size() == 1 and access.call(rooms).is_empty(),
+		"tower floor edits keep other levels and staircase clear")
+	var straight := Site.Math.rectangle_points(Rect2(-6, -6, 12, 12))
+	var crossing := Site.Rooms.split_room([{"points": straight, "level": 0, "floor": 0, "ceiling": 0, "items": []}],
+		0, Vector2(-6, 0), Vector2(6, 0), [],
+		func(plan: Array) -> String: return Site.Rooms.room_access_error(plan, straight, layout))
+	check("лестницу" in str(crossing.get("error", "")), "a partition cannot cut across the stair shaft")
+
+
+func _slope_covers_point(triangles: PackedVector3Array, point: Vector2) -> bool:
+	var ray := Vector3(point.x, 100.0, point.y)
+	for i in range(0, triangles.size(), 3):
+		if Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, triangles[i], triangles[i + 1], triangles[i + 2]) != null:
+			return true
+	return false
+
+
+func _check_free_rampart(site: Site) -> void:
+	var layout := site.rampart_layout(Vector2(37, 10), Vector2(43, 10), 2.5, 3.0)
+	check(not layout.has("error"), "free rampart may stand on dry ground without a house or a tower")
+	if layout.has("error"): return
+	var wall := site.make_free_rampart(layout)
+	check(wall != null, "free rampart has its own deck and cap guards")
+	if wall == null: return
+	site.props.add_child(wall)
+	await physics_frame
+	await physics_frame
+	var space := wall.get_world_3d().direct_space_state
+	var target := wall.to_global(Vector3(3.0, float(layout.deck) - wall.position.y, 0.0))
+	var floor := space.intersect_ray(PhysicsRayQueryParameters3D.create(target + Vector3.UP, target - Vector3.UP))
+	check(floor.has("collider") and wall.is_ancestor_of(floor.collider) and floor.position.distance_to(target) < 0.01,
+		"the free rampart has a walking surface at the requested elevation")
+	check(wall.find_children("RailingShape", "CollisionShape3D", true, false).size() == 2,
+		"standalone rampart has continuous side guards and guarded ends")
+	wall.free()
+	var gate := {"center": 3.0, "width": 2.2, "height": 2.55}
+	var opening := site.rampart_gate_opening(layout, gate)
+	check(not opening.has("error") and site.rampart_gate_opening(layout, gate.merged({"height": 4.0}, true)).has("error"),
+		"arched gate leaves space for a lintel under the rampart deck")
+	if opening.has("error"): return
+	var gated := site.make_free_rampart(layout, gate, opening)
+	check(gated != null and gated.has_node("Wall/CrownFrame"), "the gated rampart builds actual masonry around the arch")
+	if gated == null: return
+	site.props.add_child(gated)
+	await physics_frame
+	await physics_frame
+	var mouth := site.construction_global_surface(Vector2(40, 10)) + Vector3.UP * 1.0
+	var depth := Vector3(0, 0, 2.0)
+	var gate_action := gated.get_node_or_null("Wall/СтворкиВорот") as EmberInteract
+	check(gate_action != null and gate_action.swing_is_closed() and gate_action.prompt() == "Открыть ворота",
+		"the gate starts closed and advertises the ordinary action")
+	if gate_action == null:
+		gated.free()
+		return
+	var leaf_offset := Vector3.RIGHT * 0.25
+	var threshold := PhysicsRayQueryParameters3D.create(mouth - depth + leaf_offset, mouth + depth + leaf_offset)
+	var shut := space.intersect_ray(threshold)
+	check(shut.has("collider") and gate_action.is_ancestor_of(shut.collider), "closed gate leaves stop the lower path")
+	gate_action.activate_from(null)
+	await create_timer(0.85).timeout
+	await physics_frame
+	var clear := space.intersect_ray(PhysicsRayQueryParameters3D.create(mouth - depth, mouth + depth))
+	var jamb := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		mouth - depth + Vector3.RIGHT * 1.55, mouth + depth + Vector3.RIGHT * 1.55))
+	check(clear.is_empty() and jamb.has("collider") and gated.is_ancestor_of(jamb.collider),
+		"ground passage is clear through the full wall thickness and the sides remain solid")
+	check(gate_action.is_in_group("ember_interact") and gate_action.prompt() == "Закрыть ворота",
+		"open gate remains actionable after its animation")
+	gate_action.activate_from(null)
+	await create_timer(0.85).timeout
+	await physics_frame
+	var closed_again := space.intersect_ray(threshold)
+	check(closed_again.has("collider") and gate_action.is_ancestor_of(closed_again.collider),
+		"closing restores both the leaves and the lower blockage")
+	var bridge := space.intersect_ray(PhysicsRayQueryParameters3D.create(target + Vector3.UP, target - Vector3.UP))
+	check(bridge.has("collider") and gated.is_ancestor_of(bridge.collider) and bridge.position.distance_to(target) < 0.01,
+		"lintel carries the existing upper walking surface through the gate span")
+	gated.free()
+
+
 func _check_independent_room_deck() -> void:
 	var ground := PackedVector2Array([Vector2(4, 4), Vector2(14, 4), Vector2(14, 9),
 		Vector2(8.5, 9), Vector2(8.5, 15), Vector2(4, 15)])
@@ -593,13 +1371,247 @@ func _check_independent_room_deck() -> void:
 	if built == null: return
 	var slab := built.get_node_or_null("ПерекрытиеВторогоЭтажа")
 	var profile := Site.Rooms.stair_profiles(rooms, stair, {}, storeys)
-	var hole: Rect2 = profile[0].hole
+	var hole: Rect2 = profile[0][0].hole
 	check(slab != null and slab.get_child_count() == 4 and built.has_node("МежэтажнаяЛестница")
 		and built.get_node("Стены").get_child_count() == 1,
 		"upper facade is reused, and just the stair opening is cut through the shared deck")
 	check(Site.Rooms.parts_around_hole(deck, hole).all(func(part: PackedVector2Array):
 		return not Geometry2D.is_point_in_polygon(hole.get_center(), part)),
 		"none of the deck pieces includes the stair opening")
+	built.free()
+
+
+func _check_gallery_collision() -> void:
+	var outer := Site.Math.rectangle_points(Rect2(0, 0, 12, 10))
+	var opening := PackedVector2Array([Vector2(3, 2.25), Vector2(7.5, 2.25), Vector2(7.5, 6.75),
+		Vector2(5.25, 6.75), Vector2(4.25, 4.25), Vector2(3, 4.25)])
+	var rooms := [
+		{"level": 0, "points": outer, "floor": 0, "ceiling": 0, "items": []},
+		{"level": 1, "points": outer, "floor": 0, "ceiling": 0, "items": []}]
+	var layout := {"walls": outer, "deck": outer, "opening": opening}
+	var storeys := PackedFloat32Array([3, 3])
+	var stair := {"a": Vector2(10, 2), "b": Vector2(10, 7), "width": 1.5}
+	var stairs := Site.Rooms.stair_profiles(rooms, stair, {}, storeys)
+	check(stairs.has(0) and Site.Rooms.floor_opening_error(opening, rooms, stairs).is_empty(),
+		"the gallery can coexist with a separate stair and landing")
+	if not stairs.has(0): return
+	var overlapping := Transform2D(0, Vector2(3.4, 0)) * opening
+	check(Site.Rooms.floor_opening_error(overlapping, rooms, stairs).contains("лестницу"),
+		"overlapping the same stair or landing is rejected")
+	var furnished := rooms.duplicate(true)
+	furnished[1].items = [{"tool": "furnish", "variant": Site.Rooms.TABLE_VARIANT, "at": Vector2(5, 4), "turn": 0}]
+	check(Site.Rooms.floor_opening_error(opening, furnished, stairs).contains("предмет"),
+		"the opening cannot strand existing furniture")
+	var built := Site.Rooms.build(rooms, stair, {}, outer, storeys, layout)
+	check(built != null, "concave gallery, floor, and ceiling build together")
+	if built == null: return
+	var anchor := Vector3(150.0, 20.0, 150.0)
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	var deck := built.get_node_or_null("ПерекрытиеВторогоЭтажа")
+	var space := built.get_world_3d().direct_space_state
+	var through := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		anchor + Vector3(5, 3.9, 3.6), anchor + Vector3(5, -0.1, 3.6)))
+	check(through.has("position") and absf(Vector3(through.position).y - anchor.y) < 0.02,
+		"a ray through the opening reaches the downstairs floor")
+	var walkway := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		anchor + Vector3(2.25, 3.9, 3.6), anchor + Vector3(2.25, 1.0, 3.6)))
+	check(walkway.has("collider") and deck.is_ancestor_of(walkway.collider)
+		and absf(Vector3(walkway.position).y - anchor.y - 3.0) < 0.02,
+		"the remaining gallery has continuous floor collision")
+	var rail := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		anchor + Vector3(2.25, 3.55, 3.6), anchor + Vector3(3.4, 3.55, 3.6)))
+	check(rail.has("collider") and deck.is_ancestor_of(rail.collider) and absf(Vector3(rail.position).x - anchor.x - 3) < 0.1,
+		"the rail blocks movement toward the opening")
+	built.free()
+
+
+func _check_multiple_stair_openings() -> void:
+	var outer := Site.Math.rectangle_points(Rect2(0, 0, 16, 12))
+	var opening := Site.Math.rectangle_points(Rect2(5.5, 3.0, 5.0, 5.0))
+	var rooms := [
+		{"level": 0, "points": outer, "floor": 0, "ceiling": 0, "items": []},
+		{"level": 1, "points": outer, "floor": 0, "ceiling": 0, "items": []}]
+	var storeys := PackedFloat32Array([3, 3])
+	var legacy := {"a": Vector2(2.75, 2.5), "b": Vector2(2.75, 8), "width": 1.5}
+	var plan := Site.Rooms.stair_plan(legacy)
+	check(Site.Rooms.stair_holes(Site.Rooms.stair_profiles(rooms, legacy, {}, storeys), 0).size() == 1,
+		"the old one-flight record still opens its original hole")
+	var second := {"a": Vector2(13.25, 9.5), "b": Vector2(13.25, 4), "width": 1.75, "id": plan.next_id}
+	plan.flights[0].append(second)
+	plan.next_id += 1
+	var profiles := Site.Rooms.stair_profiles(rooms, plan, {}, storeys)
+	check(not profiles.has("error") and Site.Rooms.stair_holes(profiles, 0).size() == 2
+		and Site.Rooms.floor_opening_error(opening, rooms, profiles).is_empty(),
+		"two independent flights fit beside the same gallery")
+	var overlap := plan.duplicate(true)
+	overlap.flights[0][1] = legacy.merged({"id": second.id}, true)
+	check(Site.Rooms.stair_profiles(rooms, overlap, {}, storeys).has("error"),
+		"intersecting flights and landings are rejected for one pair of floors")
+	var occupied_gallery := Site.Math.rectangle_points(Rect2(11, 4.5, 3, 3))
+	check(Site.Rooms.floor_opening_error(occupied_gallery, rooms, profiles).contains("лестницу"),
+		"the gallery checks the second flight as well as the first")
+	var layout := {"walls": outer, "deck": outer, "opening": opening}
+	var built := Site.Rooms.build(rooms, plan, {}, outer, storeys, layout)
+	check(built != null, "both flights and the shared gallery build")
+	if built == null: return
+	var anchor := Vector3(151, 20, 151)
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	var deck := built.get_node("ПерекрытиеВторогоЭтажа")
+	var space := built.get_world_3d().direct_space_state
+	var ray := func(x: float, z: float) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			anchor + Vector3(x, 3.9, z), anchor + Vector3(x, -0.1, z)))
+	check(not deck.is_ancestor_of(ray.call(2.75, 5).get("collider"))
+		and not deck.is_ancestor_of(ray.call(13.25, 6.5).get("collider"))
+		and deck.is_ancestor_of(ray.call(4.75, 5).get("collider")),
+		"the slab is open at both flights and solid on the gallery")
+	built.free()
+	plan.flights[0].remove_at(0)
+	built = Site.Rooms.build(rooms, plan, {}, outer, storeys, layout)
+	check(built != null, "the remaining flight still builds")
+	if built == null: return
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	deck = built.get_node("ПерекрытиеВторогоЭтажа")
+	check(deck.is_ancestor_of(ray.call(2.75, 5).get("collider"))
+		and not deck.is_ancestor_of(ray.call(13.25, 6.5).get("collider")),
+		"removing one flight closes only its own hole")
+	built.free()
+
+
+func _check_turn_stair_landing() -> void:
+	var outer := Site.Math.rectangle_points(Rect2(0, 0, 16, 12))
+	var opening := Site.Math.rectangle_points(Rect2(5.5, 3.0, 5.0, 5.0))
+	var rooms := [
+		{"level": 0, "points": outer, "floor": 0, "ceiling": 0, "items": []},
+		{"level": 1, "points": outer, "floor": 0, "ceiling": 0, "items": []}]
+	var storeys := PackedFloat32Array([3, 3])
+	var a := Vector2(2.75, 2.25)
+	var turn := Vector2(2.75, 9.5)
+	var b := Vector2(7, 9.5)
+	var stair := {"a": a, "b": b, "turn": turn, "width": 1.5}
+	var profile := Site.Rooms.stair_profile(rooms, a, b, 1.5, 0, Site.Rooms.STOREY_HEIGHT, storeys, turn)
+	check(not profile.has("error") and Site.Rooms.stair_profile_holes(profile).size() == 3,
+		"a right angle builds two flights and a landing " + str(profile.get("error", "")))
+	if profile.has("error"): return
+	check(Site.Rooms.stair_profile(rooms, a, b + Vector2.DOWN, 1.5, 0, Site.Rooms.STOREY_HEIGHT, storeys, turn).has("error"),
+		"a diagonal second flight is rejected")
+	var layout := {"walls": outer, "deck": outer, "opening": opening}
+	var built := Site.Rooms.build(rooms, stair, {}, outer, storeys, layout)
+	check(built != null, "the L-shaped stair fits beside the gallery")
+	if built == null: return
+	var anchor := Vector3(152, 20, 152)
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	var deck := built.get_node("ПерекрытиеВторогоЭтажа")
+	var space := built.get_world_3d().direct_space_state
+	var hit := func(at: Vector2) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			anchor + Vector3(at.x, 3.08, at.y), anchor + Vector3(at.x, -0.05, at.y)))
+	var landing: Dictionary = hit.call(turn)
+	check(landing.has("position") and absf(Vector3(landing.position).y - anchor.y - float(profile.landing_y)) < 0.015,
+		"the turning landing has collision at the exact height of the first flight's highest tread")
+	for point: Vector2 in [Vector2(2.75, 5), Vector2(5.25, 9.5)]:
+		var leg: Dictionary = hit.call(point)
+		check(leg.has("position") and Vector3(leg.position).y < anchor.y + 2.95,
+			"the cutout is open above each flight")
+	var inside_corner: Dictionary = hit.call(Vector2(4.75, 6))
+	check(inside_corner.has("collider") and deck.is_ancestor_of(inside_corner.collider),
+		"the L opening keeps solid floor in the inside corner")
+	built.free()
+
+
+func _check_shared_stair_landing() -> void:
+	var outer := Site.Math.rectangle_points(Rect2(0, 0, 16, 12))
+	var rooms: Array[Dictionary] = []
+	for level in 3:
+		rooms.append({"level": level, "points": outer, "floor": 0, "ceiling": 0, "items": []})
+	var storeys := PackedFloat32Array([3, 3, 3])
+	var first := {"id": 1, "a": Vector2(2.75, 2.25), "turn": Vector2(2.75, 9.5), "b": Vector2(7, 9.5), "width": 1.5}
+	var other := {"id": 2, "a": Vector2(14.25, 9.5), "b": Vector2(8.25, 9.5), "width": 1.75}
+	var plan := {"flights": {0: [first, other]}, "next_id": 3}
+	var profiles := Site.Rooms.stair_profiles(rooms, plan, {}, storeys)
+	check(not profiles.has("error"), "two flights may end on the same landing " + str(profiles.get("error", "")))
+	if profiles.has("error"): return
+	var landings := Site.Rooms.shared_stair_landings(profiles[0][1], profiles, 2)
+	check(landings.size() == 1 and landings[0].level == 1
+		and Geometry2D.is_point_in_polygon(Vector2(7.625, 9.5), landings[0].area),
+		"the preview shows the actual common floor between the two exits")
+	var blocked := other.merged({"b": Vector2(7.5, 9.5)}, true)
+	var blocked_plan := {"flights": {0: [first, blocked]}, "next_id": 3}
+	check(Site.Rooms.stair_profiles(rooms, blocked_plan, {}, storeys).has("error"),
+		"a second flight cannot take away the landing at the first exit")
+	var next := other.merged({"a": other.b, "b": other.a}, true)
+	var next_plan := {"flights": {0: [first], 1: [next]}, "next_id": 3}
+	var next_profiles := Site.Rooms.stair_profiles(rooms, next_plan, {}, storeys)
+	check(not next_profiles.has("error") and Site.Rooms.shared_stair_landings(next_profiles[1][0], next_profiles, 2).size() == 1,
+		"one stair can continue upstairs from the arrival landing of the previous flight")
+	next_plan.flights[1] = [next.merged({"a": blocked.b}, true)]
+	check(Site.Rooms.stair_profiles(rooms, next_plan, {}, storeys).has("error"),
+		"the entry to an upper flight cannot cross the cutout of the floor beneath it")
+	var layout := {"walls": outer, "deck": outer}
+	var built := Site.Rooms.build(rooms.slice(0, 2), plan, {}, outer, storeys, layout)
+	check(built != null, "the shared landing and both flights build")
+	if built == null: return
+	var anchor := Vector3(153, 20, 153)
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	var deck := built.get_node("ПерекрытиеВторогоЭтажа")
+	var space := built.get_world_3d().direct_space_state
+	for x: float in [7.1, 7.625, 8.15]:
+		var floor := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			anchor + Vector3(x, 3.08, 9.5), anchor + Vector3(x, 2.90, 9.5)))
+		check(floor.has("collider") and deck.is_ancestor_of(floor.collider),
+			"the shared landing is continuous between the flights")
+	built.free()
+
+
+func _check_room_arch() -> void:
+	var rooms := [
+		{"points": Site.Math.rectangle_points(Rect2(0, 0, 4, 5)), "floor": 0, "ceiling": 0, "items": []},
+		{"points": Site.Math.rectangle_points(Rect2(4, 0, 4, 5)), "floor": 0, "ceiling": 0, "items": []}]
+	var wall: Dictionary = Site.Rooms.shared_walls(rooms, 0)[0]
+	var opening := Site.Rooms.passage_options(rooms, wall)
+	var door := opening.merged({"door": 1}, true)
+	check(Site.Rooms.set_passage(rooms, wall, door).is_empty()
+		and not rooms[wall.owners[0]].passages[0].has("top_shape"),
+		"rectangular doors keep their previous room data")
+	var arch := opening.merged({"width": 1.8, "top_shape": Site.Plot.TOP_ARCH}, true)
+	check(Site.Rooms.passage_error(rooms, wall, arch.merged({"door": 1}, true)).contains("арку"),
+		"an open arch and a swinging leaf cannot occupy the same opening")
+	check(Site.Rooms.set_passage(rooms, wall, arch).is_empty() and Site.Rooms.passage_options(rooms, wall) == arch,
+		"shared-wall data stores the chosen arch profile")
+	var moved := Site.Rooms.shift_shared_wall(rooms, wall, 0.5, [], true)
+	check(moved.has("rooms") and Site.Rooms.passage_options(moved.rooms, moved.wall) == arch,
+		"the arch keeps its profile when its wall moves")
+	var built := Site.Rooms.build(rooms, {})
+	check(built != null, "the arched room partition builds")
+	if built == null: return
+	var anchor := Vector3(154, 20, 154)
+	built.position = anchor
+	root.add_child(built)
+	await physics_frame
+	await physics_frame
+	var space := built.get_world_3d().direct_space_state
+	var across := func(height: float, offset: float) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			anchor + Vector3(3.70, height, 2.5 + offset), anchor + Vector3(4.30, height, 2.5 + offset)))
+	check(across.call(1.0, 0.0).is_empty() and across.call(2.05, 0.0).is_empty(),
+		"both the passage and the curved space under the crown are empty")
+	check(not across.call(2.05, 0.78).is_empty() and not across.call(2.27, 0.0).is_empty(),
+		"the curved shoulder and the lintel retain collision")
 	built.free()
 
 
@@ -1492,6 +2504,7 @@ func _check_closed_contour_rounding(site: Site) -> void:
 		return
 	var house := rounded.node as Node3D
 	site.props.add_child(house)
+	check(not house.has_node("PlotFloor2"), "An empty legacy upper contour must not create a deck under the roof")
 	var door_wall := house.get_node("ContourWall0") as Node3D
 	var center: float = Site.Plot.placed_opening_options(door_wall, 1.0).center
 	check(Site.Plot.placed_opening_kind(door_wall) == Site.Plot.WALL_DOOR

@@ -41,8 +41,10 @@ static func errors(document: Dictionary) -> Array[String]:
 	var groups: Variant = document.get("groups", [])
 	if not groups is Array: return ["Некорректный список групп схемы."]
 	var kinds := {}
+	var rows := {}
 	for row in document.nodes:
 		kinds[str(row.id)] = str(row.kind)
+		rows[str(row.id)] = row
 	var seen := {}
 	var membership := {}
 	for group in groups:
@@ -69,7 +71,7 @@ static func errors(document: Dictionary) -> Array[String]:
 				if not member in members or not port is int or str(socket.get("label", "")).strip_edges().is_empty():
 					return ["У порта группы должны быть название и внутренний блок."]
 				var kind := str(kinds[member])
-				var limit := Model.inputs(kind) if side == "inputs" else int(Model.output(kind))
+				var limit := Model.inputs(kind, rows[member]) if side == "inputs" else int(Model.output(kind))
 				var endpoint := Vector2i(members.find(member), port)
 				if port < 0 or port >= limit or endpoints.has(endpoint): return ["Некорректный внутренний порт группы."]
 				endpoints[endpoint] = true

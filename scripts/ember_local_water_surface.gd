@@ -16,6 +16,7 @@ const SHARED_PARAMETERS := [
 ]
 
 @export var water_depth := 0.0
+@export var water_active := true
 
 var _material: ShaderMaterial
 var _bounds: AABB
@@ -25,7 +26,7 @@ var _has_contacts := false
 
 
 func _ready() -> void:
-	if Engine.is_editor_hint():
+	if Engine.is_editor_hint() or not water_active:
 		set_process(false)
 		return
 	var source := get_active_material(0) as ShaderMaterial
@@ -56,6 +57,7 @@ func _ready() -> void:
 
 
 func water_surface_sample(point: Vector3) -> Dictionary:
+	if not water_active: return {"wet": false}
 	var local := to_local(point)
 	var center := _bounds.get_center()
 	var radii := Vector2(_bounds.size.x, _bounds.size.z) * 0.5

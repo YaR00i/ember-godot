@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1_effect"]
+
+[resource]
+script = ExtResource("1_effect")
+effect_id = "spill_oil"
+display_name = "Разлить масло"
+description = "Покрывает сухую клетку маслом. Если его поджечь, огонь пройдёт по связанному маслу."
+operation = 3
+add_cell_tags = PackedStringArray("oil")
+remove_cell_tags = PackedStringArray("dry_leaves")
+ui_color = Color(0.94, 0.68, 0.31, 1)

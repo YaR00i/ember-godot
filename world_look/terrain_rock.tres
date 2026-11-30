@@ -1,6 +1,6 @@
-[gd_resource type="Terrain3DTextureAsset" format=3]
+[gd_resource type="Terrain3DTextureAsset" format=3 uid="uid://bolg5frq51rkf"]
 
-[ext_resource type="Texture2D" path="res://ember_assets/rock-painted-calm-v2-albedo-height.png" id="albedo"]
+[ext_resource type="Texture2D" uid="uid://bc072wwo7t8qh" path="res://ember_assets/rock-painted-calm-v2-albedo-height.png" id="albedo"]
 [ext_resource type="Texture2D" path="res://world_look/neutral_ground_normal.res" id="normal"]
 
 [resource]
@@ -8,4 +8,4 @@ name = "Ember painted rock"
 id = 2
 albedo_texture = ExtResource("albedo")
 normal_texture = ExtResource("normal")
-uv_scale = 0.4166667
+uv_scale = 0.069

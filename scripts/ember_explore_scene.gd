@@ -161,6 +161,9 @@ func _spawn_player(ts: float) -> void:
 	)
 	if not target_region.is_empty():
 		player.position = _map.region_world(target_region) + spawn_lift
+		var arrival := _map.find_region(target_region)
+		if arrival != null and arrival.kind == "arrival":
+			player.face_direction(-arrival.global_basis.z)
 		_arrival_guard_region = target_region
 	elif saved_spawn is Vector3:
 		player.position = _recover_companion_spawn(saved_spawn, progress.flags)
@@ -502,4 +505,4 @@ func _exit_tree() -> void:
 
 
 func _progress() -> EmberExploreState:
-	return get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
+	return get_node_or_null("/root/EmberExploreProgress") as EmberExploreState if is_inside_tree() else null

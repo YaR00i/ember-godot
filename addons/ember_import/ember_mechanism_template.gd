@@ -7,8 +7,8 @@ const Groups = preload("res://scripts/ember_mechanism_groups.gd")
 const BINDINGS := ["target", "crate", "clearance", "stop", "waypoints"]
 const SETTINGS := ["id", "kind", "label", "position", "offset", "seconds", "settle",
 	"return_on_off", "start_closed", "socket_item", "hold_seconds", "presence_tag",
-	"pulse_count", "required_weight", "character_weight", "pull_acceleration",
-	"companion_hero_id", "companion_completion_flag", "companion_latch"]
+	"pulse_count", "input_count", "active_required", "reset_on_wrong", "required_weight", "character_weight", "pull_acceleration",
+	"companion_hero_id", "companion_completion_flag", "companion_latch", "property_rule", "quest_binding"]
 
 @export var title := ""
 @export var document: Dictionary = {}
@@ -62,7 +62,7 @@ func instantiate_document() -> Dictionary:
 			if requirements[field] < 1 or requirements[field] > (16 if field == "waypoints" else 1):
 				return {}
 		if not requirements.is_empty(): row["template_requirements"] = requirements.duplicate()
-		source_nodes.append({"id": key, "kind": kind})
+		source_nodes.append(row.duplicate(true))
 		row["id"] = "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
 		ids[key] = row.id
 		if Model.needs_object(kind):

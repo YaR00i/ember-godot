@@ -4,6 +4,7 @@ extends Node3D
 const GridShader := preload("res://shaders/ember_combat_surface_grid.gdshader")
 const SubmergedGridShader := preload("res://shaders/ember_combat_submerged_grid.gdshader")
 const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
+const SURFACE_MESH_GROUP := &"ember_battle_grid_surface"
 
 var surface_root: Node3D
 var arena_transform := Transform3D.IDENTITY
@@ -62,6 +63,9 @@ func _ready() -> void:
 			_terrain.set_battle_grid_overlay(material, _bounds)
 	for prop in get_tree().get_nodes_in_group(&"ember_solid_surface"):
 		_track_prop(prop)
+	for node in get_tree().get_nodes_in_group(SURFACE_MESH_GROUP):
+		if surface_root.is_ancestor_of(node):
+			_track_mesh(node as MeshInstance3D)
 	get_tree().node_added.connect(_node_added)
 
 
@@ -195,7 +199,10 @@ func _node_added(node: Node) -> void:
 func _track_prop(prop: Node) -> void:
 	if not is_inside_tree() or not is_instance_valid(prop) or not is_instance_valid(surface_root): return
 	if not prop.is_in_group(&"ember_solid_surface") or not surface_root.is_ancestor_of(prop): return
-	var visual := prop.get_node_or_null("Mesh") as MeshInstance3D
+	_track_mesh(prop.get_node_or_null("Mesh") as MeshInstance3D)
+
+
+func _track_mesh(visual: MeshInstance3D) -> void:
 	if visual == null or visual.mesh == null or _props.has(visual.get_instance_id()): return
 	var box := visual.global_transform * visual.get_aabb()
 	if not _bounds.intersects(Rect2(Vector2(box.position.x, box.position.z), Vector2(box.size.x, box.size.z)), true): return

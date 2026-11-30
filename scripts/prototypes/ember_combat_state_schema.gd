@@ -67,6 +67,14 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 				if authored != null and not checked_statuses.has(status_id):
 					checked_statuses[status_id] = true
 					for error in authored.call("validation_errors"): errors.append("Статус %s: %s" % [status_id, error])
+		var carried: Variant = unit.get("carriedItems", {})
+		if not carried is Dictionary or (unit.get("team") != "enemy" and not carried.is_empty()):
+			errors.append("Боец %s: личные расходники должны принадлежать врагу." % unit_id)
+		else:
+			for item_id in carried:
+				if not item_id is String or str(item_id).strip_edges().is_empty() \
+						or not carried[item_id] is int or int(carried[item_id]) <= 0:
+					errors.append("Боец %s: некорректный запас расходника." % unit_id)
 		if typeof(unit.get("actions", null)) != TYPE_ARRAY:
 			errors.append("Боец %s: actions должен быть Array." % unit_id)
 	if state.has("grid"):

@@ -40,6 +40,7 @@ var _impact_queued := false
 var _release_velocity := Vector3.ZERO
 var _release_spin := Vector3.ZERO
 var _carry_visual_bottom := 0.0
+var _parameter_effects := {}
 var crate_action := ""
 var crate_action_phase := 0.0
 var _crate_carry_reverse := false
@@ -165,6 +166,7 @@ func restore_progress() -> void:
 	if int(row.get("count",0)) <= 0 or str(row.get("mapId", map_id)) != map_id:
 		queue_free()
 		return
+	_refresh_item_parameters()
 	if is_instance_valid(_suspension):
 		# The intact rope supplies the authoritative placement. Older saves
 		# can still contain the loose crate from before the hoist was installed.
@@ -176,6 +178,11 @@ func restore_progress() -> void:
 	if not settings.is_empty(): _authored_transform.origin = Records.vector(settings.returnOrigin)
 	var destination:=Records.vector(row.position)
 	var rotation_radians := Records.vector(row.rotation)
+	if is_in_socket():
+		global_position = destination
+		global_rotation = rotation_radians
+		_park_socket_item()
+		return
 	if not row.has("carrierHeroId"):
 		var map := _physics_map()
 		var rope_shape := crate_box() if _attached_rope != null else null
@@ -244,7 +251,7 @@ func _check_spawn_condition() -> void:
 		refresh_availability()
 
 func restore_carrier(actor: Node3D) -> void:
-	if not carryable or not is_item_available(): return
+	if not carryable or not is_item_available() or is_in_socket(): return
 	if actor == null:
 		_clear_carrier()
 		collision_layer = 4; collision_mask = 1 | 4
@@ -263,6 +270,9 @@ func restore_carrier(actor: Node3D) -> void:
 
 func refresh_availability() -> void:
 	if combat_suspended:return
+	if is_in_socket():
+		_park_socket_item()
+		return
 	visible = is_item_available()
 	collision_layer = 4 if visible and not is_carried() else 0
 	if not visible:
@@ -282,6 +292,7 @@ func _request_physics_support(point:Vector3)->void:
 
 func _physics_process(_delta: float) -> void:
 	if combat_suspended:return
+	if is_in_socket(): return
 	if not is_item_available():
 		_check_spawn_condition()
 		return
@@ -459,7 +470,91 @@ func is_carried() -> bool:
 	return _carrier != null and is_instance_valid(_carrier.get_ref())
 
 func can_pick_up() -> bool:
-	return not is_instance_valid(_suspension) and not _awaiting_landing
+	return not is_instance_valid(_suspension) and not _awaiting_landing and not is_in_socket()
+
+
+func is_in_socket() -> bool:
+	return progress_state != null and not str(progress_state.world_items.get(pickup_id, {}).get("socketId", "")).is_empty()
+
+
+func item_parameters() -> Dictionary:
+	return progress_state.world_items.get(pickup_id, {}).get("properties", {}) if progress_state != null else {}
+
+
+func change_carried_parameter(actor: Node3D, rule: Dictionary) -> bool:
+	if not is_carried() or _carrier.get_ref() != actor or not Records.Parameters.rule_is_valid(rule):
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if row.is_empty(): return false
+	var current := item_parameters()
+	var properties := Records.Parameters.with_assignment(current, rule)
+	if properties == current: return true
+	row.properties = properties
+	_refresh_item_parameters()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func dock_carried_item(actor: Node3D, socket: String, pose: Transform3D) -> bool:
+	if not is_carried() or _carrier.get_ref() != actor or socket.is_empty() or not pose.is_finite():
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if int(row.get("count", 0)) <= 0: return false
+	_clear_carrier()
+	global_transform = pose
+	row.socketId = socket
+	capture_progress()
+	_park_socket_item()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func undock_item(actor: Node3D, socket: String) -> bool:
+	if not is_instance_valid(actor) or progress_state == null or actor.has_meta("ember_carried_item"):
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if row.get("socketId", "") != socket or socket.is_empty(): return false
+	row.erase("socketId")
+	restore_carrier(actor)
+	if has_node("Pickup"): get_node("Pickup").refresh_runtime_binding()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func _park_socket_item() -> void:
+	freeze = true
+	visible = true
+	collision_layer = 0
+	collision_mask = 0
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	if has_node("Pickup"): get_node("Pickup").refresh_runtime_binding()
+
+
+func _refresh_item_parameters() -> void:
+	var visual := get_node_or_null("ItemVisual")
+	if visual == null: return
+	var values := item_parameters()
+	if visual.has_method("apply_item_parameters"): visual.apply_item_parameters(values)
+	var wanted := Records.Parameters.effects(values)
+	for property in _parameter_effects.keys():
+		var active: Dictionary = _parameter_effects[property]
+		var effect: Node = active.node
+		if is_instance_valid(effect) and active.scene == wanted.get(property): continue
+		if is_instance_valid(effect):
+			var parent := effect.get_parent()
+			if parent != null: parent.remove_child(effect)
+			effect.queue_free()
+		_parameter_effects.erase(property)
+	for property in wanted:
+		if _parameter_effects.has(property): continue
+		var effect := wanted[property].instantiate()
+		if not effect is Node3D:
+			if effect != null: effect.free()
+			continue
+		effect.name = "ParameterEffect_" + property
+		visual.add_child(effect, true, Node.INTERNAL_MODE_BACK)
+		_parameter_effects[property] = {"node": effect, "scene": wanted[property]}
 
 func suspension_origin() -> Vector3:
 	return _suspension_origin
@@ -637,6 +732,7 @@ func resume_after_combat(at: Vector3,carrier: Node3D=null) -> void:
 	else:
 		collision_mask = 1 | 4
 		refresh_availability()
+	_refresh_item_parameters()
 	capture_progress()
 
 func _toggle_carry(actor: Node3D, animate := true) -> String:

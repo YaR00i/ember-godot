@@ -11,6 +11,8 @@ const SMOLDER_SOIL := 11
 const SNOW := 12
 const VISUAL_COVERS := {"crystallized": CRYSTAL, "smoldering_ground": SMOLDER, "smoldering_soil": SMOLDER_SOIL, "snow_covered": SNOW}
 const FIRE_PATCHES := &"ember_authored_fire_patches"
+const ICE_PATCHES := &"ember_authored_ground_ice"
+const THAWED_ICE := &"ember_battle_thawed_ice"
 const FIRE_BATTLE_AREA := &"ember_fire_battle_area"
 const Paving := preload("res://content/terrain_materials/paving.tres")
 const Soil := preload("res://content/terrain_materials/soil_grain.tres")
@@ -82,6 +84,54 @@ static func set_fire_battle_area(map: Node3D, area: Rect2) -> void:
 	for patch in map.get_tree().get_nodes_in_group(FIRE_PATCHES):
 		if map.is_ancestor_of(patch):
 			patch.refresh_fire_battle_area()
+
+
+static func set_thawed_ice(map: Node3D, cells: Dictionary, world_to_grid := Transform3D.IDENTITY) -> void:
+	if not is_instance_valid(map) or not map.is_inside_tree():
+		return
+	var mask := {} if cells.is_empty() else {"cells": cells, "worldToGrid": world_to_grid}
+	if map.get_meta(THAWED_ICE, {}) == mask:
+		return
+	if mask.is_empty():
+		map.remove_meta(THAWED_ICE)
+	else:
+		map.set_meta(THAWED_ICE, mask)
+	for patch in map.get_tree().get_nodes_in_group(ICE_PATCHES):
+		if map.is_ancestor_of(patch):
+			patch.refresh_battle_ice()
+
+
+static func mask_ice_decal(source: Texture2D, decal: Decal, mask: Dictionary) -> Texture2D:
+	if mask.is_empty():
+		return source
+	var to_grid: Transform3D = mask.worldToGrid * decal.global_transform
+	var cells: Dictionary = mask.cells
+	var origin := to_grid * Vector3(-decal.size.x * 0.5, 0.0, -decal.size.z * 0.5)
+	var across := to_grid.basis.x * decal.size.x
+	var down := to_grid.basis.z * decal.size.z
+	var bounds := Rect2(Vector2(origin.x, origin.z), Vector2.ZERO)
+	for corner in [origin + across, origin + down, origin + across + down]:
+		bounds = bounds.expand(Vector2(corner.x, corner.z))
+	var overlaps := false
+	for cell: Vector2i in cells:
+		if bounds.grow(0.5).has_point(Vector2(cell)):
+			overlaps = true
+			break
+	if not overlaps:
+		return source
+	var image := source.get_image()
+	var size := image.get_size()
+	var step_x := across / float(size.x)
+	var step_y := down / float(size.y)
+	for y in size.y:
+		var sample := origin + step_y * (y + 0.5) + step_x * 0.5
+		for x in size.x:
+			if cells.has(Vector2i(Vector2(sample.x, sample.z).round())):
+				image.set_pixel(x, y, Color.TRANSPARENT)
+			sample += step_x
+	if image.has_mipmaps():
+		image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 
 static func painted_at(map: Node3D, unit: float, point: Vector3, kind: int) -> bool:

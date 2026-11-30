@@ -169,8 +169,9 @@ static func _hearth_fits(rooms: Array, index: int, item: Dictionary, windows: Ar
 			return false
 		var access := _room_access(rooms, i, Rooms.outline(above), [], profiles)
 		if access.reserved.any(func(clear: Rect2): return clear.intersects(area)): return false
-	for profile: Dictionary in profiles.values():
-		if int(profile.level) >= level and area.grow(0.12).intersects(profile.hole): return false
+	for profile in Rooms.all_stair_profiles(profiles):
+		if int(profile.level) >= level and Rooms.stair_profile_holes(profile).any(func(hole: Rect2): return area.grow(0.12).intersects(hole)):
+			return false
 	return is_finite(Rooms.flue_roof_y(roof_faces, area))
 
 
@@ -355,15 +356,16 @@ static func _room_access(rooms: Array, index: int, outline: PackedVector2Array,
 			if Geometry2D.is_point_in_polygon(at, outline) or _edge_distance(at, outline) <= 0.05:
 				anchors.append(at)
 				reserved.append(Rect2(at - Vector2.ONE * 0.65, Vector2.ONE * 1.30))
-	for stair: Dictionary in profiles.values():
+	for stair in Rooms.all_stair_profiles(profiles):
 		var bottom: bool = level == stair.level and index == stair.owners[0]
 		var top: bool = level == stair.level + 1 and index == stair.owners[1]
 		if not bottom and not top:
 			continue
 		var area: PackedVector2Array = stair.bottom if bottom else stair.top
 		reserved.append(Rooms.bounds(area).grow(Rooms.STAIR_ITEM_MARGIN))
-		stairs.append(stair.hole)
-		if bottom: stair_work.append(stair.hole.grow(0.50))
+		for hole in Rooms.stair_profile_holes(stair):
+			stairs.append(hole)
+			if bottom: stair_work.append(hole.grow(0.50))
 		var direction: Vector2 = (stair.b - stair.a).normalized()
 		anchors.append(stair.a - direction * 0.85 if bottom else stair.b + direction * 0.85)
 	return {"anchors": anchors, "reserved": reserved, "doors": doors, "stairs": stairs, "stair_work": stair_work}

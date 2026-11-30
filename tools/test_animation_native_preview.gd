@@ -62,6 +62,11 @@ func run() -> void:
 			var motion: AnimationPlayer = panel._review_motion
 			var clip := motion.get_animation(clip_id)
 			var model_id: String = panel._review.model_catalog.title_for(panel._review_models.get_item_metadata(i))
+			if panel._review_models.get_item_metadata(i) == Catalog.ActorAnimations.MIRA_MODEL:
+				var volume := panel._review_skeleton.get_node_or_null("MiraWristVolume")
+				if volume == null or volume.get_script() != Catalog.WristVolume:
+					fail("Mira's animation preview did not load the gameplay wrist modifier")
+					return
 			if motion.assigned_animation != clip_id or not is_equal_approx(motion.current_animation_position, at) or motion.is_playing() or Vector3(panel.yaw, panel._orbit_pitch, panel.distance) != orbit or panel._camera_pan != pan or panel._review_model_id != model_id:
 				fail("Model switch lost clip, time, playback or camera: " + model_id)
 				return

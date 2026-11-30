@@ -1,0 +1,507 @@
+extends "res://scripts/ember_explore_scene.gd"
+
+const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
+const FieldEncounter := preload("res://scripts/ember_field_encounter.gd")
+const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
+const RoomType := preload("res://scenes/ember_dungeon/dungeon_room_type.gd")
+const PressureCache := preload("res://scenes/ember_dungeon/dungeon_pressure_cache.gd")
+enum GalleryMode { SEEDED, DRY, WET }
+const MIN_SEED := 1
+const MAX_SEED := 2147483647
+const ROOM_LABELS := ["Вход", "", "Развилка", "", "", "Выход", "", ""]
+const BRANCH_LABELS := {Layout.STANDARD_SLOT: "Обычный бой", Layout.HARD_SLOT: "Сложный бой"}
+const BRANCH_COLORS := {Layout.STANDARD_SLOT: Color("#62bab1"), Layout.HARD_SLOT: Color("#e79965")}
+
+@export var battle_room_types: Array[RoomType] = []
+@export var side_room_types: Array[RoomType] = []
+
+@export_group("Награда развилки по умолчанию")
+@export var standard_branch_reward: Array[String] = ["meat_bun"]
+@export var hard_branch_reward: Array[String] = ["meat_bun", "qingxin_tea"]
+
+static var next_seed := 0
+static var next_gallery_mode: int = GalleryMode.SEEDED
+
+var run_seed := 1
+var plan: Dictionary
+var hosts: Array[FieldEncounter] = []
+var room_specs: Array[Dictionary] = []
+var gallery_mode: int = GalleryMode.SEEDED
+var _room_labels := ROOM_LABELS.duplicate()
+var _room_types: Array[RoomType] = []
+var _encounters: Array[EmberEncounterResource] = []
+var _fight_slots: Array[int] = []
+var _setup_error := ""
+var gates: Array[StaticBody3D] = []
+var cleared_count := 0
+var chosen_branch_slot := -1
+var completed := false
+var _status: Label
+var _seed_input: LineEdit
+var _gallery_picker: OptionButton
+var _floor_material: StandardMaterial3D
+var _wall_material: StandardMaterial3D
+var _gate_material: StandardMaterial3D
+var _mark_material: StandardMaterial3D
+var _restarting := false
+
+func _enter_tree() -> void:
+	var progress := _progress()
+	EmberMapTransition.enable_test_mode(progress)
+	if not progress.reset_new_game():
+		push_error("Dungeon playtest cannot initialize the existing Start Game resource.")
+	progress.set_active_hero_ids(["protagonist", "mira"], false)
+	run_seed = _choose_seed()
+	gallery_mode = next_gallery_mode
+	next_gallery_mode = GalleryMode.SEEDED
+	_prepare_rooms()
+	plan = Layout.generate(run_seed, room_specs)
+	_floor_material = _material(Color("#464b58"))
+	_wall_material = _material(Color("#646475"))
+	_gate_material = _material(Color("#bc7761"))
+	_mark_material = _material(Color("#3b8d8e"))
+	_build_floor_and_walls()
+	_install_rooms()
+
+func _ready() -> void:
+	super._ready()
+	_install_controls()
+	print("Dungeon playtest: seed=%d layout=v%d loop=%s rooms=%s" % [run_seed, Layout.REVISION, plan.loop, _room_labels])
+
+func _prepare_rooms() -> void:
+	var battle_types := battle_room_types.filter(func(recipe: RoomType) -> bool: return recipe != null)
+	var side_types := side_room_types.filter(func(recipe: RoomType) -> bool: return recipe != null)
+	var tiers: Array[int] = []
+	for recipe: RoomType in battle_types:
+		tiers.append(recipe.difficulty)
+	var draw := Layout.choose_room_types(run_seed, tiers, side_types.size())
+	_room_types.resize(ROOM_LABELS.size())
+	if draw.battles.is_empty():
+		_setup_error = "Нужны четыре типа боевых комнат, включая обычный и сложный."
+	for index in draw.battles.size():
+		_room_types[Layout.FIGHT_ROOMS[index]] = battle_types[draw.battles[index]]
+	if draw.side >= 0:
+		_room_types[Layout.STORAGE_SLOT] = side_types[draw.side]
+	for slot in _room_types.size():
+		var recipe := _room_types[slot]
+		if recipe == null:
+			if slot == Layout.STORAGE_SLOT and _setup_error.is_empty():
+				_setup_error = "Назначьте карточку боковой комнаты."
+			room_specs.append(Layout.DEFAULT_SPEC)
+			continue
+		_room_labels[slot] = recipe.title
+		var field_size := Vector2i.ZERO
+		var field_span := Vector2i.ZERO
+		if slot in Layout.FIGHT_ROOMS:
+			var host := _instantiate_encounter(recipe, slot)
+			if host != null:
+				var field := _encounters.back().battlefield as EmberBattlefieldResource
+				field_size = Vector2i(field.width, field.height)
+				field_span = Vector2i((Vector2(field_size) * host.cell_size).ceil())
+		var spec := recipe.constraints(field_size, field_span)
+		spec["type"] = recipe.resource_path
+		room_specs.append(spec)
+
+func _instantiate_encounter(recipe: RoomType, slot: int) -> FieldEncounter:
+	var usable: Array[PackedScene] = recipe.encounter_scenes.filter(func(scene: PackedScene) -> bool: return scene != null)
+	var pick := ("%d/%d" % [run_seed, slot]).hash()
+	var node: Node = usable[pick % usable.size()].instantiate() if not usable.is_empty() else null
+	var host := node as FieldEncounter
+	var encounter := EmberEncounterCatalog.definition(host.encounter_id) if host != null else null
+	if encounter == null or encounter.battlefield == null:
+		_setup_error = "Укажите боевую площадку для комнаты «%s»." % recipe.title
+		if node != null:
+			node.free()
+		return null
+	hosts.append(host)
+	_encounters.append(encounter)
+	_fight_slots.append(slot)
+	return host
+
+func _choose_seed() -> int:
+	if next_seed > 0:
+		var seed_to_use := next_seed
+		next_seed = 0
+		return seed_to_use
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--dungeon-seed="):
+			var value := argument.trim_prefix("--dungeon-seed=")
+			if _valid_seed(value):
+				return int(value)
+	return randi_range(MIN_SEED, MAX_SEED)
+
+func _valid_seed(value: String) -> bool:
+	return value.is_valid_int() and int(value) >= MIN_SEED and int(value) <= MAX_SEED
+
+func _point(cell: Vector2i, height := 0.0) -> Vector3:
+	return Vector3(cell.x + 0.5, height, cell.y + 0.5)
+
+func _build_floor_and_walls() -> void:
+	var floor_cells: Dictionary = plan.floor
+	var boundary := {}
+	var geometry := get_node("Map/Geometry") as Node3D
+	for cell: Vector2i in floor_cells:
+		for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var neighbour: Vector2i = cell + direction
+			if not floor_cells.has(neighbour):
+				boundary[neighbour] = true
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "Floors"
+	geometry.add_child(floor_body)
+	var wall_body := StaticBody3D.new()
+	wall_body.name = "Walls"
+	geometry.add_child(wall_body)
+	_build_horizontal_runs(floor_body, floor_cells, 0.0, 0.36, 0.36, _floor_material)
+	_build_horizontal_runs(wall_body, boundary, 1.08, 1.08, 3.2, _wall_material)
+
+func _build_horizontal_runs(
+	body: StaticBody3D, cells: Dictionary, top: float, visible_height: float,
+	collision_height: float, material: StandardMaterial3D
+) -> void:
+	for start: Vector2i in cells:
+		if cells.has(start + Vector2i.LEFT):
+			continue
+		var length := 1
+		while cells.has(start + Vector2i(length, 0)):
+			length += 1
+		var midpoint := _point(start) + Vector3.RIGHT * (length - 1) * 0.5
+		var mesh := _add_box_mesh(body, midpoint + Vector3.UP * (top - visible_height / 2.0),
+			Vector3(length, visible_height, 1.0), material)
+		if top == 0.0:
+			mesh.add_to_group(SurfaceGrid.SURFACE_MESH_GROUP)
+		var hit_top := top if visible_height == collision_height else collision_height
+		_add_shape(body, midpoint + Vector3.UP * (hit_top - collision_height / 2.0),
+			Vector3(length, collision_height, 1.0))
+
+func _install_rooms() -> void:
+	var props := get_node("Map/Props") as Node3D
+	var regions := get_node("Map/Regions") as Node3D
+	var rooms: Array[Dictionary] = plan.rooms
+	var entry := EmberRegion.new()
+	entry.name = "Entry"
+	entry.kind = "player_start"
+	entry.region_id = "entry"
+	entry.map_id = map_id
+	entry.position = _point(rooms[0].center)
+	regions.add_child(entry)
+
+	for index in range(hosts.size()):
+		var host := hosts[index]
+		var slot := _fight_slots[index]
+		var room: Dictionary = rooms[slot]
+		var field_span := Vector2(8, 6)
+		var encounter := _encounters[index]
+		if encounter != null and encounter.battlefield != null:
+			field_span = Vector2(encounter.battlefield.width, encounter.battlefield.height) * host.cell_size
+		host.position = _point(room.center) - Vector3(field_span.x, 0, field_span.y) * 0.5
+		if room.pool.has_area():
+			_install_gallery(host, encounter.battlefield, room, _room_labels[slot])
+		host.battle_seed = 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
+		host.restart_battle_session = _restart_after_defeat
+		host.battle_returned.connect(_on_fight_returned.bind(index))
+		var guide := host.get_node_or_null("Guide")
+		if guide != null:
+			guide.free()
+		var battle_entry := host.get_node("BattleEntry") as Area3D
+		battle_entry.position.x = room.bounds.position.x + 1.8 - host.position.x
+		battle_entry.position.z = room.center.y - host.position.z
+		var entry_shape := battle_entry.get_node("Shape") as CollisionShape3D
+		var trigger := BoxShape3D.new()
+		trigger.size = Vector3(0.9, 2.0, room.size.y)
+		entry_shape.shape = trigger
+		battle_entry.monitoring = slot in Layout.BATTLE_STAGES[0] and _setup_error.is_empty()
+		props.add_child(host)
+		gates.append(_add_gate(props, room.gate, "Gate%d" % (index + 1)))
+
+	for slot: int in Layout.BRANCH_SLOTS:
+		var index := _fight_slots.find(slot)
+		if index >= 0:
+			_install_branch_sign(props, rooms[slot].sign, slot, _encounters[index])
+
+	var storage: Dictionary = rooms[Layout.STORAGE_SLOT]
+	var side_recipe := _room_types[Layout.STORAGE_SLOT]
+	if side_recipe != null and side_recipe.pressure_cache:
+		var cache := PressureCache.build(map_id, side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT))
+		cache.position = _point(storage.center + storage.cache)
+		cache.rotation.y = 0.0 if storage.cache_facing > 0 else PI
+		props.add_child(cache)
+	elif side_recipe != null:
+		var chest := PressureCache.make_chest(map_id, side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT))
+		chest.position = _point(storage.center + storage.cache)
+		regions.add_child(chest)
+	for index in range(rooms.size()):
+		var recipe := _room_types[index]
+		var color := recipe.accent if recipe != null else _mark_material.albedo_color
+		var accent := _material(color)
+		var center: Vector2i = rooms[index].center
+		var label_at := center + Vector2i(-2, -3)
+		var title: String = _room_labels[index]
+		if rooms[index].pool.has_area():
+			title = _gallery_title(title, room_is_wet(rooms[index]))
+		_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
+		_add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
+		var light := OmniLight3D.new()
+		light.position = _point(center + Vector2i(1, -3), 2.4)
+		light.light_color = color.lightened(0.54)
+		light.light_energy = 0.5
+		light.omni_range = 7.0
+		props.add_child(light)
+
+	var exit_zone := Area3D.new()
+	exit_zone.name = "RunExit"
+	exit_zone.collision_layer = 0
+	exit_zone.collision_mask = 2
+	exit_zone.position = _point(rooms[Layout.EXIT_SLOT].center, 0.8)
+	_add_shape(exit_zone, Vector3.ZERO, Vector3(3.2, 1.6, 3.2))
+	exit_zone.body_entered.connect(_on_exit)
+	props.add_child(exit_zone)
+	_add_box_mesh(props, _point(rooms[Layout.EXIT_SLOT].center, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
+
+func _add_gate(props: Node3D, cell: Vector2i, gate_name: String) -> StaticBody3D:
+	var gate := StaticBody3D.new()
+	gate.name = gate_name
+	gate.position = _point(cell) - Vector3.RIGHT * 0.45
+	props.add_child(gate)
+	_add_box_mesh(gate, Vector3.UP * 0.67, Vector3(0.32, 1.34, 3.04), _gate_material)
+	_add_shape(gate, Vector3.UP * 1.55, Vector3(0.32, 3.1, 3.04))
+	return gate
+
+func _branch_reward(slot: int) -> Array[String]:
+	var recipe := _room_types[slot]
+	if recipe != null:
+		var loot := recipe.reward_for_seed(run_seed, slot)
+		if not loot.is_empty():
+			return loot
+	return hard_branch_reward if slot == Layout.HARD_SLOT else standard_branch_reward
+
+func _install_branch_sign(props: Node3D, cell: Vector2i, slot: int, encounter: EmberEncounterResource) -> void:
+	var enemies := PackedStringArray()
+	for enemy_id in encounter.enemy_unit_ids:
+		var unit := EmberCombatUnitCatalog.definition(enemy_id)
+		enemies.append(str(unit.get("name", enemy_id)))
+	var items := PackedStringArray()
+	for item_id in _branch_reward(slot):
+		var item := EmberItemCatalog.definition(item_id)
+		items.append(str(item.get("nameRu", item.get("name", item_id))))
+	var color: Color = BRANCH_COLORS[slot]
+	var material := _material(color)
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 0.32
+	_add_box_mesh(props, _point(cell, 0.025), Vector3(1.9, 0.045, 1.8), material)
+	var title := "%s\n%s\nСундук — %s" % [BRANCH_LABELS[slot], " + ".join(enemies), "\n".join(items)]
+	var label := _add_label(props, _point(cell, 1.35), title, color.lightened(0.65))
+	label.name = "BranchSign%d" % slot
+	label.font_size = 44
+	label.pixel_size = 0.0055
+	label.no_depth_test = true
+	label.visibility_range_end = 18.0
+
+func room_is_wet(room: Dictionary) -> bool:
+	return room.pool.has_area() and (gallery_mode == GalleryMode.WET
+		or (gallery_mode == GalleryMode.SEEDED and room.wet))
+
+func _gallery_title(title: String, wet: bool) -> String:
+	return "%s с водой" % title if wet else "%s · сухо" % title
+
+func _install_gallery(host: FieldEncounter, source: EmberBattlefieldResource, room: Dictionary, title: String) -> void:
+	var pool: Rect2i = room.pool
+	var wet := room_is_wet(room)
+	var field := source.duplicate() as EmberBattlefieldResource
+	var terrain := source.terrain_kinds.duplicate()
+	var groups := source.groups.duplicate()
+	for index in terrain.size():
+		if terrain[index] == EmberBattlefieldResource.TerrainKind.WET:
+			terrain[index] = EmberBattlefieldResource.TerrainKind.NEUTRAL
+			if index < groups.size():
+				groups[index] = ""
+	field.terrain_kinds = terrain
+	field.groups = groups
+	field.display_name = _gallery_title(title, wet)
+	field.preview_intro = "Вода проводит разряд. Вдоль стен есть сухой проход." if wet \
+		else "Каменная преграда закрывает часть поля."
+	host.battlefield_override = field
+	if not wet:
+		return
+	var surface := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(pool.size) * host.cell_size
+	var water := _material(Color("#29768e"))
+	water.roughness = 0.26
+	plane.material = water
+	surface.name = "GalleryPool"
+	surface.mesh = plane
+	var exact := Vector2(pool.position) + Vector2(pool.size) / 2.0
+	surface.position = Vector3(exact.x * host.cell_size, 0.018, exact.y * host.cell_size)
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	surface.add_to_group(SurfaceGrid.SURFACE_MESH_GROUP)
+	host.add_child(surface)
+	host.wet_surface_path = NodePath("GalleryPool")
+
+func _install_controls() -> void:
+	var panel := PanelContainer.new()
+	panel.position = Vector2(18, 18)
+	var skin := StyleBoxFlat.new()
+	skin.bg_color = Color(0.05, 0.08, 0.13, 0.94)
+	skin.set_corner_radius_all(8)
+	skin.content_margin_left = 12
+	skin.content_margin_right = 12
+	skin.content_margin_top = 8
+	skin.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", skin)
+	$CanvasLayer.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 8)
+	panel.add_child(content)
+	_status = Label.new()
+	_status.add_theme_font_size_override("font_size", 22)
+	content.add_child(_status)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	content.add_child(row)
+	_seed_input = LineEdit.new()
+	_seed_input.text = str(run_seed)
+	_seed_input.placeholder_text = "Сид"
+	_seed_input.tooltip_text = "Сид карты. Введите число и нажмите «Запустить»."
+	_seed_input.max_length = 10
+	_seed_input.custom_minimum_size.x = 132
+	_seed_input.text_submitted.connect(func(_value: String) -> void: _start_entered_seed())
+	row.add_child(_seed_input)
+	_add_button(row, "Запустить", _start_entered_seed)
+	_add_button(row, "Новый сид", _new_seed)
+	_gallery_picker = OptionButton.new()
+	_gallery_picker.name = "DungeonGalleryMode"
+	_gallery_picker.add_item("Галерея по сиду", GalleryMode.SEEDED)
+	_gallery_picker.add_item("Сухая галерея", GalleryMode.DRY)
+	_gallery_picker.add_item("Галерея с водой", GalleryMode.WET)
+	_gallery_picker.select(gallery_mode)
+	_gallery_picker.tooltip_text = "Выберите вариант и нажмите «Запустить», чтобы сравнить один и тот же сид."
+	_gallery_picker.visible = plan.rooms.any(func(room: Dictionary) -> bool: return room.pool.has_area())
+	content.add_child(_gallery_picker)
+	var guide := Label.new()
+	guide.text = "WASD — ходить   ·   F — действие   ·   I — сумка"
+	guide.modulate = Color("#b9c9da")
+	content.add_child(guide)
+	_update_status()
+
+func _add_button(parent: Control, label: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = label
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(action)
+	parent.add_child(button)
+
+func _update_status() -> void:
+	if not _setup_error.is_empty():
+		_status.text = _setup_error
+		return
+	var total := Layout.BATTLE_STAGES.size()
+	_status.text = "Забег завершён · %d/%d" % [cleared_count, total] if completed \
+		else "Подземелье · бои %d/%d" % [cleared_count, total]
+
+func _start_entered_seed() -> void:
+	var value := _seed_input.text.strip_edges()
+	if _valid_seed(value):
+		_restart(int(value), _gallery_picker.selected)
+	else:
+		_status.text = "Сид должен быть числом от 1 до 2147483647"
+
+func _new_seed() -> void:
+	var candidate := randi_range(MIN_SEED, MAX_SEED - 1)
+	_restart(candidate if candidate < run_seed else candidate + 1, _gallery_picker.selected)
+
+func _restart_after_defeat() -> void:
+	_restart(run_seed, gallery_mode, true)
+
+func _restart(seed_to_use: int, mode: int = gallery_mode, abandon_fight := false) -> void:
+	if _restarting or (_progress().combat_party_locked and not abandon_fight):
+		return
+	_restarting = true
+	next_seed = seed_to_use
+	next_gallery_mode = mode
+	var result := get_tree().reload_current_scene()
+	if result == OK:
+		if abandon_fight:
+			EmberCombatTransition.abandon_active_encounter()
+		return
+	next_seed = 0
+	next_gallery_mode = GalleryMode.SEEDED
+	_restarting = false
+	_status.text = "Не удалось перезапустить забег"
+
+func _on_fight_returned(victory: bool, index: int) -> void:
+	if not victory or not _setup_error.is_empty() or cleared_count >= Layout.BATTLE_STAGES.size():
+		return
+	var slot := _fight_slots[index]
+	var active_stage: Array = Layout.BATTLE_STAGES[cleared_count]
+	if slot not in active_stage:
+		return
+	for active_slot: int in active_stage:
+		var active_host := hosts[_fight_slots.find(active_slot)]
+		active_host.get_node("BattleEntry").set_deferred("monitoring", false)
+	gates[index].queue_free()
+	if slot in Layout.BRANCH_SLOTS:
+		_resolve_branch(slot)
+	cleared_count += 1
+	if cleared_count < Layout.BATTLE_STAGES.size():
+		for next_slot: int in Layout.BATTLE_STAGES[cleared_count]:
+			var next_host := hosts[_fight_slots.find(next_slot)]
+			next_host.get_node("BattleEntry").set_deferred("monitoring", true)
+	_update_status()
+
+func _resolve_branch(slot: int) -> void:
+	chosen_branch_slot = slot
+	var skipped_slot := Layout.HARD_SLOT if slot == Layout.STANDARD_SLOT else Layout.STANDARD_SLOT
+	var props := get_node("Map/Props") as Node3D
+	_add_gate(props, plan.rooms[skipped_slot].approach_gate, "SkippedBranchGate")
+	var skipped_sign := props.get_node("BranchSign%d" % skipped_slot) as Label3D
+	skipped_sign.text = "%s\nПроход закрыт" % BRANCH_LABELS[skipped_slot]
+	skipped_sign.modulate = Color("#bbc0cc")
+	var chest := PressureCache.make_chest(map_id, _branch_reward(slot))
+	chest.name = "BranchReward"
+	chest.region_id = "branch_reward"
+	chest.position = _point(plan.rooms[slot].reward)
+	get_node("Map/Regions").add_child(chest)
+	chest.refresh_chest_visual(1.0)
+
+func _on_exit(body: Node3D) -> void:
+	if body is EmberPlayer and _setup_error.is_empty() and cleared_count == Layout.BATTLE_STAGES.size():
+		completed = true
+		_update_status()
+
+func _material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.92
+	return material
+
+func _add_box_mesh(parent: Node3D, at: Vector3, size: Vector3, material: StandardMaterial3D) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = material
+	node.mesh = mesh
+	node.position = at
+	parent.add_child(node)
+	return node
+
+func _add_shape(parent: CollisionObject3D, at: Vector3, size: Vector3) -> void:
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collider.shape = shape
+	collider.position = at
+	parent.add_child(collider)
+
+func _add_label(parent: Node3D, at: Vector3, title: String, color: Color) -> Label3D:
+	var label := Label3D.new()
+	label.text = title
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 38
+	label.outline_size = 12
+	label.pixel_size = 0.007
+	label.modulate = color
+	label.position = at
+	label.visibility_range_end = 21.0
+	parent.add_child(label)
+	return label

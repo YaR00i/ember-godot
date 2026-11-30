@@ -147,6 +147,7 @@ func play_on(motion: AnimationPlayer, skeleton: Skeleton3D, scene_path: String, 
 	playing = motion
 	_source_animation = motion.assigned_animation
 	_skeleton = skeleton
+	preload("humanoid_clavicles.gd").install(skeleton)
 	_path = target_path
 	_rig = Profile.describe_rig(skeleton)
 	_prepared = prepared

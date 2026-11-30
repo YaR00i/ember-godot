@@ -6,6 +6,7 @@ const Profile = preload("res://scripts/ember_character_outline.gd")
 var _visual: Visual
 var _fields: Dictionary = {}
 var _body: VBoxContainer
+var _finishes := {}
 var _view: OptionButton
 var _status: Label
 var _save_button: Button
@@ -33,6 +34,10 @@ func setup(visual: Visual) -> void:
 	_view.add_item("Весь персонаж")
 	_view.item_selected.connect(_frame_preview)
 	_body.add_child(_view)
+	var clothing := Button.new()
+	clothing.text = "Одежда и фурнитура…"
+	clothing.pressed.connect(_edit_clothing)
+	_body.add_child(clothing)
 	var title := Label.new()
 	title.text = "Обводка"
 	_body.add_child(title)
@@ -70,6 +75,100 @@ func setup(visual: Visual) -> void:
 	_save_button.disabled = true
 
 
+func _edit_clothing() -> void:
+	var slots := _visual.clothing_slots()
+	if slots.is_empty():
+		_status.text = "В этом облике нет материалов одежды."
+		return
+	_view.select(1)
+	_frame_preview(1)
+	var dialog := AcceptDialog.new()
+	dialog.title = "Одежда и фурнитура"
+	dialog.ok_button_text = "Готово"
+	dialog.exclusive = false
+	var panel := VBoxContainer.new()
+	dialog.add_child(panel)
+	var select := OptionButton.new()
+	var ids := slots.keys()
+	ids.sort()
+	for id in ids: select.add_item(id)
+	panel.add_child(select)
+	var options := HBoxContainer.new()
+	panel.add_child(options)
+	var fields := {}
+	var labels := ["Шероховатость","Металличность","Блеск волокон"]
+	var state := {"loading":false}
+	var auto_fibre := CheckBox.new()
+	auto_fibre.text = "Авто"
+	for i in Profile.FINISH_KEYS.size():
+		var key: String = Profile.FINISH_KEYS[i]
+		var row := HBoxContainer.new()
+		var caption := Label.new()
+		caption.text = labels[i]
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var spin := SpinBox.new()
+		spin.min_value = 0.0
+		spin.max_value = 1.0
+		spin.step = 0.01
+		if key == "fabric_sheen":
+			auto_fibre.tooltip_text = "Подбирать блеск волокон по шероховатости."
+			row.add_child(auto_fibre)
+			auto_fibre.toggled.connect(func(enabled):
+				spin.editable = not enabled
+				if state.loading: return
+				var id: String = ids[select.selected]
+				if not _finishes.has(id): _finishes[id] = {}
+				_finishes[id][key] = -1.0 if enabled else spin.value
+				_preview())
+		row.add_child(caption)
+		row.add_child(spin)
+		panel.add_child(row)
+		fields[key] = spin
+		spin.value_changed.connect(func(value):
+			if state.loading: return
+			var id: String = ids[select.selected]
+			if not _finishes.has(id): _finishes[id] = {}
+			_finishes[id][key] = value
+			_preview())
+	var fill := func(_index: int):
+		state.loading = true
+		var id: String = ids[select.selected]
+		for key in fields:
+			var value: float = _finishes.get(id,{}).get(key,slots[id][key])
+			if key == "fabric_sheen":
+				auto_fibre.button_pressed = value < 0.0
+				fields[key].editable = value >= 0.0
+				if value < 0.0: value = smoothstep(0.64,0.86,_finishes.get(id,{}).get("finish_roughness",slots[id].finish_roughness))
+			fields[key].value = value
+		state.loading = false
+	select.item_selected.connect(fill)
+	for preset in Profile.FINISH_PRESETS:
+		var button := Button.new()
+		button.text = preset
+		button.pressed.connect(func():
+			var values := {}
+			for i in Profile.FINISH_KEYS.size():
+				values[Profile.FINISH_KEYS[i]] = Profile.FINISH_PRESETS[preset][i]
+			_finishes[ids[select.selected]] = values
+			fill.call(select.selected)
+			_preview())
+		options.add_child(button)
+	var restore := Button.new()
+	restore.text = "Вернуть материал модели"
+	restore.pressed.connect(func():
+		_finishes.erase(ids[select.selected])
+		fill.call(select.selected)
+		_preview())
+	panel.add_child(restore)
+	fill.call(0)
+	add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered(Vector2i(415,245))
+	# Leave the character visible while adjusting a surface.
+	dialog.position.x = 16
+
+
 func _row(caption: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	var text := Label.new()
@@ -104,6 +203,7 @@ func _add_color(key: StringName, caption: String) -> void:
 
 func _fill(values: Dictionary) -> void:
 	_loading = true
+	_finishes = values.get("finishes",{}).duplicate(true)
 	for key in _fields:
 		var field: Control = _fields[key]
 		if field is SpinBox:
@@ -116,7 +216,7 @@ func _fill(values: Dictionary) -> void:
 func _preview() -> void:
 	if _loading:
 		return
-	var values := {}
+	var values := {"finishes": _finishes}
 	for key in _fields:
 		var field: Control = _fields[key]
 		values[key] = field.value / 100.0 if field is SpinBox else field.color

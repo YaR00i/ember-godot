@@ -12,6 +12,7 @@ const Daylight := preload("res://world_look/daylight.tscn")
 const WaterShader := preload("res://world_look/water.gdshader")
 const REGION_SIZE := 256
 const CONTROL_HOLE := 4
+const CELLS_PER_METRE := EmberTerrainPilotResource.CELLS_PER_BLOCK
 
 
 static func create(source: EmberTerrainPilotResource, id: String, path: String, directory: String) -> Error:
@@ -32,7 +33,8 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 	tree.root.add_child(terrain)
 	var water_height := 0
 	for level: int in source.water_levels: water_height = maxi(water_height, level)
-	var count := await _fill_regions(terrain, source, tree)
+	var size := Vector2i(source.width / float(CELLS_PER_METRE), source.depth / float(CELLS_PER_METRE))
+	var count := await _fill_regions(terrain, source, size, tree)
 	terrain.data.save_directory(directory)
 	if count != _saved_regions(directory):
 		terrain.free()
@@ -43,15 +45,17 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 	var ocean := ShaderMaterial.new()
 	ocean.shader = WaterShader
 	ocean.set_shader_parameter("terrain_clipmap", true)
-	ocean.set_shader_parameter("sea_level", float(water_height))
-	var half := Vector2(source.width, source.depth) * 0.5
+	ocean.set_shader_parameter("sea_level", float(water_height) / CELLS_PER_METRE)
+	var half := Vector2(size) * 0.5
 	ocean.set_shader_parameter("_water_center", half)
 	ocean.set_shader_parameter("_water_half_size", half)
 	terrain.ocean_material = ocean
 	terrain.ocean_enabled = water_height > 0
 	terrain.ocean_mesh_lods = 6
 
-	var root := _scene(id, source, terrain)
+	var center_sample := floori(source.width * 0.5) + floori(source.depth * 0.5) * source.width
+	var height_at_start := float(source.heights[center_sample]) / CELLS_PER_METRE
+	var root := _scene(id, terrain, size, height_at_start)
 	var packed := PackedScene.new()
 	var result := packed.pack(root)
 	root.free()
@@ -61,8 +65,8 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 	return result
 
 
-static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource, tree: SceneTree) -> int:
-	var regions := Vector2i(ceili(float(source.width) / REGION_SIZE), ceili(float(source.depth) / REGION_SIZE))
+static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource, size: Vector2i, tree: SceneTree) -> int:
+	var regions := Vector2i(ceili(float(size.x + 1) / REGION_SIZE), ceili(float(size.y + 1) / REGION_SIZE))
 	var heights_source := source.heights
 	var materials := source.top_materials
 	for rz in regions.y:
@@ -75,11 +79,13 @@ static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource,
 				for x in REGION_SIZE:
 					var world := begin + Vector2i(x, z)
 					var data_index := (x + z * REGION_SIZE) * 4
-					if world.x >= source.width or world.y >= source.depth:
+					if world.x > size.x or world.y > size.y:
 						control_data.encode_u32(data_index, CONTROL_HOLE)
 						continue
-					var index := world.x + world.y * source.width
-					height_data.encode_float(data_index, heights_source[index])
+					var source_x := mini(world.x * CELLS_PER_METRE, source.width - 1)
+					var source_z := mini(world.y * CELLS_PER_METRE, source.depth - 1)
+					var index := source_x + source_z * source.width
+					height_data.encode_float(data_index, float(heights_source[index]) / CELLS_PER_METRE)
 					var texture := 1 if materials[index] == 3 else 0
 					control_data.encode_u32(data_index, texture << 27)
 			var maps: Array[Image] = [
@@ -90,7 +96,7 @@ static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource,
 	return regions.x * regions.y
 
 
-static func _scene(id: String, source: EmberTerrainPilotResource, terrain: Terrain3D) -> Node3D:
+static func _scene(id: String, terrain: Terrain3D, size: Vector2i, height_at_start: float) -> Node3D:
 	var root := Node3D.new()
 	root.name = "EmberLocation"
 	root.set_script(Exploration)
@@ -117,8 +123,8 @@ static func _scene(id: String, source: EmberTerrainPilotResource, terrain: Terra
 	marker.set("region_id", id + "_start")
 	marker.set("map_id", id)
 	marker.set("kind", "player_start")
-	var center := Vector2i(source.width / 2, source.depth / 2)
-	marker.position = Vector3(center.x, source.heights[center.x + center.y * source.width] + 0.2, center.y)
+	var center := Vector2(size) * 0.5
+	marker.position = Vector3(center.x, height_at_start + 0.2, center.y)
 	_owned(regions, marker, root)
 	var lighting := Daylight.instantiate()
 	_owned(root, lighting, root)

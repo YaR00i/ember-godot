@@ -108,6 +108,10 @@ metadata/extras = {
 "workshop_weapon_version": 1.0
 }
 
+[node name="AimTip" type="Marker3D" parent="Посох · Мира"]
+position = Vector3(0, 0.405, 0)
+metadata/workshop_weapon_role = "Aim.Tip"
+
 [node name="Grip_Primary · Посох · Мира" type="Node3D" parent="Посох · Мира" unique_id=977550181]
 metadata/extras = {
 "workshop_weapon_anchor": true,

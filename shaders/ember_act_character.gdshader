@@ -6,11 +6,35 @@ render_mode cull_disabled, specular_disabled;
 uniform sampler2D base_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform vec4 base_factor = vec4(1.0);
 uniform float alpha_cutoff = 0.5;
+uniform bool opaque_base = false;
 // 0: clothing and accessories, 1: body skin, 2: face, 3: facial drawing, 4: scalp.
 uniform int surface_role = 0;
 uniform float shade_center = 0.43;
 uniform float shade_width = 0.46;
 uniform float reflection_strength = 0.04;
+// Author-space glTF properties for garments. A negative channel means no map.
+uniform bool clothing_finish = false;
+uniform float finish_roughness : hint_range(0.0,1.0) = 1.0;
+uniform float finish_metallic : hint_range(0.0,1.0) = 0.0;
+uniform float fabric_sheen : hint_range(-1.0,1.0) = -1.0;
+uniform vec4 cloth_uv = vec4(1.0,1.0,0.0,0.0);
+uniform vec4 cloth_uv2 = vec4(1.0,1.0,0.0,0.0);
+uniform sampler2D rough_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D metal_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D occlusion_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D orm_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform int rough_channel = -1;
+uniform int metal_channel = -1;
+uniform int occlusion_channel = -1;
+uniform bool use_orm = false;
+uniform bool packed_occlusion = false;
+uniform bool occlusion_uv2 = false;
+uniform float normal_depth = 0.0;
+varying float material_metal;
+varying float material_fibre;
+varying float material_occlusion;
+varying vec3 weave_tangent;
 uniform float iris_catchlight = 0.0;
 uniform sampler2D iris_highlight_pattern : hint_default_black, filter_linear_mipmap, repeat_disable;
 uniform bool iris_highlight_overlay = false;
@@ -19,10 +43,10 @@ uniform float cheek_height = -0.057;
 uniform float cheek_offset = 0.043;
 uniform float skin_cast_shadow_mix : hint_range(0.0, 1.0) = 1.0;
 
-instance uniform vec3 hair_head_right = vec3(1.0, 0.0, 0.0);
-instance uniform vec3 hair_head_up = vec3(0.0, 1.0, 0.0);
-instance uniform vec3 hair_head_origin = vec3(0.0);
-instance uniform float hair_world_per_metre = 1.0;
+instance uniform vec3 hair_head_right : instance_index(0) = vec3(1.0, 0.0, 0.0);
+instance uniform vec3 hair_head_up : instance_index(1) = vec3(0.0, 1.0, 0.0);
+instance uniform vec3 hair_head_origin : instance_index(2) = vec3(0.0);
+instance uniform float hair_world_per_metre : instance_index(3) = 1.0;
 varying vec3 face_point;
 varying vec3 face_normal;
 const vec3 SKIN_SHADOW_TINT = vec3(1.0, 0.80, 0.71);
@@ -43,8 +67,15 @@ void vertex() {
 	}
 }
 
+float channel_value(vec4 value, int channel) {
+	if (channel == 4) { return dot(value.rgb, vec3(1.0/3.0)); }
+	return value[clamp(channel,0,3)];
+}
+
 void fragment() {
-	vec4 base = texture(base_texture, UV) * base_factor;
+	vec2 uv = clothing_finish ? UV * cloth_uv.xy + cloth_uv.zw : UV;
+	vec4 base = texture(base_texture, uv) * base_factor;
+	if (opaque_base) { base.a = 1.0; }
 	ALBEDO = base.rgb;
 	if (iris_highlight_overlay) {
 		base.a *= 1.0 - iris_main_highlight_mask(UV);
@@ -77,6 +108,34 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	weave_tangent = TANGENT;
+	material_metal = 0.0;
+	material_fibre = 0.0;
+	material_occlusion = 1.0;
+	if (clothing_finish) {
+		float rough = finish_roughness;
+		material_metal = finish_metallic;
+		vec2 ao_uv = occlusion_uv2 ? UV2 * cloth_uv2.xy + cloth_uv2.zw : uv;
+		if (use_orm) {
+			vec3 orm = texture(orm_map,uv).rgb;
+			if (packed_occlusion) { material_occlusion = occlusion_uv2 ? texture(orm_map,ao_uv).r : orm.r; }
+			rough *= orm.g;
+			material_metal *= orm.b;
+		} else {
+			if (rough_channel >= 0) { rough *= channel_value(texture(rough_map,uv),rough_channel); }
+			if (metal_channel >= 0) { material_metal *= channel_value(texture(metal_map,uv),metal_channel); }
+		}
+		if (occlusion_channel >= 0) { material_occlusion = channel_value(texture(occlusion_map,ao_uv),occlusion_channel); }
+		if (normal_depth != 0.0) {
+			NORMAL_MAP = texture(detail_normal,uv).rgb;
+			NORMAL_MAP_DEPTH = normal_depth;
+		}
+		material_fibre = (fabric_sheen < 0.0 ? smoothstep(0.64,0.86,rough) : fabric_sheen) * (1.0-material_metal);
+		ROUGHNESS = clamp(rough,0.04,1.0);
+		METALLIC = material_metal * 0.72;
+		AO = material_occlusion;
+		EMISSION *= mix(0.42,1.0,material_occlusion);
+	}
 }
 
 void light() {
@@ -84,7 +143,34 @@ void light() {
 	float facing = dot(normal, LIGHT);
 	bool face = surface_role == 2 || surface_role == 3;
 	float rim = act_local_rim(normal, VIEW, LIGHT);
-	if (!LIGHT_IS_DIRECTIONAL) {
+	if (clothing_finish) {
+		vec3 h = LIGHT + VIEW;
+		h *= inversesqrt(max(dot(h,h),0.0001));
+		float nh = max(0.0,dot(normal,h));
+		float nv = clamp(dot(normal,VIEW),0.0,1.0);
+		float gloss = 1.0-ROUGHNESS;
+		float lobe = pow(nh,exp2(2.0 + 6.5 * gloss));
+		float polished = smoothstep(0.23,0.62,lobe);
+		float highlight = mix(lobe,polished,0.67 * gloss);
+		vec3 dye = ALBEDO / max(max(ALBEDO.r,max(ALBEDO.g,ALBEDO.b)),0.025);
+		vec3 spec_color = mix(vec3(1.0),mix(dye,vec3(1.0),0.22),material_metal);
+		float dielectric = mix(0.035,0.62,gloss*gloss) * (1.0-0.96*material_fibre);
+		float reflection = mix(dielectric,1.8,material_metal);
+		float fibre = material_fibre * pow(1.0-nv,2.5) * smoothstep(-0.12,0.55,facing);
+		// A broad, elongated reflection follows the UV weave on smoother textiles.
+		float across_thread = dot(h,weave_tangent);
+		float silk = material_fibre * gloss*gloss * pow(nh,7.0)
+			* exp2(-75.0*across_thread*across_thread) * smoothstep(0.0,0.30,facing);
+		float band = smoothstep(0.20,0.63,facing);
+		float diffuse = mix(0.09,0.78,band) * smoothstep(-0.17,0.08,facing);
+		float pocket = mix(0.66,1.0,material_occlusion);
+		float metal_band = smoothstep(0.68-0.13*ROUGHNESS,0.77+0.12*ROUGHNESS,nh);
+		metal_band *= material_metal * smoothstep(0.02,0.33,facing);
+		DIFFUSE_LIGHT += diffuse * (1.0-0.54*material_metal) * pocket * ATTENUATION * LIGHT_COLOR / PI;
+		SPECULAR_LIGHT += (spec_color*highlight*reflection*smoothstep(-0.03,0.28,facing)
+			+ dye*metal_band*0.36 + mix(vec3(0.035),ALBEDO,0.45)*fibre*0.65
+			+ mix(vec3(0.50),dye,0.4)*silk*2.6) * pocket * ATTENUATION * LIGHT_COLOR / PI;
+	} else if (!LIGHT_IS_DIRECTIONAL) {
 		float diffuse = act_local_diffuse(facing) * (face ? 0.55 : 0.68);
 		vec3 edge = rim * (face ? 0.04 : 0.27) * act_local_dye(ALBEDO, 0.45);
 		DIFFUSE_LIGHT += (vec3(diffuse) + edge) * ATTENUATION * LIGHT_COLOR / PI;

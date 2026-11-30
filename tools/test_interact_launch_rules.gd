@@ -32,6 +32,7 @@ func _run() -> int:
 	_write_fixtures(errors)
 	_test_pure_contract(errors)
 	_test_editor_contract(errors)
+	_test_hero_authoring_roundtrip(errors)
 	await _test_runtime_contract(errors)
 	_restore_fixture(PRIMARY_ID, old_primary)
 	_restore_fixture(FALLBACK_ID, old_fallback)
@@ -45,6 +46,7 @@ func _run() -> int:
 	print("  typed bool/string condition routes primary/fallback through one Interact")
 	print("  one-shot is consumed only after successful primary completion")
 	print("  aborted dialogue and fallback route do not consume completion flag")
+	print("  assigned hero gates F and enter; scene save, reopen and history preserve the choice")
 	return 0
 
 
@@ -120,6 +122,15 @@ func _test_editor_contract(errors: Array[String]) -> void:
 	var once := editor.find_child("Field_one_shot", true, false) as CheckBox
 	var completion := editor.find_child("Field_completion_flag_id", true, false) as LineEdit
 	var activation := editor.find_child("Field_activation_mode", true, false) as OptionButton
+	var performer := editor.find_child("Field_required_hero_id", true, false) as OptionButton
+	if performer == null or performer.get_item_text(0) != "Любой герой":
+		errors.append("Inspector has no hero selector")
+	else:
+		for index in performer.item_count:
+			if performer.get_item_metadata(index) == "mira":
+				performer.select(index)
+		if editor._values().get("required_hero_id") != "mira":
+			errors.append("chosen hero was lost from the editor draft")
 	if condition == null or expected_row == null or expected == null or fallback_row == null or once == null or completion == null or activation == null:
 		errors.append("Inspector launch-rule controls are incomplete")
 	else:
@@ -217,6 +228,7 @@ func _test_runtime_contract(errors: Array[String]) -> void:
 		"kind": "trigger",
 		"script_id": PRIMARY_ID,
 		"activation_mode": "enter",
+		"required_hero_id": "mira",
 		"one_shot": true,
 		"completion_flag_id": "auto_launch_used",
 	}, 16.0)
@@ -225,6 +237,14 @@ func _test_runtime_contract(errors: Array[String]) -> void:
 	await process_frame
 	if auto.is_in_group("ember_interact") or not auto.monitoring or auto.collision_mask != 2:
 		errors.append("enter mode did not replace F-group with player Area monitoring")
+	if EmberSceneAuthoring.interact_values(auto).get("required_hero_id") != "mira":
+		errors.append("hero requirement was lost from scene authoring values")
+	if not auto.prompt_for("protagonist").contains("Мира"):
+		errors.append("interact prompt did not name the required hero")
+	auto._on_body_entered(player)
+	if state.flags.has("launch_primary_seen") or state.flags.has("auto_launch_used"):
+		errors.append("the wrong hero consumed the enter trigger")
+	state.set_exploration_leader("mira")
 	auto._on_body_entered(player)
 	if state.flags.get("launch_primary_seen", false) != true:
 		errors.append("body_entered did not route through the existing action sequencer")
@@ -236,6 +256,13 @@ func _test_runtime_contract(errors: Array[String]) -> void:
 	await process_frame # Monitoring changes are deferred outside Area3D signals.
 	if not auto.is_in_group("ember_interact") or auto.monitoring or auto.collision_mask != 0:
 		errors.append("switching back to F did not restore the existing interaction path")
+	state.flags.erase("launch_primary_seen")
+	state.set_exploration_leader("protagonist")
+	if player.activate_interact(auto) or state.flags.has("launch_primary_seen"):
+		errors.append("the wrong hero activated the F interaction")
+	state.set_exploration_leader("mira")
+	if not player.activate_interact(auto) or not state.flags.get("launch_primary_seen", false):
+		errors.append("the selected hero could not activate the F interaction")
 	ui.economy_state = null
 	auto.queue_free()
 	player.queue_free()
@@ -243,6 +270,41 @@ func _test_runtime_contract(errors: Array[String]) -> void:
 	ui.queue_free()
 	state.free()
 	await process_frame
+
+
+func _test_hero_authoring_roundtrip(errors: Array[String]) -> void:
+	var fixture := Node3D.new()
+	root.add_child(fixture)
+	var actions := EmberObjectInspectorActions.new()
+	var history := UndoRedo.new()
+	actions.configure(history)
+	var interact := actions.create_standalone_trigger(fixture, Vector3.ZERO)
+	var draft := EmberSceneAuthoring.interact_values(interact)
+	draft.required_hero_id = "mira"
+	if not interact.required_hero_id.is_empty():
+		errors.append("changing a draft touched the placed trigger")
+	if not actions.save_standalone(interact, draft, fixture) or interact.required_hero_id != "mira":
+		errors.append("applying the hero requirement failed")
+	if not history.undo() or not interact.required_hero_id.is_empty():
+		errors.append("undo did not restore any-hero access")
+	if not history.redo() or interact.required_hero_id != "mira":
+		errors.append("redo did not restore the hero requirement")
+	var packed := PackedScene.new()
+	var path := str(_setup.directory).path_join("hero-trigger.tscn")
+	if packed.pack(fixture) != OK or ResourceSaver.save(packed, path) != OK:
+		errors.append("could not save the hero-specific scene")
+	else:
+		var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+		var scene := reopened.instantiate() if reopened != null else null
+		var loaded := scene.get_node_or_null(fixture.get_path_to(interact)) as EmberInteract if scene != null else null
+		if loaded == null or loaded.required_hero_id != "mira":
+			errors.append("reopened scene lost the required hero")
+		if scene != null:
+			scene.free()
+	history.clear_history()
+	actions.configure(null)
+	history.free()
+	fixture.free()
 
 
 func _restore_fixture(script_id: String, document: Dictionary) -> void:

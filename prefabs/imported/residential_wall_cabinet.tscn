@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_wall_cabinet/source.glb" id="1_5vvjb"]
+
+[node name="residential_wall_cabinet" type="Node3D" unique_id=1865178595]
+metadata/ember_import_source = "res://content/mesh_models/residential_wall_cabinet/source.glb"
+metadata/ember_facade_slot = "room_decor"
+metadata/ember_facade_authoring = {
+"room_role": "cupboard",
+"title": "Навесной шкафчик"
+}
+
+[node name="Source" parent="." unique_id=1442441121 instance=ExtResource("1_5vvjb")]
+
+[editable path="Source"]

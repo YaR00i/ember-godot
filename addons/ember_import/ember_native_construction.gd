@@ -7,8 +7,9 @@ const Levels = preload("res://addons/ember_import/ember_native_level.gd")
 const Grade = preload("res://addons/ember_import/ember_native_grade_links.gd")
 const RoadFinish = preload("res://scripts/ember_native_road_finish.gd")
 const Roadside = preload("res://addons/ember_import/ember_native_roadside.gd")
-const HedgePath = preload("res://scripts/ember_hedge_path.gd")
 const Watercourse = preload("res://addons/ember_import/ember_native_watercourse.gd")
+const RunoffGrid = preload("res://world_look/ember_runoff_terrain.gd")
+const ConnectedWater = preload("res://world_look/ember_connected_water.gd")
 const Canal = preload("res://addons/ember_import/ember_native_canal.gd")
 const Rooms = preload("res://addons/ember_import/ember_native_rooms.gd")
 const RoomFurnisher = preload("res://addons/ember_import/ember_room_furnisher.gd")
@@ -17,30 +18,42 @@ const FurnishPicker = preload("res://addons/ember_import/ember_visual_library_pi
 const Facade = preload("res://addons/ember_import/ember_native_facade.gd")
 const ObjectBrush = preload("res://addons/ember_import/ember_voxel_object_brush.gd")
 const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+const ToolDock = preload("res://addons/ember_import/ember_workshop_tool_dock.gd")
 const TraversalRoute = preload("res://scripts/ember_traversal_route.gd")
 const SurfaceCursor = preload("res://addons/ember_import/ember_construction_cursor.gd")
 const TRAVERSAL_TYPES := ["route_cable", "route_vine", "route_pipe", "route_ice"]
 const ROAD_TOOLS := ["road", "curve", "parallel", "road_points", "branch", "ring"]
 const PATH_TOOLS := ["road", "curve", "parallel", "branch", "ring"]
+const ROAD_TEMPLATES := ["branch", "ring", "parallel"]
 const TERRACE_TOOLS := ["retaining_wall", "stairs"]
+const ROW_KINDS := ["hedge", "lamp", "tree", "asset"]
+const ROW_TITLES := ["Изгородь", "Фонари", "Деревья", "Из «Ассетов»"]
+const ROW_FREE_LINE := 3
+const ROW_AREA := 4
 const MAP_TOOL_GROUPS := [
-	["Дорога", "Path3D", ["road", "curve", "road_points", "branch", "ring", "parallel", "bridge", "roadside"]],
-	["Участки", "GridMap", ["lot", "quarter", "lot_fence", "hedge"]],
-	["Уровни и склоны", "PlaneMesh", ["level", "retaining_wall", "wall_road", "stairs"]],
+	["Дороги", "Path3D", ["curve", "road_points", "branch", "ring", "parallel"]],
+	["Участки", "GridMap", ["lot", "quarter", "lot_fence"]],
+	["Рельеф и проходы", "PlaneMesh", ["level", "retaining_wall", "stairs", "bridge", "wall_road", "rampart"]],
+	["Оформление", "MeshInstance3D", ["roadside"]],
 	["Вода", "MeshInstance3D", ["river", "water_level"]],
+	["Локации", "PackedScene", ["map_passage", "new_map"]],
 ]
 const FREE_MAP_TOOLS := ["road", "curve", "branch", "ring", "parallel", "road_points",
-	"river", "hedge", "stairs", "retaining_wall"]
+	"river", "stairs", "retaining_wall", "rampart"]
 const QUAY_POINTER_TOOLS := ["level", "bridge", "road", "curve", "road_points", "branch",
-	"stairs", "lot", "quarter", "house", "contour", "open_contour", "lot_fence", "approach"]
+	"stairs", "lot", "quarter", "house", "contour", "open_contour", "lot_fence", "approach", "map_passage"]
+const MapPassage := preload("res://addons/ember_import/ember_map_passage.gd")
 const ROAD_CARDS := ["Брусчатка", "Каменные плиты", "Две полосы · брусчатка", "Две полосы · плиты"]
 
 const TOOLS := {
+	"rampart": ["Крепостная стена", "MeshInstance3D"],
+	"new_map": ["Новая Terrain3D-карта", "Add"],
+	"map_passage": ["Переход на карту", "PackedScene"],
 	"traversal": ["Трассы", "Path3D"],
 	"select": ["Выбор", "ToolSelect"],
 	"select_inside": ["Выбрать дом", "ToolSelect"],
 	"road": ["Прямая", "Path3D"],
-	"curve": ["По точкам", "Curve3D"],
+	"curve": ["Дороги", "Curve3D"],
 	"ring": ["Кольцо", "Curve3D"],
 	"parallel": ["Параллельные", "Path3D"],
 	"road_points": ["Точки дороги", "ToolMove"],
@@ -48,46 +61,52 @@ const TOOLS := {
 	"bridge": ["Мост", "CSGBox3D"],
 	"river": ["Река", "Path3D"],
 	"water_level": ["Уровень озера или моря", "PlaneMesh"],
-	"level": ["Выровнять площадку", "PlaneMesh"],
+	"level": ["Площадка", "PlaneMesh"],
 	"retaining_wall": ["Подпорная стена", "CSGBox3D"],
 	"wall_road": ["Улица вдоль стены", "Path3D"],
 	"stairs": ["Лестница", "Curve3D"],
-	"lot": ["Участок", "GridMap"],
+	"lot": ["Разметить участок", "GridMap"],
 	"lot_fence": ["Ограда", "MeshInstance3D"],
-	"hedge": ["Изгородь", "Path3D"],
-	"roadside": ["Вдоль улицы", "Path3D"],
-	"quarter": ["Разбить вдоль улицы", "GridMap"],
-	"house": ["Поставить дом", "CSGBox3D"],
+	"roadside": ["Расстановка", "Path3D"],
+	"quarter": ["Предложить участки", "GridMap"],
+	"house": ["Корпус по размерам", "CSGBox3D"],
+	"house_compound": ["Корпуса и переходы", "GridMap"],
+	"house_floor": ["Разметить пол", "GridMap"],
+	"house_levels": ["Следующий этаж", "MoveUp"],
 	"contour": ["Контур дома", "GridMap"],
-	"open_contour": ["Стены и ограды", "Path3D"],
-	"wall": ["Стены", "StandardMaterial3D"],
+	"open_contour": ["Ограды", "Path3D"],
+	"wall": ["Отделка стен", "StandardMaterial3D"],
+	"facade_trim": ["Детали фасада", "MeshInstance3D"],
 	"window": ["Окна", "Window"],
 	"door": ["Двери", "MeshInstance3D"],
 	"balcony": ["Балкон", "MeshInstance3D"],
-	"roof": ["Крыша", "CSGPolygon3D"],
-	"decor": ["На стену", "OmniLight3D"],
-	"approach": ["Подход", "Curve3D"],
-	"room": ["Комнаты", "CSGBox3D"],
+	"roof": ["Форма и размеры", "CSGPolygon3D"],
+	"roof_details": ["Детали крыши", "MeshInstance3D"],
+	"decor": ["Декор на стену", "OmniLight3D"],
+	"approach": ["Дорожка и крыльцо", "Curve3D"],
+	"apron": ["Мощение вокруг дома", "GridMap"],
+	"room": ["Прямоугольная комната", "CSGBox3D"],
 	"room_contour": ["Комната по точкам", "GridMap"],
 	"room_template": ["Шаблоны комнат", "PackedScene"],
 	"room_furnish_plan": ["Обставить комнату", "MeshInstance3D"],
 	"room_platform": ["Площадка по точкам", "PlaneMesh"],
+	"room_opening": ["Двусветный зал", "ToolAddNode"],
 	"room_platform_rail": ["Ограждение площадки", "MeshInstance3D"],
-	"room_split": ["Разделить комнату", "ToolAddNode"],
-	"room_wall": ["Общая стена", "ToolMove"],
+	"room_split": ["Нож · пол и комнаты", "ToolAddNode"],
+	"room_wall": ["Сдвинуть границу", "ToolMove"],
 	"room_balcony": ["Выход на балкон", "MeshInstance3D"],
 	"room_basement_entry": ["Выход на улицу", "PackedScene"],
 	"basement_entry": ["Люк цоколя", "PackedScene"],
 	"room_finish": ["Отделка стен", "Material"],
-	"room_decor": ["На стену", "MeshInstance3D"],
+	"room_decor": ["Настенный декор", "MeshInstance3D"],
 	"room_window": ["Свет из окна", "SpotLight3D"],
 	"room_stair": ["Межэтажная лестница", "Curve3D"],
 	"room_passage": ["Проход", "MeshInstance3D"],
 	"floor": ["Пол", "GridMap"],
 	"ceiling": ["Потолок", "PlaneMesh"],
-	"furnish": ["На пол", "MeshInstance3D"],
-	"pendant": ["На потолок", "OmniLight3D"],
-	"room_surface": ["На мебель", "MeshInstance3D"],
+	"furnish": ["Мебель и предметы", "MeshInstance3D"],
+	"pendant": ["Светильники", "OmniLight3D"],
+	"room_surface": ["Предметы на мебели", "MeshInstance3D"],
 }
 const CARDS := {
 	"traversal": ["Канат", "Лиана", "Труба", "Ледяной спуск"],
@@ -106,14 +125,17 @@ const CARDS := {
 	"quarter": ["Узкие · 6 × 7 м", "Широкие · 9 × 8 м", "Свои размеры"],
 	"house": ["Узкий · 1 этаж", "Широкий · 2 этажа", "Свои размеры"],
 	"contour": ["Сетка · 1 м", "Сетка · 25 см"],
+	"house_floor": ["Сетка · 1 м", "Сетка · 25 см"],
+	"house_levels": ["Сетка · 1 м", "Сетка · 25 см"],
 	"open_contour": ["Сетка · 1 м", "Сетка · 25 см"],
 	"wall": ["Светлая штукатурка", "Тёплая терракота", "Серо-зелёная"],
 	"window": ["Прямоугольное", "Арочное", "Треугольное"],
 	"door": ["Тёплое дерево", "Сине-зелёная"],
-	"roof": Site.ROOF_TINTS,
+	"roof_details": Site.ROOF_TINTS,
 	"decor": ["Настенный фонарь"],
 	"room_contour": ["Сетка · 1 м", "Сетка · 25 см"],
 	"room_platform": ["Сетка · 1 м", "Сетка · 25 см"],
+	"room_opening": ["Сетка · 1 м", "Сетка · 25 см"],
 	"room_platform_rail": Rooms.STAIR_GUARD_STYLES,
 	"room_finish": Rooms.WALL_FINISHES,
 	"floor": ["Доски", "Камень"],
@@ -125,11 +147,14 @@ const CARDS := {
 	"pendant": ["Тёплый фонарь", "Широкий плафон"],
 }
 const INSTRUCTIONS := {
+	"rampart": "Поставь две точки на земле. Ширина и высота задают стену с проходом наверху.",
+	"new_map": "Создайте карту с готовой землёй и точкой старта.",
+	"map_passage": "Поставьте границу перехода там, где герой должен покинуть карту.",
 	"traversal": "Укажите начало и конец на поверхности. Shift + щелчок выбирает готовую трассу.",
-	"select": "Щёлкните по объекту застройки. Варианты и действия появятся снизу.",
+	"select": "Щёлкните по объекту застройки. Варианты и действия появятся справа.",
 	"select_inside": "Щёлкните по фасаду дома, у которого комнаты находятся в этой сцене.",
 	"road": "Начните на земле или на свободном конце улицы, затем поставьте вторую точку.",
-	"curve": "Поставьте точки улицы · Enter строит. Щелчок по концу готовой улицы продолжает её.",
+	"curve": "Щёлкните по земле или свободному концу, чтобы провести дорогу. Щелчок по полотну открывает правку.",
 	"ring": "Укажите центр площади и край кольца. Свободный конец улицы можно выбрать как точку стыка.",
 	"parallel": "Поставьте точки по середине коридора · Enter строит обе улицы · Esc отменяет.",
 	"road_points": "Выберите улицу в 3D. Тяните кружок для правки точки или ромб для переноса перекрёстка.",
@@ -142,53 +167,71 @@ const INSTRUCTIONS := {
 	"wall_road": "Выберите покрытие и щёлкните по верху подпорной стены. Край улицы встанет с высокой стороны.",
 	"stairs": "Поставьте два конца, а для поворота ещё и площадку между ними. Shift + щелчок выбирает лестницу для правки.",
 	"lot": "Щёлкните рядом с улицей, чтобы создать участок, или внутри готового участка, чтобы изменить его.",
-	"lot_fence": "Выбери секции и вход, затем щёлкни по участку. Вход будет со стороны улицы.",
-	"hedge": "ЛКМ ставит точки изгороди · Enter строит · Backspace убирает точку · Esc отменяет.",
-	"roadside": "Щёлкните по нужной половине улицы или краю участка. Shift + щелчок по готовому ряду открывает его для правки.",
-	"quarter": "Выберите сторону внизу и щёлкните по дороге, чтобы увидеть свободные места.",
-	"house": "Выберите дом и щёлкните внутри участка.",
+	"lot_fence": "Выберите секции во вкладке «Варианты». Enter применяет ограду, Esc возвращает к границе.",
+	"roadside": "Выберите край дороги, границу участка, свободную линию или площадь.",
+	"quarter": "Выберите сторону в параметрах и щёлкните по дороге, чтобы увидеть свободные места.",
+	"house": "Быстрая постройка дома с полом, стенами и крышей. Выберите размеры и щёлкните на участке.",
+	"house_floor": "Выберите участок. Поставьте углы пола, затем замкните контур или нажмите Enter.",
+	"house_levels": "Создайте этаж по нижнему и поправьте его контур по точкам.",
 	"open_contour": "ЛКМ ставит точки · Enter строит · Backspace убирает точку · Shift + ЛКМ выбирает готовую линию.",
 	"contour": "Выберите участок · ЛКМ ставит углы · щелчок по первому углу замыкает · Backspace убирает точку · Esc сбрасывает.",
 	"wall": "Выберите сторону стены в 3D, затем карточку отделки.",
+	"facade_trim": "Выберите дом, чтобы настроить цоколь, угловые стойки и межэтажный пояс.",
 	"window": "Щёлкните по окну для правки или по свободной стене для установки.",
 	"door": "Выберите дверь или место на стене. На верхнем этаже нужен балкон.",
-	"balcony": "Щёлкни по наружной стене второго этажа. Ширина, вылет и перила доступны снизу.",
-	"roof": "Щёлкни по дому. Внизу отдельно выбираются кровля, форма и отделка деталей.",
+	"balcony": "Щёлкни по наружной стене второго этажа. Ширина, вылет и перила доступны в настройках.",
+	"roof": "Выберите дом. Форма крыши во вкладке «Варианты», размеры в «Параметрах».",
+	"roof_details": "Выберите дом, чтобы настроить покрытие и детали крыши.",
 	"decor": "Щёлкни по предмету для правки или по свободной стене для установки.",
-	"approach": "Щёлкни по дому. Внизу можно выбрать крыльцо, козырёк и колонны или обновить подход от улицы.",
+	"approach": "Щёлкни по дому. В настройках выбираются крыльцо, козырёк, колонны и подход от улицы.",
+	"apron": "Выберите дом, чтобы уложить или сменить покрытие вдоль стен.",
 	"room": "Поставьте два угла комнаты. У соседних комнат появится проход в общей стене.",
 	"room_contour": "ЛКМ ставит углы · щелчок по первой точке замыкает · Backspace убирает точку · Esc отменяет.",
 	"room_template": "Выберите комнату для сохранения или карточку шаблона для размещения.",
 	"room_furnish_plan": "Щёлкни по комнате, выбери её назначение и посмотри расстановку.",
 	"room_platform": "2-й этаж · ЛКМ ставит углы · щелчок по первой точке замыкает · Backspace убирает точку · Esc отменяет.",
-	"room_platform_rail": "Щёлкни по ограждению в 3D и выбери его материал снизу.",
-	"room_split": "Поставь две точки на границе одной комнаты · Esc отменяет.",
-	"room_wall": "Потяни жёлтую точку поперёк стены · шаг 25 см · дверь сдвигается вместе со стеной.",
-	"room_stair": "Выбери направление снизу. Щёлкни на текущем этаже, затем на соседнем · Esc отменяет.",
-	"room_balcony": "На втором этаже щёлкни по наружной стене комнаты. Выбери балкон снизу.",
+	"room_opening": "Поставьте углы проёма · первая точка или Enter замыкает · Esc отменяет.",
+	"room_platform_rail": "Щёлкни по ограждению в 3D и выбери материал во вкладке «Варианты».",
+	"room_split": "Поставьте начало и конец разреза на краях одной области пола. Esc отменяет разрез.",
+	"room_wall": "Потяните метку поперёк границы. Соседние области пола перестроятся вместе.",
+	"room_stair": "Выбери направление в параметрах. Щёлкни на текущем этаже, затем на соседнем · Esc отменяет.",
+	"room_balcony": "На втором этаже щёлкни по наружной стене комнаты. Выбери балкон в параметрах.",
 	"room_basement_entry": "Выбери «Цоколь», затем щёлкни по наружной стене для ответной двери.",
 	"basement_entry": "Выбери участок с домом. В карточках можно поставить люк, перенести его или открыть интерьер.",
-	"room_finish": "Щёлкни по перегородке и выбери отделку снизу. Там же можно выбрать другую сторону.",
-	"room_decor": "Выбери деталь снизу, затем щёлкни по стене со стороны комнаты на нужной высоте.",
+	"room_finish": "Щёлкни по перегородке и выбери отделку во вкладке «Варианты». Там же можно выбрать другую сторону.",
+	"room_decor": "Выбери деталь во вкладке «Варианты», затем щёлкни по стене со стороны комнаты на нужной высоте.",
 	"room_window": "Щёлкни по наружной стене комнаты или по окну, чтобы задать проём и свет.",
-	"room_passage": "Щёлкни по общей стене. Ширина и отступ от жёлтой точки доступны снизу.",
-	"floor": "Выберите комнату в 3D и покрытие снизу.",
-	"ceiling": "Выберите комнату в 3D и отделку потолка снизу.",
-	"furnish": "Выберите предмет снизу и щёлкните по свободному месту на полу.",
+	"room_passage": "Щёлкни по общей стене и выбери проём, дверь или арку. Esc отменяет примерку.",
+	"house_compound": "Выбери корпус или соединение справа. Esc отменяет текущую примерку.",
+	"floor": "Выберите комнату в 3D и покрытие во вкладке «Варианты».",
+	"ceiling": "Выберите комнату в 3D и отделку потолка во вкладке «Варианты».",
+	"furnish": "Выберите предмет во вкладке «Варианты» и щёлкните по свободному месту на полу.",
 	"pendant": "Выберите светильник и щёлкните по сетке потолка.",
 	"room_surface": "Выберите предмет и наведитесь на столешницу. Щелчок ставит его на клетку.",
 }
 const FACADE_TOOLS := ["wall", "window", "door", "decor", "balcony"]
 const FACADE_PLACEMENT_TOOLS := ["window", "door", "decor"]
-const FACADE_TOOL_GROUPS := [
-	["Дом и стены", "MeshInstance3D", ["house", "wall", "contour", "open_contour", "roof"]],
-	["Окна и двери", "Window", ["window", "door"]],
-	["Балконы и детали", "OmniLight3D", ["balcony", "decor", "approach", "basement_entry"]],
-]
 const BUILD_GRID_MAJOR := 1.0
 const BUILD_GRID_FINE := 0.25
-const ROOM_PLACEMENT_TOOLS := ["furnish", "room_decor", "pendant", "room_surface"]
-const ROOM_GRID_TOOLS := ["room", "room_contour", "room_template", "room_furnish_plan", "room_platform", "room_split", "room_wall", "room_stair", "floor", "ceiling", "furnish", "pendant"]
+const CONTOUR_ROOF_LEVEL := 3
+const ROOM_PLACEMENT_TOOLS := ["furnish", "pendant", "room_decor", "room_surface"]
+const ROOM_TOOL_GROUPS := [
+	["Планировка", "GridMap", ["room", "room_contour", "room_split", "room_wall", "room_passage", "room_template", "room_window"]],
+	["Этажи и лестницы", "MoveUp", ["room_stair", "room_platform", "room_platform_rail", "room_balcony", "room_basement_entry"]],
+	["Отделка", "StandardMaterial3D", ["room_finish", "floor", "ceiling"]],
+	["Обстановка", "MeshInstance3D", ROOM_PLACEMENT_TOOLS + ["room_furnish_plan"]],
+]
+const HOUSE_TOOL_GROUPS := [
+	["Пол и этажи", "GridMap", ["house_floor", "house_levels", "house", "room_opening", "room_stair", "room_platform", "room_platform_rail"]],
+	["Стены и комнаты", "MeshInstance3D", ["contour", "room_split", "room_wall", "room", "room_contour", "room_template", "house_compound"]],
+	["Окна и двери", "Window", ["window", "door", "room_passage", "room_window"]],
+	["Крыша", "CSGPolygon3D", ["roof", "roof_details"]],
+	["Отделка", "StandardMaterial3D", ["wall", "facade_trim", "balcony", "decor", "room_finish", "floor", "ceiling", "room_balcony"]],
+	["Обстановка", "MeshInstance3D", ROOM_PLACEMENT_TOOLS + ["room_furnish_plan"]],
+	["Двор и вход", "Path3D", ["open_contour", "apron", "approach", "basement_entry", "room_basement_entry"]],
+]
+const CONTOUR_TOOLS := ["contour", "open_contour", "house_floor", "house_levels"]
+const ROOM_GRID_TOOLS := ["room", "room_contour", "room_template", "room_furnish_plan", "room_platform", "room_opening", "room_split", "room_wall", "room_stair", "floor", "ceiling", "furnish", "pendant"]
 const BRIDGE_RAILS := ["preset", "lattice", "posts", "stone", "none"]
 const OUTLINE := Color("e0bd7d")
 const SELECTED := Color("88d9af")
@@ -202,7 +245,13 @@ var _grade_area := Rect2()
 var _grade_pending := false
 var _grade_error := ""
 var _site: Site
+var _map_link_draft: Dictionary
+var _map_link_gate := Vector3.INF
+var _map_link_hover := Vector3.INF
+var _map_link_width := 3.0
 var _room_props: Node3D
+var _room_body_id := 0
+var _room_body_host := ""
 var _room_item_index := -1
 var _room_item_mode := ""
 var _room_surface_hover := {}
@@ -213,6 +262,10 @@ var _room_level := 0
 var _room_basement_depth := Rooms.STOREY_HEIGHT
 var _room_hidden_meshes: Array[VisualInstance3D] = []
 var _room_stair_start := Vector2.INF
+var _room_stair_turn := Vector2.INF
+var _room_stair_rejected_end := Vector2.INF
+var _room_stair_turning := false
+var _room_stair_id := -1
 var _room_stair_down := false
 var _room_guard_edge := -1
 var _room_stair_width := 1.5
@@ -253,22 +306,47 @@ var _furnish_picker: Window
 var _furnish_applying := false
 var _toolbar: Button
 var _left: PanelContainer
+var _left_column: VBoxContainer
+var _left_navigation: VBoxContainer
+var _compact_toggle: Button
+var _dock_open := false
+var _editor_window: Window
+var _mode_buttons: Array[Button] = []
+var _room_context: VBoxContainer
+var _room_context_name: Label
+var _room_body_row: HBoxContainer
+var _room_body_picker: OptionButton
+var _room_floor: OptionButton
+var _room_floor_levels: Array[int] = []
+var _house_parameter_folds := {}
+var _compound_mode := 0
+var _compound_selected := 0
+var _compound_edit := 0
+var _compound_corner := Vector2.INF
+var _compound_start := {}
+var _compound_preview := {}
+var _compound_width := 1.8
+var _compound_turn := false
+const COMPOUND_ROUND_MODE := 4
+const COMPOUND_RAMPART_MODE := 5
+var _rampart_width := 2.5
+var _rampart_height := 3.0
+var _rampart_gate_preview := {}
+var _compound_link_index := 0
+var _dormer_target := {}
+var _dormer_preview := {}
 var _tools: VBoxContainer
 var _bottom: PanelContainer
-var _bottom_button: Button
-var _cards: HBoxContainer
-var _variant_cards: HBoxContainer
-var _variant_scroll: ScrollContainer
-var _settings_body: VBoxContainer
-var _settings_toggle: Button
-var _parameter_visibility := {}
+var _tool_dock: ToolDock
+var _cards: VBoxContainer
+var _variant_cards: VBoxContainer
+var _actions: HBoxContainer
 var _gallery_group: ButtonGroup
 var _card_renderer: EmberVoxelPreviewRenderer
 var _card_images: Dictionary = {}
 var _card_waiting: Dictionary = {}
 var _card_buttons: Dictionary = {}
 var _opening_settings_tab := 0
-var _roof_settings_tab := 0
 var _window_controls: HFlowContainer
 var _window_draft := {}
 var _opening_card := -1
@@ -279,10 +357,10 @@ var _lantern_preview_bounds := Rect2()
 var _facade_snap := true
 var _facade_actions: HBoxContainer
 var _facade_apply: Button
+var _cancel_house_move: Button
 var _moving_opening := false
 var _quarter_actions: HFlowContainer
 var _status: Label
-var _caption: Label
 var _camera: Camera3D
 var _active := false
 var _facade_selection: Dictionary = {}
@@ -297,7 +375,14 @@ var _yard_wall_preview: Dictionary = {}
 var _wall_drag: Dictionary = {}
 var _editing_house_corners := false
 var _contour_storey := 0
+var _pending_wall_height := INF
 var _contour_floor_mode := false
+var _upper_floor_cover_mode := false
+var _upper_floor_cover_zone := "terrace"
+var _upper_floor_cover_hover := ""
+var _upper_floor_cover_regions := {}
+var _upper_floor_patch_drawing := false
+var _upper_floor_patch_draft := PackedVector2Array()
 var _redraw_upper_floor := false
 var _roof_straight_from := -1
 var _roof_straight_hover := -1
@@ -315,6 +400,10 @@ var _contour_edge := {}
 var _contour_join := {}
 var _facade_hover: Dictionary = {}
 var _mode := 0
+var _house_level := 0
+var _house_section := false
+var _house_from_lot := ""
+var _house_view: Button
 var _tool := "select"
 var _selection_options: Array[Dictionary] = []
 var _selection_target := {}
@@ -335,7 +424,6 @@ var _road_span_toggle: CheckBox
 var _road_span_support: OptionButton
 var _road_arch_count: SpinBox
 var _road_arch_count_apply: Button
-var _road_bridge_button: Button
 var _road_wall_finish: OptionButton
 var _road_arch_width: SpinBox
 var _road_arch_apply: Button
@@ -366,6 +454,7 @@ var _level_height_drag := {}
 var _level_drag_contour := PackedVector2Array()
 var _level_drag_gates: Array = []
 var _level_error := ""
+var _level_blocker := {}
 var _level_line_corner := -1
 var _level_line_boundary := PackedVector2Array()
 var _level_paving_edit := false
@@ -376,10 +465,16 @@ var _level_paving_zone := 0
 var _level_paving_drag := -1
 var _level_ring_edit := false
 var _terrace_selected: Node3D
+var _retaining_road := {}
+var _retaining_road_side := 0.0
+var _retaining_height := 0.85
 var _terrace_preview: Dictionary = {}
 var _stair_drag := -1
 var _stair_offset := Vector2.ZERO
 var _stair_points := PackedVector2Array()
+var _stair_route_lifts := PackedFloat32Array()
+var _stair_route_point := -1
+var _stair_route_drag := {}
 const RIVER_DEFAULTS := {"width_m": Watercourse.DEFAULT_WIDTH, "depth_m": Watercourse.DEFAULT_DEPTH,
 	"shore_m": Watercourse.DEFAULT_SHORE, "source_m": 0.0, "end_m": 0.0,
 	"flow": Site.Math.RIVER_DEFAULTS.flow}
@@ -391,8 +486,15 @@ var _river_id := ""
 var _river_point := -1
 var _river_level_point := -1
 var _river_width_point := -1
+var _river_section_drag := {}
+var _river_inserting := false
 var _water_bake_pid := -1
 var _river_preview := {}
+var _river_fit_preview := {}
+var _starting_water: Node3D
+var _starting_water_enabled := false
+var _starting_water_pending := false
+var _starting_water_flow_button: Button
 var _water_level_target := {}
 var _water_level_value := 0.0
 var _water_level_preview := {}
@@ -401,10 +503,15 @@ var _river_hover_host := ""
 var _river_hover_water := {}
 var _path_radii := PackedFloat32Array()
 var _snap_right_angle := false
-var _road_geometry: HFlowContainer
+var _road_geometry: VBoxContainer
+var _road_snap_button: Button
 var _corner_index := -1
 var _corner_preview := NAN
 var _road_width_preview := NAN
+var _canal_feedback := {}
+var _canal_street_widths := {}
+var _canal_street_focus := ""
+var _canal_preview_timer: Timer
 var _corner_label: Label
 var _corner_mode: OptionButton
 var _corner_radius: SpinBox
@@ -416,7 +523,7 @@ var _separate_segment := false
 var _separate_button: Button
 var _join_info: Label
 var _crossing_button: Button
-var _parallel_controls: HBoxContainer
+var _parallel_controls: HFlowContainer
 var _parallel_gap: SpinBox
 var _parallel_canal: CheckBox
 var _parallel_apply: Button
@@ -424,11 +531,13 @@ var _parallel_note: Label
 var _parallel_layout := {}
 var _grade_label: Label
 var _try_bridge_button: Button
+var _road_bridge_offer := {}
 var _grade_road := {}
 var _road_passage := {}
 var _through_preview := {}
 var _upper_crossings: Array[Dictionary] = []
 var _crossing_timer: Timer
+var _road_support_error := ""
 var _road_passage_plan: Resource
 var _grade := {}
 var _road_drag := {}
@@ -448,20 +557,44 @@ var _traversal_route_path: Path3D
 var _traversal_point := -1
 var _traversal_draft: Curve3D
 var _traversal_source: Curve3D
+var _traversal_widths := PackedFloat32Array()
+var _traversal_source_widths := PackedFloat32Array()
 var _traversal_gizmo := false
 var _points_3d_button: Button
 var _points_done_button: Button
 var _points_save_button: Button
 var _row_settings := {}
 var _row_layout := {}
+var _row_hover_settings := {}
+var _row_hover_layout := {}
+var _row_asset_catalog: Array[Dictionary] = []
 var _row_source: Node3D
+var _row_draft := {}
+var _row_context_binding := -1
 var _lot_preview: Dictionary = {}
+var _lot_outline_draft := PackedVector2Array()
+var _lot_zones: Array[Dictionary] = []
+var _lot_zone_key := []
+var _lot_zone_timer: Timer
+var _lot_corner := Vector2.INF
+var _lot_press := Vector2.INF
+var _lot_press_confirms := false
+var _lot_corner_error := ""
 var _house_outline: Dictionary = {}
+var _new_house_lot := {}
+var _new_house_outline := {}
 var _house_moving := false
 var _house_move_point := Vector2.INF
 var _lot_edit := {}
 var _lot_edit_source: Resource
 var _lot_edit_error := ""
+enum LotEdit { POINTS, INSERT, MOVE, ROTATE, ENTRANCE }
+var _lot_edit_mode := LotEdit.POINTS
+var _lot_gate_mode := 0
+var _lot_gate_index := 0
+var _lot_edit_drag := {}
+var _lot_edit_edge := {}
+var _lot_edit_motion := Transform2D.IDENTITY
 var _quarter_lots: Array[Dictionary] = []
 var _quarter_excluded := {}
 var _quarter_source: Resource
@@ -475,7 +608,17 @@ func attach(plugin: EditorPlugin, toolbar: Button) -> void:
 	_crossing_timer.one_shot = true
 	_crossing_timer.wait_time = 0.12
 	add_child(_crossing_timer)
-	_crossing_timer.timeout.connect(_measure_draft_overpass)
+	_crossing_timer.timeout.connect(_check_road_draft)
+	_canal_preview_timer = Timer.new()
+	_canal_preview_timer.one_shot = true
+	_canal_preview_timer.wait_time = 0.18
+	add_child(_canal_preview_timer)
+	_canal_preview_timer.timeout.connect(_refresh_road_drag_preview)
+	_lot_zone_timer = Timer.new()
+	_lot_zone_timer.one_shot = true
+	_lot_zone_timer.wait_time = 0.18
+	add_child(_lot_zone_timer)
+	_lot_zone_timer.timeout.connect(_build_lot_zones)
 	set_process(false)
 	_toolbar = toolbar
 	_toolbar.pressed.connect(_toggle)
@@ -483,34 +626,87 @@ func attach(plugin: EditorPlugin, toolbar: Button) -> void:
 	_left = PanelContainer.new()
 	_left.name = "EmberConstructionTools"
 	_left.theme = theme
-	var left_column := VBoxContainer.new()
-	_left.add_child(left_column)
-	for title in ["Карта", "Снаружи", "Внутри"]:
+	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left_column = VBoxContainer.new()
+	_left.add_child(_left_column)
+	var modes := HBoxContainer.new()
+	_left_column.add_child(modes)
+	for title in ["Карта", "Дом"]:
 		var mode := _button(title, "WorkshopSegmentButton")
-		mode.pressed.connect(_set_mode.bind(left_column.get_child_count()))
-		left_column.add_child(mode)
+		mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mode.pressed.connect(_set_mode.bind(_mode_buttons.size()))
+		_mode_buttons.append(mode)
+		modes.add_child(mode)
+	_install_room_context()
+	_compact_toggle = _button("Настройки", "WorkshopSegmentButton", "GuiOptionButton")
+	_compact_toggle.tooltip_text = "Параметры и варианты текущего инструмента"
+	_compact_toggle.toggle_mode = true
+	_compact_toggle.toggled.connect(_show_compact_settings)
+	_compact_toggle.hide()
+	_left_column.add_child(_compact_toggle)
+	_left_navigation = VBoxContainer.new()
+	_left_navigation.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left_column.add_child(_left_navigation)
+	_left_navigation.add_child(HSeparator.new())
+	var tool_scroll := ScrollContainer.new()
+	tool_scroll.name = "ConstructionToolList"
+	tool_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tool_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tool_scroll.follow_focus = true
+	_left_navigation.add_child(tool_scroll)
 	_tools = VBoxContainer.new()
-	left_column.add_child(_tools)
+	_tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tool_scroll.add_child(_tools)
 	_grid_toggle = CheckBox.new()
 	_grid_toggle.name = "ConstructionGridSnap"
 	_grid_toggle.text = "Привязка к сетке"
 	_grid_toggle.button_pressed = _snap_map_grid
 	_grid_toggle.toggled.connect(_set_grid_snap)
-	left_column.add_child(_grid_toggle)
+	_left_navigation.add_child(_grid_toggle)
 	_plugin.add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, _left)
 	_left.hide()
+	_tool_dock = ToolDock.new()
+	_tool_dock.name = "EmberConstructionToolDock"
+	_tool_dock.title = "Застройка"
+	_tool_dock.theme = theme
+	_editor_window = EditorInterface.get_base_control().get_window()
+	_editor_window.size_changed.connect(_fit_tool_workspace)
+	var settings := _tool_dock.parameters
+	_cards = VBoxContainer.new()
+	_cards.add_theme_constant_override("separation", 8)
+	settings.add_child(_cards)
+	_variant_cards = _tool_dock.variants
+	_window_controls = HFlowContainer.new()
+	_window_controls.name = "WindowSettings"
+	_window_controls.hide()
+	settings.add_child(_window_controls)
+	_install_road_geometry()
+	settings.add_child(_road_geometry)
+	_quarter_actions = HFlowContainer.new()
+	_quarter_actions.add_theme_constant_override("h_separation", 8)
+	settings.add_child(_quarter_actions)
+	_quarter_actions.hide()
+	_install_quarter_controls()
+
 	_bottom = PanelContainer.new()
-	_bottom.name = "EmberConstructionCards"
+	_bottom.name = "EmberConstructionStatus"
 	_bottom.theme = theme
-	var column := VBoxContainer.new()
-	_bottom.add_child(column)
-	_caption = Label.new()
-	column.add_child(_caption)
+	_actions = HBoxContainer.new()
+	_bottom.add_child(_actions)
+	_status = Label.new()
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_actions.add_child(_status)
+	_try_bridge_button = _button("Примерить мост", "WorkshopPrimaryButton", "CSGBox3D")
+	_try_bridge_button.name = "TryBridge"
+	_try_bridge_button.hide()
+	_try_bridge_button.pressed.connect(_try_road_bridge)
+	_actions.add_child(_try_bridge_button)
 	_install_point_toolbar()
 	_facade_actions = HBoxContainer.new()
 	_facade_actions.name = "FacadePlacementActions"
 	_facade_actions.hide()
-	column.add_child(_facade_actions)
+	_actions.add_child(_facade_actions)
 	_facade_apply = _button("Подтвердить · Enter", "WorkshopPrimaryButton", "CheckBox")
 	_facade_apply.name = "ConfirmFacadePlacement"
 	_facade_apply.pressed.connect(_confirm_facade_placement)
@@ -518,42 +714,56 @@ func attach(plugin: EditorPlugin, toolbar: Button) -> void:
 	var cancel := _button("Отменить · Esc", "WorkshopSegmentButton")
 	cancel.pressed.connect(_cancel_facade_placement)
 	_facade_actions.add_child(cancel)
-	var scroll := ScrollContainer.new()
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	column.add_child(scroll)
-	_cards = HBoxContainer.new()
-	_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cards.add_theme_constant_override("separation", 8)
-	scroll.add_child(_cards)
-	_window_controls = HFlowContainer.new()
-	_window_controls.name = "WindowSettings"
-	_window_controls.hide()
-	column.add_child(_window_controls)
-	_install_road_geometry()
-	column.add_child(_road_geometry)
-	_install_card_gallery()
-	_quarter_actions = HFlowContainer.new()
-	_quarter_actions.add_theme_constant_override("h_separation", 8)
-	column.add_child(_quarter_actions)
-	_quarter_actions.hide()
-	_install_quarter_controls()
-	_status = Label.new()
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(_status)
-	_bottom_button = _plugin.add_control_to_bottom_panel(_bottom, "Детали застройки")
-	_bottom_button.hide()
+	_cancel_house_move = _button("Отменить перенос · Esc", "WorkshopSegmentButton")
+	_cancel_house_move.hide()
+	_cancel_house_move.pressed.connect(_set_house_moving.bind(false))
+	_actions.add_child(_cancel_house_move)
+	_plugin.add_control_to_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_BOTTOM, _bottom)
+	_bottom.hide()
 	context_changed.call_deferred(EditorInterface.get_edited_scene_root())
 
 
 func release() -> void:
 	close()
+	_editor_window.size_changed.disconnect(_fit_tool_workspace)
 	_disconnect_cursor_host()
 	_watch_grade_scene(null)
 	_plugin.remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, _left)
-	_plugin.remove_control_from_bottom_panel(_bottom)
+	_plugin.remove_control_from_container(EditorPlugin.CONTAINER_SPATIAL_EDITOR_BOTTOM, _bottom)
 	_left.queue_free()
 	_bottom.queue_free()
+	_tool_dock.queue_free()
+
+
+func _fit_tool_workspace() -> void:
+	if not _active: return
+	var compact := _editor_window.size.x < maxf(1400, 1200 * EditorInterface.get_editor_scale())
+	var inplace := _tool_dock.content.get_parent() == _left_column
+	if compact:
+		if inplace: return
+		var show_settings := _dock_open
+		_tool_dock.content.reparent(_left_column, false)
+		if _dock_open:
+			_plugin.remove_dock(_tool_dock)
+			_dock_open = false
+		_compact_toggle.show()
+		_compact_toggle.set_pressed_no_signal(show_settings)
+		_show_compact_settings(show_settings)
+	else:
+		if _dock_open: return
+		if inplace: _tool_dock.content.reparent(_tool_dock, false)
+		_tool_dock.content.show()
+		_compact_toggle.hide()
+		_left_navigation.show()
+		_plugin.add_dock(_tool_dock)
+		_tool_dock.make_visible()
+		_dock_open = true
+
+
+func _show_compact_settings(value: bool) -> void:
+	_compact_toggle.text = "Инструменты" if value else "Настройки"
+	_left_navigation.visible = not value
+	_tool_dock.content.visible = value
 
 
 func _button(title: String, kind: String, icon_name := "") -> Button:
@@ -568,7 +778,21 @@ func _button(title: String, kind: String, icon_name := "") -> Button:
 
 
 func context_changed(scene: Node) -> void:
-	if scene != _scene: close()
+	if scene != _scene:
+		var draft := _map_link_draft
+		close()
+		if not draft.is_empty() and is_instance_valid(scene) and scene.scene_file_path in [
+			draft.get("source_path"), draft.get("target_path"),
+		]:
+			if MapPassage.map_for(scene) != null:
+				_map_link_draft = draft
+				_toggle()
+				_set_tool("map_passage")
+			elif is_instance_valid(draft.source):
+				_map_link_draft = draft
+				_map_link_draft.erase("target_path")
+				_map_link_draft.notice = "Для перехода выберите сохранённую игровую сцену Terrain3D."
+				EditorInterface.open_scene_from_path.call_deferred(draft.source_path)
 	_watch_grade_scene.call_deferred(scene)
 
 
@@ -618,7 +842,9 @@ func flush_terrain_connections() -> void:
 	_grade_error = ""
 	if not result.items.is_empty(): Grade.apply_terrain_edit(_grade_scene, result.items)
 	if not result.items.is_empty() or _has_roadside(_grade_map): _grade_map.queue_native_road_finish()
-	if _tool == "roadside": _preview_roadside()
+	if _tool == "roadside":
+		_clear_roadside_hover()
+		_preview_roadside()
 	if _active: _plugin.update_overlays()
 
 
@@ -641,19 +867,20 @@ func _toggle() -> void:
 	_room_balconies.clear()
 	if interior != null: _read_room_balconies()
 	_room_level = 0
+	_house_level = 0
+	_house_section = false
 	_room_stair_down = false
 	_room_basement_depth = Rooms.read_basement(_room_props).get("depth", Rooms.STOREY_HEIGHT) if _room_props != null else Rooms.STOREY_HEIGHT
 	_room_stair_width = Rooms.read_stair(_room_props).get("width", 1.5) if _room_props != null else 1.5
 	_site = Site.new(map) if interior == null else null
 	_library_parts = Facade.library_parts()
-	for index in 2:
-		_tools.get_parent().get_child(index).visible = interior == null
+	for button in _mode_buttons: button.visible = interior == null
 	_choices.erase("decor")
 	_active = true
 	_toolbar.set_pressed_no_signal(true)
 	_left.show()
-	_bottom_button.show()
-	_plugin.make_bottom_panel_item_visible(_bottom)
+	_fit_tool_workspace()
+	_bottom.show()
 	_set_mode(2 if interior != null else 0)
 
 
@@ -661,8 +888,13 @@ func close() -> void:
 	if not _active: return
 	_active = false
 	_left.hide()
-	if _bottom.is_visible_in_tree(): _plugin.hide_bottom_panel()
-	_bottom_button.hide()
+	_bottom.hide()
+	if _dock_open:
+		_plugin.remove_dock(_tool_dock)
+		_dock_open = false
+	if _tool_dock.content.get_parent() == _left_column:
+		_tool_dock.content.reparent(_tool_dock, false)
+	_compact_toggle.set_pressed_no_signal(false)
 	_toolbar.set_pressed_no_signal(false)
 	_scene = null
 	_site = null
@@ -670,13 +902,45 @@ func close() -> void:
 	_room_props = null
 	_camera = null
 	_selected = ""
+	_house_from_lot = ""
+	_row_draft.clear()
+	_cancel_map_link()
 	_reset_pointer()
 	_plugin.update_overlays()
+
+
+func _room_target(house: Node3D) -> Node3D:
+	if house == null or not house.has_meta(Rooms.SHELL_META): return null
+	if _room_body_host == _selected and _room_body_id != 0:
+		var body := Site.compound_body(house, _room_body_id)
+		if body != null and body.has_meta(Rooms.SHELL_META): return body
+	return house
+
+
+func _select_room_body(id: int) -> void:
+	_room_body_id = id
+	_room_body_host = _selected
+	var level := _room_level if _mode == 2 else _house_level
+	if _mode != 2:
+		_set_mode(2)
+		return
+	_room_props = _room_target(_site.find_piece(Site.HOUSE, _selected))
+	_room_index = -1
+	_room_basement_depth = Rooms.read_basement(_room_props).get("depth", Rooms.STOREY_HEIGHT)
+	var floors := int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 1))
+	var spiral := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {})).has(Site.TOWER_SPIRAL)
+	var next_tool := _tool
+	if (spiral and _tool in ["room_opening", "room_stair"]) or (
+			floors < 2 and _tool in ["room_opening", "room_platform", "room_platform_rail"]):
+		next_tool = "room_split"
+	_set_tool(next_tool)
+	_select_room_level(clampi(level, Rooms.lowest_level(Rooms.read(_room_props)), floors - 1))
 
 
 func _set_mode(value: int) -> void:
 	_clear_room_slice()
 	_mode = value
+	if _mode == 2: _house_section = true
 	_room_index = -1
 	_room_props = null
 	if _mode == 2:
@@ -684,96 +948,193 @@ func _set_mode(value: int) -> void:
 		if interior != null:
 			_room_props = interior.get_node("Props") as Node3D
 		elif _site != null:
-			var house := _site.find_piece(Site.HOUSE, _selected)
-			if house != null and house.has_meta(Rooms.SHELL_META) and house.has_node(NodePath(Rooms.NAME)):
-				_room_props = house
+			_room_props = _room_target(_site.find_piece(Site.HOUSE, _selected))
 		if _room_props != null:
-			_room_level = 0
+			_room_level = clampi(_house_level, Rooms.lowest_level(Rooms.read(_room_props)),
+				int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 2)) - 1)
 			_room_stair_down = false
 			_room_basement_depth = Rooms.read_basement(_room_props).get("depth", Rooms.STOREY_HEIGHT)
 			_room_stair_width = Rooms.read_stair(_room_props).get("width", 1.5)
-	for index in 3:
-		var mode := _tools.get_parent().get_child(index) as Button
+	for index in _mode_buttons.size():
+		var mode := _mode_buttons[index]
 		mode.toggle_mode = true
-		mode.set_pressed_no_signal(index == _mode)
+		mode.set_pressed_no_signal(index == mini(_mode, 1))
 	var initial := "select" if _mode == 0 else "house"
+	var return_lot := {}
+	if _mode == 0:
+		if _site != null and not _house_from_lot.is_empty() and _selected == _house_from_lot:
+			return_lot = _selected_lot(_site.read_plan())
+		_house_from_lot = ""
+		if not return_lot.is_empty(): initial = "lot"
+	if _mode == 1 and _site != null:
+		var house := _site.find_piece(Site.HOUSE, _selected)
+		if house == null or house.get_meta(Site.STYLES, {}).get(Site.HOUSE_PHASE, -1) == Site.HousePhase.FLOOR:
+			initial = "house_floor"
 	if _mode == 2: initial = "select_inside" if _room_props == null else "room"
 	_set_tool(initial)
+	if not return_lot.is_empty():
+		_select_lot_edit(return_lot)
+		_plugin.update_overlays()
 
 
-func _set_tool(value: String) -> void:
+func _set_tool(value: String, row_binding := -1) -> void:
+	if _site != null and _mode != 0:
+		var room_tool := _is_house_room_tool(value)
+		if room_tool:
+			var house := _site.find_piece(Site.HOUSE, _selected)
+			var target := _room_target(house)
+			if value != "select_inside" and target == null:
+				_message("Сначала поднимите наружные стены или подключите комнаты у выбранного дома.")
+				return
+			if value == "room_opening":
+				var styles: Dictionary = target.get_meta(Site.STYLES, {})
+				if not styles.has(Site.HOUSE_PHASE) or Site.contour_wall_storeys(styles) < 2:
+					_message("Для двусветного зала поднимите наружные стены второго этажа в «Следующий этаж».")
+					return
+			var room_changed := _room_props != target or _mode != 2
+			_room_props = target
+			if _mode != 2: _house_section = true
+			_mode = 2
+			if _room_props != null:
+				if room_changed:
+					_room_level = clampi(_house_level, Rooms.lowest_level(Rooms.read(_room_props)),
+						int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 1)) - 1)
+				if value == "room_opening": _room_level = 1
+				_room_basement_depth = Rooms.read_basement(_room_props).get("depth", Rooms.STOREY_HEIGHT)
+				_room_stair_width = Rooms.read_stair(_room_props).get("width", 1.5)
+		else:
+			_mode = 1
+			_room_props = null
+	_map_link_gate = Vector3.INF
+	_map_link_hover = Vector3.INF
+	if _tool == "roadside" and _roadside_has_draft():
+		_row_draft = {"settings": _row_settings,
+			"source_id": _row_source.get_instance_id() if is_instance_valid(_row_source) else 0}
+	if value != "roadside": _row_asset_catalog.clear()
 	_tool = value
+	_row_context_binding = row_binding
 	var facade_grid := _mode == 1 and _tool in FACADE_PLACEMENT_TOOLS
 	_grid_toggle.visible = (_mode == 0 and _tool in FREE_MAP_TOOLS) or facade_grid
 	_grid_toggle.set_pressed_no_signal(_facade_snap if facade_grid else _snap_map_grid)
 	if _tool in ["room_platform", "room_platform_rail"]: _room_level = 1
 	_reset_pointer()
-	if _room_props != null: _sync_room_slice()
+	if _tool == "room_stair":
+		_room_stair_down = _room_level > 0
+		_room_stair_width = _room_saved_stair().get("width", 1.5)
+	var row_notice := _restore_roadside_draft() if _tool == "roadside" else ""
+	if _tool == "house_floor": _house_level = 0
+	if _tool == "house_levels": _house_level = maxi(1, _house_level)
+	if _tool in ["contour", "house_levels"]:
+		_contour_storey = clampi(_house_level, 0, 2)
+		_contour_floor_mode = _tool == "house_levels"
+	_sync_construction_view()
 	for child in _tools.get_children():
 		_tools.remove_child(child)
 		child.queue_free()
-	var names := []
-	if _mode == 1:
-		_add_tool_button("select")
-		_add_tool_groups(FACADE_TOOL_GROUPS)
 	if _mode == 0:
-		names = []
 		_add_tool_button("select")
 		_add_tool_groups(MAP_TOOL_GROUPS)
 		_add_tool_button("traversal")
-	if _mode == 2: names = ["select_inside"]
-	if _room_props != null:
-		names = ["room_contour", "room", "room_template", "room_split", "room_wall", "room_finish", "room_passage", "room_stair", "room_platform", "room_platform_rail", "room_balcony", "room_basement_entry", "room_window", "floor", "ceiling"]
-		if _room_props.has_meta(Rooms.SHELL_META):
-			for legacy in ["room_balcony", "room_basement_entry", "room_window"]: names.erase(legacy)
-			if _room_props.get_meta(Rooms.SHELL_FLOORS_META, 1) < 2:
-				names.erase("room_platform")
-				names.erase("room_platform_rail")
-			names.push_front("select_inside")
-	for name in names: _add_tool_button(name)
-	if _room_props != null:
-		_add_tool_groups([["Расстановка", "MeshInstance3D", ROOM_PLACEMENT_TOOLS + ["room_furnish_plan"]]])
+	elif _site == null:
+		_add_room_tools()
+	else:
+		var house := _site.find_piece(Site.HOUSE, _selected)
+		_add_tool_groups(_available_room_groups(HOUSE_TOOL_GROUPS, _room_props if _mode == 2 else house), true)
 	_refresh_cards()
-	_message(INSTRUCTIONS[_tool])
+	if _tool != "map_passage": _message(_lot_hint() if _tool == "lot" else INSTRUCTIONS[_tool])
+	if _tool == "roadside":
+		_preview_roadside()
+		if not row_notice.is_empty(): _message(row_notice)
 	_plugin.update_overlays()
 
 
-func _add_tool_groups(groups: Array) -> void:
+func _is_house_room_tool(tool: String) -> bool:
+	return tool in ["select_inside", "room_opening"] or ROOM_TOOL_GROUPS.any(func(group: Array): return tool in group[2])
+
+
+func _add_room_tools() -> void:
+	if _site != null: _add_tool_button("select_inside")
+	if _room_props == null: return
+	_add_tool_groups(_available_room_groups(ROOM_TOOL_GROUPS, _room_props), true)
+
+
+func _available_room_groups(source: Array, house: Node3D) -> Array:
+	var unavailable := []
+	if house != null and house.has_meta(Rooms.SHELL_META):
+		unavailable = ["room_balcony", "room_basement_entry", "room_window", "room", "room_contour"]
+		if house.get_meta(Rooms.SHELL_FLOORS_META, 1) < 2:
+			unavailable.append_array(["room_platform", "room_platform_rail"])
+		var layout := Site.shared_room_layout(house.get_meta(Site.STYLES, {}))
+		if layout.has(Site.TOWER_SPIRAL):
+			unavailable.append_array(["room_opening", "room_stair"])
+	var groups := []
+	for group in source:
+		var tools: Array = group[2].filter(func(id: String): return id not in unavailable)
+		if not tools.is_empty(): groups.append([group[0], group[1], tools])
+	return groups
+
+
+func _add_tool_groups(groups: Array, keep_single_groups := false) -> void:
 	for group in groups:
 		var tools: Array = group[2]
+		if tools.size() == 1 and not keep_single_groups:
+			_add_tool_button(tools[0])
+			continue
 		var expanded := _tool in tools
-		var button := _button(group[0], "WorkshopSegmentButton", group[1])
+		var button := _button(group[0], "WorkshopDisclosureButton", group[1])
+		if tools[0] == "curve": button.name = "RoadsTool"
+		if tools[0] == "lot": button.name = "LotsTool"
+		if tools[0] == "level": button.name = "GradePassagesTool"
+		if tools[0] == "roadside": button.name = "RoadsideTool"
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.toggle_mode = true
 		button.set_pressed_no_signal(expanded)
 		button.pressed.connect(_select_tool_group.bind(button, tools))
 		_tools.add_child(button)
 		if expanded:
-			for name in tools: _add_tool_button(name, true)
+			var indent := MarginContainer.new()
+			indent.add_theme_constant_override("margin_left", 12)
+			var children := VBoxContainer.new()
+			indent.add_child(children)
+			_tools.add_child(indent)
+			for name in tools:
+				if tools[0] == "curve" and name in ["curve", "road_points", "branch", "ring", "parallel"]: continue
+				if tools[0] == "lot" and name == "lot_fence": continue
+				if tools[0] == "level" and name == "wall_road": continue
+				_add_tool_button(name, children)
 
 
 func _select_tool_group(button: Button, tools: Array) -> void:
+	if tools[0] == "curve" and _tool == "road_points":
+		_set_tool("curve")
+		return
 	if _tool in tools:
 		button.set_pressed_no_signal(true)
 	else:
 		_set_tool(tools[0])
 
 
-func _add_tool_button(name: String, nested := false) -> void:
+func _add_tool_button(name: String, container: VBoxContainer = null) -> void:
 	var entry: Array = TOOLS[name]
-	var button := _button(("   " if nested else "") + entry[0], "WorkshopToolButton", entry[1])
+	var button := _button(entry[0], "WorkshopToolButton", entry[1])
+	if name == "roadside":
+		button.name = "RoadsideTool"
+		button.text = "Оформление"
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.toggle_mode = true
 	button.set_pressed_no_signal(name == _tool)
 	button.tooltip_text = INSTRUCTIONS[name]
 	if name == "select" and _mode == 1:
 		button.pressed.connect(_set_mode.bind(0))
+	elif name == "lot":
+		button.pressed.connect(_start_new_lot)
 	else:
 		button.pressed.connect(_set_tool.bind(name))
-	_tools.add_child(button)
+	(_tools if container == null else container).add_child(button)
 
 
 func _reset_pointer() -> void:
+	_close_starting_water()
 	_contour_wall_drag.clear()
 	_selection_options.clear()
 	_selection_target = {}
@@ -789,7 +1150,11 @@ func _reset_pointer() -> void:
 	_house_moving = false
 	_house_move_point = Vector2.INF
 	_contour_storey = 0
+	_pending_wall_height = INF
+	_clear_compound_draft()
+	_clear_dormer_draft()
 	_contour_floor_mode = false
+	_reset_upper_floor_cover()
 	_redraw_upper_floor = false
 	_canopy_preview.clear()
 	_roof_straight_from = -1
@@ -803,6 +1168,7 @@ func _reset_pointer() -> void:
 	_contour_join.clear()
 	_row_settings = {}
 	_row_layout = {}
+	_clear_roadside_hover()
 	_row_source = null
 	_facade_selection.clear()
 	_facade_hover.clear()
@@ -821,6 +1187,8 @@ func _reset_pointer() -> void:
 	_decor_draft.clear()
 	_moving_opening = false
 	_path_points.clear()
+	_path_join = {}
+	_road_bridge_offer.clear()
 	_path_lifts.clear()
 	if _road_lift_toggle != null: _road_lift_toggle.set_pressed_no_signal(false)
 	if _road_span_toggle != null: _road_span_toggle.set_pressed_no_signal(false)
@@ -829,6 +1197,7 @@ func _reset_pointer() -> void:
 	_bridge_pier_count = 0
 	_bridge_is_pier = false
 	_bridge_start.clear()
+	_free_bridge_approach(_bridge_offer.get("approach", {}))
 	_bridge_offer.clear()
 	_bridge_pointer = Vector2.INF
 	_bridge_hover.clear()
@@ -855,9 +1224,14 @@ func _reset_pointer() -> void:
 	_level_paving_drag = -1
 	_level_ring_edit = false
 	_terrace_selected = null
+	_retaining_road.clear()
+	_retaining_road_side = 0.0
 	_terrace_preview.clear()
 	_stair_drag = -1
 	_stair_points.clear()
+	_stair_route_lifts.clear()
+	_stair_route_point = -1
+	_stair_route_drag = {}
 	_river_link = {}
 	_river_source_host = ""
 	if not _river_id.is_empty(): _river_settings = RIVER_DEFAULTS.duplicate()
@@ -865,7 +1239,11 @@ func _reset_pointer() -> void:
 	_river_point = -1
 	_river_level_point = -1
 	_river_width_point = -1
+	_river_section_drag.clear()
+	_river_inserting = false
 	_river_preview = {}
+	_river_fit_preview = {}
+	_river_settings.erase("bank_fit")
 	_water_level_target = {}
 	_water_level_preview = {}
 	_river_cursor_join = {}
@@ -878,12 +1256,17 @@ func _reset_pointer() -> void:
 	_corner_index = -1
 	_corner_preview = NAN
 	_road_width_preview = NAN
+	_canal_feedback = {}
+	_canal_street_widths = {}
+	_canal_street_focus = ""
+	if is_instance_valid(_canal_preview_timer): _canal_preview_timer.stop()
 	_road_drag.clear()
 	_path_existing = ""
 	_path_reversed = false
 	_grade_road.clear()
 	_grade.clear()
 	_road_passage.clear()
+	_road_support_error = ""
 	_through_preview.clear()
 	_upper_crossings.clear()
 	if is_instance_valid(_crossing_timer): _crossing_timer.stop()
@@ -906,6 +1289,9 @@ func _reset_pointer() -> void:
 	_room_surface_host = -1
 	_room_surface_hover.clear()
 	_room_stair_start = Vector2.INF
+	_room_stair_turn = Vector2.INF
+	_room_stair_turning = false
+	_room_stair_id = -1
 	_room_guard_edge = -1
 	_room_draft.clear()
 	_room_rail_edge = {}
@@ -924,19 +1310,35 @@ func _reset_pointer() -> void:
 	_room_index = -1
 	_pointer = Vector2.INF
 	_lot_preview = {}
+	_lot_outline_draft.clear()
+	_lot_zones.clear()
+	_lot_zone_key.clear()
+	if is_instance_valid(_lot_zone_timer): _lot_zone_timer.stop()
+	_clear_lot_corners()
 	_lot_edit.clear()
 	_lot_edit_source = null
 	_lot_edit_error = ""
+	_lot_edit_drag.clear()
+	_lot_edit_edge.clear()
+	_lot_edit_motion = Transform2D.IDENTITY
 	_clear_quarter()
 
 
 func _refresh_cards() -> void:
+	_rampart_gate_preview.clear()
+	var rooms := Rooms.read(_room_props) if is_instance_valid(_room_props) else []
+	var lowest_level := Rooms.lowest_level(rooms)
+	_refresh_room_context(lowest_level)
 	_balcony_outline.clear()
 	_house_outline.clear()
+	_new_house_lot.clear()
+	_new_house_outline.clear()
 	_window_controls.hide()
+	if _tool not in ["road", "curve", "branch"]: _try_bridge_button.hide()
+	_cancel_house_move.visible = _tool == "house" and _house_moving
 	_sync_facade_actions()
 	_refresh_point_toolbar()
-	if not is_instance_valid(_variant_cards): _install_card_gallery()
+	_tool_dock.clear_actions()
 	_card_buttons.clear()
 	_gallery_group = ButtonGroup.new()
 	for row in [_cards, _variant_cards]:
@@ -949,8 +1351,18 @@ func _refresh_cards() -> void:
 		_road_geometry.hide()
 		_selection_cards()
 		return
+	if _tool == "rampart":
+		_quarter_actions.hide()
+		_road_geometry.hide()
+		_rampart_cards(true)
+		return
+	if _tool in ["map_passage", "new_map"]:
+		_quarter_actions.hide()
+		_road_geometry.hide()
+		_map_link_cards()
+		return
 	if _tool == "traversal":
-		_caption.text = "Трасса · точки в 3D" if _traversal_gizmo else "Трассы"
+		_tool_dock.set_target("Трасса · точки в 3D" if _traversal_gizmo else "Трассы")
 		if _traversal_gizmo: return
 		if _has_traversal_path():
 			_traversal_point_cards()
@@ -964,33 +1376,75 @@ func _refresh_cards() -> void:
 	var index: int = plan.index_of(_selected) if plan != null else -1
 	var selected_name: String = plan.regions[index].name if index >= 0 else ""
 	var room := {}
-	if _room_props != null and _room_index >= 0:
-		var rooms := Rooms.read(_room_props)
-		if _room_index < rooms.size():
-			room = rooms[_room_index]
-			selected_name = "%s %d" % ["Площадка" if Rooms.is_platform(room) else "Комната", _room_index + 1]
+	if _room_index >= 0 and _room_index < rooms.size():
+		room = rooms[_room_index]
+		selected_name = "%s %d" % ["Площадка" if Rooms.is_platform(room) else "Комната", _room_index + 1]
 	var name: String = TOOLS[_tool][0]
-	_caption.text = name if selected_name.is_empty() else "%s  /  %s" % [name, selected_name]
+	var selected_canal := _editable_canal(_selected) if _tool == "road_points" else null
+	if _tool == "road_points":
+		name = "Канал · правка" if selected_canal != null else "Дороги · правка"
+		if selected_canal != null: selected_name = str(selected_canal.name)
+	if _tool == "lot" and index >= 0 and plan.regions[index].kind == "construction": name = "Участок"
+	if _tool == "lot_fence": name = "Участок · ограда"
+	if _tool == "level" and not _level_quay.is_empty(): name = "Набережная"
+	if _tool == "bridge" and _bridge_is_pier: name = "Причал"
+	_tool_dock.set_target(name, selected_name)
+	var new_structure: String = {"level": "Новая площадка", "retaining_wall": "Новая подпорная стена",
+		"stairs": "Новая лестница", "bridge": "Новый мост"}.get(_tool, "")
+	if not new_structure.is_empty() and (not _level_id.is_empty() or is_instance_valid(_terrace_selected)
+			or is_instance_valid(_bridge_rail_target)):
+		_tool_dock.actions.text = "Действия с сооружением"
+		_tool_dock.add_action(new_structure, _set_tool.bind(_tool))
+	if _tool == "road_points" or _tool in ROAD_TEMPLATES:
+		var draw_road := _button("Провести или продлить", "WorkshopSegmentButton", "Path3D")
+		draw_road.name = "DrawRoad"
+		draw_road.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		draw_road.pressed.connect(_set_tool.bind("curve"))
+		_cards.add_child(draw_road)
+	elif _tool == "curve" and _path_points.is_empty():
+		var templates := _choice_card("Дополнительно", ["Выбрать инструмент", "Примыкание и перекрёсток", "Кольцо", "Параллельные дороги"], 0)
+		templates.set_item_disabled(0, true)
+		templates.item_selected.connect(func(choice: int): _set_tool(ROAD_TEMPLATES[choice - 1]))
 	if _tool == "lot" and not _lot_edit.is_empty():
+		_lot_context_cards(_lot_edit)
 		_lot_cards()
 		_quarter_actions.hide()
 		_refresh_road_geometry()
 		return
+	var selected_lot := _selected_lot(plan) if _tool in ["lot", "lot_fence"] else {}
+	if not selected_lot.is_empty(): _lot_context_cards(selected_lot)
 	if _tool == "lot": _lot_placement_cards()
 	var values: Array = CARDS.get(_tool, []).duplicate()
+	if _tool == "lot" and _choices.get("lot_placement", 0) == 1:
+		values[Site.GRIDS.size()] = "По двум углам"
 	var first_material := values.size()
 	var surface_tool := _tool in ["floor", "ceiling"]
 	var coverings := Rooms.covering_materials(_tool) if surface_tool else []
 	for material: Dictionary in coverings: values.append(material.title)
+	var library_start := values.size()
 	var parts: Array = _library_parts.get(_tool, [])
 	for entry: Dictionary in parts:
 		values.append(str(entry.title).capitalize())
 	var selected_house := _site.find_piece(Site.HOUSE, _selected) if _site != null and not _selected.is_empty() else null
+	if _upper_floor_cover_mode: values.clear()
 	var styles: Dictionary = selected_house.get_meta(Site.STYLES, {}) if selected_house != null else {}
 	var contour := styles.has(Site.CONTOUR)
-	if _tool == "house" and selected_house != null: values.clear()
+	var compound_roofs: bool = _tool == "roof" and _compound_supported(selected_house) \
+		and not Site.compound_plan(selected_house).volumes.is_empty()
+	var roof_owner := selected_house
+	if compound_roofs:
+		roof_owner = Site.compound_body(selected_house, _compound_selected)
+		if roof_owner == null:
+			_compound_selected = 0
+			roof_owner = selected_house
+	if _tool == "house":
+		if selected_house != null:
+			values.clear()
+			_tool_dock.set_target("Выбранный дом", str(selected_house.name))
+		else:
+			_tool_dock.set_target("Новый корпус", selected_name)
 	var roof_forms := _tool == "roof" and selected_house != null and not contour
-	if roof_forms or (_tool == "roof" and selected_house == null): values.clear()
+	if _tool == "roof_details" and (selected_house == null or not contour): values.clear()
 	var selected_variant := int(room.get(_tool, styles.get(_tool, _choices.get(_tool, 0))))
 	var covering: Dictionary = room.get(Rooms.covering_key(_tool), {}) if surface_tool else {}
 	if not covering.is_empty():
@@ -1002,7 +1456,7 @@ func _refresh_cards() -> void:
 		selected_variant = -1
 		if not _room_finish_target.is_empty():
 			selected_variant = Rooms.partition_finish(Rooms.read(_room_props), _room_finish_target, _room_finish_target.owner)
-			_caption.text = "%s  /  Комната %d · %s" % [name, _room_finish_target.owner + 1, Rooms.level_label(_room_level)]
+			_tool_dock.set_target(name, "Комната %d · %s" % [_room_finish_target.owner + 1, Rooms.level_label(_room_level)])
 	if _room_props != null and _tool in ROOM_PLACEMENT_TOOLS:
 		var item := _selected_room_item(Rooms.read(_room_props))
 		if not item.is_empty():
@@ -1010,17 +1464,26 @@ func _refresh_cards() -> void:
 			if item.has("asset"):
 				var card := parts.find_custom(func(entry: Dictionary): return entry.previewPath == item.asset)
 				selected_variant = CARDS[_tool].size() + card if card >= 0 else -1
-	if _tool == "roof": selected_variant = Site.roof_color_index(styles)
+	if _tool == "roof_details": selected_variant = Site.roof_color_index(styles)
+	if _tool == "window": selected_variant = 0
 	if _tool == "door": selected_variant = -1
 	if _tool in ["decor", "house"]:
-		selected_variant = int(_choices.get(_tool, 0))
+		selected_variant = int(_choices.get(_tool, 2 if _tool == "house" else 0))
 	if _tool == "house" and not _house_variant.is_empty(): selected_variant = -1
 	if _tool == "decor" and _decor_mount() != null and _decor_draft.is_empty(): selected_variant = _decor_variant(_decor_mount())
 	var wall := _facade_selection.get("wall") as Node3D
 	if is_instance_valid(wall) and wall.is_inside_tree():
 		var side: float = _facade_selection.side
 		var floor := int(wall.get_meta(Facade.Plot.LEVEL_META, 0)) + 1
-		_caption.text = "%s  /  %s · этаж %d · %s" % [name, selected_name, floor, "снаружи" if side > 0.0 else "изнутри"]
+		var facade_name := str(wall.get_parent().name)
+		var facade_detail := "%s · этаж %d" % [facade_name, floor]
+		_tool_dock.set_target(name, "%s · %s" % [facade_detail, "снаружи" if side > 0.0 else "изнутри"])
+		if _tool in ["window", "door"]:
+			var door := _tool == "door"
+			var kind := Site.Plot.WALL_DOOR if door else Site.Plot.WALL_WINDOW
+			var existing := Site.Plot.placed_opening_kind(wall) == kind
+			var opening := ("Выбранная дверь" if existing else "Новая дверь") if door else ("Выбранное окно" if existing else "Новое окно")
+			_tool_dock.set_target(opening, facade_detail)
 		if _tool == "window":
 			selected_variant = int(wall.get_meta(Facade.Plot.OPENING_META, {}).get("top_shape", 0))
 			var insert := wall.get_node_or_null("Wall/FacadeWindow")
@@ -1048,13 +1511,24 @@ func _refresh_cards() -> void:
 				selected_variant = Facade.FINISH_COLORS.find(layer.material_override.albedo_color)
 	if _tool in ["window", "door"] and _opening_card >= 0: selected_variant = _opening_card
 	if roof_forms: _roof_form_gallery(styles)
+	if _tool == "roof" and selected_house != null and contour and styles.get(Site.HOUSE_PHASE, -1) != Site.HousePhase.FLOOR and not Site.roof_waits_for_upper_walls(styles):
+		var roof_styles: Dictionary = roof_owner.get_meta(Site.STYLES)
+		_contour_roof_shape_gallery(roof_owner, roof_styles, selected_house if compound_roofs else null)
 	if _tool in ["road", "road_points"] and index >= 0 and plan.regions[index].kind == "road":
 		selected_variant = _site.road_style(plan.regions[index])
 		if _tool == "road_points": selected_variant %= Site.ROAD_SURFACES.size()
+	if not values.is_empty():
+		if _tool in ROAD_TOOLS or _tool == "wall_road":
+			_tool_dock.add_variant_section("Покрытие")
+		elif _tool == "roof_details":
+			_tool_dock.add_variant_section("Цвет кровли")
+		elif not parts.is_empty() and library_start > 0:
+			_tool_dock.add_variant_section("Встроенные варианты")
 	for variant in values.size():
+		if variant == library_start: _tool_dock.add_variant_section("Из «Ассетов»")
 		var icon: String = TOOLS[_tool][1]
 		var card := _gallery_card(values[variant], icon, variant == selected_variant, _choose.bind(variant))
-		var swatches: Array = {"wall": Facade.FINISH_COLORS, "roof": Site.ROOF_COLORS, "door": Site.DOOR_COLORS,
+		var swatches: Array = {"wall": Facade.FINISH_COLORS, "roof_details": Site.ROOF_COLORS, "door": Site.DOOR_COLORS,
 			"floor": Rooms.FLOOR_COLORS, "ceiling": Rooms.CEILING_COLORS,
 			"room_finish": [Rooms.DEFAULT_WALL_COLOR] + Facade.FINISH_COLORS}.get(_tool, [])
 		if variant < swatches.size(): _card_texture(card, _card_swatch(swatches[variant]))
@@ -1063,11 +1537,11 @@ func _refresh_cards() -> void:
 			_card_texture(card, material.albedo_texture if material.albedo_texture != null else _card_swatch(material.albedo_color))
 		elif _tool in ["window", "door"] and variant < first_material:
 			var kind := _tool
-			_preview_model_card(card, "facade:%s:%d" % [kind, variant], _opening_gallery_model.bind(kind, variant))
+			_preview_model_card(card, "facade-detail:%s:%d" % [kind, variant], _opening_gallery_model.bind(kind, variant))
 		elif _tool == "bridge":
 			var style: String = Site.BRIDGE_STYLES[variant]
 			_preview_model_card(card, "bridge:" + style, _bridge_gallery_model.bind(style))
-		elif _tool == "roof" and contour:
+		elif _tool == "roof_details":
 			var roof := selected_house.get_node_or_null("PlotRoof") as Node3D
 			if roof != null:
 				var key := "contour-roof:%d:%d" % [hash([styles[Site.CONTOUR], styles.get("contour_eave_m", 0.25)]), variant]
@@ -1080,11 +1554,11 @@ func _refresh_cards() -> void:
 			if variant >= first_material:
 				var material: Dictionary = coverings[variant - first_material]
 				_card_texture(card, load(material.texture) as Texture2D)
-				card.tooltip_text = "Повтор рисунка по умолчанию %.2f м" % material.repeat_m
+				card.tooltip_text += "\nПовтор рисунка по умолчанию %.2f м" % material.repeat_m
 		var entry := _library_part(variant)
 		if not entry.is_empty():
 			var size: Vector3 = entry.bounds.size
-			card.tooltip_text = "Из «Ассетов» · %.2f × %.2f м" % [size.x, size.y]
+			card.tooltip_text += "\nИз «Ассетов» · %.2f × %.2f м" % [size.x, size.y]
 			var preview_path: String = entry.previewPath
 			_preview_asset_card(card, preview_path)
 			if _tool in ["window", "door"]: card.tooltip_text += "\nРазмер проёма подстраивается под модель."
@@ -1093,19 +1567,16 @@ func _refresh_cards() -> void:
 	if _tool == "house" and selected_house == null: _house_variant_cards()
 	if _tool in ["window", "door"] and is_instance_valid(wall) and wall.is_inside_tree(): _opening_fields(wall)
 	if _tool == "road_points" and index >= 0 and plan.regions[index].kind == "road":
-		_road_width_card(plan.regions[index])
+		_tool_dock.actions.text = "Действия с береговой улицей" if selected_canal != null else "Действия с дорогой"
+		_tool_dock.add_action("Оформить вдоль дороги", _open_roadside_tool.bind(1))
+		if selected_canal == null:
+			_tool_dock.add_action("Подпорная стена у дороги", _start_retaining_at_road.bind(plan.regions[index]))
+		if selected_canal != null: _canal_street_width_cards(plan, selected_canal)
+		else: _road_width_card(plan.regions[index])
 		_road_point_cards(plan, plan.regions[index])
 		_road_curb_card(plan.regions[index])
 		if plan.regions[index].get("closed_loop", false): _ring_entry_curb_cards(plan.regions[index])
 	if _tool == "bridge":
-		if not _bridge_offer.is_empty():
-			var apply := _button("Построить этот мост", "WorkshopSegmentButton")
-			apply.pressed.connect(_bridge_click)
-			_cards.add_child(apply)
-			var cancel := _button("Вернуться к дороге", "WorkshopSegmentButton")
-			cancel.pressed.connect(_cancel_road_bridge)
-			_cards.add_child(cancel)
-			return
 		var legacy := is_instance_valid(_bridge_rail_target) and not _bridge_rail_target.has_meta(Site.Plot.BRIDGE_PROFILE_META)
 		if not legacy:
 			var pier_mode := CheckBox.new()
@@ -1115,7 +1586,8 @@ func _refresh_cards() -> void:
 			pier_mode.set_pressed_no_signal(_bridge_is_pier)
 			pier_mode.disabled = is_instance_valid(_bridge_rail_target)
 			pier_mode.toggled.connect(_bridge_pier_mode_changed)
-			_cards.add_child(pier_mode)
+			if _bridge_offer.is_empty(): _cards.add_child(pier_mode)
+			else: pier_mode.free()
 			var bend := _numeric_card("Длина поворота", _bridge_bend * 100.0, 8, 45, 1, "%")
 			bend.tooltip_text = "Больше значение — дольше мост следует направлению дороги на въездах."
 			bend.value_changed.connect(_bridge_bend_changed)
@@ -1140,23 +1612,37 @@ func _refresh_cards() -> void:
 		rail.item_selected.connect(_bridge_rail_changed)
 		rails.add_child(rail)
 		_cards.add_child(rails)
+		if not _bridge_offer.is_empty():
+			var locked: bool = _bridge_offer.get("locked", false)
+			if locked:
+				var apply := _button("Построить мост · Enter", "WorkshopPrimaryButton", "CheckBox")
+				apply.name = "BuildOfferedBridge"
+				apply.pressed.connect(_bridge_click)
+				_cards.add_child(apply)
+				var choose_end := _button("Выбрать другой въезд", "WorkshopSegmentButton")
+				choose_end.name = "ChooseBridgeEnd"
+				choose_end.pressed.connect(_choose_offered_bridge_end)
+				_cards.add_child(choose_end)
+			var cancel := _button("К дороге · Esc", "WorkshopSegmentButton")
+			cancel.pressed.connect(_cancel_road_bridge)
+			_cards.add_child(cancel)
 		if is_instance_valid(_bridge_rail_target) and _bridge_rail_target.has_meta(Site.Plot.BRIDGE_PROFILE_META):
 			var apply := _button("Применить профиль", "WorkshopCardButton", "Curve3D")
 			apply.pressed.connect(_commit_bridge_profile)
 			_cards.add_child(apply)
-	if _tool in ["contour", "open_contour"]: _contour_cards()
+	if _tool in CONTOUR_TOOLS: _contour_cards()
 	if _tool in ["window", "door", "lot_fence", "open_contour", "wall"]:
 		var title := "Своя секция из Blender…" if _tool in ["lot_fence", "open_contour", "wall"] else "Свой ассет из Blender…"
-		var author := _button(title, "WorkshopCardButton", "PackedScene")
+		var author := _button(title, "WorkshopDisclosureButton", "PackedScene")
 		author.name = "OpenFacadeAssetAuthoring"
 		author.pressed.connect(_open_facade_asset_authoring)
-		_cards.add_child(author)
+		_variant_cards.add_child(author)
 	if _tool == "wall" and Facade.wall_module(wall) != null:
 		var restore := _button("Вернуть обычную стену", "WorkshopCardButton", "UndoRedo")
 		restore.name = "RestoreWallModule"
 		restore.pressed.connect(_apply_wall_module.bind(wall, {}))
 		_cards.add_child(restore)
-	if _room_props != null: _room_level_controls()
+	if _room_props != null: _room_tool_controls(lowest_level)
 	if not covering.is_empty(): _room_covering_cards(covering)
 	if _tool in ["furnish", "pendant"]: _room_item_cards()
 	if _tool == "room_decor": _room_shelf_cards()
@@ -1171,46 +1657,40 @@ func _refresh_cards() -> void:
 	if _tool == "decor": _wall_decor_cards()
 	if _tool == "river": _river_cards()
 	if _tool == "level": _level_cards()
+	if _tool == "stairs": _stair_route_cards()
+	if _tool == "retaining_wall": _retaining_path_cards()
 	if _tool == "lot_fence":
-		var gate := _choice_card("Вход с улицы", ["Столбы", "Открытые деревянные ворота", "Каменный портал"],
+		var gate := _choice_card("Оформление входа", ["Столбы", "Открытые ворота", "Каменный портал"],
 			int(_choices.get("lot_gate", 0)))
 		gate.name = "LotGateStyle"
+		gate.fit_to_longest_item = false
+		gate.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		gate.item_selected.connect(func(index: int): _choices.lot_gate = index)
+		var apply_fence := _button("Применить ограду", "WorkshopPrimaryButton", "CheckBox")
+		apply_fence.name = "ApplyLotFence"
+		apply_fence.disabled = selected_lot.is_empty()
+		apply_fence.pressed.connect(_apply_selected_lot_fence)
+		_cards.add_child(apply_fence)
 	if _tool == "roadside": _roadside_cards()
-	if _tool == "water_level" and not _water_level_target.is_empty():
-		var level := _numeric_card("Высота воды", _water_level_value, -512.0, 512.0, 0.05, "м")
-		level.value_changed.connect(_preview_water_level)
-		var apply := _button("Применить уровень", "WorkshopCardButton", "PlaneMesh")
-		apply.pressed.connect(_commit_water_level)
-		_cards.add_child(apply)
+	if _tool == "water_level": _water_level_cards()
 	if _tool == "house" and selected_house != null:
 		_house_edit_cards(selected_house)
-		_house_mesh_card(selected_house)
-	elif _tool == "roof" and selected_house != null:
-		_house_mesh_card(selected_house)
-	if _tool == "contour" and selected_house != null and not selected_house.has_meta(Rooms.SHELL_META):
-		_house_apron_card(selected_house)
-	elif _tool in ["lot", "quarter", "house"] and selected_variant == 2:
+	elif _tool in ["lot", "quarter", "house"] and selected_variant == 2 and not _lot_uses_corners():
 		_size_cards()
+	if _tool == "facade_trim" and selected_house != null: _facade_trim_cards(selected_house, styles)
+	if _tool == "house_compound" and selected_house != null: _compound_cards(selected_house)
+	if _tool == "apron" and selected_house != null:
+		_house_apron_card(selected_house, not selected_house.has_meta(Rooms.SHELL_META))
 	if _tool == "approach" and selected_house != null: _porch_cards(selected_house)
 	if _tool == "balcony" and is_instance_valid(wall) and wall.is_inside_tree(): _balcony_cards(wall)
 	if _tool == "wall": _yard_wall_cards(wall)
 	if _tool == "wall":
 		_round_part_cards(wall)
-		var split := _button("Разделить стену", "WorkshopCardButton")
-		split.name = "SplitFacadeWall"
-		split.toggle_mode = true
-		split.set_pressed_no_signal(_splitting_wall)
-		split.pressed.connect(func():
-			_splitting_wall = split.button_pressed
-			if _splitting_wall:
-				_editing_house_corners = false
-				_stop_yard_wall()
-			_refresh_cards()
-			_message("Укажите точку прямо на стене · Esc отменяет." if _splitting_wall else INSTRUCTIONS.wall)
-			_plugin.update_overlays())
-		_cards.add_child(split)
-		var corners := _button("Углы корпуса", "WorkshopCardButton")
+	if _tool in ["window", "door"]:
+		_tool_dock.actions.text = "Подготовить стену"
+		_tool_dock.add_action("Закончить разрез" if _splitting_wall else "Разделить стену для проёмов", _toggle_opening_wall_split)
+	if _tool == "wall" and selected_house != null and not contour and int(styles.get("wing_side", 0)) == 0:
+		var corners := _button("Перетащить углы старого корпуса", "WorkshopCardButton")
 		corners.name = "HouseCorners"
 		corners.toggle_mode = true
 		corners.set_pressed_no_signal(_editing_house_corners)
@@ -1229,33 +1709,40 @@ func _refresh_cards() -> void:
 			reset.pressed.connect(func(): _rebuild_house(selected_house, {"corner_offsets_m": PackedVector2Array()}, "Выпрямить углы"))
 			_cards.add_child(reset)
 	if _tool == "roof" and selected_house != null:
-		if contour:
-			_contour_roof_form_cards(selected_house, styles.get(Site.CONTOUR_ROOF, {}))
-			var edit := _button("Править точки крыши", "WorkshopPrimaryButton", "Curve3D")
-			edit.name = "EditRoofOutline"
-			edit.pressed.connect(func():
-				_set_tool("contour")
-				_set_contour_storey(2))
-			_cards.add_child(edit)
-			var supports := _button("Опоры навеса", "WorkshopCardButton", "MeshInstance3D")
-			supports.name = "EditCanopySupports"
-			supports.pressed.connect(_open_canopy_supports)
-			_cards.add_child(supports)
-			_contour_eave_cards(selected_house, styles)
-			if selected_house.has_node("WingRoof"):
-				var paint := _choice_card("Цвет крыши крыла", ["Как основная"] + Site.ROOF_TINTS, int(styles.get("wing_roof_color", 0)))
-				paint.name = "ContourWingRoofColor"
-				paint.item_selected.connect(func(index: int):
-					_rebuild_house(selected_house, {"wing_roof_color": index}, "Изменить цвет крыла"))
+		if contour and Site.roof_waits_for_upper_walls(styles):
+			var continue_walls := _button("К наружным стенам второго этажа", "WorkshopPrimaryButton")
+			continue_walls.name = "ContinueUpperWalls"
+			continue_walls.pressed.connect(func():
+				_set_tool("house_levels")
+				_set_upper_floor_mode(false))
+			_cards.add_child(continue_walls)
+		elif styles.get(Site.HOUSE_PHASE, Site.HousePhase.ROOF) != Site.HousePhase.ROOF:
+			if styles.get(Site.HOUSE_PHASE) == Site.HousePhase.WALLS:
+				var add_roof := _button("Добавить крышу", "WorkshopPrimaryButton", "Add")
+				add_roof.name = "AddHouseRoof"
+				add_roof.pressed.connect(_advance_house_phase.bind(Site.HousePhase.ROOF))
+				_cards.add_child(add_roof)
+		elif contour:
+			if compound_roofs: _compound_roof_cards(selected_house, roof_owner)
+			var roof_styles: Dictionary = roof_owner.get_meta(Site.STYLES)
+			_contour_roof_dimensions_cards(roof_owner, roof_styles.get(Site.CONTOUR_ROOF, {}),
+				selected_house if compound_roofs else null)
+			if roof_owner == selected_house: _contour_main_roof_cards(selected_house, styles)
 		else:
-			_house_contour_card(selected_house)
 			_roof_size_cards(selected_house)
+	if _tool == "roof_details" and selected_house != null:
+		if contour: _contour_roof_details_cards(selected_house, styles)
+		else: _legacy_roof_details_cards(selected_house, styles)
 	if _tool == "stairs": _selected_turn_stair()
+	if _tool == "retaining_wall" and not _retaining_road.is_empty():
+		var free := _button("Размещать свободно", "WorkshopSegmentButton")
+		free.pressed.connect(_set_tool.bind("retaining_wall"))
+		_cards.add_child(free)
 	if _tool in TERRACE_TOOLS and is_instance_valid(_terrace_selected) and _terrace_selected.is_inside_tree():
 		var update := _button("Обновить по рельефу", "WorkshopCardButton", "Reload")
 		update.pressed.connect(_rebuild_terrace)
 		_cards.add_child(update)
-		if _tool == "retaining_wall":
+		if _tool == "retaining_wall" and not _choices.get("free_retaining_wall", false):
 			var street := _button("Продолжить улицей", "WorkshopSegmentButton", "Path3D")
 			street.pressed.connect(_preview_road_along_wall.bind(_terrace_selected))
 			_cards.add_child(street)
@@ -1264,55 +1751,32 @@ func _refresh_cards() -> void:
 	_refresh_road_geometry()
 
 
-func _install_card_gallery() -> void:
-	var old_scroll := _cards.get_parent() as ScrollContainer
-	var column := old_scroll.get_parent()
-	_variant_scroll = ScrollContainer.new()
-	_variant_scroll.name = "ConstructionVariants"
-	_variant_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	column.add_child(_variant_scroll)
-	column.move_child(_variant_scroll, old_scroll.get_index())
-	_variant_cards = HBoxContainer.new()
-	_variant_cards.name = "VariantCards"
-	_variant_cards.add_theme_constant_override("separation", 8)
-	_variant_scroll.add_child(_variant_cards)
-	_settings_body = VBoxContainer.new()
-	_settings_body.name = "ConstructionParameters"
-	column.add_child(_settings_body)
-	column.move_child(_settings_body, old_scroll.get_index())
-	old_scroll.reparent(_settings_body, false)
-	_window_controls.reparent(_settings_body, false)
-	_road_geometry.reparent(_settings_body, false)
-	_settings_toggle = _button("Параметры", "WorkshopSegmentButton", "GuiOptionButton")
-	_settings_toggle.name = "ConstructionParameterToggle"
-	_settings_toggle.toggle_mode = true
-	_settings_toggle.toggled.connect(func(expanded: bool):
-		_parameter_visibility[_tool] = expanded
-		_settings_body.visible = expanded)
-	_caption.get_parent().add_child(_settings_toggle)
-	_settings_toggle.hide()
+func _toggle_opening_wall_split() -> void:
+	_splitting_wall = not _splitting_wall
+	_moving_opening = false
+	_opening_move_hit.clear()
+	_facade_selection.clear()
+	_window_draft.clear()
+	_refresh_cards()
+	_message("Поставьте точку разделения стены · Esc отменяет." if _splitting_wall else INSTRUCTIONS[_tool])
+	_plugin.update_overlays()
 
 
 func _sync_card_gallery() -> void:
-	if not is_instance_valid(_variant_cards): return
-	_variant_scroll.visible = _variant_cards.get_child_count() > 0
-	_cards.get_parent().visible = _cards.get_child_count() > 0
-	var has_parameters := _cards.get_child_count() > 0 or _window_controls.visible or _road_geometry.visible
-	_settings_toggle.visible = _variant_scroll.visible and has_parameters
-	var expanded: bool = _parameter_visibility.get(_tool, true)
-	_settings_toggle.set_pressed_no_signal(expanded)
-	_settings_body.visible = expanded or not _settings_toggle.visible
+	_cards.visible = _cards.get_child_count() > 0
+	var has_parameters := _cards.visible or _window_controls.visible or _road_geometry.visible or _quarter_actions.visible
+	var prefer_roof_variants := _tool == "roof" and _cards.find_child("CompoundRoofBody", true, false) == null
+	_tool_dock.refresh_sections(_tool, has_parameters, prefer_roof_variants)
 
 
 func _gallery_card(title: String, icon: String, chosen: bool, action: Callable, group: ButtonGroup = null) -> Button:
-	var card := _button(title, "WorkshopCardButton", icon)
-	card.custom_minimum_size = Vector2(140, 52)
+	var card := _button(title, "WorkshopVariantButton", icon)
 	card.tooltip_text = title
 	card.toggle_mode = true
 	card.button_group = group if group != null else _gallery_group
 	card.set_pressed_no_signal(chosen)
 	card.pressed.connect(action)
-	_variant_cards.add_child(card)
+	_tool_dock.add_variant_card(card)
 	return card
 
 
@@ -1327,15 +1791,7 @@ func _card_swatch(color: Color) -> Texture2D:
 
 
 func _card_texture(card: Button, texture: Texture2D) -> void:
-	if texture == null: return
-	card.icon = texture
-	card.custom_minimum_size.y = 110
-	card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	card.expand_icon = true
-	card.add_theme_constant_override("icon_max_width", 82)
-	for state in ["normal", "pressed", "hover", "hover_pressed", "focus"]:
-		card.add_theme_color_override("icon_%s_color" % state, Color.WHITE)
+	_tool_dock.set_preview(card, texture)
 
 
 func _preview_model_card(card: Button, key: String, build: Callable) -> void:
@@ -1367,7 +1823,9 @@ func _preview_asset_card(card: Button, path: String) -> void:
 
 
 func _register_card_preview(card: Button, key: String) -> bool:
-	_card_buttons[key] = weakref(card)
+	_tool_dock.reserve_preview(card)
+	var receivers: Array = _card_buttons.get_or_add(key, [])
+	receivers.append(weakref(card))
 	if _card_images.has(key):
 		_card_texture(card, _card_images[key])
 		return false
@@ -1384,9 +1842,9 @@ func _register_card_preview(card: Button, key: String) -> bool:
 func _on_construction_card_ready(key: String, texture: Texture2D) -> void:
 	_card_waiting.erase(key)
 	_card_images[key] = texture
-	if not _card_buttons.has(key): return
-	var card := _card_buttons[key].get_ref() as Button
-	if is_instance_valid(card): _card_texture(card, texture)
+	for receiver: WeakRef in _card_buttons.get(key, []):
+		var card := receiver.get_ref() as Button
+		if is_instance_valid(card): _card_texture(card, texture)
 
 
 func _roof_form_gallery(styles: Dictionary) -> void:
@@ -1398,6 +1856,29 @@ func _roof_form_gallery(styles: Dictionary) -> void:
 			_edit_house_style.bind(color, {"roof_shape": index}))
 		var key := "roof:%d:%d:%d" % [index, color, finish]
 		_preview_model_card(card, key, _roof_gallery_model.bind(index, color, finish))
+
+
+func _contour_roof_shape_gallery(house: Node3D, styles: Dictionary, compound: Node3D = null) -> void:
+	var profile: Dictionary = styles.get(Site.CONTOUR_ROOF, {})
+	var selected := int(profile.get("form", Site.Plot.ContourRoof.FLAT))
+	var color := Site.roof_color_index(styles)
+	var texture := Site.contour_roof_texture(styles)
+	var group := ButtonGroup.new()
+	var rounded := Site.contour_uses_rounded_roof(styles)
+	_tool_dock.add_variant_section("Форма крыши")
+	var forms := [Site.Layout.ROOF_FLAT, Site.Layout.ROOF_GABLE, Site.Layout.ROOF_HIP]
+	var titles := ["Плоская", "Двускатная", "Вальмовая"]
+	var apply := _roof_profile_action(house, compound)
+	for index in forms.size():
+		var card := _gallery_card(titles[index], "MeshInstance3D", index == selected, func():
+			var next := profile.merged({"form": index}, true)
+			if index != Site.Plot.ContourRoof.FLAT: next.erase(Site.ROOF_LANDING)
+			apply.call(next, "Изменить форму крыши"), group)
+		card.name = "ContourRoofShape%d" % index
+		card.disabled = rounded and index == Site.Plot.ContourRoof.HIPPED
+		if card.disabled: card.tooltip_text = "Скруглённый контур поддерживает плоскую и двускатную крышу."
+		var key := "roof:%d:%d:%d" % [forms[index], color, texture]
+		_preview_model_card(card, key, _roof_gallery_model.bind(forms[index], color, texture))
 
 
 func _roof_gallery_model(shape: int, color: int, finish: int) -> Node3D:
@@ -1528,20 +2009,29 @@ func _opening_gallery_model(kind: String, variant: int) -> Node3D:
 	var opening := Site.Plot.WALL_DOOR if door else Site.Plot.WALL_WINDOW
 	var options := Site.Plot.opening_defaults(opening)
 	options.casing = true
-	if door:
-		options.panel_color = Site.DOOR_COLORS[variant]
-	else:
+	if not door:
 		options.top_shape = variant
 		options.grid = 1 if variant == 0 else 2
 		options.sill = true
+		options.bottom = 0.32
+	var span := float(options.width) + 0.55
+	var height := float(options.bottom + options.height) + 0.23
+	options.center = span * 0.5
 	var surface := func(point: Vector2) -> Vector3: return Vector3(point.x, 0.0, point.y)
-	return Site.Plot.make_wall(Vector2.ZERO, Vector2(2.65, 0), opening, surface, 1.0, 0.0, false, [], options)
+	var sample := Site.Plot.make_wall(Vector2.ZERO, Vector2(span, 0), opening, surface,
+		1.0, 0.0, false, [], options, Color("e1c9a2"), 0, Site.Plot.WALL_DEPTH_M, null, 1.0, height)
+	if sample == null: return null
+	if door:
+		Site.Plot.set_initial_finish(sample, Site.Plot.wall_finish(Site.DOOR_COLORS[variant], 0, 1.0), Site.Plot.FINISH_DOOR)
+	sample.rotation.y = deg_to_rad(30.0)
+	return sample
 
 
 func _road_width_card(road: Dictionary) -> void:
 	var group := VBoxContainer.new()
 	var label := Label.new()
-	label.text = "Ширина"
+	var bank := _canal_bank_street(road.id)
+	label.text = "Ширина береговой улицы" if bank else "Ширина"
 	group.add_child(label)
 	var select := OptionButton.new()
 	select.name = "RoadWidth"
@@ -1551,11 +2041,65 @@ func _road_width_card(road: Dictionary) -> void:
 	select.select(0 if is_equal_approx(width_m, 3.0) else (1 if is_equal_approx(width_m, 6.0) else -1))
 	if select.selected < 0:
 		select.tooltip_text = "Текущая ширина %.2f м" % width_m
-	select.disabled = _canal_bank_street(road.id)
+	select.disabled = bank
 	if select.disabled: select.tooltip_text = "Ширина береговой улицы определяется профилем канала."
 	select.item_selected.connect(func(index: int): _change_road_profile(road.id, index, "width"))
 	group.add_child(select)
 	_cards.add_child(group)
+
+
+func _canal_street_width_cards(plan: Resource, canal: Path3D) -> void:
+	var ids: PackedStringArray = canal.get_node("Берега").bank_road_ids
+	for side in ids.size():
+		var id := ids[side]
+		var index: int = plan.index_of(id)
+		if index < 0: continue
+		var current: float = plan.regions[index].parameters.width_m
+		var caption := "Ширина улицы " + _canal_street_label(side)
+		var width := _numeric_card(caption, _canal_street_widths.get(id, current), 1.5, 16.0, 0.05, "м")
+		width.name = "CanalStreetWidth_" + id
+		width.tooltip_text = "Та же метка показана на берегу в 3D."
+		width.mouse_entered.connect(_focus_canal_street.bind(id))
+		width.get_line_edit().focus_entered.connect(_focus_canal_street.bind(id))
+		width.value_changed.connect(func(value: float):
+			if is_equal_approx(value, current): _canal_street_widths.erase(id)
+			else: _canal_street_widths[id] = value
+			_focus_canal_street(id)
+			_canal_feedback = {}
+			_queue_road_drag_preview()
+			_plugin.update_overlays())
+	var apply := _button("Применить ширину улиц", "WorkshopSegmentButton", "CheckBox")
+	apply.name = "ApplyCanalStreetWidths"
+	apply.pressed.connect(_apply_canal_street_widths)
+	_cards.add_child(apply)
+
+
+func _canal_street_label(side: int) -> String:
+	return "А" if side == 0 else "Б"
+
+
+func _focus_canal_street(id: String) -> void:
+	_canal_street_focus = id
+	_plugin.update_overlays()
+
+
+func _apply_canal_street_widths() -> void:
+	if _canal_street_widths.is_empty() or not _road_drag.is_empty(): return
+	var canal := _editable_canal(_selected)
+	if canal == null: return
+	var guide := _canal_guide(_site.read_plan(), canal)
+	var staged := _stage_canal_axis(canal, guide.points_m, PackedFloat32Array(), _canal_street_widths)
+	if staged.has("error"):
+		_canal_feedback = staged
+		_message(staged.error)
+	else:
+		_commit_road_plan("Изменить ширину береговых улиц", staged.plan, staged.roads, staged.changes, staged.patch)
+		_canal_street_widths = {}
+		_canal_feedback = {}
+		_canal_preview_timer.stop()
+		_refresh_cards()
+		_message("Береговые улицы и стыки обновлены.")
+	_plugin.update_overlays()
 
 
 func _add_path_point_choice(count: int, selected: int, choose: Callable) -> void:
@@ -1592,6 +2136,8 @@ func _road_point_cards(plan: Resource, road: Dictionary) -> void:
 	var reset := _button("Ширина по умолчанию", "WorkshopSegmentButton")
 	field.value_changed.connect(func(value: float):
 		_road_width_preview = value
+		_canal_feedback = {}
+		if canal != null: _queue_road_drag_preview()
 		_refresh_road_grade()
 		_plugin.update_overlays())
 	apply.pressed.connect(func(): _apply_path_width(field.value))
@@ -1604,6 +2150,7 @@ func _select_road_path_point(index: int) -> void:
 	_corner_index = index
 	_corner_preview = NAN
 	_road_width_preview = NAN
+	_canal_feedback = {}
 	_refresh_cards()
 	_plugin.update_overlays()
 
@@ -1623,19 +2170,26 @@ func _apply_path_width(value: float) -> void:
 		return
 	var guide := _canal_guide(_site.read_plan(), canal)
 	var points: PackedVector2Array = guide.points_m
-	var gaps: PackedFloat32Array = guide.get("gap_profile_m", PackedFloat32Array()).duplicate()
-	gaps.resize(points.size())
-	if _corner_index >= gaps.size(): return
-	gaps[_corner_index] = value / Canal.WATER_WIDTH_FRACTION
-	var stage := _stage_canal_axis(canal, points, gaps)
+	if _corner_index >= points.size(): return
+	var stage := _stage_canal_axis(canal, points, _canal_gaps(guide, value))
 	if stage.has("error"):
+		_canal_feedback = stage
 		_message(stage.error)
+		_plugin.update_overlays()
 		return
 	_commit_road_plan("Изменить ширину канала", stage.plan, stage.roads, stage.changes, stage.patch)
 	_road_width_preview = NAN
+	_canal_feedback = {}
 	_refresh_cards()
 	_message("Русло и обе береговые улицы обновлены.")
 	_plugin.update_overlays()
+
+
+func _canal_gaps(guide: Dictionary, width: float) -> PackedFloat32Array:
+	var gaps: PackedFloat32Array = guide.get("gap_profile_m", PackedFloat32Array()).duplicate()
+	gaps.resize(guide.points_m.size())
+	gaps[_corner_index] = width / Canal.WATER_WIDTH_FRACTION
+	return gaps
 
 
 func _change_road_profile(id: String, choice: int, field: String) -> void:
@@ -1741,16 +2295,19 @@ func _set_ring_entry_curb(id: String, enabled: bool, offset: float) -> void:
 
 
 func _install_road_geometry() -> void:
-	_road_geometry = HFlowContainer.new()
-	_road_geometry.add_theme_constant_override("h_separation", 8)
-	var snap := _button("Привязка 90°", "WorkshopSegmentButton")
-	snap.name = "Snap90"
-	snap.toggle_mode = true
-	snap.toggled.connect(func(value: bool):
+	_road_geometry = VBoxContainer.new()
+	_road_geometry.add_theme_constant_override("separation", 8)
+	var controls := HFlowContainer.new()
+	controls.add_theme_constant_override("h_separation", 8)
+	_road_geometry.add_child(controls)
+	_road_snap_button = _button("Привязка 90°", "WorkshopSegmentButton")
+	_road_snap_button.name = "Snap90"
+	_road_snap_button.toggle_mode = true
+	_road_snap_button.toggled.connect(func(value: bool):
 		_snap_right_angle = value
 		_refresh_road_grade()
 		_plugin.update_overlays())
-	_road_geometry.add_child(snap)
+	controls.add_child(_road_snap_button)
 	_separate_button = _button("Отдельный отрезок", "WorkshopSegmentButton")
 	_separate_button.name = "SeparateRoadSegment"
 	_separate_button.toggle_mode = true
@@ -1759,7 +2316,7 @@ func _install_road_geometry() -> void:
 		_separate_segment = value
 		_refresh_join_info()
 		_plugin.update_overlays())
-	_road_geometry.add_child(_separate_button)
+	controls.add_child(_separate_button)
 	_crossing_button = _button("Перекрёсток", "WorkshopSegmentButton")
 	_crossing_button.name = "Crossroads"
 	_crossing_button.toggle_mode = true
@@ -1768,9 +2325,10 @@ func _install_road_geometry() -> void:
 		_refresh_join_info()
 		_message("Наведите на существующий Т-стык." if _crossing_button.button_pressed else INSTRUCTIONS.branch)
 		_plugin.update_overlays())
-	_road_geometry.add_child(_crossing_button)
-	_parallel_controls = HBoxContainer.new()
-	_parallel_controls.add_theme_constant_override("separation", 8)
+	controls.add_child(_crossing_button)
+	_parallel_controls = HFlowContainer.new()
+	_parallel_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_parallel_controls.add_theme_constant_override("h_separation", 8)
 	var gap_label := Label.new()
 	gap_label.text = "Между краями"
 	_parallel_controls.add_child(gap_label)
@@ -1795,22 +2353,23 @@ func _install_road_geometry() -> void:
 	_parallel_apply.disabled = true
 	_parallel_apply.pressed.connect(_build_parallel)
 	_parallel_controls.add_child(_parallel_apply)
-	_road_geometry.add_child(_parallel_controls)
+	controls.add_child(_parallel_controls)
 	_parallel_note = Label.new()
 	_parallel_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_parallel_note.custom_minimum_size.x = 270
+	_parallel_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_parallel_note.modulate = Color("ffb27a")
 	_road_geometry.add_child(_parallel_note)
 	_join_info = Label.new()
 	_join_info.name = "RoadJoinInfo"
+	_join_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_road_geometry.add_child(_join_info)
 	_corner_label = Label.new()
-	_road_geometry.add_child(_corner_label)
+	controls.add_child(_corner_label)
 	_corner_mode = OptionButton.new()
 	_corner_mode.name = "CornerMode"
 	for title in ["Свободный", "Чёткий", "Скруглённый"]: _corner_mode.add_item(title)
 	_corner_mode.item_selected.connect(_preview_corner_mode)
-	_road_geometry.add_child(_corner_mode)
+	controls.add_child(_corner_mode)
 	_corner_radius = SpinBox.new()
 	_corner_radius.name = "CornerRadius"
 	_corner_radius.suffix = "м"
@@ -1818,11 +2377,11 @@ func _install_road_geometry() -> void:
 	_corner_radius.value_changed.connect(func(value: float):
 		_corner_preview = value
 		_update_corner_button())
-	_road_geometry.add_child(_corner_radius)
+	controls.add_child(_corner_radius)
 	_corner_apply = _button("Применить угол", "WorkshopSegmentButton")
 	_corner_apply.name = "ApplyCorner"
 	_corner_apply.pressed.connect(_apply_corner)
-	_road_geometry.add_child(_corner_apply)
+	controls.add_child(_corner_apply)
 	_road_lift_toggle = CheckBox.new()
 	_road_lift_toggle.name = "RaiseNextRoadPoint"
 	_road_lift_toggle.text = "Поднять следующую точку"
@@ -1830,7 +2389,7 @@ func _install_road_geometry() -> void:
 	_road_lift_toggle.toggled.connect(func(_raised: bool):
 		_refresh_road_geometry()
 		_plugin.update_overlays())
-	_road_geometry.add_child(_road_lift_toggle)
+	controls.add_child(_road_lift_toggle)
 	_road_lift_value = SpinBox.new()
 	_road_lift_value.name = "RoadPointLift"
 	_road_lift_value.min_value = 0.0
@@ -1841,11 +2400,11 @@ func _install_road_geometry() -> void:
 	_road_lift_value.value_changed.connect(func(_value: float):
 		_refresh_road_grade()
 		_plugin.update_overlays())
-	_road_geometry.add_child(_road_lift_value)
+	controls.add_child(_road_lift_value)
 	_road_lift_apply = _button("Применить подъём", "WorkshopSegmentButton")
 	_road_lift_apply.name = "ApplyRoadLift"
 	_road_lift_apply.pressed.connect(_apply_road_lift)
-	_road_geometry.add_child(_road_lift_apply)
+	controls.add_child(_road_lift_apply)
 	_road_span_toggle = CheckBox.new()
 	_road_span_toggle.name = "StoneRoadSpan"
 	_road_span_toggle.text = "Дорога через перепад"
@@ -1853,7 +2412,7 @@ func _install_road_geometry() -> void:
 	_road_span_toggle.toggled.connect(func(_enabled: bool):
 		_refresh_road_geometry()
 		_plugin.update_overlays())
-	_road_geometry.add_child(_road_span_toggle)
+	controls.add_child(_road_span_toggle)
 	_road_span_support = OptionButton.new()
 	_road_span_support.name = "RoadSpanSupport"
 	_road_span_support.add_item("Опора · Сплошная кладка")
@@ -1863,7 +2422,7 @@ func _install_road_geometry() -> void:
 		if _tool == "road_points":
 			_change_road_structure()
 		_refresh_road_geometry())
-	_road_geometry.add_child(_road_span_support)
+	controls.add_child(_road_span_support)
 	_road_arch_count = SpinBox.new()
 	_road_arch_count.name = "RoadArchCount"
 	_road_arch_count.min_value = 1
@@ -1871,17 +2430,13 @@ func _install_road_geometry() -> void:
 	_road_arch_count.step = 1
 	_road_arch_count.prefix = "Арки"
 	_road_arch_count.tooltip_text = "Арки распределяются по пролёту. Между ними остаются каменные простенки."
-	_road_geometry.add_child(_road_arch_count)
+	controls.add_child(_road_arch_count)
 	_road_arch_count_apply = _button("Применить арки", "WorkshopSegmentButton")
 	_road_arch_count_apply.name = "ApplyRoadArchCount"
 	_road_arch_count_apply.pressed.connect(func():
 		_change_road_structure()
 		_refresh_road_geometry())
-	_road_geometry.add_child(_road_arch_count_apply)
-	_road_bridge_button = _button("Поставить мост…", "WorkshopSegmentButton")
-	_road_bridge_button.tooltip_text = "Открывает инструмент «Мост» с выбором настила и ограждения."
-	_road_bridge_button.pressed.connect(_set_tool.bind("bridge"))
-	_road_geometry.add_child(_road_bridge_button)
+	controls.add_child(_road_arch_count_apply)
 	_road_wall_finish = OptionButton.new()
 	_road_wall_finish.name = "RoadWallFinish"
 	_road_wall_finish.tooltip_text = "Текстура стен и свода под дорогой."
@@ -1889,7 +2444,7 @@ func _install_road_geometry() -> void:
 		_road_wall_finish.add_item(Site.Plot.WALL_FINISHES[id].title, id)
 	_road_wall_finish.item_selected.connect(func(_item: int):
 		if _tool == "road_points": _change_road_structure())
-	_road_geometry.add_child(_road_wall_finish)
+	controls.add_child(_road_wall_finish)
 	_road_arch_width = SpinBox.new()
 	_road_arch_width.name = "RoadArchWidth"
 	_road_arch_width.min_value = 1.5
@@ -1899,22 +2454,18 @@ func _install_road_geometry() -> void:
 	_road_arch_width.prefix = "Арка"
 	_road_arch_width.suffix = "м"
 	_road_arch_width.tooltip_text = "Ширина арки вдоль верхней дороги. Оставьте запас по бокам нижнего полотна."
-	_road_geometry.add_child(_road_arch_width)
+	controls.add_child(_road_arch_width)
 	_road_arch_apply = _button("Арка у точки", "WorkshopSegmentButton")
 	_road_arch_apply.name = "ApplyRoadArch"
 	_road_arch_apply.pressed.connect(_change_road_structure.bind(1))
-	_road_geometry.add_child(_road_arch_apply)
+	controls.add_child(_road_arch_apply)
 	_road_arch_remove = _button("Убрать арку", "WorkshopSegmentButton")
 	_road_arch_remove.pressed.connect(_change_road_structure.bind(-1))
-	_road_geometry.add_child(_road_arch_remove)
+	controls.add_child(_road_arch_remove)
 	_grade_label = Label.new()
 	_grade_label.name = "RoadGrade"
+	_grade_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_road_geometry.add_child(_grade_label)
-	_try_bridge_button = _button("Примерить мост", "WorkshopSegmentButton", "CSGBox3D")
-	_try_bridge_button.name = "TryBridge"
-	_try_bridge_button.hide()
-	_try_bridge_button.pressed.connect(_try_road_bridge)
-	_road_geometry.add_child(_try_bridge_button)
 	_road_geometry.hide()
 
 
@@ -1944,7 +2495,6 @@ func _refresh_road_geometry() -> void:
 		_road_arch_count.set_value_no_signal(structure.get("arch_count", 1))
 	_road_arch_count.visible = _road_span_support.visible and _road_span_support.selected == 1
 	_road_arch_count_apply.visible = edit_span and _road_arch_count.visible
-	_road_bridge_button.visible = _tool == "curve" and _path_points.is_empty()
 	_road_wall_finish.visible = draw_structure or edit_structure
 	if edit_structure:
 		_road_wall_finish.select(_road_wall_finish.get_item_index(int(structure.get("finish", 2))))
@@ -1963,8 +2513,8 @@ func _refresh_road_geometry() -> void:
 	_road_lift_apply.visible = edit_lift
 	if edit_lift: _road_lift_value.set_value_no_signal(_road_lifts(road)[_corner_index])
 	_road_geometry.visible = drawing or editable or edit_lift or edit_structure or _tool == "ring"
-	_road_geometry.get_node("Snap90").visible = drawing
-	_road_geometry.get_node("Snap90").set_pressed_no_signal(_snap_right_angle)
+	_road_snap_button.visible = drawing
+	_road_snap_button.set_pressed_no_signal(_snap_right_angle)
 	_separate_button.visible = _tool == "curve"
 	_separate_button.disabled = not _path_points.is_empty()
 	_separate_button.set_pressed_no_signal(_separate_segment)
@@ -2232,23 +2782,32 @@ func _draft_road() -> Dictionary:
 	if _tool == "ring": return _ring_draft(_pointer)
 	var points := _path_points.duplicate()
 	var cursor := _snap_road_point(_pointer) if _pointer.is_finite() else Vector2.INF
+	var gate := {}
 	if _pointer.is_finite() and _tool in ["road", "curve"]:
-		cursor = Levels.quay_gate(_site, _pointer).get("point", cursor)
+		gate = Levels.quay_gate(_site, _pointer)
+		cursor = gate.get("point", cursor)
 	var span := _tool == "curve" and _road_span_toggle.button_pressed
-	var finish := _road_finish_anchor(_pointer, [_path_join.get("host", "")]) if _tool == "branch" or span else {}
-	if span and finish.is_empty() and cursor.is_finite():
-		finish = _span_end_anchor(_site.read_plan(), cursor)
+	var finish := _road_placement_finish(_pointer, cursor, span) if gate.is_empty() or span else {}
 	if not finish.is_empty(): cursor = finish.point
 	var append_point := cursor.is_finite() and points[-1].distance_to(cursor) >= 1.0
-	if append_point: points.append(cursor)
+	var linked_extension := append_point and not finish.is_empty() and not _path_existing.is_empty()
+	if linked_extension:
+		points = _road_connection_points(cursor)
+	elif append_point:
+		points.append(cursor)
 	if points.size() < 2: return {}
 	var width := 6.0 if int(_choices.get(_tool, 0)) >= Site.ROAD_SURFACES.size() else 3.0
 	var road := {"points_m": points, "parameters": {"width_m": width, "edge_m": 0.5}}
-	if not _path_existing.is_empty(): road.id = _path_existing
-	if _path_join.has("end"): road.road_end_join = _path_join
+	if linked_extension:
+		road.road_end_join = {"host": _path_existing, "end": int(not _path_reversed)}
+	elif not _path_existing.is_empty():
+		road.id = _path_existing
+	if not linked_extension and _path_join.has("end"): road.road_end_join = _path_join
+	if append_point and not finish.is_empty():
+		road.road_finish_join = {"host": finish.host, "fraction": finish.fraction}
+		if finish.has("error"): road.join_error = finish.error
 	if span:
 		road.road_structure = _road_span_structure()
-		if not finish.is_empty(): road.road_finish_join = {"host": finish.host, "fraction": finish.fraction}
 		var plan := _site.read_plan()
 		road.span_preview_lift = Vector2(_site.road_lift_at(_road_link_host(plan, _path_join), points[0]),
 			_site.road_lift_at(_road_link_host(plan, finish), points[-1]))
@@ -2262,6 +2821,7 @@ func _draft_road() -> Dictionary:
 		var structure := _quay_road_structure(points, road.get("road_structure", {}), true)
 		if structure.has("quay_entry"): road.road_structure = structure
 	var radii := _draft_road_radii(append_point)
+	if linked_extension: radii = radii.slice(radii.size() - points.size())
 	for radius in radii:
 		if radius != -1.0:
 			road.corner_radii_m = radii
@@ -2335,6 +2895,7 @@ func _refresh_road_grade() -> void:
 		_road_passage_plan = passage_plan
 		_grade = {}
 		_road_passage = {}
+		_road_support_error = ""
 		_through_preview = {}
 		_upper_crossings.clear()
 		if is_instance_valid(_crossing_timer): _crossing_timer.stop()
@@ -2352,7 +2913,10 @@ func _refresh_road_grade() -> void:
 						_through_preview = _site.through_crossing(road, crossings, passage_plan.regions)
 						for item: Dictionary in crossings:
 							if item.kind == "over": _upper_crossings.append(item)
-						if not _upper_crossings.is_empty() and is_instance_valid(_crossing_timer): _crossing_timer.start()
+				var check_support := _tool in ["road", "curve"] and road.has("road_finish_join") \
+					and not road.has("join_error") and _through_preview.is_empty()
+				if (check_support or not _upper_crossings.is_empty()) and is_instance_valid(_crossing_timer):
+					_crossing_timer.start()
 	_parallel_apply.disabled = _path_points.size() < 2
 	_parallel_note.visible = _tool == "parallel" and _parallel_layout.has("error")
 	if _parallel_note.visible: _parallel_note.text = _parallel_layout.error
@@ -2362,13 +2926,18 @@ func _refresh_road_grade() -> void:
 func _show_road_grade() -> void:
 	_grade_label.visible = not _grade.is_empty()
 	var crossings: PackedVector2Array = _grade.get("water", PackedVector2Array())
-	_try_bridge_button.visible = not crossings.is_empty() and _tool in ["road", "curve", "branch"] \
-		and _path_existing.is_empty() and _grade_road.get("points_m", PackedVector2Array()).size() == 2
+	var last := _road_bridge_end()
+	if _path_points.is_empty() or _road_bridge_offer.get("from") != _path_points[-1] \
+			or (_tool == "curve" and _road_span_toggle.button_pressed):
+		_road_bridge_offer.clear()
+	if last.is_finite(): _road_bridge_offer = {"from": _path_points[-1], "to": last}
+	_try_bridge_button.visible = not _road_bridge_offer.is_empty() and _tool in ["road", "curve", "branch"]
 	if _grade.is_empty():
 		if _tool == "road": _road_geometry.hide()
 		return
 	_road_geometry.show()
-	var warning: bool = _grade.gaps or not _grade.warnings.is_empty() or _road_passage.has("error") or _through_preview.has("error")
+	var warning: bool = _grade.gaps or not _grade.warnings.is_empty() or not _road_support_error.is_empty() \
+		or _road_passage.has("error") or _through_preview.has("error")
 	_grade_label.modulate = Color("ffb27a") if warning else Color.WHITE
 	var detail := "Уклон до %.0f%% на %.1f м" % [_grade.max_percent, _grade.window] if _grade.max_percent >= 0.0 else "Уклон недоступен"
 	if not crossings.is_empty():
@@ -2377,63 +2946,111 @@ func _show_road_grade() -> void:
 		detail += " · есть разрыв сухой опоры"
 	elif not _grade.warnings.is_empty():
 		detail += " · ориентир %.0f%% · проверьте въезд" % _grade.limit
+	if not _road_support_error.is_empty(): detail = _road_support_error
 	if not _through_preview.is_empty(): detail += " · " + _through_preview.get("error", "Перекрёсток")
 	if not _road_passage.is_empty(): detail += " · " + _road_passage_label(_road_passage)
 	elif not _upper_crossings.is_empty(): detail += " · Пролёт над дорогой"
 	_grade_label.text = detail
+	_grade_label.tooltip_text = detail
 
 
 func _try_road_bridge() -> void:
-	if not _try_bridge_button.visible: return
-	var points: PackedVector2Array = _grade_road.points_m
-	var first := points[0]
-	var last := points[1]
-	var regions: Array = _site.read_plan().regions
-	var start := Grade.bridge_anchor(regions, first, _path_join.get("host", ""))
+	if not _try_bridge_button.visible or _road_bridge_offer.is_empty(): return
+	var last: Vector2 = _road_bridge_offer.to
+	var source := Site.Plan.read(_site.map)
+	var first := _path_points[-1]
+	var approach := {}
+	if _path_points.size() > maxi(1, _selected_path_size()):
+		var land := _confirmed_road_path()
+		approach = _stage_road(land.points, _path_existing, _path_join, false, land.radii, {}, land.lifts, land.structure)
+		if approach.has("error"):
+			_message("Не готов подъезд к мосту. " + approach.error)
+			return
+	var regions: Array = approach.plan.regions if not approach.is_empty() else (source.regions if source != null else [])
+	var road_id: String = _path_join.get("host", "") if _path_existing.is_empty() else _path_existing
+	if not approach.is_empty(): road_id = "" if approach.crossing else approach.id
+	var start := Grade.bridge_anchor(regions, first, road_id)
 	if start.link.is_empty() and not _site.crossing_floor(start.point).is_finite():
+		_free_bridge_approach(approach)
 		_message("Для начала моста поставьте первую точку на дорогу или на сухой берег.")
 		return
-	var finish := Grade.bridge_anchor(regions, last)
-	var preview := Grade.bridge_draft(_site, regions, start, finish, _bridge_bend, _bridge_rise)
-	if preview.has("error"):
-		_message(preview.error)
-		return
 	var draft := {"tool": _tool, "points": _path_points.duplicate(), "join": _path_join.duplicate(true),
-		"radii": _path_radii.duplicate(), "lifts": _path_lifts.duplicate(), "pointer": _pointer}
+		"radii": _path_radii.duplicate(), "lifts": _path_lifts.duplicate(), "pointer": _pointer,
+		"existing": _path_existing, "reversed": _path_reversed, "selected": _selected,
+		"lift_enabled": _road_lift_toggle.button_pressed, "lift_value": _road_lift_value.value,
+		"wall_finish": _road_wall_finish.selected, "cursor": _surface_cursor.duplicate(),
+		"water": _road_bridge_offer.duplicate(), "source": source, "approach": approach, "locked": false}
 	_set_tool("bridge")
 	_bridge_offer = draft
 	_bridge_start = start
-	_bridge_hover = finish
-	_bridge_pointer = last
-	_bridge_preview = preview
+	_update_bridge_pointer(last)
+	if _bridge_preview.has("stations") and not _bridge_preview.has("error"):
+		_bridge_offer.locked = true
+		_message("Проверьте пролёт. Enter строит, Esc возвращает к дороге.")
 	_refresh_cards()
-	_message("Проверьте пролёт. «Построить этот мост» применяет, Esc возвращает к дороге.")
 	_plugin.update_overlays()
 
 
+func _road_bridge_end() -> Vector2:
+	if _tool not in ["road", "curve", "branch"] or _path_points.is_empty(): return Vector2.INF
+	if not _pointer.is_finite() or (_tool == "curve" and _road_span_toggle.button_pressed): return Vector2.INF
+	var points: PackedVector2Array = _grade_road.get("points_m", PackedVector2Array())
+	if points.is_empty() or points[-1].distance_to(_path_points[-1]) < 1.0: return Vector2.INF
+	var first := _path_points[-1]
+	var last := points[-1]
+	for point: Vector2 in _grade.get("water", PackedVector2Array()):
+		if Geometry2D.get_closest_point_to_segment(point, first, last).distance_to(point) <= 0.5:
+			return last
+	return Vector2.INF
+
+
+func _free_bridge_approach(approach: Dictionary) -> void:
+	for change: Dictionary in approach.get("changes", []):
+		if is_instance_valid(change.added): change.added.free()
+
+
+func _choose_offered_bridge_end() -> void:
+	_bridge_offer.locked = false
+	_refresh_cards()
+	_message(_bridge_end_prompt())
+
+
 func _cancel_road_bridge() -> void:
-	var draft := _bridge_offer.duplicate(true)
+	var draft := _bridge_offer.duplicate()
 	_set_tool(draft.tool)
+	_selected = draft.selected
 	_path_points = draft.points
 	_path_join = draft.join
 	_path_radii = draft.radii
 	_path_lifts = draft.lifts
 	_pointer = draft.pointer
+	_path_existing = draft.existing
+	_path_reversed = draft.reversed
+	_road_lift_toggle.set_pressed_no_signal(draft.lift_enabled)
+	_road_lift_value.set_value_no_signal(draft.lift_value)
+	_road_wall_finish.select(draft.wall_finish)
+	_surface_cursor = draft.cursor
+	_road_bridge_offer = draft.water
 	_refresh_cards()
-	_refresh_road_grade()
+	_road_grid_anchor()
+	_message("Черновик дороги восстановлен. Enter применяет, Esc отменяет.")
 	_plugin.update_overlays()
 
 
-func _measure_draft_overpass() -> void:
-	if _upper_crossings.is_empty() or _grade_road.is_empty() or _road_passage_plan == null: return
+func _check_road_draft() -> void:
+	if _grade_road.is_empty() or _road_passage_plan == null: return
 	var road := _grade_road
+	var support_only := _upper_crossings.is_empty()
 	var join: Dictionary = road.get("road_end_join", {})
 	var finish: Dictionary = road.get("road_finish_join", {})
 	var built := _site.make_road(_next_id(_road_passage_plan, "road"), road.points_m, int(_choices.get(_tool, 0)), join,
 		Site.Math.road_radii(road), _road_link_host(_road_passage_plan, join), false, finish,
 		road.get("road_lift_m", PackedFloat32Array()), road.get("road_structure", {}),
-		_road_link_host(_road_passage_plan, finish), false)
-	if built.has("error"):
+		_road_link_host(_road_passage_plan, finish), false, 0.0, PackedFloat32Array(), support_only)
+	if support_only:
+		_road_support_error = built.get("error", "")
+		_road_grid_anchor()
+	elif built.has("error"):
 		var item := _upper_crossings[0]
 		var at: Vector2 = item.point + _site.origin
 		_road_passage = {"point": Vector3(at.x, item.height, at.y), "height": 0.0, "error": built.error}
@@ -2494,16 +3111,30 @@ func _library_part(variant: int) -> Dictionary:
 
 func _message(text: String) -> void:
 	_status.text = text
+	_status.tooltip_text = text
 
 
 func _choose(variant: int) -> void:
 	if _tool == "house": _house_variant.clear()
 	var previous := int(_choices.get(_tool, 0))
 	_choices[_tool] = variant
+	if _tool == "lot":
+		_clear_lot_corners()
+		_lot_preview.clear()
+		_refresh_cards()
+		_message(_lot_hint())
+		_plugin.update_overlays()
+		return
 	if _tool == "traversal":
 		_refresh_cards()
 		return
 	if _tool in TERRACE_TOOLS:
+		if _tool == "stairs" and _choices.get("stair_route", false):
+			_refresh_stair_route()
+			return
+		if _tool == "retaining_wall" and _choices.get("free_retaining_wall", false):
+			_refresh_retaining_path(_terrace_preview.get("closed", false))
+			return
 		if _tool == "stairs" and (variant >= 2) != (previous >= 2) and not _path_points.is_empty():
 			_reset_pointer()
 		_refresh_terrace_preview()
@@ -2533,7 +3164,7 @@ func _choose(variant: int) -> void:
 	if _mode == 1 and _tool in ["wall", "window", "door"]:
 		_apply_facade_card(variant)
 		return
-	if _tool == "roof" and not _selected.is_empty():
+	if _tool == "roof_details" and not _selected.is_empty():
 		_edit_house_style(variant)
 		_refresh_cards()
 		return
@@ -2553,6 +3184,16 @@ func _choose(variant: int) -> void:
 
 func forward_input(camera: Camera3D, event: InputEvent) -> int:
 	if not _active: return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if (_rampart_gate_preview.get("dirty", false) and event is InputEventKey and event.pressed
+			and not event.echo and event.keycode == KEY_ESCAPE):
+		_refresh_cards()
+		_message("Примерка ворот отменена.")
+		_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool == "roof" and not _dormer_target.is_empty(): return _dormer_input(camera, event)
+	if _tool == "map_passage" and not is_instance_valid(_plugin._compact_map_panel):
+		return _map_link_input(camera, event)
+	if _tool in ["map_passage", "new_map"]: return EditorPlugin.AFTER_GUI_INPUT_PASS
 	if _mode == 1 and _tool in FACADE_PLACEMENT_TOOLS and event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not event.is_command_or_control_pressed() and not event.alt_pressed and _facade_has_draft():
 			_confirm_facade_placement()
@@ -2569,7 +3210,10 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 	if _mode == 0 and _tool == "select": return _selection_input(camera, event)
 	if _mode == 0 and event is InputEventMouse:
 		_track_construction_cursor(camera, event)
+	if _tool == "rampart": return _free_rampart_input(camera, event)
 	if _tool == "traversal": return _traversal_input(camera, event)
+	if _tool == "river" and _pick_river_point_handle(camera, event): return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool == "river" and _river_section_input(camera, event): return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if _tool == "house" and _house_moving: return _house_move_input(camera, event)
 	if _tool == "room_wall": return _room_wall_input(camera, event)
 	if _tool == "room_split" and event is InputEventKey and event.pressed and event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y]:
@@ -2577,7 +3221,7 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		_room_split_preview.clear()
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
-	if _tool in ["contour", "open_contour"]: return _contour_input(camera, event)
+	if _tool in CONTOUR_TOOLS: return _contour_input(camera, event)
 	if _tool == "level":
 		_camera = camera
 		return _level_input(camera, event)
@@ -2585,20 +3229,34 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		return _yard_wall_input(camera, event)
 	if _tool == "wall" and _wall_move_input(camera, event):
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
-	if _tool == "stairs" and _stair_edit_input(camera, event):
-		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool == "stairs":
+		if _choices.get("stair_route", false): return _stair_route_input(camera, event)
+		if _stair_edit_input(camera, event): return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool == "retaining_wall" and _choices.get("free_retaining_wall", false):
+		return _retaining_path_input(camera, event)
 	if _tool == "road_points":
-		if (is_finite(_corner_preview) or is_finite(_road_width_preview)) \
-				and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-			_corner_preview = NAN
-			_road_width_preview = NAN
-			_refresh_cards()
-			_plugin.update_overlays()
+		if event is InputEventKey and event.keycode == KEY_ESCAPE and event.echo:
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if not _road_drag.is_empty() and event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE or (event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y]):
 				_cancel_road_drag()
 				return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if not _canal_street_widths.is_empty() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_canal_street_widths = {}
+			_canal_feedback = {}
+			_canal_preview_timer.stop()
+			_refresh_cards()
+			_message("Правка ширины улиц отменена.")
+			_plugin.update_overlays()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if (is_finite(_corner_preview) or is_finite(_road_width_preview)) \
+				and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_corner_preview = NAN
+			_road_width_preview = NAN
+			_canal_feedback = {}
+			_refresh_cards()
+			_plugin.update_overlays()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if event is InputEventMouse:
 			if event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
 				if not _road_drag.is_empty(): _cancel_road_drag()
@@ -2606,6 +3264,16 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_camera = camera
 			return _road_point_input(camera, event)
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _lot_draws_outline():
+			if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not _lot_outline_draft.is_empty():
+				_commit_lot_outline()
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+			if event.keycode in [KEY_BACKSPACE, KEY_ESCAPE] and not _lot_outline_draft.is_empty():
+				if event.keycode == KEY_ESCAPE: _lot_outline_draft.clear()
+				else: _lot_outline_draft.remove_at(_lot_outline_draft.size() - 1)
+				_message(_lot_hint())
+				_plugin.update_overlays()
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if _tool == "curve" and _road_lift_toggle.visible and event.physical_keycode == KEY_H \
 				and not event.is_command_or_control_pressed() and not event.alt_pressed:
 			_road_lift_toggle.button_pressed = not _road_lift_toggle.button_pressed
@@ -2622,25 +3290,28 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		if _tool == "roadside" and event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not _row_settings.is_empty():
 			_commit_roadside()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "roadside" and event.keycode == KEY_BACKSPACE and _drawing_free_row():
+			var points: PackedVector2Array = _row_settings.path_m
+			points.resize(points.size() - 1)
+			if points.is_empty(): _clear_roadside_row()
+			else:
+				_row_settings.path_m = points
+				_preview_roadside()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if _tool == "bridge" and event.keycode in [KEY_ENTER, KEY_KP_ENTER] and is_instance_valid(_bridge_rail_target):
 			if _bridge_rail_target.has_meta(Site.Plot.BRIDGE_PROFILE_META): _commit_bridge_profile()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
-		if _tool == "hedge":
-			if event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
-				_commit_hedge()
-				return EditorPlugin.AFTER_GUI_INPUT_STOP
-			if event.keycode == KEY_BACKSPACE and not _path_points.is_empty():
-				_path_points.remove_at(_path_points.size() - 1)
-				_plugin.update_overlays()
-				return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _tool == "bridge" and _bridge_offer.get("locked", false):
+			_bridge_click()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if _tool == "river" and event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _path_points.size() >= 2:
 			_commit_river(false)
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if _tool == "river" and event.keycode == KEY_BACKSPACE and _river_id.is_empty() and not _path_points.is_empty():
 			var levels: Dictionary = _river_settings.get("point_levels", {})
-			var widths: Dictionary = _river_settings.get("point_widths", {})
 			levels.erase(_path_points.size() - 1)
-			widths.erase(_path_points.size() - 1)
+			for key in ["point_widths", "point_depths", "point_shores"]:
+				if _river_settings.has(key): _river_settings[key].erase(_path_points.size() - 1)
 			_path_points.remove_at(_path_points.size() - 1)
 			_river_link = {}
 			if _path_points.is_empty(): _river_source_host = ""
@@ -2652,6 +3323,9 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _tool == "lot" and not _lot_edit.is_empty():
 			_commit_lot_edit()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _tool == "lot_fence":
+			_apply_selected_lot_fence()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _tool == "quarter":
 			_commit_quarter()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -2659,21 +3333,11 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_build_parallel()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _tool in ["curve", "branch"] and _path_points.size() >= 2:
-			var points := _path_points.duplicate()
-			var radii := _path_radii.duplicate()
-			var lifts := _path_lifts.duplicate()
-			if _path_reversed:
-				points.reverse()
-				radii.reverse()
-				lifts.reverse()
-			var structure := {}
-			if _tool == "curve":
-				if _road_span_toggle.button_pressed:
-					structure = _road_span_structure()
-					lifts.clear()
-				elif lifts.count(0.0) < lifts.size():
-					structure.finish = _road_wall_finish.get_selected_id()
-			_build_road(points, _path_existing, _path_join, false, radii, {}, lifts, structure)
+			if not _path_existing.is_empty() and _path_points.size() == _selected_path_size():
+				_message("Добавьте точку для продолжения дороги.")
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+			var land := _confirmed_road_path()
+			_build_road(land.points, _path_existing, _path_join, false, land.radii, {}, land.lifts, land.structure)
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if _furnish_applying and _tool == "room_furnish_plan":
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -2688,12 +3352,24 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		_message(INSTRUCTIONS[_tool])
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
-	if _tool == "room_stair" and _room_stair_start.is_finite() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		_room_stair_start = Vector2.INF
-		_sync_room_slice()
+	if _tool == "room_passage" and not _room_passage_wall.is_empty() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_room_passage_wall.clear()
+		_room_passage_hover.clear()
+		_room_passage_draft.clear()
+		_refresh_cards()
+		_message(INSTRUCTIONS[_tool])
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
-	if _tool in ["room_contour", "room_platform"] and event is InputEventKey and event.pressed and not event.echo:
+	if _tool == "room_stair" and _room_stair_start.is_finite() and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_room_stair_start = Vector2.INF
+		_room_stair_turn = Vector2.INF
+		_sync_construction_view()
+		_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool in ["room_contour", "room_platform", "room_opening"] and event is InputEventKey and event.pressed and not event.echo:
+		if _tool == "room_opening" and event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not _room_draft.is_empty():
+			_apply_floor_opening(_room_draft)
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if event.keycode == KEY_BACKSPACE and not _room_draft.is_empty():
 			_room_draft.remove_at(_room_draft.size() - 1)
 			_plugin.update_overlays()
@@ -2703,6 +3379,26 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_plugin.update_overlays()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		if event.echo: return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "house_compound" and (_compound_corner.is_finite() or not _compound_start.is_empty()):
+			_clear_compound_draft()
+			_message(INSTRUCTIONS.house_compound)
+			_plugin.update_overlays()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "roadside" and not _row_settings.is_empty():
+			_cancel_roadside()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "lot_fence":
+			_open_lot_boundary(LotEdit.POINTS)
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "lot" and not _lot_edit.is_empty():
+			_cancel_lot_edit()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "lot" and _lot_corner.is_finite():
+			_clear_lot_corners()
+			_message(_lot_hint())
+			_plugin.update_overlays()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if not _bridge_offer.is_empty():
 			_cancel_road_bridge()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -2710,7 +3406,7 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_splitting_wall = false
 			_editing_house_corners = false
 			_refresh_cards()
-			_message(INSTRUCTIONS.wall)
+			_message(INSTRUCTIONS[_tool])
 			_plugin.update_overlays()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if not _decor_placement.is_empty():
@@ -2732,17 +3428,32 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_refresh_cards()
 			_message(INSTRUCTIONS[_tool])
 			_plugin.update_overlays()
+		elif _mode == 0:
+			_set_tool("curve" if _tool in ROAD_TOOLS and _tool != "curve" else "select")
 		else:
 			close()
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if not (event is InputEventMouseMotion or event is InputEventMouseButton) or event.alt_pressed:
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
-	if event is InputEventMouseButton and (event.button_index != MOUSE_BUTTON_LEFT or not event.pressed):
+	if event is InputEventMouseButton and (event.button_index != MOUSE_BUTTON_LEFT
+			or (not event.pressed and _lot_edit_drag.is_empty() and not (_lot_uses_corners() and _lot_press.is_finite()))):
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	_camera = camera
+	if _lot_draws_outline() and _lot_outline_draft.size() >= 3 and _plain_point_click(event) \
+			and _loop_start_hit(camera, event.position, _lot_control_position(_lot_outline_draft[0])):
+		_commit_lot_outline()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _tool == "roadside" and _drawing_free_row() and _row_settings.path_m.size() >= 3 and _plain_point_click(event) \
+			and _loop_start_hit(camera, event.position, _lot_control_position(_row_settings.path_m[0])):
+		_row_settings.closed = true
+		_commit_roadside()
+		if _row_settings.id.is_empty(): _row_settings.closed = false
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	var ray := camera.project_ray_origin(event.position)
 	var direction := camera.project_ray_normal(event.position)
+	if _tool == "house_compound": return _compound_input(event, ray, direction, camera.far)
 	if _tool == "select_inside":
+		if _site == null: return EditorPlugin.AFTER_GUI_INPUT_PASS
 		if event is InputEventMouseMotion: return EditorPlugin.AFTER_GUI_INPUT_PASS
 		var hit := Facade.pick(_site.props, Site.HOUSE, ray, direction, camera.far)
 		if not hit.is_empty():
@@ -2752,7 +3463,7 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 				if house.has_meta(Rooms.SHELL_META) or house.has_node(NodePath(Rooms.ENTRY)):
 					_open_house_interior()
 				else:
-					_message("У этого дома пока нет комнат. Создать интерьер можно в «Снаружи».")
+					_message("У этого дома пока нет комнат. Подключите их в действиях с домом.")
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if _room_props != null:
 		if _tool in ["room_balcony", "room_basement_entry"]: return _select_room_balcony(camera, event)
@@ -2764,7 +3475,8 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		if _tool == "room_platform_rail": return _select_platform_rail(camera, event)
 		return _room_input(camera, event, ray, direction)
 	if _mode == 1 and _tool in FACADE_TOOLS:
-		_facade_hover = Facade.pick(_site.props, Site.HOUSE, ray, direction, camera.far)
+		var level := _house_level if _house_section else -1
+		_facade_hover = Facade.pick(_site.props, Site.HOUSE, ray, direction, camera.far, level)
 		_plugin.update_overlays()
 		if event is InputEventMouseMotion: return EditorPlugin.AFTER_GUI_INPUT_PASS
 		if _tool == "decor":
@@ -2782,24 +3494,33 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 		else:
 			_select_facade(_facade_hover)
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
-	if _tool in ["house", "roof", "approach"] and event is InputEventMouseButton:
+	if _tool in ["house", "roof", "roof_details", "facade_trim", "apron", "approach"] and event is InputEventMouseButton:
 		var hit := Facade.pick(_site.props, Site.HOUSE, ray, direction, camera.far)
 		if not hit.is_empty():
 			_selected = str(hit.wall.get_parent().get_meta(Site.HOUSE))
 			_refresh_cards()
-			_message("Перенос, габариты и интерьер доступны снизу." if _tool == "house" else INSTRUCTIONS[_tool])
+			_message("Откройте «Изменить контур», чтобы передвинуть угол или стену." if _tool == "house" else INSTRUCTIONS[_tool])
 			_plugin.update_overlays()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	var hit := _construction_hit(ray, direction, camera.far)
 	var surface: Vector3 = hit.get("position", Vector3.INF)
 	if _mode == 0: _surface_cursor = _cursor_marker(hit, surface, _construction_coords(surface), 0.0)
 	if _tool == "bridge":
-		if not _bridge_offer.is_empty():
+		if _bridge_offer.get("locked", false):
 			_surface_cursor.clear()
 			return EditorPlugin.AFTER_GUI_INPUT_PASS
-		if event is InputEventMouseButton and event.shift_pressed:
+		if _bridge_offer.is_empty() and event is InputEventMouseButton and event.shift_pressed:
 			_select_bridge_rail(ray, direction, camera.far)
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event is InputEventMouseButton and is_instance_valid(_bridge_rail_target) and surface.is_finite():
+			if _has_bridge_profile_draft():
+				_message("Примените профиль или нажмите Esc, чтобы поставить новый мост.")
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+			_bridge_rail_target = null
+			_bridge_edit_path = NodePath()
+			_bridge_loaded_id = 0
+			_bridge_preview = {}
+			_refresh_cards()
 		if _bridge_is_pier and not _bridge_start.is_empty():
 			var water := Watercourse.pick_surface(_site, ray, direction, surface, camera.far, [])
 			if water.has("position"):
@@ -2808,13 +3529,19 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 					surface, _construction_coords(surface), 0.0)
 		_update_bridge_pointer(_site.coords(surface) if surface.is_finite() else Vector2.INF, hit.get("road", ""))
 		_bridge_grid_anchor()
-		if event is InputEventMouseButton: _bridge_click()
+		if event is InputEventMouseButton:
+			if _bridge_offer.is_empty():
+				_bridge_click()
+			elif _bridge_preview.has("stations") and not _bridge_preview.has("error"):
+				_bridge_offer.locked = true
+				_refresh_cards()
+				_message("Проверьте пролёт. Enter строит, Esc возвращает к дороге.")
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_PASS if event is InputEventMouseMotion else EditorPlugin.AFTER_GUI_INPUT_STOP
 	var previous_pointer := _pointer
 	var previous_host := _river_hover_host
 	if _tool == "water_level":
-		var water_hit := Watercourse.pick_surface(_site, ray, direction, surface, camera.far, [])
+		var water_hit := Watercourse.pick_level_lake(_site, ray, direction, surface, camera.far)
 		if water_hit.has("position"):
 			var water_at: Vector3 = water_hit.position
 			_surface_cursor = _cursor_marker({"kind": "Вода", "normal": Vector3.UP},
@@ -2823,17 +3550,13 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_surface_cursor.clear()
 		if event is InputEventMouseButton:
 			if water_hit.has("position"):
-				_water_level_target = Watercourse.lake_at(_site, _site.coords(water_hit.position))
-				if _water_level_target.is_empty(): return EditorPlugin.AFTER_GUI_INPUT_STOP
-				_water_level_value = _water_level_target.level
-				_refresh_cards()
-				_preview_water_level(_water_level_value)
+				_select_water_level(water_hit)
 			else:
-				_message(INSTRUCTIONS.water_level)
+				_message("Щёлкните по озеру. Для моря есть кнопка «Море».")
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_PASS if event is InputEventMouseMotion else EditorPlugin.AFTER_GUI_INPUT_STOP
 	if _tool == "river":
-		_river_hover_water = Watercourse.pick_surface(_site, ray, direction, surface, camera.far, _river_targets)
+		_river_hover_water = Watercourse.pick_surface(_site, ray, direction, surface, camera.far, _river_targets, true)
 		_river_hover_host = _river_hover_water.get("host", "")
 		surface = _river_hover_water.get("position", surface)
 	var snap := _map_grid_step()
@@ -2845,7 +3568,15 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_surface_cursor.kind = "Вода"
 			_surface_cursor.normal = Vector3.UP
 			_surface_cursor.linked = not _river_hover_host.is_empty()
+	if _lot_uses_corners():
+		return _lot_corner_input(event, previous_pointer)
+	if _tool == "lot" and not _lot_edit.is_empty():
+		return _lot_edit_input(camera, event, _construction_coords(surface))
 	if event is InputEventMouseMotion:
+		if _tool == "roadside" and _row_settings.is_empty():
+			_hover_roadside(_pointer, str(hit.get("road", "")))
+		if _tool == "house" and (_pointer != previous_pointer or _new_house_lot.is_empty()):
+			_hover_new_house(_pointer)
 		if _tool in ["curve", "branch"]: _refresh_join_info()
 		if _tool in ROAD_TOOLS:
 			_refresh_road_grade()
@@ -2858,19 +3589,23 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 				_refresh_river_cursor()
 		_lot_preview = {}
 		if _tool == "lot" and _lot_edit.is_empty() and _pointer.is_finite():
-			var result := _draft_lot("preview", _site.read_plan().regions, _pointer, int(_choices.get("lot", 0)))
-			_lot_preview = result.get("region", {})
+			if not _lot_draws_outline():
+				var result := _draft_lot("preview", _site.read_plan().regions, _pointer, int(_choices.get("lot", 0)))
+				_lot_preview = result.get("region", {})
+			_update_lot_zones(_pointer)
 		_plugin.update_overlays()
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	if _pointer.is_finite():
-		if _tool == "lot" and not _lot_edit.is_empty() and event.shift_pressed:
-			_pick_lot_entrance(_pointer)
-		elif _tool in TERRACE_TOOLS and event.shift_pressed:
+		if _tool in TERRACE_TOOLS and event.shift_pressed:
 			_select_terrace(_pointer)
 		elif _tool == "roadside":
-			_roadside_click(_pointer, event.shift_pressed, camera, event.position)
+			_roadside_click(_pointer, event.shift_pressed, str(hit.get("road", "")), event.is_command_or_control_pressed())
 		elif _tool == "river" and event.shift_pressed:
 			_select_river(_pointer)
+		elif _tool == "river" and (_river_inserting or event.is_command_or_control_pressed()) and _path_points.size() >= 2:
+			_insert_river_point(_pointer)
+		elif _lot_draws_outline():
+			_lot_outline_click(_pointer)
 		else:
 			_click(_pointer)
 	else:
@@ -2894,13 +3629,15 @@ func _selection_input(camera: Camera3D, event: InputEvent) -> int:
 	_camera = camera
 	_selection_options = _map_selection_hits(camera.project_ray_origin(event.position),
 		camera.project_ray_normal(event.position), camera.far)
-	_selection_target = _selection_options[0] if _selection_options.size() == 1 else {}
+	_selection_target = {}
+	if not _selection_options.is_empty() and (_selection_options.size() == 1 or _selection_options[0].kind == "bridge"):
+		_selection_target = _selection_options[0]
 	_measure_selection_box(_selection_target)
 	_selection_hover = {}
 	_selected = ""
 	_refresh_cards()
 	_message(INSTRUCTIONS.select if _selection_options.is_empty() else
-		("Выберите действие." if _selection_options.size() == 1 else "Выберите объект внизу. Наведение подсвечивает его на карте."))
+		("Выберите действие." if not _selection_target.is_empty() else "Выберите объект в настройках. Наведение подсвечивает его на карте."))
 	_plugin.update_overlays()
 	return EditorPlugin.AFTER_GUI_INPUT_STOP
 
@@ -2929,6 +3666,15 @@ func _map_selection_hits(ray: Vector3, direction: Vector3, limit: float) -> Arra
 				break
 	if not lot.is_empty() and not options.any(func(item: Dictionary): return item.kind == "lot" and item.id == lot.id):
 		options.append(_selection_region("lot", lot))
+	if ground.is_finite():
+		var point := _site.coords(ground)
+		for node in _site.props.get_children():
+			var level: Variant = node.get_meta(Levels.TAG, {})
+			if not level is Dictionary or level.is_empty() or not Levels.contains(level, point): continue
+			if options.any(func(item: Dictionary): return item.kind == "level" and item.id == level.id): continue
+			var item := _level_selection(level, node)
+			item.position = ground
+			options.append(item)
 	return options
 
 
@@ -2958,6 +3704,13 @@ func _selection_mesh_hits(first: Vector3, last: Vector3, plan: Resource, only_wa
 func _selection_owner(mesh: MeshInstance3D, plan: Resource) -> Dictionary:
 	var node: Node = mesh
 	while node != null and node != _site.props:
+		if node.has_meta(Site.RAMPART) and node.get_parent() == _site.props:
+			return {"kind": "rampart", "node": node, "id": _site.props.get_path_to(node), "title": "Крепостная стена"}
+		if node.has_meta(Roadside.TAG):
+			var settings: Dictionary = node.get_meta(Roadside.TAG)
+			var title: String = {"hedge": "Изгородь", "lamp": "Ряд фонарей", "tree": "Ряд деревьев",
+				"asset": "Объекты по площади" if settings.get("area", false) else "Ряд объектов"}.get(settings.kind, "Ряд")
+			return {"kind": "roadside", "node": node, "id": settings.id, "title": title}
 		for entry in [[Site.HOUSE, "house"], [Site.ROAD, "road"], [Site.LOT_FENCE, "lot"], [Watercourse.TAG, "river"]]:
 			var id: String = str(node.get_meta(entry[0], ""))
 			var index: int = plan.index_of(id) if not id.is_empty() else -1
@@ -2966,6 +3719,13 @@ func _selection_owner(mesh: MeshInstance3D, plan: Resource) -> Dictionary:
 		if node is StaticBody3D and node.get_meta(Site.Plot.BRIDGE_STYLE_META, false) is String:
 			var title := "Причал" if node.get_meta(Site.Plot.BRIDGE_PROFILE_META, {}).get("pier", false) else "Мост"
 			return {"kind": "bridge", "node": node, "id": _site.props.get_path_to(node), "title": title}
+		var terrace: Dictionary = node.get_meta(Site.TERRACE, {})
+		var kind: String = terrace.get("kind", "")
+		if kind in TERRACE_TOOLS:
+			return {"kind": kind, "node": node, "id": _site.props.get_path_to(node), "title": TOOLS[kind][0]}
+		var level: Variant = node.get_meta(Levels.TAG, {})
+		if level is Dictionary and not level.is_empty():
+			return _level_selection(level, node)
 		if node is Path3D and node.has_meta(Watercourse.LEGACY):
 			return {"kind": "canal", "node": node, "id": "@/" + str(_site.props.get_path_to(node)), "title": "Канал"}
 		if node.get_script() == TraversalRoute:
@@ -2974,6 +3734,11 @@ func _selection_owner(mesh: MeshInstance3D, plan: Resource) -> Dictionary:
 			return {"kind": "traversal", "node": node, "id": _site.props.get_path_to(node), "title": title}
 		node = node.get_parent()
 	return {}
+
+
+func _level_selection(level: Dictionary, node: Node) -> Dictionary:
+	var title := "Площадка" if level.get("quay", {}).is_empty() else "Набережная"
+	return {"kind": "level", "node": node, "id": level.id, "title": title}
 
 
 func _selection_region(kind: String, region: Dictionary, node: Node = null) -> Dictionary:
@@ -2985,7 +3750,7 @@ func _selection_region(kind: String, region: Dictionary, node: Node = null) -> D
 
 
 func _selection_cards() -> void:
-	_caption.text = "Выбор" if _selection_target.is_empty() else _selection_target.title
+	_tool_dock.set_target("Выбор" if _selection_target.is_empty() else _selection_target.title)
 	if _selection_target.is_empty():
 		for candidate in _selection_options:
 			var choice := _button(candidate.title, "WorkshopCardButton", "ToolSelect")
@@ -2994,15 +3759,30 @@ func _selection_cards() -> void:
 			choice.pressed.connect(_choose_selection.bind(candidate))
 			_cards.add_child(choice)
 		return
+	var item := _selection_target
+	if item.kind == "rampart":
+		var wall := item.node as Node3D
+		if is_instance_valid(wall) and wall.get_parent() == _site.props:
+			_rampart_gate_cards(wall, wall.get_meta(Site.RAMPART_GATE, {}), _apply_free_rampart_gate.bind(wall))
+		var remove := _button("Убрать стену", "WorkshopCardButton", "Remove")
+		remove.pressed.connect(func():
+			if not is_instance_valid(item.node): return
+			_commit_facade("Убрать крепостную стену", [{"parent": _site.props, "removed": item.node}])
+			_reset_pointer()
+			_refresh_cards()
+			_plugin.update_overlays())
+		_cards.add_child(remove)
+		return
+	var title: String = {"lot": "Править участок", "house": "Открыть дом", "bridge": "Настроить пролёт",
+		"level": "Править площадку", "retaining_wall": "Править подпорную стену", "stairs": "Править лестницу",
+		"roadside": "Править расстановку"}.get(item.kind, "Править точки")
+	var edit := _button(title, "WorkshopPrimaryButton")
+	edit.pressed.connect(_edit_map_selection.bind(item, false))
+	_cards.add_child(edit)
 	if _selection_options.size() > 1:
 		var back := _button("Другой объект", "WorkshopSegmentButton")
 		back.pressed.connect(_choose_selection.bind({}))
 		_cards.add_child(back)
-	var item := _selection_target
-	var title: String = {"lot": "Править участок", "house": "Снаружи", "bridge": "Настроить мост"}.get(item.kind, "Править точки")
-	var edit := _button(title, "WorkshopPrimaryButton")
-	edit.pressed.connect(_edit_map_selection.bind(item, false))
-	_cards.add_child(edit)
 	if item.kind == "house" and is_instance_valid(item.node):
 		var inside := _button("Внутри", "WorkshopSegmentButton")
 		inside.disabled = not item.node.has_meta(Rooms.SHELL_META) and not item.node.has_node(NodePath(Rooms.ENTRY))
@@ -3043,12 +3823,22 @@ func _edit_map_selection(item: Dictionary, interior: bool) -> void:
 			_set_tool("lot")
 			_select_lot_edit(plan.regions[index])
 		"road":
-			_set_tool("road_points")
-			_selected = item.id
-			_refresh_cards()
+			_open_road_edit(item.id)
+		"roadside":
+			_set_tool("roadside")
+			if _roadside_has_draft():
+				_message("Сначала примените примерку ряда или отмените её через Esc.")
+				return
+			_open_roadside_row(item.node)
 		"bridge":
 			_set_tool("bridge")
 			_edit_picked_bridge(item.node)
+		"level":
+			_set_tool("level")
+			_open_level_edit(item.node.get_meta(Levels.TAG))
+		"retaining_wall", "stairs":
+			_set_tool(item.kind)
+			_open_terrace_edit(item.node)
 		"river", "canal":
 			_set_tool("river")
 			_edit_picked_water(item)
@@ -3059,7 +3849,7 @@ func _edit_map_selection(item: Dictionary, interior: bool) -> void:
 
 
 func _measure_selection_box(item: Dictionary) -> void:
-	if item.get("kind") not in ["house", "bridge"] or item.has("box") or not is_instance_valid(item.node):
+	if item.get("kind") not in ["house", "bridge", "level", "retaining_wall", "stairs"] or item.has("box") or not is_instance_valid(item.node):
 		return
 	var box := AABB()
 	var has_mesh := false
@@ -3081,6 +3871,11 @@ func _draw_map_selection(overlay: Control, camera: Camera3D) -> void:
 	if item.kind == "road":
 		_draw_road_line(overlay, camera, item.region, SELECTED, true)
 		return
+	if item.kind == "level":
+		var level: Dictionary = item.node.get_meta(Levels.TAG)
+		var points: PackedVector2Array = level.get("points", PackedVector2Array())
+		_outline(overlay, camera, Site.Math.rectangle_points(level.rect) if points.is_empty() else points, SELECTED)
+		return
 	var node := item.node as Node3D
 	if item.has("box"):
 		var box: AABB = item.box
@@ -3096,6 +3891,273 @@ func _draw_map_selection(overlay: Control, camera: Camera3D) -> void:
 	var at: Vector3 = item.get("position", node.global_position)
 	if not camera.is_position_behind(at):
 		_draw_overlay_marker(overlay, camera.unproject_position(at), SELECTED, item.title)
+
+
+func _map_link_cards() -> void:
+	_tool_dock.set_target(TOOLS[_tool][0])
+	if _tool == "new_map":
+		var create := _button("Открыть форму создания", "WorkshopPrimaryButton", "Add")
+		create.pressed.connect(func(): _plugin._new_compact_map())
+		_cards.add_child(create)
+		return
+	if MapPassage.map_for(_scene) == null:
+		_message("Сохраните карту Terrain3D, чтобы поставить переход.")
+		return
+	if _map_link_draft.is_empty():
+		_cards.add_child(_map_link_width_field())
+		_map_link_snap_card()
+		for passage in _site.map.get_node("Regions").get_children():
+			var exit := passage.get_node_or_null(MapPassage.EXIT) as EmberRegion
+			if exit == null: continue
+			var open := _button("Открыть " + exit.target_map_id, "WorkshopSegmentButton", "PackedScene")
+			open.pressed.connect(_open_saved_map_link.bind(exit.target_map_id))
+			_cards.add_child(open)
+		_message(INSTRUCTIONS.map_passage)
+		return
+	var cancel := _button("Отменить переход", "WorkshopSegmentButton")
+	cancel.pressed.connect(_discard_map_link)
+	if _scene == _map_link_draft.source:
+		if _map_link_draft.has("target_path"):
+			var resume := _button("Открыть вторую карту", "WorkshopPrimaryButton", "PackedScene")
+			resume.pressed.connect(_open_map_link_target.bind(str(_map_link_draft.target_path), false))
+			_cards.add_child(resume)
+			_message("Продолжите размещение на второй карте.")
+		else:
+			var existing := MenuButton.new()
+			existing.text = "Выбрать существующую карту"
+			existing.about_to_popup.connect(_fill_passage_destinations.bind(existing.get_popup()))
+			existing.get_popup().id_pressed.connect(func(index: int):
+				_open_map_link_target(str(existing.get_popup().get_item_metadata(index)), false))
+			_cards.add_child(existing)
+			var create := _button("Создать новую Terrain3D-карту", "WorkshopPrimaryButton", "Add")
+			create.pressed.connect(func(): _plugin._new_compact_map(_open_map_link_target.bind(true)))
+			_cards.add_child(create)
+			_message(str(_map_link_draft.get("notice", "Первый конец готов. Выберите вторую карту.")))
+	elif _map_link_draft.has("target_end"):
+		var apply := _button("Создать оба перехода · Enter", "WorkshopPrimaryButton", "CheckBox")
+		apply.pressed.connect(_apply_map_link)
+		_cards.add_child(apply)
+		_message("Проверьте место выхода и стрелку прибытия. Применение добавит переход на обе карты.")
+	else:
+		_cards.add_child(_map_link_width_field())
+		_map_link_snap_card()
+		_message("Поставьте обратный выход на этой карте.")
+	_cards.add_child(cancel)
+
+
+func _map_link_width_field() -> SpinBox:
+	var width := SpinBox.new()
+	width.min_value = 1.5
+	width.max_value = 12.0
+	width.step = 0.5
+	width.value = _map_link_width
+	width.prefix = "Ширина выхода"
+	width.suffix = "м"
+	width.tooltip_text = "Ширина зоны, через которую герой переходит на другую карту."
+	width.value_changed.connect(func(value: float):
+		_map_link_width = value
+		_plugin.update_overlays())
+	return width
+
+
+func _map_link_snap_card() -> void:
+	var snap := CheckBox.new()
+	snap.name = "MapPassageRoadSnap"
+	snap.text = "Привязка к оси дороги"
+	snap.button_pressed = _choices.get("map_link_snap", true)
+	snap.toggled.connect(func(value: bool): _choices.map_link_snap = value)
+	_cards.add_child(snap)
+
+
+func _fill_passage_destinations(menu: PopupMenu) -> void:
+	menu.clear()
+	for id in EmberInteractionContent.map_ids():
+		if id == _site.map.map_id: continue
+		menu.add_item(id.replace("_", " "), menu.item_count)
+		menu.set_item_metadata(menu.item_count - 1, EmberMapTransition.scene_path(id))
+
+
+func _open_saved_map_link(id: String) -> void:
+	var path := EmberMapTransition.scene_path(id)
+	if ResourceLoader.exists(path):
+		EditorInterface.open_scene_from_path.call_deferred(path)
+	else:
+		_message("Карта «%s» недоступна." % id)
+
+
+func _open_map_link_target(path: String, already_opening: bool) -> void:
+	if _map_link_draft.is_empty() or _scene != _map_link_draft.source: return
+	if not ResourceLoader.exists(path, "PackedScene"):
+		_message("Не удалось открыть выбранную карту.")
+		return
+	_map_link_draft.target_path = path
+	_map_link_draft.erase("notice")
+	if not already_opening: EditorInterface.open_scene_from_path.call_deferred(path)
+
+
+func _cancel_map_link() -> void:
+	_map_link_draft = {}
+	_map_link_gate = Vector3.INF
+	_map_link_hover = Vector3.INF
+
+
+func _discard_map_link() -> void:
+	_cancel_map_link()
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
+func _map_link_input(camera: Camera3D, event: InputEvent) -> int:
+	if event is InputEventKey and event.pressed and not event.echo and not event.is_command_or_control_pressed():
+		if event.keycode == KEY_ESCAPE and (not _map_link_draft.is_empty() or _map_link_gate.is_finite()):
+			_discard_map_link()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _map_link_draft.has("target_end"):
+			_apply_map_link()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if not event is InputEventMouse or event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if _scene == _map_link_draft.get("source") or _map_link_draft.has("target_end"):
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	_camera = camera
+	var hit := _construction_hit(camera.project_ray_origin(event.position), camera.project_ray_normal(event.position), camera.far)
+	_map_link_hover = _map_link_position(hit)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and _map_link_hover.is_finite(): _pick_map_link_point(_map_link_hover)
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	_plugin.update_overlays()
+	return EditorPlugin.AFTER_GUI_INPUT_PASS
+
+
+func _map_link_position(hit: Dictionary) -> Vector3:
+	var at: Vector3 = hit.get("position", Vector3.INF)
+	if not at.is_finite() or not _choices.get("map_link_snap", true): return at
+	var id: String = hit.get("road", "")
+	if id.is_empty(): return at
+	var plan: Resource = Site.Plan.read(_site.map)
+	var index: int = plan.index_of(id) if plan != null else -1
+	if index < 0: return at
+	var road: Dictionary = plan.regions[index]
+	var center := Site.Math.road_curve(road).get_closest_point(_site.coords(at))
+	var road_mesh := _site.find_piece(Site.ROAD, id) as MeshInstance3D
+	var world := center + _site.origin
+	if road_mesh != null:
+		var box := road_mesh.global_transform * road_mesh.get_aabb()
+		var snapped := ObjectBrush.PlacementMath.mesh_surface_hit(road_mesh,
+			Vector3(world.x, box.end.y + 0.1, world.y), Vector3(world.x, box.position.y - 0.1, world.y))
+		if snapped.has("position"): return snapped.position
+	return at
+
+
+func _pick_map_link_point(point: Vector3) -> void:
+	var map := MapPassage.map_for(_scene)
+	if map == null: return
+	if not _map_link_gate.is_finite():
+		_map_link_gate = point
+		_message("Укажите, где герой появится при возвращении сюда. Отступите от границы хотя бы на 1,5 м.")
+		_plugin.update_overlays()
+		return
+	var unit := maxf(map.imported_tile_size, 1.0)
+	var endpoint := MapPassage.make_endpoint(map.get_node("Regions"), _map_link_gate, point, _map_link_width, unit)
+	if endpoint.is_empty():
+		_message("Точка прибытия должна быть не ближе 1,5 м от выхода.")
+		return
+	if not map.occupying_region_id(point, ["trigger", "teleport"]).is_empty():
+		_message("Место прибытия попадает в действующую зону. Выберите точку дальше по дороге.")
+		return
+	if _map_link_draft.is_empty():
+		_map_link_draft = {"source": _scene, "source_path": _scene.scene_file_path, "source_end": endpoint}
+	else:
+		_map_link_draft.target_end = endpoint
+	_map_link_gate = Vector3.INF
+	_map_link_hover = Vector3.INF
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
+func _apply_map_link() -> void:
+	if not _map_link_draft.has("target_end"): return
+	var source: Node = _map_link_draft.source if is_instance_valid(_map_link_draft.source) else null
+	var from_map := MapPassage.map_for(source)
+	var to_map := MapPassage.map_for(_scene)
+	if from_map == null or to_map == null or source == _scene or _scene.scene_file_path != _map_link_draft.target_path:
+		_discard_map_link()
+		_message("Одна из карт изменилась или закрыта. Начните размещение заново.")
+		return
+	var token := "passage_" + Crypto.new().generate_random_bytes(12).hex_encode()
+	var departure := MapPassage.build_end(_map_link_draft.source_end, from_map.map_id, to_map.map_id, token)
+	var return_end := MapPassage.build_end(_map_link_draft.target_end, to_map.map_id, from_map.map_id, token)
+	_record_map_link_end(source, from_map.get_node("Regions"), departure)
+	_record_map_link_end(_scene, to_map.get_node("Regions"), return_end)
+	_discard_map_link()
+	_message("Оба перехода созданы. Сохраните обе сцены через «Сохранить все сцены».")
+
+
+func _record_map_link_end(scene: Node, regions: Node3D, passage: Node3D) -> void:
+	var history := _plugin.get_undo_redo()
+	# Godot resolves inactive scene nodes to global history. A scene-local
+	# resource path selects the right tab's history even while it is inactive.
+	var context := Resource.new()
+	context.resource_path = scene.scene_file_path + "::EmberMapPassageHistory"
+	history.create_action("Поставить переход на карту", UndoRedo.MERGE_DISABLE, context)
+	history.add_do_method(self, "_add_map_link_end", scene, regions, passage)
+	history.add_undo_method(self, "_remove_map_link_end", regions, passage)
+	history.add_do_reference(passage)
+	history.commit_action()
+
+
+func _add_map_link_end(scene: Node, regions: Node3D, passage: Node3D) -> void:
+	MapPassage.add_end(scene, regions, passage)
+	if _active and _tool == "map_passage" and _map_link_draft.is_empty():
+		_refresh_cards.call_deferred()
+	_plugin.update_overlays()
+
+
+func _remove_map_link_end(regions: Node3D, passage: Node3D) -> void:
+	regions.remove_child(passage)
+	if _active and _tool == "map_passage" and _map_link_draft.is_empty():
+		_refresh_cards.call_deferred()
+	_plugin.update_overlays()
+
+
+func _draw_map_links(overlay: Control, camera: Camera3D) -> void:
+	var map := _site.map
+	var regions := map.get_node_or_null("Regions") as Node3D
+	if regions == null: return
+	for passage in regions.get_children():
+		var exit := passage.get_node_or_null(MapPassage.EXIT) as EmberRegion
+		var arrival := passage.get_node_or_null(MapPassage.ARRIVAL) as EmberRegion
+		if exit == null or arrival == null: continue
+		var shape := exit.get_node_or_null("Shape") as CollisionShape3D
+		if shape == null or not shape.shape is BoxShape3D: continue
+		_draw_map_link_end(overlay, camera, exit.global_transform, arrival.global_position,
+			(shape.shape as BoxShape3D).size.x, exit.target_map_id, SELECTED)
+	var endpoint: Dictionary = _map_link_draft.get("source_end" if _scene == _map_link_draft.get("source") else "target_end", {})
+	if endpoint.is_empty() and _map_link_gate.is_finite() and _map_link_hover.is_finite():
+		endpoint = MapPassage.make_endpoint(regions, _map_link_gate, _map_link_hover, _map_link_width, maxf(map.imported_tile_size, 1.0))
+	if not endpoint.is_empty():
+		var gate: Transform3D = regions.global_transform * endpoint.exit_transform
+		var arrival := regions.to_global(endpoint.arrival_transform.origin)
+		_draw_map_link_end(overlay, camera, gate, arrival, endpoint.size.x, "Выход", OUTLINE)
+		return
+	var point := _map_link_gate if _map_link_gate.is_finite() else _map_link_hover
+	if point.is_finite() and not camera.is_position_behind(point):
+		_draw_overlay_marker(overlay, camera.unproject_position(point), OUTLINE, "Выход")
+
+
+func _draw_map_link_end(overlay: Control, camera: Camera3D, gate: Transform3D, arrival: Vector3, width: float,
+		label: String, color: Color) -> void:
+	var across := gate.basis.x.normalized() * width * 0.5
+	var back := gate.basis.z.normalized() * 0.55
+	var wing := gate.basis.x.normalized() * 0.27
+	_draw_grid_segment(overlay, camera, gate.origin - across, gate.origin + across, color, 3.0)
+	_draw_grid_segment(overlay, camera, gate.origin, arrival, color, 2.0)
+	_draw_grid_segment(overlay, camera, arrival + back - wing, arrival, color, 2.0)
+	_draw_grid_segment(overlay, camera, arrival + back + wing, arrival, color, 2.0)
+	if not camera.is_position_behind(gate.origin):
+		_draw_overlay_marker(overlay, camera.unproject_position(gate.origin), color, label)
+	if not camera.is_position_behind(arrival):
+		_draw_overlay_marker(overlay, camera.unproject_position(arrival), color, "Здесь появится герой")
 
 
 func _traversal_input(camera: Camera3D, event: InputEvent) -> int:
@@ -3171,13 +4233,6 @@ func _has_traversal_path() -> bool:
 
 
 func _install_point_toolbar() -> void:
-	var column := _caption.get_parent()
-	var header := HFlowContainer.new()
-	header.add_theme_constant_override("h_separation", 8)
-	column.add_child(header)
-	column.move_child(header, _caption.get_index())
-	_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_caption.reparent(header, false)
 	_points_3d_button = _button("Править точки в 3D", "WorkshopPrimaryButton", "Path3D")
 	_points_3d_button.name = "ConstructionEditPoints3D"
 	_points_3d_button.pressed.connect(_edit_points_in_3d)
@@ -3189,7 +4244,7 @@ func _install_point_toolbar() -> void:
 	_points_save_button.tooltip_text = "Сохранить всю открытую карту (Ctrl + S)."
 	_points_save_button.pressed.connect(_save_traversal_map)
 	for button in [_points_3d_button, _points_done_button, _points_save_button]:
-		header.add_child(button)
+		_actions.add_child(button)
 		button.hide()
 
 
@@ -3224,11 +4279,11 @@ func _edit_points_in_3d() -> void:
 		"road_points":
 			if _corner_index < 0: _select_road_path_point(0)
 			if _editable_canal(_selected) != null:
-				_message("Перетащите точку канала. Ширина воды в выбранной точке доступна внизу.")
+				_message("Перетащите точку канала. Ширина воды в выбранной точке доступна справа.")
 			else:
-				_message("Перетащите точку дороги. Ширина и подъём выбранной точки доступны внизу.")
+				_message("Перетащите точку дороги. Ширина и подъём выбранной точки доступны в настройках.")
 		"river":
-			_message("Щёлкните по точке русла, затем укажите новое место. Ширина и уровень выбранной точки доступны внизу.")
+			_message("Щёлкните по точке русла, затем укажите новое место. Ширина и уровень выбранной точки доступны в настройках.")
 		"level":
 			_message("Перетащите углы площадки или вертикальный маркер высоты. Enter применяет форму и основание.")
 	_plugin.update_overlays()
@@ -3275,6 +4330,13 @@ func _traversal_point_cards() -> void:
 		for axis in 3:
 			var field := _numeric_card(["X", "Высота", "Z"][axis], point[axis], -8192.0, 8192.0, 0.05, "м")
 			field.value_changed.connect(_set_traversal_coordinate.bind(axis))
+		var route := _traversal_route_path.get_parent() as TraversalRoute
+		var bounds := _traversal_width_range(route)
+		if bounds.x > 0.0:
+			var width := _numeric_card("Ширина в точке", _traversal_point_width(route, _traversal_point),
+				bounds.x, bounds.y, bounds.z, "м")
+			width.name = "TraversalPointWidth"
+			width.value_changed.connect(_set_traversal_width)
 		var apply := _button("Применить точку", "WorkshopSegmentButton")
 		apply.pressed.connect(_apply_traversal_point)
 		_cards.add_child(apply)
@@ -3292,25 +4354,59 @@ func _select_traversal_point(index: int) -> void:
 
 func _set_traversal_coordinate(value: float, axis: int) -> void:
 	if not _has_traversal_path() or _traversal_point < 0: return
-	if _traversal_draft == null:
-		_traversal_source = _traversal_route_path.curve
-		_traversal_draft = _traversal_source.duplicate()
+	_begin_traversal_draft()
 	var point := _traversal_route_path.to_global(_traversal_draft.get_point_position(_traversal_point))
 	point[axis] = value
 	_traversal_draft.set_point_position(_traversal_point, _traversal_route_path.to_local(point))
 	_plugin.update_overlays()
 
 
+func _traversal_width_range(route: TraversalRoute) -> Vector3:
+	match route.route_mode:
+		TraversalRoute.Mode.PIPE: return Vector3(24, 160, 0.5)
+		TraversalRoute.Mode.ICE: return Vector3(8, 96, 0.5)
+		TraversalRoute.Mode.VINE, TraversalRoute.Mode.CABLE: return Vector3(0.1, 12, 0.05)
+	return Vector3.ZERO
+
+
+func _traversal_point_width(route: TraversalRoute, index: int) -> float:
+	var widths := _traversal_widths if _traversal_draft != null else route.point_widths
+	if widths.size() == _traversal_route_path.curve.point_count and widths[index] > 0.0:
+		return widths[index]
+	return route.default_width()
+
+
+func _begin_traversal_draft() -> void:
+	if _traversal_draft != null: return
+	_traversal_source = _traversal_route_path.curve
+	_traversal_draft = _traversal_source.duplicate()
+	var route := _traversal_route_path.get_parent() as TraversalRoute
+	_traversal_source_widths = route.point_widths
+	_traversal_widths = _traversal_source_widths.duplicate()
+
+
+func _set_traversal_width(value: float) -> void:
+	if not _has_traversal_path() or _traversal_point < 0: return
+	_begin_traversal_draft()
+	if _traversal_widths.size() != _traversal_draft.point_count:
+		_traversal_widths = PackedFloat32Array()
+		_traversal_widths.resize(_traversal_draft.point_count)
+	_traversal_widths[_traversal_point] = value
+	_plugin.update_overlays()
+
+
 func _apply_traversal_point() -> void:
 	if _traversal_draft == null or not _has_traversal_path(): return
-	if _traversal_route_path.curve != _traversal_source:
+	var route := _traversal_route_path.get_parent() as TraversalRoute
+	if _traversal_route_path.curve != _traversal_source or route.point_widths != _traversal_source_widths:
 		_traversal_draft = null
 		_traversal_source = null
 		_refresh_cards()
 		_message("Трасса изменилась. Выберите точку заново.")
 		_plugin.update_overlays()
 		return
-	if not _plugin._interact_actions.replace_traversal_curve(_scene, _traversal_route_path, _traversal_draft):
+	var widths := _traversal_widths if _traversal_widths != _traversal_source_widths else PackedFloat32Array()
+	if not _plugin._interact_actions.replace_traversal_curve(_scene, _traversal_route_path, _traversal_draft, widths):
 		_message("Между соседними точками трассы нужен хотя бы метр.")
 		return
 	_traversal_draft = null
@@ -3347,6 +4443,13 @@ func _draw_traversal(overlay: Control, camera: Camera3D) -> void:
 		var at := points[index]
 		if camera.is_position_behind(at): continue
 		if index == _traversal_point:
+			if _has_traversal_path() and points.size() > 1:
+				var route := _traversal_route_path.get_parent() as TraversalRoute
+				var width := _traversal_point_width(route, index)
+				var tangent := points[mini(index + 1, points.size() - 1)] - points[maxi(0, index - 1)]
+				var half := tangent.cross(Vector3.UP).normalized() * width * 0.5
+				if half.length_squared() > 0.0:
+					_water_level_segment(overlay, camera, at - half, at + half, OUTLINE)
 			_draw_overlay_marker(overlay, camera.unproject_position(at), OUTLINE, "Точка %d · %.2f м" % [index + 1, at.y])
 		else:
 			overlay.draw_circle(camera.unproject_position(at), 5.0, SELECTED)
@@ -3354,9 +4457,6 @@ func _draw_traversal(overlay: Control, camera: Camera3D) -> void:
 
 
 func _click(point: Vector2) -> void:
-	if _tool == "hedge":
-		_hedge_click(point)
-		return
 	if _tool == "wall_road":
 		_wall_road_click(point)
 		return
@@ -3383,24 +4483,20 @@ func _click(point: Vector2) -> void:
 			return
 		var id := _next_id(plan, "lot")
 		var result := _draft_lot(id, plan.regions, point, int(_choices.get("lot", 0)))
-		if result.has("error"):
-			_message(result.error)
-			return
-		plan.regions.append(result.region)
-		if _commit("Разметить участок", plan):
-			_selected = id
-			_lot_preview = {}
-			_refresh_cards()
-			_message("Участок готов. В режиме «Дом» выберите карточку и щёлкните внутри.")
+		_create_lot(plan, result)
 		return
 	var lot := _site.lot_at(plan.regions, point)
 	if _tool == "basement_entry" and _placing_hatch:
 		_place_basement_hatch(lot, point)
 		return
+	if _tool == "lot_fence":
+		if not lot.is_empty() and lot.id != _selected:
+			_selected = lot.id
+			_load_lot_fence_options()
+			_refresh_cards()
+		return
 	_selected = lot.get("id", "")
-	if _tool == "lot_fence" and not lot.is_empty():
-		_edit_lot_fence(plan, lot)
-	elif _tool == "approach" and not lot.is_empty():
+	if _tool == "approach" and not lot.is_empty():
 		var house := _site.find_piece(Site.HOUSE, lot.id)
 		if house == null:
 			_message("Сначала поставьте дом на участке.")
@@ -3409,30 +4505,58 @@ func _click(point: Vector2) -> void:
 	elif _tool == "house" and not lot.is_empty():
 		var old := _site.find_piece(Site.HOUSE, lot.id)
 		if old == null:
-			var style := int(_choices.get("house", 0))
-			var options := {"house": style}
-			if style == 2: options.merge(_custom_house)
-			if _house_variant.is_empty(): _build_house(lot.id, options)
+			if _house_variant.is_empty(): _build_house(lot.id, _new_house_options())
 			else: _place_house_variant(lot, plan)
 		else:
-			_message("Перенос, габариты и интерьер доступны снизу. Отделка, проёмы и крыша — слева.")
+			_message("Дом выбран. Для правки стен откройте «Изменить контур».")
 	else:
 		_message(INSTRUCTIONS[_tool])
 	_refresh_cards()
 
 
-func _select_lot_edit(lot: Dictionary) -> void:
+func _new_house_options() -> Dictionary:
+	var style := int(_choices.get("house", 2))
+	var options := {"house": style}
+	if style == 2: options.merge(_custom_house)
+	return options
+
+
+func _hover_new_house(point: Vector2) -> void:
+	var lot := {}
+	if point.is_finite() and not _house_moving and _house_variant.is_empty():
+		lot = _site.lot_at(_site.read_plan().regions, point)
+	if lot.get("id", "") == _new_house_lot.get("id", ""): return
+	_new_house_lot = lot.duplicate()
+	_preview_new_house()
+
+
+func _preview_new_house() -> void:
+	_new_house_outline = {}
+	if not _new_house_lot.is_empty() and _site.find_piece(Site.HOUSE, _new_house_lot.id) == null:
+		var settings := _site.house_settings(_new_house_options())
+		_new_house_outline = _site.house_placement(_new_house_lot, settings, 0.0)
+
+
+func _select_lot_edit(lot: Dictionary, mode := LotEdit.POINTS) -> void:
 	_lot_edit = lot.duplicate(true)
 	_lot_edit_source = Site.Plan.read(_site.map)
 	_lot_edit_error = ""
+	_lot_edit_mode = mode
+	_lot_gate_mode = 0
+	_lot_gate_index = 0
+	_lot_edit_drag.clear()
+	_lot_edit_edge.clear()
+	_lot_edit_motion = Transform2D.IDENTITY
 	_lot_preview.clear()
+	_clear_lot_corners()
 	_selected = lot.get("id", "")
 	_refresh_cards()
-	_message(INSTRUCTIONS.lot if lot.is_empty() else "Shift + щелчок у фасада ставит вход. Enter применяет правку.")
+	_message(_lot_hint() if lot.is_empty() else _lot_edit_hint())
 
 
 func _contour_step() -> float:
-	if _tool == "contour" and _contour_storey == 2 and _contour_operation == 4: return BUILD_GRID_FINE
+	if _upper_floor_cover_mode: return BUILD_GRID_FINE
+	if _tool == "contour" and _contour_storey == CONTOUR_ROOF_LEVEL and _contour_operation == 4: return BUILD_GRID_FINE
 	return BUILD_GRID_FINE if int(_choices.get(_tool, 0)) == 1 else BUILD_GRID_MAJOR
 
 
@@ -3444,7 +4568,7 @@ func _contour_layout() -> Dictionary:
 	if index < 0: return {}
 	var lot: Dictionary = plan.regions[index]
 	if lot.kind != "construction": return {}
-	var closed := _tool == "contour"
+	var closed := _tool != "open_contour"
 	var piece: Node3D
 	if closed: piece = _site.find_piece(Site.HOUSE, _selected)
 	elif not _open_contour_path.is_empty(): piece = _site.props.get_node_or_null(_open_contour_path) as Node3D
@@ -3463,68 +4587,106 @@ func _contour_layout() -> Dictionary:
 	var level := _site.construction_global_surface(frame * rect.get_center()).y
 	var grid: Transform2D = contour.get("frame", frame)
 	var storey := _contour_storey if closed and piece != null else 0
+	if storey == 2 and not contour.has(Site.THIRD_STOREY): storey = 1
 	var footprint := PackedVector2Array()
-	var floor_mode := storey == 1 and _contour_floor_mode
+	var floor_mode := storey in [1, 2] and _contour_floor_mode
 	if piece != null:
 		if not closed: level = float(contour.level)
 		elif piece.has_meta(Rooms.SHELL_META): level = piece.global_position.y
 		else: level = (piece.get_node("PlotFloor") as Node3D).global_position.y
-	if storey == 1:
-		level += Site.Plot.storey_height(saved, 0)
+	if storey in [1, 2]:
+		level += Site.Plot.storey_elevation(saved, storey)
 		if floor_mode:
-			contour = {} if _redraw_upper_floor else {"points": Site.upper_floor_outline(saved)}
+			contour = {} if _redraw_upper_floor else {"points": Site.upper_floor_outline(saved, storey)}
 		else:
-			footprint = Site.upper_floor_outline(saved)
-			contour = contour.get(Site.UPPER_CONTOUR, {})
-	elif storey == 2:
+			footprint = Site.upper_floor_outline(saved, storey)
+			contour = Site.contour_storey(contour, storey)
+	elif storey == CONTOUR_ROOF_LEVEL:
 		level = Site.contour_roof_base(saved, level) + Site.CONTOUR_ROOF_THICKNESS
 		contour = {"points": Site.contour_roof_outline(saved)}
 	return {"lot": lot, "grid": grid, "level": level + 0.035, "closed": closed, "storey": storey,
 		"piece": piece, "editing": piece != null and not contour.is_empty(), "saved": saved, "footprint": footprint,
 		"floor_mode": floor_mode,
 		"points": contour.get("points", _contour_draft), "contour": contour,
-		"roof_follows": storey == 2 and Site.contour_uses_rounded_roof(saved)}
+		"roof_follows": storey == CONTOUR_ROOF_LEVEL and Site.contour_uses_rounded_roof(saved)}
 
 
 func _contour_cards() -> void:
 	var layout := _contour_layout()
-	if _tool == "contour" and not layout.is_empty() and layout.piece != null:
-		var embedded: bool = layout.piece.has_meta(Rooms.SHELL_META)
-		if embedded:
-			var mode := _choice_card("Правка дома", ["Сдвинуть наружную стену", "Крыша"], int(layout.storey == 2))
-			mode.name = "RoomHouseContourMode"
-			mode.item_selected.connect(func(index: int): _set_contour_storey(2 if index == 1 else 0))
-			if layout.storey == 0:
-				var hint := Label.new()
-				hint.text = "Потяните линию стены. Проёмы и границы комнат последуют за ней."
-				hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				_cards.add_child(hint)
-				return
-		else:
-			var floor := _choice_card("Уровень", ["Первый этаж", "Второй этаж", "Крыша"], layout.storey)
-			floor.name = "ContourStorey"
-			floor.item_selected.connect(_set_contour_storey)
-			if layout.storey == 1:
-				var layer := _choice_card("Второй этаж", ["Пол", "Стены"], 0 if layout.floor_mode else 1)
-				layer.name = "UpperStoreyPart"
-				layer.item_selected.connect(func(index: int): _set_upper_floor_mode(index == 0))
-		if layout.storey == 2:
+	if _tool != "open_contour" and not layout.is_empty() and layout.piece != null:
+		var phase := int(layout.saved.get(Site.HOUSE_PHASE, Site.HousePhase.ROOF))
+		if _tool == "house_levels" and phase != Site.HousePhase.FLOOR:
+			_house_storey_height_cards(layout.piece, layout.saved)
+		if phase == Site.HousePhase.FLOOR:
+			_tool_dock.set_target("Пол первого этажа", str(layout.piece.name))
+			var knife := _button("Нож по полу", "WorkshopCardButton", "ToolAddNode")
+			knife.name = "OpenFloorKnife"
+			knife.pressed.connect(_open_floor_knife)
+			_cards.add_child(knife)
+			var height := _storey_height_card("Высота стен", Site.Plot.storey_height(layout.saved, 0))
+			height.name = "GroundWallHeight"
+			var walls := _button("Поднять наружные стены", "WorkshopPrimaryButton", "Add")
+			walls.name = "RaiseHouseWalls"
+			walls.pressed.connect(func():
+				height.apply()
+				var heights := PackedFloat32Array([height.value, Site.Plot.storey_height(layout.saved, 1)])
+				_advance_house_phase(Site.HousePhase.WALLS, {"floor_heights_m": heights}))
+			_cards.add_child(walls)
+			if layout.storey != 0: return
+		if _room_shell_wall_layout(layout):
+			_shell_wall_cards(phase == Site.HousePhase.FLOOR)
+			return
+		if layout.storey == CONTOUR_ROOF_LEVEL:
+			_tool_dock.set_target("Контур крыши", str(layout.piece.name))
+			var back := _button("К параметрам крыши", "WorkshopSegmentButton")
+			back.pressed.connect(_set_tool.bind("roof"))
+			_cards.add_child(back)
 			_contour_roof_cards(layout.piece, layout.saved)
 			if _contour_operation == 4: _canopy_cards(layout)
-		elif layout.floor_mode:
-			_upper_floor_cards(layout)
-		elif layout.editing:
-			_contour_radius_cards(layout)
-		else:
-			var confirm := _button("Построить этаж · Enter", "WorkshopPrimaryButton", "CheckBox")
-			confirm.pressed.connect(func(): _apply_contour(_contour_layout(), _contour_draft))
-			_cards.add_child(confirm)
-			var base: Dictionary = layout.saved[Site.CONTOUR]
-			if float(base.get("corner_radius", 0.0)) > 0.0:
-				var repeat := _button("Повторить контур первого этажа", "WorkshopCardButton", "Duplicate")
-				repeat.name = "RepeatRoundedGroundContour"
-				repeat.pressed.connect(func(): _apply_contour(_contour_layout(), base.points, -1, base.corner_radius))
-				_cards.add_child(repeat)
+		elif phase != Site.HousePhase.FLOOR:
+			_tool_dock.set_target("Основание дома" if _tool == "house_floor" else "Контур корпуса", str(layout.piece.name))
+			if layout.storey in [1, 2]:
+				_tool_dock.set_target(Rooms.level_label(layout.storey), str(layout.piece.name))
+				if layout.storey == 1 and not layout.saved[Site.CONTOUR].has(Site.THIRD_STOREY) \
+						and layout.saved.has(Site.HOUSE_PHASE) and Site.contour_wall_storeys(layout.saved) == 2:
+					var add := _button("Третий этаж по контуру второго", "WorkshopPrimaryButton", "Add")
+					add.name = "CreateThirdStorey"
+					add.pressed.connect(_create_third_storey)
+					_cards.add_child(add)
+				var layer := _choice_card(Rooms.level_label(layout.storey), ["Пол", "Стены"], 0 if layout.floor_mode else 1)
+				layer.name = "UpperStoreyPart"
+				layer.item_selected.connect(func(index: int): _set_upper_floor_mode(index == 0))
+			if layout.floor_mode:
+				if layout.storey == 1:
+					var view := _choice_card("Пол", ["Контур", "Покрытие"], int(_upper_floor_cover_mode))
+					view.name = "UpperFloorView"
+					view.item_selected.connect(func(index: int): _set_upper_floor_mode(true, index == 1))
+				if _upper_floor_cover_mode: _upper_floor_cover_cards(layout)
+				else: _upper_floor_cards(layout)
+			elif layout.editing and layout.storey != 2:
+				_contour_radius_cards(layout)
+			elif not layout.editing:
+				var confirm := _button("Построить этаж · Enter", "WorkshopPrimaryButton", "CheckBox")
+				confirm.pressed.connect(func(): _apply_contour(_contour_layout(), _contour_draft))
+				_cards.add_child(confirm)
+				var base: Dictionary = layout.saved[Site.CONTOUR]
+				if layout.saved.has(Site.HOUSE_PHASE) and Site.has_upper_floor(layout.saved):
+					var height := _storey_height_card("Высота стен", _pending_wall_height if is_finite(_pending_wall_height)
+						else Site.Plot.storey_height(layout.saved, 1))
+					height.name = "UpperWallHeight"
+					height.value_changed.connect(func(value: float): _pending_wall_height = value)
+					var raise_walls := _button("Поднять стены по краю пола", "WorkshopPrimaryButton", "Add")
+					raise_walls.name = "RaiseUpperWalls"
+					raise_walls.pressed.connect(func():
+						height.apply()
+						var current := _contour_layout()
+						_apply_contour(current, Site.upper_floor_outline(current.saved)))
+					_cards.add_child(raise_walls)
+				if float(base.get("corner_radius", 0.0)) > 0.0:
+					var repeat := _button("Повторить контур первого этажа", "WorkshopCardButton", "Duplicate")
+					repeat.name = "RepeatRoundedGroundContour"
+					repeat.pressed.connect(func(): _apply_contour(_contour_layout(), base.points, -1, base.corner_radius))
+					_cards.add_child(repeat)
 	if _tool == "open_contour":
 		var sections: Array = _library_parts.get("lot_fence", [])
 		var titles := ["Каменная стена", "Деревянная ограда"]
@@ -3569,9 +4731,9 @@ func _contour_cards() -> void:
 			material.item_selected.connect(func(i: int):
 				_contour_finish = mini(i, 1)
 				_contour_fence_asset = sections[i - 2].previewPath if i >= 2 else "")
-	if not layout.is_empty() and layout.editing and not layout.roof_follows:
+	if not layout.is_empty() and layout.editing and not layout.roof_follows and not _upper_floor_cover_mode:
 		var labels := ["Переместить", "Вставить на ребро", "Удалить"]
-		if layout.storey == 2: labels.append_array(["Спрямить свес", "Опоры навеса"])
+		if layout.storey == CONTOUR_ROOF_LEVEL: labels.append_array(["Спрямить свес", "Опоры навеса"])
 		var operation := _choice_card("Правка точек", labels, mini(_contour_operation, labels.size() - 1))
 		operation.name = "ContourOperation"
 		operation.item_selected.connect(func(i: int):
@@ -3584,12 +4746,14 @@ func _contour_cards() -> void:
 			_message(["Потяните точку.", "Щёлкните по ребру, чтобы вставить точку.",
 				"Щёлкните по точке, чтобы удалить её.", "Выберите два угла по сторонам выемки.",
 				"Щёлкни по сетке крыши, чтобы поставить опору. Щелчок по опоре убирает её."][i])
-			if layout.storey == 2: _refresh_cards()
+			if layout.storey == CONTOUR_ROOF_LEVEL: _refresh_cards()
 			_plugin.update_overlays())
 
 
-func _set_upper_floor_mode(enabled: bool) -> void:
+func _set_upper_floor_mode(enabled: bool, cover := false) -> void:
 	_contour_floor_mode = enabled
+	_reset_upper_floor_cover()
+	_upper_floor_cover_mode = enabled and cover
 	_redraw_upper_floor = false
 	_contour_draft.clear()
 	_contour_vertex = -1
@@ -3598,8 +4762,13 @@ func _set_upper_floor_mode(enabled: bool) -> void:
 	_contour_cursor = Vector2.INF
 	_refresh_cards()
 	_plugin.update_overlays()
-	_message("Перетащите края пола или нарисуйте новый контур." if enabled
-		else "Поставьте стены на полу второго этажа.")
+	if _upper_floor_cover_mode:
+		_message("Щёлкните по полу для выбора покрытия. Свой контур — в меню «Участки пола».")
+	elif _contour_storey == 2:
+		_message("Потяните углы пола." if enabled else "Потяните углы стен.")
+	else:
+		_message("Выберите связь с первым этажом или поправьте контур." if enabled
+			else "Поставьте стены на полу второго этажа.")
 
 
 func _upper_floor_cards(layout: Dictionary) -> void:
@@ -3608,32 +4777,294 @@ func _upper_floor_cards(layout: Dictionary) -> void:
 		apply.name = "ApplyUpperFloor"
 		apply.pressed.connect(func(): _apply_contour(_contour_layout(), _contour_draft))
 		_cards.add_child(apply)
+		return
+	if layout.storey == 1:
+		var custom: bool = layout.saved[Site.CONTOUR].has(Site.UPPER_FLOOR)
+		var linked := _choice_card("Контур пола", ["По первому этажу", "Свой контур"], int(custom))
+		linked.name = "UpperFloorSource"
+		linked.item_selected.connect(func(index: int):
+			var current := _contour_layout()
+			_set_upper_floor_outline(current, current.points if index == 1 else PackedVector2Array()))
+	var draw := _button("Нарисовать пол заново", "WorkshopCardButton", "Curve3D")
+	draw.name = "RedrawUpperFloor"
+	draw.pressed.connect(func():
+		_redraw_upper_floor = true
+		_contour_draft.clear()
+		_contour_vertex = -1
+		_contour_operation = 0
+		_contour_cursor = Vector2.INF
+		_refresh_cards()
+		_plugin.update_overlays()
+		_message("Поставьте углы пола, затем нажмите Enter."))
+	_cards.add_child(draw)
+	if not Site.has_upper_floor(layout.saved):
+		var create := _button("Создать пол по первому этажу", "WorkshopPrimaryButton", "Add")
+		create.name = "CreateLinkedUpperFloor"
+		create.pressed.connect(func(): _set_upper_floor_outline(_contour_layout(), PackedVector2Array()))
+		_cards.add_child(create)
+
+
+func _reset_upper_floor_cover() -> void:
+	if _upper_floor_cover_mode: _clear_room_slice()
+	_upper_floor_cover_mode = false
+	_upper_floor_cover_zone = "terrace"
+	_upper_floor_cover_hover = ""
+	_upper_floor_cover_regions = {}
+	_upper_floor_patch_drawing = false
+	_upper_floor_patch_draft.clear()
+
+
+func _upper_floor_cover_cards(layout: Dictionary) -> void:
+	if not Site.has_upper_floor(layout.saved):
+		var create := _button("Создать пол по первому этажу", "WorkshopPrimaryButton", "Add")
+		create.name = "CreateLinkedUpperFloor"
+		create.pressed.connect(func(): _set_upper_floor_outline(_contour_layout(), PackedVector2Array()))
+		_cards.add_child(create)
+		return
+	_clear_room_slice()
+	for part in layout.piece.get_children():
+		if part.name == &"PlotRoof" or (part.get_meta(Site.Plot.LEVEL_META, 0) == 1 and part.name != &"PlotFloor2"):
+			for mesh: VisualInstance3D in part.find_children("*", "VisualInstance3D", true, false):
+				_hide_room_mesh(mesh)
+	var room_branch := (layout.piece as Node3D).get_node_or_null(NodePath(Rooms.NAME))
+	if room_branch != null:
+		for mesh: VisualInstance3D in room_branch.find_children("Потолок*", "VisualInstance3D", true, false):
+			_hide_room_mesh(mesh)
+	var contour: Dictionary = layout.saved[Site.CONTOUR]
+	var finish: Dictionary = contour.get(Site.UPPER_FLOOR_FINISH, {})
+	var patch: PackedVector2Array = finish.get("points", PackedVector2Array())
+	var walls := Site.contour_geometry(contour[Site.UPPER_CONTOUR]).get("outline", PackedVector2Array()) as PackedVector2Array \
+		if contour.has(Site.UPPER_CONTOUR) else PackedVector2Array()
+	_upper_floor_cover_regions = Site.upper_floor_regions(layout.points, walls, patch)
+	var keys := ["interior", "terrace", "custom"]
+	var names := ["Внутри", "Терраса", "Свой участок"]
+	var available := keys.filter(func(key: String): return not _upper_floor_cover_regions[key].is_empty())
+	if not _upper_floor_cover_zone in available: _upper_floor_cover_zone = available.front() if not available.is_empty() else ""
+	var areas := _choice_card("Область", names, keys.find(_upper_floor_cover_zone))
+	areas.name = "UpperFloorCoverArea"
+	for i in keys.size(): areas.set_item_disabled(i, keys[i] not in available)
+	areas.item_selected.connect(func(index: int): _select_upper_floor_cover_zone(keys[index]))
+	if _upper_floor_patch_drawing:
+		var apply := _button("Замкнуть участок · Enter", "WorkshopPrimaryButton", "CheckBox")
+		apply.name = "ApplyUpperFloorPatch"
+		apply.pressed.connect(func(): _apply_upper_floor_cover_patch(_contour_layout()))
+		_cards.add_child(apply)
+		var cancel := _button("Отменить контур · Esc", "WorkshopCardButton", "UndoRedo")
+		cancel.pressed.connect(_cancel_upper_floor_patch)
+		_cards.add_child(cancel)
+		return
+	_tool_dock.actions.text = "Участки пола"
+	_tool_dock.add_action("Обвести участок" if patch.is_empty() else "Перерисовать участок", func():
+		_upper_floor_patch_drawing = true
+		_upper_floor_patch_draft.clear()
+		_contour_cursor = Vector2.INF
+		_refresh_cards()
+		_tool_dock._tabs.current_tab = ToolDock.PARAMETERS
+		_plugin.update_overlays()
+		_message("Ставьте точки внутри пола. Щёлкните по первой точке или нажмите Enter."))
+	if not patch.is_empty():
+		_tool_dock.add_action("Убрать свой участок", func():
+			var next := finish.duplicate(true)
+			next.erase("points")
+			next.erase("custom")
+			_commit_upper_floor_finish(_contour_layout(), next))
+	if _upper_floor_cover_zone.is_empty(): return
+	_tool_dock.add_variant_section(names[keys.find(_upper_floor_cover_zone)])
+	var selected: String = finish.get(_upper_floor_cover_zone, "")
+	_gallery_card("Исходное покрытие", "UndoRedo", selected.is_empty(), _set_upper_floor_material.bind(""))
+	for profile: Dictionary in Site.upper_floor_materials():
+		var path: String = profile.texture
+		var card := _gallery_card(profile.title, "StandardMaterial3D", selected == path, _set_upper_floor_material.bind(path))
+		_card_texture(card, load(path) as Texture2D)
+
+
+func _select_upper_floor_cover_zone(zone: String) -> void:
+	if zone.is_empty() or _upper_floor_patch_drawing: return
+	if zone != _upper_floor_cover_zone:
+		_upper_floor_cover_zone = zone
+		_refresh_cards()
+	_tool_dock._tabs.current_tab = ToolDock.VARIANTS
+	_message("Выберите покрытие для подсвеченного участка.")
+	_plugin.update_overlays()
+
+
+func _cancel_upper_floor_patch() -> void:
+	_upper_floor_patch_drawing = false
+	_upper_floor_patch_draft.clear()
+	_contour_cursor = Vector2.INF
+	_refresh_cards()
+	_plugin.update_overlays()
+	_message("Контур участка сброшен.")
+
+
+func _upper_floor_patch_error(layout: Dictionary, points: PackedVector2Array) -> String:
+	var error: String = Site.Layout.contour_error(points, true, BUILD_GRID_FINE, 32)
+	if not error.is_empty(): return error.replace("Стены контура", "Края участка").replace("Стена должна", "Край участка должен")
+	if not Geometry2D.clip_polygons(points, layout.points).is_empty():
+		return "Весь участок покрытия должен быть внутри пола."
+	return ""
+
+
+func _apply_upper_floor_cover_patch(layout: Dictionary) -> void:
+	if layout.is_empty(): return
+	var error := _upper_floor_patch_error(layout, _upper_floor_patch_draft)
+	if not error.is_empty():
+		_message(error)
+		return
+	var finish: Dictionary = layout.saved[Site.CONTOUR].get(Site.UPPER_FLOOR_FINISH, {}).duplicate(true)
+	finish.points = _upper_floor_patch_draft.duplicate()
+	_upper_floor_patch_drawing = false
+	_upper_floor_patch_draft.clear()
+	_contour_cursor = Vector2.INF
+	_upper_floor_cover_zone = "custom"
+	_commit_upper_floor_finish(layout, finish)
+	_select_upper_floor_cover_zone("custom")
+
+
+func _set_upper_floor_material(path: String) -> void:
+	var layout := _contour_layout()
+	if layout.is_empty() or _upper_floor_cover_zone.is_empty(): return
+	var finish: Dictionary = layout.saved[Site.CONTOUR].get(Site.UPPER_FLOOR_FINISH, {}).duplicate(true)
+	if path.is_empty(): finish.erase(_upper_floor_cover_zone)
+	else: finish[_upper_floor_cover_zone] = path
+	_commit_upper_floor_finish(layout, finish)
+
+
+func _commit_upper_floor_finish(layout: Dictionary, finish: Dictionary) -> void:
+	var house := layout.piece as Node3D
+	var styles: Dictionary = layout.saved.duplicate(true)
+	var contour: Dictionary = styles[Site.CONTOUR]
+	if finish == contour.get(Site.UPPER_FLOOR_FINISH, {}):
+		_refresh_cards()
+		return
+	if finish.is_empty(): contour.erase(Site.UPPER_FLOOR_FINISH)
+	else: contour[Site.UPPER_FLOOR_FINISH] = finish
+	if house.has_meta(Rooms.SHELL_META):
+		_commit_shared_floor_finish(house, styles)
+		return
+	var deck := house.get_node_or_null("PlotFloor2") as StaticBody3D
+	if deck == null: return
+	var plan: Dictionary = deck.get_meta(Site.CONTOUR_DECK)
+	var floor_node := house.get_node("PlotFloor") as Node3D
+	var height := floor_node.position.y + Site.Plot.storey_height(styles, 0)
+	var next := _site.make_upper_floor_slab(styles, plan.floor, plan.upper, height)
+	if next == null:
+		_message("Не удалось собрать покрытие пола.")
+		return
+	var properties := [
+		{"node": deck.get_node("Surface"), "property": "mesh", "value": next.get_node("Surface").mesh},
+		{"node": deck.get_node("SurfaceShape"), "property": "shape", "value": next.get_node("SurfaceShape").shape},
+	]
+	next.free()
+	_commit_facade("Изменить покрытие второго этажа", [],
+		[{"node": house, "key": Site.STYLES, "value": styles}], [], false, {}, {}, properties)
+	_message("Покрытие обновлено · Ctrl + Z отменяет.")
+
+
+func _commit_shared_floor_finish(house: Node3D, styles: Dictionary) -> void:
+	var branch := house.get_node(NodePath(Rooms.NAME))
+	var previous := branch.get_node_or_null("ПерекрытиеВторогоЭтажа") as Node3D
+	if previous == null: return
+	var storeys: PackedFloat32Array = house.get_meta(Rooms.SHELL_STOREYS_META)
+	var stairs := Rooms.stair_profiles(Rooms.read(house), Rooms.read_stair(house), Rooms.read_basement(house), storeys)
+	if stairs.has("error"):
+		_message(stairs.error)
+		return
+	var deck := Rooms.make_shared_upper_deck(Site.shared_room_layout(styles),
+		Rooms.stair_holes(stairs, 0), previous.position.y)
+	if deck == null:
+		_message("Не удалось собрать покрытие второго этажа.")
+		return
+	_commit_facade("Изменить покрытие второго этажа", [{"parent": branch, "added": deck, "removed": previous}],
+		[{"node": house, "key": Site.STYLES, "value": styles}])
+	_message("Покрытие обновлено · Ctrl + Z отменяет.")
+
+
+func _upper_floor_cover_input(camera: Camera3D, event: InputEvent) -> int:
+	var stop := EditorPlugin.AFTER_GUI_INPUT_STOP
+	var pass_input := EditorPlugin.AFTER_GUI_INPUT_PASS
+	var layout := _contour_layout()
+	if layout.is_empty(): return pass_input
+	if event is InputEventKey and event.pressed and not event.echo and _upper_floor_patch_drawing:
+		match event.keycode:
+			KEY_ESCAPE: _cancel_upper_floor_patch()
+			KEY_BACKSPACE:
+				if not _upper_floor_patch_draft.is_empty(): _upper_floor_patch_draft.remove_at(_upper_floor_patch_draft.size() - 1)
+			KEY_ENTER, KEY_KP_ENTER: _apply_upper_floor_cover_patch(layout)
+			_: return pass_input
+		_plugin.update_overlays()
+		return stop
+	if not event is InputEventMouse or event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		return pass_input
+	var click: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
+	if not click and not event is InputEventMouseMotion: return pass_input
+	var world := _road_drag_ground(camera, event.position, null, layout.level)
+	var point: Vector2 = layout.grid.affine_inverse() * world if world.is_finite() else Vector2.INF
+	if _upper_floor_patch_drawing:
+		_contour_cursor = point.snapped(Vector2.ONE * BUILD_GRID_FINE) if point.is_finite() else Vector2.INF
+		if _upper_floor_patch_draft.size() >= 3:
+			var start := _contour_world(layout, _upper_floor_patch_draft[0])
+			if _point_handle_at(camera, PackedVector3Array([start]), event.position) == 0:
+				_contour_cursor = _upper_floor_patch_draft[0]
+		if click and _contour_cursor.is_finite():
+			if _upper_floor_patch_draft.size() >= 3 and _contour_cursor == _upper_floor_patch_draft[0]:
+				_apply_upper_floor_cover_patch(layout)
+			elif not Geometry2D.is_point_in_polygon(_contour_cursor, layout.points):
+				_message("Поставьте точку внутри пола.")
+			elif _upper_floor_patch_draft.size() >= 32:
+				_message("Замкните участок. В контуре уже 32 точки.")
+			elif _contour_cursor not in _upper_floor_patch_draft:
+				_upper_floor_patch_draft.append(_contour_cursor)
 	else:
-		var draw := _button("Нарисовать пол заново", "WorkshopCardButton", "Curve3D")
-		draw.name = "RedrawUpperFloor"
-		draw.pressed.connect(func():
-			_redraw_upper_floor = true
-			_contour_draft.clear()
-			_contour_vertex = -1
-			_contour_operation = 0
-			_contour_cursor = Vector2.INF
-			_refresh_cards()
-			_plugin.update_overlays()
-			_message("Поставьте углы пола, затем нажмите Enter."))
-		_cards.add_child(draw)
-	var repeat := _button("Повторить пол нижнего этажа", "WorkshopCardButton", "Duplicate")
-	repeat.name = "RepeatLowerFloor"
-	repeat.pressed.connect(func():
-		var current := _contour_layout()
-		var shape := Site.contour_geometry(current.saved[Site.CONTOUR])
-		if not shape.has("error"): _set_upper_floor_outline(current, shape.outline))
-	_cards.add_child(repeat)
+		_upper_floor_cover_hover = ""
+		if point.is_finite():
+			for zone in _upper_floor_cover_regions:
+				if _upper_floor_cover_regions[zone].any(func(part: PackedVector2Array): return Geometry2D.is_point_in_polygon(point, part)):
+					_upper_floor_cover_hover = zone
+					break
+		if click: _select_upper_floor_cover_zone(_upper_floor_cover_hover)
+	_plugin.update_overlays()
+	return stop if click else pass_input
+
+
+func _draw_upper_floor_cover(overlay: Control, camera: Camera3D, layout: Dictionary) -> void:
+	var boundary: PackedVector2Array = layout.points
+	for i in boundary.size():
+		_draw_grid_segment(overlay, camera, _contour_world(layout, boundary[i]),
+			_contour_world(layout, boundary[(i + 1) % boundary.size()]), OUTLINE, 1.5)
+	if not _upper_floor_patch_drawing:
+		var focus := _upper_floor_cover_zone if _upper_floor_cover_hover.is_empty() else _upper_floor_cover_hover
+		for part: PackedVector2Array in _upper_floor_cover_regions.get(focus, []):
+			var projected := PackedVector2Array()
+			for point in part:
+				var world := _contour_world(layout, point)
+				if camera.is_position_behind(world): break
+				projected.append(camera.unproject_position(world))
+			if projected.size() == part.size():
+				overlay.draw_colored_polygon(projected, Color(SELECTED, 0.22))
+		return
+	var bounds := Rect2(boundary[0], Vector2.ZERO)
+	for point in boundary: bounds = bounds.expand(point)
+	var world_at := func(point: Vector2) -> Vector3: return _contour_world(layout, point)
+	_draw_build_grid(overlay, camera, bounds, BUILD_GRID_FINE, world_at, boundary)
+	var route := _upper_floor_patch_draft.duplicate()
+	if _contour_cursor.is_finite() and (_upper_floor_patch_draft.is_empty() or route[-1] != _contour_cursor):
+		route.append(_contour_cursor)
+	var color := SELECTED
+	if route.size() >= 3 and not _upper_floor_patch_error(layout, route).is_empty(): color = Color("f18b78")
+	for i in route.size():
+		var at := _contour_world(layout, route[i])
+		_draw_wall_handle(overlay, camera, at, color)
+		if i > 0: _draw_grid_segment(overlay, camera, _contour_world(layout, route[i - 1]), at, color, 2.5)
+	if route.size() >= 3:
+		_draw_grid_segment(overlay, camera, _contour_world(layout, route[-1]), _contour_world(layout, route[0]), color, 1.0)
 
 
 func _contour_radius_cards(layout: Dictionary) -> void:
-	var radius := _numeric_card("Радиус углов · 0 — прямые", layout.contour.get("corner_radius", 0.0), 0.0, 8.0, 0.25, "м")
+	var radius := _numeric_card("Радиус скругления", layout.contour.get("corner_radius", 0.0), 0.0, 8.0, 0.25, "м")
 	radius.name = "ContourCornerRadius" if layout.closed else "OpenContourCornerRadius"
-	var apply := _button("Применить форму углов", "WorkshopPrimaryButton", "CheckBox")
+	radius.tooltip_text = "0 м — прямые углы."
+	var apply := _button("Применить радиус", "WorkshopPrimaryButton", "CheckBox")
 	apply.name = "ApplyContourCornerRadius" if layout.closed else "ApplyOpenContourCornerRadius"
 	apply.pressed.connect(func():
 		radius.apply()
@@ -3645,7 +5076,6 @@ func _contour_radius_cards(layout: Dictionary) -> void:
 
 func _contour_roof_cards(house: Node3D, styles: Dictionary) -> void:
 	var profile: Dictionary = styles.get(Site.CONTOUR_ROOF, {})
-	_contour_roof_form_cards(house, profile)
 	if Site.contour_uses_rounded_roof(styles):
 		var hint := Label.new()
 		hint.text = "Крыша следует дугам стен. Свес задаётся в инструменте «Крыша»."
@@ -3658,7 +5088,9 @@ func _contour_roof_cards(house: Node3D, styles: Dictionary) -> void:
 		next.erase("points")
 		_edit_contour_roof(house, {Site.CONTOUR_ROOF: next}, "Вернуть контур крыши по стенам"))
 	_cards.add_child(reset)
-	if int(profile.get("form", Site.Plot.ContourRoof.FLAT)) != Site.Plot.ContourRoof.FLAT: return
+
+
+func _flat_roof_guard_card(house: Node3D, profile: Dictionary) -> void:
 	var guard := _choice_card("Ограждение крыши", ["Без ограждения", "По краю"], int(profile.get("guardrail", false)))
 	guard.name = "RoofGuardrail"
 	guard.item_selected.connect(func(value: int):
@@ -3684,7 +5116,8 @@ func _cover_roof_recesses_card(house: Node3D, styles: Dictionary, profile: Dicti
 func _roof_detail_cards(house: Node3D, profile: Dictionary) -> void:
 	var variants := ["ridge", "hip", "eave"]
 	var names := ["Горизонтальный конёк", "Наклонные рёбра", "Карниз"]
-	var selector := _choice_card("Детали кровли", names, _roof_detail_edge)
+	_tool_dock.add_variant_section("Детали кровли")
+	var selector := _choice_card("Участок крыши", names, _roof_detail_edge, _variant_cards)
 	selector.name = "RoofDetailEdge"
 	selector.item_selected.connect(func(index: int):
 		_roof_detail_edge = index
@@ -3747,20 +5180,22 @@ func _contour_eave_cards(house: Node3D, styles: Dictionary) -> void:
 	_cards.add_child(apply_eave)
 
 
-func _contour_roof_form_cards(house: Node3D, profile: Dictionary) -> void:
+func _contour_roof_details_cards(house: Node3D, styles: Dictionary) -> void:
+	var profile: Dictionary = styles.get(Site.CONTOUR_ROOF, {})
 	var form := int(profile.get("form", Site.Plot.ContourRoof.FLAT))
-	var card := _choice_card("Форма крыши", ["Плоская", "Двускатная", "Вальмовая · по периметру"], form)
-	card.name = "ContourRoofForm"
-	var styles: Dictionary = house.get_meta(Site.STYLES)
-	if Site.contour_uses_rounded_roof(styles):
-		card.set_item_disabled(Site.Plot.ContourRoof.HIPPED, true)
-		card.tooltip_text = "Скруглённый контур поддерживает плоскую и двускатную крышу."
-	card.item_selected.connect(func(index: int):
-		var next := profile.merged({"form": index}, true)
-		_edit_contour_roof(house, {Site.CONTOUR_ROOF: next}, "Изменить форму крыши"))
+	var supports := _button("Опоры навеса", "WorkshopCardButton", "MeshInstance3D")
+	supports.name = "EditCanopySupports"
+	supports.pressed.connect(_open_canopy_supports)
+	_cards.add_child(supports)
+	if house.has_node("WingRoof"):
+		var paint := _choice_card("Цвет крыши крыла", ["Как основная"] + Site.ROOF_TINTS, int(styles.get("wing_roof_color", 0)))
+		paint.name = "ContourWingRoofColor"
+		paint.item_selected.connect(func(index: int):
+			_rebuild_house(house, {"wing_roof_color": index}, "Изменить цвет крыла"))
 	_cover_roof_recesses_card(house, styles, profile)
 	var rectangular := Site.rectangular_contour_bounds(Site._contour_top_points(styles)).has_area()
 	if form == Site.Plot.ContourRoof.FLAT:
+		_flat_roof_guard_card(house, profile)
 		if rectangular: _contour_parapet_cards(house, styles, profile)
 		return
 	_roof_texture_card(styles, Site.contour_roof_texture(styles))
@@ -3786,11 +5221,20 @@ func _contour_roof_form_cards(house: Node3D, profile: Dictionary) -> void:
 		if rectangular: _contour_gable_detail_cards(styles)
 		_roof_detail_card(_cards, "Цвет фронтона", "roof_gable", ["В цвет стены"] + CARDS.wall, styles)
 		_roof_detail_card(_cards, "Балки фронтона", "braces", ["Только обводка", "С раскосами"], {"braces": true}.merged(styles, true))
+
+
+func _contour_roof_dimensions_cards(house: Node3D, profile: Dictionary, compound: Node3D = null) -> void:
+	var form := int(profile.get("form", Site.Plot.ContourRoof.FLAT))
+	if form == Site.Plot.ContourRoof.FLAT: return
+	var styles: Dictionary = house.get_meta(Site.STYLES)
+	var update_profile := _roof_profile_action(house, compound)
+	if form == Site.Plot.ContourRoof.GABLE:
 		var ridge := _choice_card("Направление конька", ["Вдоль X сетки", "Вдоль Z сетки"], int(profile.get("across_x", false)))
 		ridge.name = "ContourRoofRidge"
 		ridge.item_selected.connect(func(index: int):
 			var next := profile.merged({"across_x": index == 1}, true)
-			_edit_contour_roof(house, {Site.CONTOUR_ROOF: next}, "Повернуть конёк крыши"))
+			update_profile.call(next, "Повернуть конёк крыши"))
+	var shared: bool = form == Site.Plot.ContourRoof.HIPPED and profile.get("shared_ridge", false)
 	var by_height := shared or profile.has("rise_m")
 	var method := _choice_card("Размер скатов", ["По углу", "По высоте"], int(by_height))
 	method.name = "ContourRoofSizeMode"
@@ -3824,7 +5268,7 @@ func _contour_roof_form_cards(house: Node3D, profile: Dictionary) -> void:
 		else:
 			rise.apply()
 			next.rise_m = rise.value
-		_edit_contour_roof(house, {Site.CONTOUR_ROOF: next}, "Изменить размеры скатов"))
+		update_profile.call(next, "Изменить размеры скатов"))
 	_cards.add_child(apply)
 
 
@@ -3854,7 +5298,9 @@ func _contour_gable_detail_cards(styles: Dictionary) -> void:
 
 func _set_contour_storey(level: int) -> void:
 	_contour_storey = level
-	_contour_floor_mode = level == 1
+	if level < CONTOUR_ROOF_LEVEL: _house_level = level
+	_contour_floor_mode = level in [1, 2]
+	_reset_upper_floor_cover()
 	_redraw_upper_floor = false
 	_contour_wall_drag.clear()
 	_canopy_preview.clear()
@@ -3866,8 +5312,9 @@ func _set_contour_storey(level: int) -> void:
 	_contour_operation = 0
 	_contour_edge.clear()
 	_refresh_cards()
+	_sync_construction_view()
 	var layout := _contour_layout()
-	if level == 2:
+	if level == CONTOUR_ROOF_LEVEL:
 		_message("Крыша следует скруглённым стенам." if layout.get("roof_follows", false)
 			else "Перетащите угол крыши. Правка применяется при отпускании мыши.")
 	elif level == 1:
@@ -3899,7 +5346,7 @@ func _contour_edge_at(layout: Dictionary, camera: Camera3D, pixel: Vector2, wall
 		var local: Vector2 = layout.grid.affine_inverse() * world
 		distance = gap
 		var on_edge := Geometry2D.get_closest_point_to_segment(local, a, b)
-		if layout.storey == 2: on_edge = a.move_toward(b, snappedf(a.distance_to(on_edge), _contour_step()))
+		if layout.storey == CONTOUR_ROOF_LEVEL: on_edge = a.move_toward(b, snappedf(a.distance_to(on_edge), _contour_step()))
 		nearest = {"index": i, "point": on_edge}
 	return nearest
 
@@ -3929,7 +5376,8 @@ func _start_contour_branch(layout: Dictionary) -> void:
 
 func _edit_contour_point(layout: Dictionary, index: int, inserted := Vector2.INF) -> void:
 	if index < 0: return
-	if layout.closed and layout.storey != 2 and not layout.floor_mode:
+	if layout.closed and layout.storey != CONTOUR_ROOF_LEVEL and not layout.floor_mode \
+			and layout.saved.get(Site.HOUSE_PHASE, -1) != Site.HousePhase.FLOOR:
 		var plan := _site.read_plan()
 		var built := _site.edit_contour(layout.lot, _site.road_for_lot(plan.regions, layout.lot), layout.piece, index, inserted, layout.storey)
 		_install_contour(layout, built)
@@ -3953,7 +5401,7 @@ func _contour_handle_at(layout: Dictionary, camera: Camera3D, pixel: Vector2) ->
 
 func _open_canopy_supports() -> void:
 	_set_tool("contour")
-	_set_contour_storey(2)
+	_set_contour_storey(CONTOUR_ROOF_LEVEL)
 	_contour_operation = 4
 	_refresh_cards()
 	_message("Щёлкни по сетке крыши, чтобы поставить опору. Щелчок по опоре убирает её.")
@@ -4029,6 +5477,8 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 	var pass_input := EditorPlugin.AFTER_GUI_INPUT_PASS
 	var stop_input := EditorPlugin.AFTER_GUI_INPUT_STOP
 	_camera = camera
+	if _upper_floor_cover_mode:
+		return _upper_floor_cover_input(camera, event)
 	if event is InputEventKey and event.pressed and not event.echo:
 		if not _contour_wall_drag.is_empty() and (event.keycode == KEY_ESCAPE or
 				(event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y])):
@@ -4036,7 +5486,7 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 			_plugin.update_overlays()
 			_message("Сдвиг отменён.")
 			return stop_input if event.keycode == KEY_ESCAPE else pass_input
-		if event.keycode == KEY_ESCAPE and _contour_storey == 2 and _contour_operation == 4:
+		if event.keycode == KEY_ESCAPE and _contour_storey == CONTOUR_ROOF_LEVEL and _contour_operation == 4:
 			_set_tool("roof")
 			return stop_input
 		if event.keycode == KEY_ESCAPE or (event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y]):
@@ -4088,9 +5538,13 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 		_select_contour_lot(camera, event.position)
 		return stop_input
 	if not is_finite(float(layout.level)): return pass_input
+	if (_tool == "house_levels" and layout.piece == null) or (layout.storey == 1
+			and layout.saved.get(Site.HOUSE_PHASE, -1) == Site.HousePhase.FLOOR):
+		if click and event.pressed: _message("Сначала поднимите наружные стены первого этажа.")
+		return stop_input if click else pass_input
 	if _room_shell_wall_layout(layout):
 		return _room_shell_wall_input(camera, event, layout, click)
-	if layout.storey == 2 and _contour_operation == 4:
+	if layout.storey == CONTOUR_ROOF_LEVEL and _contour_operation == 4:
 		var at := _road_drag_ground(camera, event.position, null, layout.level)
 		var anchor: Vector2 = (layout.grid.affine_inverse() * at).snapped(Vector2.ONE * _contour_step()) if at.is_finite() else Vector2.INF
 		if anchor.is_finite():
@@ -4111,7 +5565,7 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 		var start := _contour_world(layout, points[0])
 		if _point_handle_at(camera, PackedVector3Array([start]), event.position) == 0:
 			_contour_cursor = points[0]
-	var straightening: bool = editing and layout.storey == 2 and _contour_operation == 3
+	var straightening: bool = editing and layout.storey == CONTOUR_ROOF_LEVEL and _contour_operation == 3
 	if straightening: _roof_straight_hover = _contour_handle_at(layout, camera, event.position)
 	elif editing and _contour_operation in [1, 3]:
 		_contour_edge = _contour_edge_at(layout, camera, event.position, _contour_operation == 3)
@@ -4143,8 +5597,7 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 					_apply_contour(layout, revised)
 		return stop_input
 	if not event.pressed or not _contour_cursor.is_finite(): return stop_input
-	var frame: Transform2D = Site.Math.plot_frame(layout.lot)
-	var inside := Site.Math.plot_rect(layout.lot).grow(0.001).has_point(frame.affine_inverse() * (layout.grid * _contour_cursor))
+	var inside := Site.Math.plot_has_point(layout.lot, layout.grid * _contour_cursor, 0.001)
 	if not inside:
 		_message("Поставьте точку внутри границы участка.")
 	elif not layout.footprint.is_empty() and not Geometry2D.is_point_in_polygon(_contour_cursor, layout.footprint):
@@ -4161,20 +5614,49 @@ func _contour_input(camera: Camera3D, event: InputEvent) -> int:
 
 
 static func _room_shell_wall_layout(layout: Dictionary) -> bool:
-	return layout.closed and layout.storey == 0 and layout.piece != null and layout.piece.has_meta(Rooms.SHELL_META)
+	if not layout.closed or layout.storey != 0 or layout.piece == null or not layout.piece.has_meta(Rooms.SHELL_META): return false
+	if layout.saved.get(Site.HOUSE_PHASE, -1) != Site.HousePhase.FLOOR: return true
+	var plan: Node = layout.piece.get_node_or_null(NodePath(Rooms.NAME))
+	return plan != null and plan.get_meta(Rooms.PLAN_META, []).size() > 1
+
+
+func _shell_wall_cards(floor_only: bool) -> void:
+	var labels := ["Сдвинуть край", "Разделить край", "Сдвинуть секцию"] if floor_only else \
+		["Сдвинуть стену", "Разделить стену", "Сдвинуть секцию"]
+	var operation := _choice_card("Действие", labels, mini(_contour_operation, 2))
+	operation.name = "ContourOperation"
+	operation.item_selected.connect(func(value: int):
+		_contour_operation = value
+		_contour_wall_drag.clear()
+		_contour_edge.clear()
+		_message("Щёлкните по линии, чтобы разделить её." if value == 1 else "Потяните выбранную линию поперёк её направления.")
+		_plugin.update_overlays())
 
 
 func _room_shell_wall_input(camera: Camera3D, event: InputEventMouse, layout: Dictionary, click: bool) -> int:
-	var guide := layout.merged({"level": float(layout.level) + 1.15}, true)
-	var intercept := _road_drag_ground(camera, event.position, null, guide.level)
+	var intercept := _road_drag_ground(camera, event.position, null, layout.level)
 	var local := Vector2.INF
-	if intercept.is_finite(): local = guide.grid.affine_inverse() * intercept
+	if intercept.is_finite(): local = layout.grid.affine_inverse() * intercept
 	if _contour_wall_drag.is_empty():
-		_contour_edge = _contour_edge_at(guide, camera, event.position)
+		_contour_edge = _contour_edge_at(layout, camera, event.position)
+		if _contour_operation == 1 and not _contour_edge.is_empty():
+			var edge: int = _contour_edge.index
+			var outline: PackedVector2Array = layout.points
+			var first := outline[edge]
+			var last := outline[(edge + 1) % outline.size()]
+			_contour_edge.point = first.move_toward(last, snappedf(first.distance_to(_contour_edge.point), BUILD_GRID_FINE))
+			var wall := layout.piece.get_node_or_null(NodePath(Site.contour_wall_name(Site.contour_ids(layout.contour)[edge]))) as Node3D
+			if wall != null:
+				var cut := Site.contour_wall_station(outline, edge, _contour_edge.point) - float(wall.get_meta(Site.CONTOUR_WALL_CUT, 0.0))
+				_contour_edge.error = _facade_split_error(wall, cut)
 		_plugin.update_overlays()
 		if not click or not event.pressed: return EditorPlugin.AFTER_GUI_INPUT_PASS
 		if _contour_edge.is_empty() or not local.is_finite():
 			_select_contour_lot(camera, event.position)
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _contour_operation == 1:
+			if _contour_edge.get("error", "").is_empty(): _edit_contour_point(layout, _contour_edge.index, _contour_edge.point)
+			else: _message(_contour_edge.error)
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		var index: int = _contour_edge.index
 		var points: PackedVector2Array = layout.points
@@ -4186,7 +5668,7 @@ func _room_shell_wall_input(camera: Camera3D, event: InputEventMouse, layout: Di
 		var offset := snappedf(Vector2(draft.normal).dot(local - Vector2(draft.start)), BUILD_GRID_FINE)
 		if not is_equal_approx(offset, float(draft.offset)):
 			draft.offset = offset
-			draft.move = Rooms.slide_shell_wall(layout.points, draft.edge, offset)
+			draft.move = Rooms.slide_shell_wall(layout.points, draft.edge, offset, _contour_operation == 2)
 			_message(draft.move.get("error", "Сдвиг %.2f м · Отпустите, чтобы применить." % offset))
 	_plugin.update_overlays()
 	if click and not event.pressed:
@@ -4194,7 +5676,7 @@ func _room_shell_wall_input(camera: Camera3D, event: InputEventMouse, layout: Di
 		if local.is_finite() and not is_zero_approx(float(draft.offset)) and not draft.move.has("error"):
 			var plan := _site.read_plan()
 			var road := _site.road_for_lot(plan.regions, layout.lot)
-			var result := _site.move_room_house_wall(layout.lot, road, layout.piece, draft.edge, draft.offset)
+			var result := _site.move_room_house_wall(layout.lot, road, layout.piece, draft.edge, draft.offset, _contour_operation == 2)
 			_install_contour(layout, result, "Сдвинуть наружную стену и границы комнат")
 	return EditorPlugin.AFTER_GUI_INPUT_STOP
 
@@ -4212,12 +5694,12 @@ func _select_contour_lot(camera: Camera3D, pixel: Vector2) -> void:
 	var message: String = INSTRUCTIONS[_tool]
 	if _tool == "open_contour":
 		_pick_open_contour(camera, pixel)
-		if not _open_contour_path.is_empty(): message = "Потяните точку или выберите операцию внизу."
+		if not _open_contour_path.is_empty(): message = "Потяните точку или выберите операцию в настройках."
 	_refresh_cards()
 	if _selected.is_empty():
 		message = "Сначала выберите размеченный участок."
 	elif _contour_layout().is_empty():
-		message = "Для нового контура выберите свободный участок. У дома из шаблона свои инструменты в «Стенах»."
+		message = "Для нового контура выберите свободный участок. Для готового дома откройте «Корпус по размерам → Изменить контур»."
 	_message(message)
 	_plugin.update_overlays()
 
@@ -4249,9 +5731,10 @@ func _apply_contour(layout: Dictionary, points: PackedVector2Array, material := 
 	if layout.is_empty(): return
 	var house := layout.piece as Node3D
 	if layout.floor_mode:
-		_set_upper_floor_outline(layout, points)
+		if points.size() < 3: _message("Поставьте хотя бы три точки контура пола.")
+		else: _set_upper_floor_outline(layout, points)
 		return
-	if layout.storey == 2:
+	if layout.storey == CONTOUR_ROOF_LEVEL:
 		var profile: Dictionary = layout.saved.get(Site.CONTOUR_ROOF, {})
 		_edit_contour_roof(house, {Site.CONTOUR_ROOF: profile.merged({"points": points}, true)}, "Изменить контур крыши")
 		return
@@ -4273,7 +5756,7 @@ func _apply_contour(layout: Dictionary, points: PackedVector2Array, material := 
 		_install_contour(layout, _site.make_open_contour(layout.lot, data, str(house.name) if house != null else ""))
 		return
 	var base: Dictionary = layout.saved.get(Site.CONTOUR, {"frame": layout.grid}).duplicate(true)
-	var contour: Dictionary = base if layout.storey == 0 else base.get(Site.UPPER_CONTOUR, {})
+	var contour := Site.contour_storey(base, layout.storey)
 	contour.points = points.duplicate()
 	if corner_radius >= 0.0:
 		if layout.editing and is_equal_approx(float(contour.get("corner_radius", 0.0)), corner_radius): return
@@ -4284,20 +5767,86 @@ func _apply_contour(layout: Dictionary, points: PackedVector2Array, material := 
 		for i in points.size(): ids.append(i)
 		contour.ids = ids
 	if layout.storey == 1: base[Site.UPPER_CONTOUR] = contour
+	if layout.saved.get(Site.HOUSE_PHASE, -1) == Site.HousePhase.FLOOR and contour.ids.size() != points.size():
+		contour.erase("ids")
 	var styles: Dictionary = layout.saved.merged({Site.CONTOUR: base}, true)
+	if layout.storey == 1 and is_finite(_pending_wall_height) and Site.contour_storey(layout.saved[Site.CONTOUR], 1).is_empty():
+		styles.floor_heights_m = PackedFloat32Array([Site.Plot.storey_height(styles, 0), _pending_wall_height])
+	if house == null and _tool == "house_floor":
+		styles[Site.HOUSE_PHASE] = Site.HousePhase.FLOOR
 	var plan := _site.read_plan()
 	var road := _site.road_for_lot(plan.regions, layout.lot)
-	_install_contour(layout, _site.make_house(layout.lot, road, styles, house))
+	_install_contour(layout, _site.make_house(layout.lot, road, styles, house),
+		"Разметить пол дома" if _tool == "house_floor" else "Изменить контур дома")
+
+
+func _advance_house_phase(phase: int, draft := {}) -> void:
+	var current := _site.find_piece(Site.HOUSE, _selected)
+	if current == null: return
+	var styles: Dictionary = current.get_meta(Site.STYLES, {}).duplicate(true)
+	if not styles.has(Site.HOUSE_PHASE) or int(styles[Site.HOUSE_PHASE]) >= phase: return
+	if phase == Site.HousePhase.ROOF and Site.roof_waits_for_upper_walls(styles):
+		_message("Поставьте стены второго этажа перед крышей.")
+		return
+	var plan := _site.read_plan()
+	var index: int = plan.index_of(_selected)
+	if index < 0: return
+	var lot: Dictionary = plan.regions[index]
+	styles.merge(draft, true)
+	styles[Site.HOUSE_PHASE] = phase
+	var result := _site.make_house(lot, _site.road_for_lot(plan.regions, lot), styles, current)
+	if result.has("node") and phase == Site.HousePhase.WALLS and not result.node.has_meta(Rooms.SHELL_META):
+		var shell := result.node as Node3D
+		result = _site.with_shared_interior(shell)
+		shell.free()
+	var action := "Поднять наружные стены" if phase == Site.HousePhase.WALLS else "Добавить крышу"
+	_install_contour({"piece": current, "closed": true}, result, action)
+	if result.has("node") and phase == Site.HousePhase.WALLS: _set_tool("room_split")
+
+
+func _open_floor_knife() -> void:
+	var layout := _contour_layout()
+	if layout.is_empty() or layout.piece == null: return
+	if not layout.piece.has_meta(Rooms.SHELL_META):
+		var draft := _site.with_shared_interior(layout.piece)
+		_install_contour(layout, draft, "Подготовить разметку пола")
+		if draft.has("error"): return
+	_set_tool("room_split")
 
 
 func _set_upper_floor_outline(layout: Dictionary, points: PackedVector2Array) -> void:
 	var styles: Dictionary = layout.saved.duplicate(true)
-	styles[Site.CONTOUR][Site.UPPER_FLOOR] = points.duplicate()
+	var contour: Dictionary = styles[Site.CONTOUR]
+	if layout.storey == 2:
+		contour[Site.THIRD_STOREY].deck = points.duplicate()
+	elif points.is_empty():
+		contour.erase(Site.UPPER_FLOOR)
+		contour[Site.UPPER_FLOOR_ENABLED] = true
+	else:
+		contour[Site.UPPER_FLOOR] = points.duplicate()
+	if styles == layout.saved: return
 	var plan := _site.read_plan()
 	var road := _site.road_for_lot(plan.regions, layout.lot)
 	var built := _site.make_house(layout.lot, road, styles, layout.piece)
 	if built.has("node"): _redraw_upper_floor = false
-	_install_contour(layout, built, "Изменить пол второго этажа")
+	_install_contour(layout, built, "Изменить пол %d-го этажа" % (layout.storey + 1))
+
+
+func _create_third_storey() -> void:
+	var layout := _contour_layout()
+	if not layout.has("saved") or not layout.saved.has(Site.CONTOUR): return
+	var styles: Dictionary = layout.saved.duplicate(true)
+	var third := Site.third_storey_from_second(styles)
+	if third.is_empty(): return
+	styles[Site.CONTOUR][Site.THIRD_STOREY] = third
+	var plan := _site.read_plan()
+	var road := _site.road_for_lot(plan.regions, layout.lot)
+	var built := _site.make_house(layout.lot, road, styles, layout.piece)
+	_install_contour(layout, built, "Добавить третий этаж")
+	if built.has("node"):
+		_set_contour_storey(2)
+		_set_upper_floor_mode(false)
+		_message("Третий этаж создан. Перетащите углы его стен или выберите пол для отдельной правки.")
 
 
 func _install_contour(layout: Dictionary, built: Dictionary, house_action := "Изменить контур дома") -> void:
@@ -4308,6 +5857,7 @@ func _install_contour(layout: Dictionary, built: Dictionary, house_action := "И
 	var piece := layout.piece as Node3D
 	var node := built.node as Node3D
 	var action := house_action if piece != null else "Построить дом по контуру"
+	if piece == null and _tool == "house_floor": action = "Разметить пол дома"
 	if not layout.closed:
 		action = "Изменить стену или ограду" if piece != null else "Построить стену или ограду"
 		node.name = piece.name if piece != null else StringName(_next_open_contour_name())
@@ -4325,7 +5875,10 @@ func _install_contour(layout: Dictionary, built: Dictionary, house_action := "И
 	_contour_edge.clear()
 	if not layout.closed: _open_contour_path = NodePath(node.name)
 	_commit_facade(action, changes)
-	_message("Правка применена · Ctrl + Z отменяет · Ctrl + S сохраняет сцену.")
+	if piece == null and _tool == "house_floor":
+		_message("Пол готов. Выберите высоту и нажмите «Поднять наружные стены».")
+	else:
+		_message("Правка применена · Ctrl + Z отменяет · Ctrl + S сохраняет сцену.")
 
 
 func _next_open_contour_name() -> String:
@@ -4335,7 +5888,7 @@ func _next_open_contour_name() -> String:
 
 
 func _draw_grid_segment(overlay: Control, camera: Camera3D, a: Vector3, b: Vector3, color: Color, width := 1.0) -> void:
-	if camera.is_position_behind(a) or camera.is_position_behind(b): return
+	if not a.is_finite() or not b.is_finite() or camera.is_position_behind(a) or camera.is_position_behind(b): return
 	overlay.draw_line(camera.unproject_position(a), camera.unproject_position(b), color, width, true)
 
 
@@ -4359,6 +5912,9 @@ func _draw_build_grid(overlay: Control, camera: Camera3D, bounds: Rect2, step: f
 func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 	var layout := _contour_layout()
 	if layout.is_empty() or not is_finite(float(layout.level)): return
+	if _upper_floor_cover_mode:
+		_draw_upper_floor_cover(overlay, camera, layout)
+		return
 	var inverse: Transform2D = layout.grid.affine_inverse()
 	var boundary: PackedVector2Array = layout.footprint if not layout.footprint.is_empty() else inverse * Site.Math.plan_controls(layout.lot)
 	var bounds := Rect2(boundary[0], Vector2.ZERO)
@@ -4382,14 +5938,16 @@ func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 			closed = layout.closed and points.size() >= 3 and _contour_cursor == points[0]
 			if not closed and points[-1] != _contour_cursor: points.append(_contour_cursor)
 		var error := Site.contour_error(points, closed)
-		if layout.storey == 2 and closed: error = Site.contour_roof_error(layout.lot, layout.saved, points, true)
-		elif layout.floor_mode and closed: error = Site.upper_floor_error(layout.lot, layout.saved, points)
+		if layout.storey == CONTOUR_ROOF_LEVEL and closed: error = Site.contour_roof_error(layout.lot, layout.saved, points, true)
+		elif layout.floor_mode and closed: error = Site.upper_floor_error(layout.lot, layout.saved, points, layout.storey)
+		elif layout.storey == 2 and closed and error.is_empty() and not Geometry2D.clip_polygons(points, layout.footprint).is_empty():
+			error = "Стены выходят за пол."
 		if not error.is_empty() or not Geometry2D.is_point_in_polygon(_contour_cursor, boundary):
 			color = Color("f18b78")
 		elif closed and _contour_vertex >= 0 and Geometry2D.is_polygon_clockwise(points) != Geometry2D.is_polygon_clockwise(layout.points):
 			color = Color("f18b78")
 	var route := points
-	if closed and layout.storey < 2 and float(layout.contour.get("corner_radius", 0.0)) > 0.0:
+	if closed and layout.storey < CONTOUR_ROOF_LEVEL and float(layout.contour.get("corner_radius", 0.0)) > 0.0:
 		var shape := Site.contour_geometry(layout.contour.merged({"points": points}, true))
 		if shape.has("error"):
 			color = Color("f18b78")
@@ -4413,7 +5971,7 @@ func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 	for i in count:
 		_draw_grid_segment(overlay, camera, _contour_world(layout, route[i]),
 			_contour_world(layout, route[(i + 1) % route.size()]), color, 3.0)
-	if layout.storey == 2 and _contour_operation == 4:
+	if layout.storey == CONTOUR_ROOF_LEVEL and _contour_operation == 4:
 		var profile: Dictionary = layout.saved.get(Site.CONTOUR_ROOF, {})
 		for anchor in profile.get("canopy_supports", PackedVector2Array()):
 			_draw_wall_handle(overlay, camera, _contour_world(layout, anchor), SELECTED)
@@ -4429,7 +5987,7 @@ func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 	if layout.roof_follows: return
 	for i in points.size():
 		_draw_wall_handle(overlay, camera, _contour_world(layout, points[i]), OUTLINE if i == 0 or editing else color)
-	if layout.storey == 2 and _contour_operation == 3 and _roof_straight_from >= 0 and _roof_straight_from < points.size():
+	if layout.storey == CONTOUR_ROOF_LEVEL and _contour_operation == 3 and _roof_straight_from >= 0 and _roof_straight_from < points.size():
 		var first := _contour_world(layout, points[_roof_straight_from])
 		_draw_wall_handle(overlay, camera, first, SELECTED)
 		if _roof_straight_hover >= 0 and _roof_straight_hover < points.size() and _roof_straight_hover != _roof_straight_from:
@@ -4445,11 +6003,11 @@ func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 		if _contour_operation == 3 and not layout.closed:
 			_draw_wall_handle(overlay, camera, _contour_world(layout, at), SELECTED)
 		elif edge < points.size():
-			var minimum := 0.25 if layout.storey == 2 else Site.CONTOUR_MIN_EDGE
+			var minimum := 0.25 if layout.storey == CONTOUR_ROOF_LEVEL else Site.CONTOUR_MIN_EDGE
 			var fits := _contour_operation == 3 or minf(at.distance_to(points[edge]), at.distance_to(points[(edge + 1) % points.size()])) >= minimum - 0.001
-			if fits and closed and layout.storey != 2:
-				var contour: Dictionary = layout.saved[Site.CONTOUR]
-				if layout.storey == 1: contour = contour[Site.UPPER_CONTOUR]
+			if fits and closed and layout.storey != CONTOUR_ROOF_LEVEL and not layout.floor_mode \
+					and layout.saved.get(Site.HOUSE_PHASE, -1) != Site.HousePhase.FLOOR:
+				var contour := Site.contour_storey(layout.saved[Site.CONTOUR], layout.storey)
 				var wall := layout.piece.get_node(NodePath(Site.contour_wall_name(Site.contour_ids(contour)[edge], layout.storey))) as Node3D
 				var cut := Site.contour_wall_station(points, edge, at) - float(wall.get_meta(Site.CONTOUR_WALL_CUT, 0.0))
 				fits = Facade.wall_split_error(wall, cut).is_empty()
@@ -4457,44 +6015,534 @@ func _draw_contour(overlay: Control, camera: Camera3D) -> void:
 
 
 func _lot_placement_cards() -> void:
-	var mode := _choice_card("Размещение", ["Вдоль улицы", "Свободно по сетке"], int(_choices.get("lot_placement", 0)))
+	var mode := _choice_card("Размещение", ["Вдоль улицы", "Свободно по сетке", "Контур по точкам"], int(_choices.get("lot_placement", 0)))
 	mode.name = "LotPlacement"
 	mode.item_selected.connect(func(index: int):
+		_clear_lot_corners()
+		_lot_outline_draft.clear()
+		_lot_zones.clear()
+		_lot_zone_key.clear()
 		_choices.lot_placement = index
+		if index == 1: _choices.lot = Site.GRIDS.size()
 		_lot_preview = {}
 		_refresh_cards()
+		_message(_lot_hint())
 		_plugin.update_overlays())
-	if _choices.get("lot_placement", 0) == 0: return
+	if _choices.get("lot_placement", 0) != 1: return
 	var turn := _choice_card("Поворот участка", ["0°", "90°", "180°", "270°"], int(_choices.get("lot_turn", 0)))
+	turn.name = "LotTurn"
 	turn.item_selected.connect(func(index: int):
 		_choices.lot_turn = index
 		_lot_preview = {}
 		_plugin.update_overlays())
 
 
+func _lot_uses_corners() -> bool:
+	return _tool == "lot" and _lot_edit.is_empty() and _choices.get("lot_placement", 0) == 1 \
+		and _choices.get("lot", 0) == Site.GRIDS.size()
+
+
+func _lot_hint() -> String:
+	if _lot_draws_outline():
+		return "Поставьте углы участка. Щёлкните по первой точке или нажмите Enter, чтобы замкнуть контур."
+	if _lot_uses_corners():
+		return "Щёлкните по двум углам участка или протяните прямоугольник. Esc отменяет разметку."
+	if _choices.get("lot_placement", 0) == 1:
+		return "Щёлкните, чтобы поставить участок выбранного размера."
+	return INSTRUCTIONS.lot
+
+
+func _lot_draws_outline() -> bool:
+	return _tool == "lot" and _lot_edit.is_empty() and _choices.get("lot_placement", 0) == 2
+
+
+func _lot_control_position(point: Vector2) -> Vector3:
+	return _site.construction_global_surface(point) + Vector3.UP * 0.12
+
+
+func _plain_point_click(event: InputEvent) -> bool:
+	return event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT \
+		and not event.alt_pressed and not event.shift_pressed and not event.is_command_or_control_pressed() \
+		and not event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE)
+
+
+func _loop_start_hit(camera: Camera3D, pixel: Vector2, first: Vector3) -> bool:
+	return first.is_finite() and not camera.is_position_behind(first) \
+		and camera.unproject_position(first).distance_squared_to(pixel) <= 169.0
+
+
+func _draw_loop_start(overlay: Control, camera: Camera3D, first: Vector3, color: Color) -> bool:
+	if not first.is_finite() or camera.is_position_behind(first): return false
+	var pointed := _loop_start_hit(camera, _cursor_pixel, first)
+	var screen := camera.unproject_position(first)
+	overlay.draw_circle(screen, 9.0, color, false, 2.0, true)
+	if pointed: _draw_overlay_marker(overlay, screen, color, "Замкнуть контур")
+	return pointed
+
+
+func _lot_outline_click(point: Vector2) -> void:
+	if _lot_outline_draft.is_empty():
+		var existing := _site.lot_at(_site.read_plan().regions, point)
+		if not existing.is_empty():
+			_select_lot_edit(existing)
+			return
+	if _lot_outline_draft.size() >= 3 and point.distance_to(_lot_outline_draft[0]) < 0.75:
+		_commit_lot_outline()
+	elif _lot_outline_draft.size() < 24 and (_lot_outline_draft.is_empty() or point.distance_to(_lot_outline_draft[-1]) >= 1.0):
+		_lot_outline_draft.append(point)
+		_message(_lot_hint())
+
+
+func _commit_lot_outline() -> void:
+	if _lot_outline_draft.size() < 3:
+		_message("Поставьте хотя бы три точки контура.")
+		return
+	var plan := _site.read_plan()
+	_create_lot(plan, _site.make_lot_from_outline(_next_id(plan, "lot"), plan.regions, _lot_outline_draft))
+
+
+func _update_lot_zones(point: Vector2) -> void:
+	if _choices.get("lot_placement", 0) != 0: return
+	var plan: Resource = Site.Plan.read(_site.map)
+	if plan == null: return
+	var road := _road_at(plan, point, [], true)
+	if road.is_empty(): road = _site.closest_road(plan.regions, point)
+	var style: int = _choices.get("lot", 0)
+	var key := [plan, road.get("id", ""), style, _custom_lot]
+	if key == _lot_zone_key: return
+	_lot_zone_key = key
+	_lot_zones.clear()
+	if not road.is_empty(): _lot_zone_timer.start()
+
+
+func _build_lot_zones() -> void:
+	if not _active or _tool != "lot" or not _lot_edit.is_empty() or _lot_zone_key.is_empty() \
+			or _choices.get("lot_placement", 0) != 0 or _lot_zone_key[1].is_empty():
+		return
+	var plan: Resource = Site.Plan.read(_site.map)
+	if plan != _lot_zone_key[0]: return
+	_lot_zones = _site.propose_quarter(_lot_zone_key[1], plan, _lot_zone_key[2], false, _lot_zone_key[3])
+	_plugin.update_overlays()
+
+
+func _clear_lot_corners() -> void:
+	_lot_corner = Vector2.INF
+	_lot_press = Vector2.INF
+	_lot_press_confirms = false
+	_lot_corner_error = ""
+
+
+func _lot_corner_input(event: InputEventMouse, previous: Vector2) -> int:
+	if event is InputEventMouseMotion:
+		if _lot_corner.is_finite() and _pointer.is_finite() and _pointer != previous:
+			var plan := _site.read_plan()
+			var result := _draft_corner_lot("preview", plan.regions)
+			_lot_corner_error = result.get("error", "")
+			_message(_lot_corner_error if not _lot_corner_error.is_empty() else
+				"Подтвердите противоположный угол. Esc отменяет разметку.")
+		_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	var click := event as InputEventMouseButton
+	if click.pressed and _pointer.is_finite():
+		_lot_press_confirms = _lot_corner.is_finite()
+		if not _lot_press_confirms:
+			var saved := _site.lot_at(_site.read_plan().regions, _pointer)
+			if not saved.is_empty():
+				_select_lot_edit(saved)
+				_plugin.update_overlays()
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+			_lot_corner = _pointer
+			_message("Выберите противоположный угол. Esc отменяет разметку.")
+		_lot_press = click.position
+	elif not click.pressed:
+		var confirms := _lot_press_confirms or _lot_press.distance_squared_to(click.position) >= 36.0
+		_lot_press = Vector2.INF
+		if confirms and _pointer.is_finite():
+			var plan := _site.read_plan()
+			var result := _draft_corner_lot(_next_id(plan, "lot"), plan.regions)
+			_lot_corner_error = result.get("error", "")
+			_create_lot(plan, result)
+	_plugin.update_overlays()
+	return EditorPlugin.AFTER_GUI_INPUT_STOP
+
+
+func _draft_corner_lot(id: String, regions: Array) -> Dictionary:
+	return _site.make_lot_from_corners(id, regions, _lot_corner, _pointer, int(_choices.get("lot_turn", 0)))
+
+
 func _draft_lot(id: String, regions: Array, point: Vector2, style: int) -> Dictionary:
+	if _choices.get("lot_placement", 0) == 0 and not _lot_zone_key.is_empty() \
+			and _lot_zone_key[0] == Site.Plan.read(_site.map) and _lot_zone_key[2] == style and _lot_zone_key[3] == _custom_lot:
+		for candidate in _lot_zones:
+			if Site.Math.plot_has_point(candidate, point):
+				var lot := candidate.duplicate(true)
+				lot.id = id
+				return {"region": lot}
 	return _site.make_lot(id, regions, point, style, _custom_lot,
 		_choices.get("lot_placement", 0) == 1, int(_choices.get("lot_turn", 0)))
 
 
+func _create_lot(plan: Resource, result: Dictionary) -> void:
+	if result.has("error"):
+		_message(result.error)
+		return
+	plan.regions.append(result.region)
+	if _commit("Разметить участок", plan):
+		_selected = result.region.id
+		_lot_preview.clear()
+		_clear_lot_corners()
+		_lot_outline_draft.clear()
+		_refresh_cards()
+		_message("Участок готов. Выберите границу, вход, ограду или разметку пола справа.")
+
+
+func _selected_lot(plan: Resource) -> Dictionary:
+	if plan == null: return {}
+	var index: int = plan.index_of(_selected)
+	if index < 0 or plan.regions[index].kind != "construction": return {}
+	return plan.regions[index]
+
+
+func _lot_context_cards(lot: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	var labels := ["Граница", "Вход", "Ограда"]
+	var names := ["LotBoundary", "LotEntrance", "LotFence"]
+	var commands := [_open_lot_boundary.bind(LotEdit.POINTS), _open_lot_boundary.bind(LotEdit.ENTRANCE), _open_lot_fence]
+	var active := -1
+	if _tool == "lot_fence": active = 2
+	elif not _lot_edit.is_empty(): active = int(_lot_edit_mode == LotEdit.ENTRANCE)
+	for index in labels.size():
+		var button := _button(labels[index], "WorkshopSegmentButton")
+		button.name = names[index]
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.toggle_mode = true
+		button.set_pressed_no_signal(index == active)
+		button.pressed.connect(func():
+			button.set_pressed_no_signal(index == active)
+			commands[index].call())
+		row.add_child(button)
+	_cards.add_child(row)
+	var house := _site.find_piece(Site.HOUSE, lot.id)
+	var house_button := _button("Разметить пол" if house == null else "Открыть дом", "WorkshopSegmentButton", "CSGBox3D")
+	house_button.name = "LotHouse"
+	house_button.pressed.connect(_open_lot_house)
+	_cards.add_child(house_button)
+	_tool_dock.actions.text = "Действия с участком"
+	_tool_dock.add_action("Оформить край участка", _open_roadside_tool.bind(2))
+	if not _lot_edit.is_empty() or _tool == "lot_fence":
+		_tool_dock.add_action("Новый участок", _start_new_lot)
+	if not _lot_edit.is_empty(): _tool_dock.add_action("Удалить участок", _remove_lot)
+
+
+func _lot_navigation_allowed() -> bool:
+	if _lot_corner.is_finite():
+		_message("Завершите разметку участка или нажмите Esc.")
+		return false
+	if not _lot_edit.is_empty():
+		var saved := _selected_lot(Site.Plan.read(_site.map))
+		if saved != _lot_edit or not _lot_edit_motion.is_equal_approx(Transform2D.IDENTITY):
+			_message("Примените правку участка или нажмите Esc.")
+			return false
+	return true
+
+
+func _open_lot_boundary(mode: int) -> void:
+	if not _lot_edit.is_empty():
+		_set_lot_edit_mode(mode)
+		return
+	if not _lot_navigation_allowed(): return
+	var lot := _selected_lot(Site.Plan.read(_site.map))
+	if _tool != "lot": _set_tool("lot")
+	_select_lot_edit(lot, mode)
+	_plugin.update_overlays()
+
+
+func _open_lot_fence() -> void:
+	if not _lot_navigation_allowed(): return
+	_load_lot_fence_options()
+	_set_tool("lot_fence")
+
+
+func _open_lot_house() -> void:
+	if not _lot_navigation_allowed(): return
+	if _selected_lot(_site.read_plan()).is_empty(): return
+	_house_from_lot = _selected
+	_set_mode(1)
+
+
+func _start_new_lot() -> void:
+	if not _lot_navigation_allowed(): return
+	if _tool != "lot": _set_tool("lot")
+	_select_lot_edit({})
+	_plugin.update_overlays()
+
+
+func _set_lot_edit_mode(mode: int) -> void:
+	_lot_edit_mode = mode
+	_lot_edit_drag.clear()
+	_lot_edit_edge.clear()
+	_refresh_cards()
+	_message(_lot_edit_hint())
+	_plugin.update_overlays()
+
+
 func _lot_cards() -> void:
-	var size := Vector2i(Site.Math.plot_rect(_lot_edit).size)
-	for axis in 2:
-		var field := _numeric_card("Ширина участка" if axis == 0 else "Глубина участка", size[axis], 4, 24, 1, "м")
-		field.value_changed.connect(_resize_lot_edit.bind(axis))
 	var free: bool = _lot_edit.get("free_placement", false)
-	var entrance := _numeric_card("Вход вдоль стороны" if free else "Вход вдоль улицы", float(_lot_edit.get("entrance_fraction", 0.5)) * 100, 1, 99, 1, "%")
-	entrance.tooltip_text = "Маркер в 3D показывает положение входа."
-	entrance.value_changed.connect(func(value: float):
-		_lot_edit.entrance_fraction = value / 100.0
-		_lot_edit_error = ""
-		_plugin.update_overlays())
+	if _lot_edit_mode != LotEdit.ENTRANCE:
+		var action := _choice_card("На карте", ["Двигать точки", "Добавить точку", "Перенести", "Повернуть"], _lot_edit_mode)
+		action.name = "LotEditMode"
+		action.set_item_disabled(LotEdit.INSERT, not free)
+		action.tooltip_text = "Перенос и поворот перемещают участок и его постройки вместе."
+		action.item_selected.connect(_set_lot_edit_mode)
+	if not free and _lot_edit_mode != LotEdit.ENTRANCE:
+		var unlock := _button("Свободный контур", "WorkshopSegmentButton", "GridMap")
+		unlock.tooltip_text = "Переводит участок в свободное размещение. Калитка привязывается к границе участка."
+		unlock.pressed.connect(_free_lot_edit)
+		_cards.add_child(unlock)
+	if _lot_edit_mode == LotEdit.ROTATE:
+		var field := _numeric_card("Угол участка", rad_to_deg(Site.Math.plot_frame(_lot_edit).get_rotation()), -180, 180, 1, "°")
+		field.name = "LotAngle"
+		field.value_changed.connect(func(value: float):
+			var before := _lot_with_frame(_lot_edit)
+			var after := Site.Math.rotate_plot(before, deg_to_rad(value))
+			_update_lot_motion(before, after, _lot_edit_motion)
+			_lot_edit = after
+			_check_lot_draft(true))
+	if _lot_edit_mode == LotEdit.POINTS and not _lot_edit.has("plot_outline_m"):
+		var size := Vector2i(Site.Math.plot_rect(_lot_edit).size)
+		for axis in 2:
+			var field := _numeric_card("Ширина участка" if axis == 0 else "Глубина участка", size[axis],
+				Site.LOT_MIN_SIZE, Site.LOT_MAX_SIZE, 1, "м")
+			field.value_changed.connect(_resize_lot_edit.bind(axis))
+	if _lot_edit_mode == LotEdit.ENTRANCE:
+		if free: _lot_gate_cards()
+		else: _lot_road_entrance_card()
 	var apply := _button("Применить участок", "WorkshopCardButton", "GridMap")
 	apply.pressed.connect(_commit_lot_edit)
 	_cards.add_child(apply)
-	var remove := _button("Удалить участок", "WorkshopSegmentButton")
-	remove.pressed.connect(_remove_lot)
-	_cards.add_child(remove)
+
+
+func _lot_road_entrance_card() -> void:
+	var entrance := _numeric_card("Вход вдоль улицы", float(_lot_edit.get("entrance_fraction", 0.5)) * 100, 1, 99, 1, "%")
+	entrance.tooltip_text = "Маркер в 3D показывает положение входа."
+	entrance.value_changed.connect(func(value: float):
+		_lot_edit.entrance_fraction = value / 100.0
+		_check_lot_draft(true))
+
+
+func _lot_gate_cards() -> void:
+	var action := _choice_card("Действие в 3D", ["Переместить вход", "Добавить вход", "Удалить вход", "Связать с дорогой"], _lot_gate_mode)
+	action.item_selected.connect(func(index: int):
+		_lot_gate_mode = index
+		_refresh_cards()
+		_message(_lot_edit_hint()))
+	var gates := Site.Math.free_plot_gates(_lot_edit)
+	if not gates.is_empty() and _lot_gate_mode in [0, 2, 3]:
+		_lot_gate_index = clampi(_lot_gate_index, 0, gates.size() - 1)
+		var labels: Array[String] = []
+		for index in gates.size(): labels.append("Вход %d" % (index + 1))
+		var gate := _choice_card("Калитка", labels, _lot_gate_index)
+		gate.item_selected.connect(func(index: int):
+			_lot_gate_index = index
+			_plugin.update_overlays())
+	if not str(_lot_edit.get("frontage_road", "")).is_empty():
+		var detach := _button("Отвязать от дороги", "WorkshopSegmentButton")
+		detach.pressed.connect(func():
+			_lot_edit.frontage_road = ""
+			_check_lot_draft(true)
+			_refresh_cards())
+		_cards.add_child(detach)
+
+
+func _lot_edit_hint() -> String:
+	if _lot_edit_mode == LotEdit.ENTRANCE and _lot_edit.get("free_placement", false):
+		var hints := ["Щёлкните по границе для нового положения входа.", "Щёлкните по границе, чтобы добавить вход.",
+			"Щёлкните по маркеру калитки для удаления.", "Выберите калитку справа, затем щёлкните по дороге."]
+		return hints[_lot_gate_mode] + " Enter применяет правку, Esc отменяет."
+	var hints := ["Потяните точку границы.", "Щёлкните по ребру, чтобы добавить точку.",
+		"Потяните метку в центре, чтобы перенести участок с постройками.",
+		"Потяните метку или введите угол поворота участка с постройками.", "Щёлкните по месту для входа."]
+	return hints[_lot_edit_mode] + " Enter применяет правку, Esc отменяет."
+
+
+func _lot_with_frame(lot: Dictionary) -> Dictionary:
+	var next := lot.duplicate(true)
+	if not next.has("plot_frame"):
+		var rect := Site.Math.plot_rect(lot)
+		next.plot_frame = Transform2D(0.0, rect.position)
+		next.plot_size_m = Vector2i(rect.size)
+	return next
+
+
+func _free_lot_edit() -> void:
+	var road := _site.road_for_lot(_site.read_plan().regions, _lot_edit)
+	var old_entry := Site.Math.street_frontage(road, _lot_edit)
+	_lot_edit = _lot_with_frame(_lot_edit)
+	_lot_edit.free_placement = true
+	_lot_edit.frontage_road = ""
+	if not old_entry.is_empty(): _lot_edit.merge(Site.Math.free_entrance_at(_lot_edit, old_entry.approach[0]), true)
+	_check_lot_draft(true)
+	_refresh_cards()
+	if _lot_edit_error.is_empty():
+		_message("Свободный контур подготовлен. Выберите место входа на границе и примените правку.")
+
+
+func _cancel_lot_edit() -> void:
+	if not _lot_edit_drag.is_empty():
+		_lot_edit = _lot_edit_drag.before
+		_lot_edit_motion = _lot_edit_drag.motion
+		_lot_edit_drag.clear()
+		_check_lot_draft(true)
+		_refresh_cards()
+		return
+	var plan := _site.read_plan()
+	var index: int = plan.index_of(_lot_edit.id)
+	var saved: Dictionary = plan.regions[index] if index >= 0 else {}
+	_select_lot_edit(saved if saved != _lot_edit else {})
+	_plugin.update_overlays()
+
+
+func _lot_handles() -> PackedVector2Array:
+	var outline := Site.Math.plan_controls(_lot_edit)
+	if _lot_edit_mode == LotEdit.POINTS: return outline
+	var frame := Site.Math.plot_frame(_lot_edit)
+	var bounds := Site.Math.outline_rect(Site.Math.plot_outline(_lot_edit))
+	var center := frame * bounds.get_center()
+	if _lot_edit_mode == LotEdit.ROTATE:
+		return PackedVector2Array([center + frame.x * (bounds.size.x * 0.5 + 1.0)])
+	return PackedVector2Array([center])
+
+
+func _lot_handle(camera: Camera3D, pixel: Vector2) -> int:
+	var positions := PackedVector3Array()
+	for at in _lot_handles(): positions.append(_site.construction_global_surface(at) + Vector3.UP * 0.12)
+	return _point_handle_at(camera, positions, pixel)
+
+
+func _lot_insert_candidate(camera: Camera3D, pixel: Vector2, point: Vector2) -> Dictionary:
+	var outline := Site.Math.plan_controls(_lot_edit)
+	var distance := 13.0
+	var hit := {}
+	for edge in outline.size():
+		var a := outline[edge]
+		var b := outline[(edge + 1) % outline.size()]
+		var first := _site.construction_global_surface(a)
+		var last := _site.construction_global_surface(b)
+		if not first.is_finite() or not last.is_finite() or camera.is_position_behind(first) or camera.is_position_behind(last): continue
+		var near := Geometry2D.get_closest_point_to_segment(pixel, camera.unproject_position(first), camera.unproject_position(last))
+		if near.distance_to(pixel) >= distance: continue
+		var station := snappedf((point - a).dot(a.direction_to(b)), 0.25)
+		if station < 1.0 or station > a.distance_to(b) - 1.0: continue
+		distance = near.distance_to(pixel)
+		hit = {"index": edge, "point": a.move_toward(b, station)}
+	return hit
+
+
+func _lot_edit_input(camera: Camera3D, event: InputEventMouse, point: Vector2) -> int:
+	var stop := EditorPlugin.AFTER_GUI_INPUT_STOP
+	var passthrough := EditorPlugin.AFTER_GUI_INPUT_PASS
+	if event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE): return passthrough
+	if _lot_edit_mode == LotEdit.INSERT and point.is_finite():
+		_lot_edit_edge = _lot_insert_candidate(camera, event.position, point)
+	if not _lot_edit_drag.is_empty():
+		var at := point
+		if _lot_edit_drag.has("plane_y"):
+			at = _road_drag_ground(camera, event.position, null, _lot_edit_drag.plane_y)
+		if at.is_finite(): _drag_lot_edit(at)
+		if event is InputEventMouseButton and not event.pressed:
+			_lot_edit_drag.clear()
+			_check_lot_draft(true)
+			_refresh_cards()
+		return stop
+	_plugin.update_overlays()
+	if not event is InputEventMouseButton or not event.pressed or not point.is_finite(): return passthrough
+	if event.shift_pressed or _lot_edit_mode == LotEdit.ENTRANCE:
+		_pick_lot_entrance(point)
+	elif _lot_edit_mode == LotEdit.INSERT:
+		if not _lot_edit_edge.is_empty(): _insert_lot_point()
+	else:
+		var handle := _lot_handle(camera, event.position)
+		if handle >= 0:
+			_lot_edit_drag = {"before": _lot_edit.duplicate(true), "point": point, "handle": handle, "motion": _lot_edit_motion}
+			if _lot_edit_mode == LotEdit.ROTATE:
+				var height := _site.construction_global_surface(_lot_handles()[handle]).y + 0.12
+				var at := _road_drag_ground(camera, event.position, null, height)
+				if at.is_finite():
+					_lot_edit_drag.point = at
+					_lot_edit_drag.plane_y = height
+		elif _lot_edit_source != null:
+			var index: int = _lot_edit_source.index_of(_lot_edit.id)
+			if index >= 0 and _lot_edit_source.regions[index] == _lot_edit:
+				var target := _site.lot_at(_lot_edit_source.regions, point)
+				if not target.is_empty() and target.id != _lot_edit.id: _select_lot_edit(target)
+	return stop
+
+
+func _drag_lot_edit(point: Vector2) -> void:
+	var before: Dictionary = _lot_edit_drag.before
+	var delta: Vector2 = point - _lot_edit_drag.point
+	var next := _lot_with_frame(before)
+	if _lot_edit_mode == LotEdit.ROTATE:
+		var frame := Site.Math.plot_frame(before)
+		var center := frame * Site.Math.outline_rect(Site.Math.plot_outline(before)).get_center()
+		var angle := (Vector2(_lot_edit_drag.point) - center).angle_to(point - center) + frame.get_rotation()
+		var degrees := wrapf(snappedf(rad_to_deg(angle), 1.0), -180.0, 180.0)
+		next = Site.Math.rotate_plot(next, deg_to_rad(degrees))
+	elif _lot_edit_mode == LotEdit.POINTS and before.get("free_placement", false):
+		var local := Site.Math.plot_frame(next).basis_xform_inv(delta).snapped(Vector2.ONE)
+		if local.is_zero_approx(): next = before
+		else:
+			var outline := Site.Math.plot_outline(next)
+			outline[_lot_edit_drag.handle] += local
+			Site.Math.set_plot_outline(next, outline)
+	else:
+		next = Site.Math.plan_edit(next, _lot_edit_drag.handle, delta, _lot_edit_mode == LotEdit.MOVE)
+	if _lot_edit_mode in [LotEdit.MOVE, LotEdit.ROTATE]:
+		_update_lot_motion(_lot_with_frame(before), next, _lot_edit_drag.motion)
+	if next != _lot_edit:
+		_lot_edit = next
+		_check_lot_draft(false)
+
+
+func _update_lot_motion(before: Dictionary, after: Dictionary, starting: Transform2D) -> void:
+	var from := Site.Math.plot_frame(before)
+	var to := Site.Math.plot_frame(after)
+	_lot_edit_motion = to * from.affine_inverse() * starting if not from.is_equal_approx(to) else starting
+
+
+func _insert_lot_point() -> void:
+	var gates := Site.Math.free_plot_gates(_lot_edit)
+	var positions := PackedVector2Array()
+	for gate: Dictionary in gates: positions.append(Site.Math.free_gate_center(_lot_edit, gate))
+	var draft := _lot_with_frame(_lot_edit)
+	var points := Site.Math.plot_outline(draft)
+	points.insert(_lot_edit_edge.index + 1, Site.Math.plot_frame(draft).affine_inverse() * Vector2(_lot_edit_edge.point))
+	Site.Math.set_plot_outline(draft, points)
+	var updated: Array[Dictionary] = []
+	for point in positions:
+		var entrance := Site.Math.free_entrance_at(draft, point)
+		var gate := {"edge": entrance.get("entrance_edge", -1), "fraction": entrance.get("entrance_fraction", 0.5)}
+		if Site.Math.free_gate_center(draft, gate).distance_to(point) > 0.1:
+			_message("Точка делит проём калитки. Выберите другое место на ребре.")
+			return
+		updated.append(gate)
+	_store_free_lot_gates(draft, updated)
+	_lot_edit = draft
+	_lot_edit_edge.clear()
+	_check_lot_draft(true)
+
+
+func _check_lot_draft(full: bool) -> void:
+	var error := Site.Math.plot_outline_error(_lot_edit.plot_outline_m) if _lot_edit.has("plot_outline_m") else ""
+	if full and error.is_empty() and _lot_edit_source != null:
+		var regions: Array = _lot_edit_source.regions
+		var index: int = _lot_edit_source.index_of(_lot_edit.id)
+		if index >= 0:
+			var road := _site.road_for_lot(regions, _lot_edit)
+			error = _prepare_lot_edit(regions, regions[index], _lot_edit, road).get("error", "")
+	_lot_edit_error = error
+	_message(error if not error.is_empty() else _lot_edit_hint())
+	_plugin.update_overlays()
 
 
 func _remove_lot() -> void:
@@ -4516,11 +6564,7 @@ func _remove_lot() -> void:
 
 func _pick_lot_entrance(point: Vector2) -> void:
 	if _lot_edit.get("free_placement", false):
-		var at := Site.Math.plot_frame(_lot_edit).affine_inverse() * point
-		var rect := Site.Math.plot_rect(_lot_edit)
-		_lot_edit.entrance_fraction = clampf(snappedf(inverse_lerp(rect.position.x, rect.end.x, at.x), 0.01), 0.01, 0.99)
-		_lot_edit_error = ""
-		_refresh_cards()
+		_pick_free_lot_entrance(point)
 		return
 	var road := _site.road_for_lot(_site.read_plan().regions, _lot_edit)
 	if road.is_empty(): return
@@ -4532,8 +6576,78 @@ func _pick_lot_entrance(point: Vector2) -> void:
 	var stations: Vector2 = frontage.stations
 	var fraction := inverse_lerp(stations.x, stations.y, curve.get_closest_offset(point))
 	_lot_edit.entrance_fraction = clampf(snappedf(fraction, 0.01), 0.01, 0.99)
-	_lot_edit_error = ""
+	_check_lot_draft(true)
 	_refresh_cards()
+
+
+func _pick_free_lot_entrance(point: Vector2) -> void:
+	var gates := Site.Math.free_plot_gates(_lot_edit).duplicate(true)
+	var mode := _lot_gate_mode if _lot_edit_mode == LotEdit.ENTRANCE else 0
+	var index := clampi(_lot_gate_index, 0, maxi(0, gates.size() - 1))
+	var road_id: String = _lot_edit.get("frontage_road", "")
+	if mode == 2:
+		var distance := 1.0
+		var picked := -1
+		for gate_index in gates.size():
+			var candidate := point.distance_to(Site.Math.free_gate_center(_lot_edit, gates[gate_index]))
+			if candidate < distance:
+				distance = candidate
+				picked = gate_index
+		if picked < 0:
+			_message("Щёлкните по маркеру входа.")
+			return
+		gates.remove_at(picked)
+		if picked == 0: road_id = ""
+	elif mode == 3:
+		if gates.is_empty():
+			_message("Сначала добавьте вход на границе участка.")
+			return
+		var plan := _site.read_plan()
+		var road := _road_at(plan, point, [], true)
+		if road.is_empty():
+			_message("Щёлкните по покрытию нужной дороги.")
+			return
+		var center := Site.Math.free_gate_center(_lot_edit, gates[index])
+		var curve := Site.Math.road_curve(road)
+		var target := curve.get_closest_point(center)
+		var test := _lot_edit.merged({"free_gates": [gates[index]]}, true)
+		var frontage := Site.Math.street_frontage(road, test)
+		if frontage.is_empty() or (target - center).length() > 12.0 \
+				or center.direction_to(target).dot(frontage.gate_axis) <= 0.45:
+			_message("Выберите дорогу перед калиткой, не дальше 12 м.")
+			return
+		var primary: Dictionary = gates.pop_at(index)
+		gates.push_front(primary)
+		_lot_gate_index = 0
+		road_id = road.id
+	else:
+		var entrance := Site.Math.free_entrance_at(_lot_edit, point)
+		if entrance.is_empty():
+			_message("Выберите сторону, на которой помещается калитка.")
+			return
+		var gate := {"edge": entrance.entrance_edge, "fraction": entrance.entrance_fraction}
+		if mode == 1 or gates.is_empty():
+			if gates.size() >= 12:
+				_message("На участке может быть до 12 входов.")
+				return
+			gates.append(gate)
+			_lot_gate_index = gates.size() - 1
+		else:
+			gates[index] = gate
+	_store_free_lot_gates(_lot_edit, gates)
+	_lot_edit.frontage_road = road_id
+	_check_lot_draft(true)
+	_refresh_cards()
+
+
+func _store_free_lot_gates(lot: Dictionary, gates: Array) -> void:
+	lot.free_gates = gates
+	if gates.is_empty():
+		lot.erase("entrance_edge")
+		lot.erase("entrance_fraction")
+	else:
+		lot.entrance_edge = gates[0].edge
+		lot.entrance_fraction = gates[0].fraction
 
 
 func _resize_lot_edit(value: float, axis: int) -> void:
@@ -4545,10 +6659,9 @@ func _resize_lot_edit(value: float, axis: int) -> void:
 	size[axis] = int(value)
 	_lot_edit.plot_frame = frame
 	_lot_edit.plot_size_m = size
-	if not _lot_edit.has("entrance_fraction"): _lot_edit.entrance_fraction = 0.5
+	if not _lot_edit.has("free_gates") and not _lot_edit.has("entrance_fraction"): _lot_edit.entrance_fraction = 0.5
 	_lot_edit.bounds = Site.Math.plot_bounds(frame, size)
-	_lot_edit_error = ""
-	_plugin.update_overlays()
+	_check_lot_draft(true)
 
 
 func _commit_lot_edit() -> void:
@@ -4564,11 +6677,15 @@ func _commit_lot_edit() -> void:
 		return
 	var draft := _lot_edit.duplicate(true)
 	if saved == draft:
-		_message("Измените размеры или положение входа.")
+		_message(_lot_edit_hint())
 		return
 	var road := _site.road_for_lot(plan.regions, draft)
-	var error := _lot_edit_conflict(plan.regions, saved, draft, road)
+	var relocation := _prepare_lot_edit(plan.regions, saved, draft, road)
+	var error: String = relocation.get("error", "")
 	var changes: Array[Dictionary] = []
+	var moving := not _lot_edit_motion.is_equal_approx(Transform2D.IDENTITY)
+	var patch: Dictionary = relocation.get("patch", {})
+	_site.restored_basement_ground = patch.get("before", {})
 	if error.is_empty():
 		var fence := _site.find_piece(Site.LOT_FENCE, draft.id)
 		if fence != null:
@@ -4579,57 +6696,108 @@ func _commit_lot_edit() -> void:
 			else: changes.append({"parent": _site.props, "added": built.node, "removed": fence})
 	var house := _site.find_piece(Site.HOUSE, draft.id)
 	if error.is_empty() and house != null and _site.entrance_wall(house) != null:
-		var approach := _site.build_approach(house, road, draft)
-		if approach == null: error = "От нового входа не получается провести сухой подход к двери."
+		if draft.has("free_gates") and draft.free_gates.is_empty():
+			var approach := house.get_node_or_null("Подход")
+			if approach != null: changes.append({"parent": house, "added": null, "removed": approach})
+		elif moving:
+			if relocation.rebuild_approach:
+				error = _site.stage_lot_approach(house, draft, road, _lot_edit_motion, relocation, changes)
 		else:
-			changes.append({"parent": house, "added": approach, "removed": house.get_node_or_null("Подход")})
-			_site.stage_apron_connection(house, draft, approach, changes)
+			var approach := _site.build_approach(house, road, draft)
+			if approach == null: error = "От нового входа не получается провести сухой подход к двери."
+			else:
+				changes.append({"parent": house, "added": approach, "removed": house.get_node_or_null("Подход")})
+				_site.stage_apron_connection(house, draft, approach, changes)
+	_site.restored_basement_ground = {}
 	if error.is_empty():
 		plan.regions[index] = draft
 		var errors: Array[String] = plan.validation_errors(_site.extent)
 		if not errors.is_empty(): error = errors[0]
 	_lot_edit_error = error
 	if not error.is_empty():
-		for change in changes: change.added.free()
+		for change in changes:
+			if change.added != null: change.added.free()
 		_message(error)
 	else:
-		_commit_facade("Изменить участок", changes, [{"node": _site.map, "key": Site.Plan.META, "value": plan}])
+		var records := _site.lot_motion_records(draft.id, _lot_edit_motion, relocation) if moving else {}
+		var metadata: Array[Dictionary] = []
+		metadata.assign(records.get("metadata", []))
+		metadata.append({"node": _site.map, "key": Site.Plan.META, "value": plan})
+		_commit_facade("Переместить участок с постройками" if moving else "Изменить участок",
+			changes, metadata, [], moving, patch, {}, records.get("properties", []))
 		_lot_edit_source = Site.Plan.read(_site.map)
+		_lot_edit_motion = Transform2D.IDENTITY
 		_message("Участок обновлён. Ctrl + Z отменяет правку.")
 	_plugin.update_overlays()
 
 
-func _lot_edit_conflict(regions: Array, saved: Dictionary, draft: Dictionary, road: Dictionary) -> String:
+func _prepare_lot_edit(regions: Array, saved: Dictionary, draft: Dictionary, road: Dictionary) -> Dictionary:
+	var motion := _lot_edit_motion
+	var moving := not motion.is_equal_approx(Transform2D.IDENTITY)
+	var support := _site.lot_motion_support(saved, draft, motion) if moving else {}
+	if support.has("error"): return support
+	_site.restored_basement_ground = support.get("patch", {}).get("before", {})
+	var error := _lot_edit_conflict(regions, saved, draft, road, motion)
+	if error.is_empty() and moving:
+		error = _site.lot_motion_ground_error(draft.id, motion, support.lift)
+		if error.is_empty():
+			var old_road := _site.road_for_lot(regions, saved)
+			var old_gate := Site.Math.street_frontage(old_road, saved)
+			var new_gate := Site.Math.street_frontage(road, draft)
+			var gate_tracks := not old_gate.is_empty() and not new_gate.is_empty() \
+				and (motion * Vector2(old_gate.approach[0])).distance_to(new_gate.approach[0]) < 0.12 \
+				and (motion * Vector2(old_gate.approach[1])).distance_to(new_gate.approach[1]) < 0.12
+			var house := _site.find_piece(Site.HOUSE, draft.id)
+			var fence := _site.find_piece(Site.LOT_FENCE, draft.id)
+			if not draft.get("free_placement", false) and (house != null or fence != null) and not gate_tracks:
+				error = "В новом положении вход не совпадает с улицей. Для свободного переноса выберите «Свободный контур»."
+			var approach := house.get_node_or_null("Подход") if house != null else null
+			var route: PackedVector2Array = approach.get_meta("walk_points_m", PackedVector2Array()) if approach != null else PackedVector2Array()
+			support.rebuild_approach = not gate_tracks or not _site.lot_route_supported(route, motion, support.lift)
+	_site.restored_basement_ground = {}
+	if not error.is_empty(): support.error = error
+	return support
+
+
+func _lot_edit_conflict(regions: Array, saved: Dictionary, draft: Dictionary, road: Dictionary, motion: Transform2D) -> String:
+	if draft.has("plot_outline_m"):
+		var shape_error := Site.Math.plot_outline_error(draft.plot_outline_m)
+		if not shape_error.is_empty(): return shape_error
 	if road.is_empty() and not draft.get("free_placement", false): return "Участку нужна улица для входа."
-	if Site.Math.street_frontage(road, draft).is_empty():
-		return "Калитка не помещается. Сдвиньте вход к середине передней стороны."
-	if draft.get("plot_size_m") == saved.get("plot_size_m"): return ""
+	if draft.has("free_gates"):
+		var fence := _site.find_piece(Site.LOT_FENCE, draft.id)
+		var stone := fence != null and int(fence.get_meta(Site.LOT_GATE_STYLE, 0)) == 2
+		var perimeter := Site.Math.free_fence_layout(draft, Site.Math.STREET_GATE_WIDTH_M * 0.5 + (0.25 if stone else 0.16))
+		if perimeter.has("error"): return perimeter.error
+	if Site.Math.street_frontage(road, draft).is_empty() and not (draft.has("free_gates") and draft.free_gates.is_empty()):
+		if not draft.get("free_placement", false) and not motion.is_equal_approx(Transform2D.IDENTITY):
+			return "Улица недоступна из нового положения. Для свободного переноса выберите «Свободный контур»."
+		return "Калитка не помещается. Выберите более длинную сторону или сдвиньте вход к её середине."
 	var boundary := Site.Math.plan_controls(draft)
+	var moving := not motion.is_equal_approx(Transform2D.IDENTITY)
+	if not moving and boundary == Site.Math.plan_controls(saved): return ""
+	var house := _site.find_piece(Site.HOUSE, draft.id)
+	var yard := _site.open_contour_outlines(draft.id)
 	if not Rect2i(Vector2i.ZERO, _site.extent).encloses(draft.bounds):
 		return "Новая граница выходит за карту."
 	for other: Dictionary in regions:
 		if other.id == draft.id or not other.get("enabled", true): continue
-		if other.kind == "road" and Rect2i(other.bounds).intersects(draft.bounds) and _road_crosses_lot(other, draft, regions):
-			return "Новая граница пересекает улицу."
+		if not Rect2i(other.bounds).intersects(draft.bounds): continue
+		if other.kind in ["road", "river"] and _road_crosses_lot(other, draft, regions):
+			return "Новая граница пересекает «%s»." % other.name
 		if other.kind in ["construction", "lake", "placement", "grove"] \
 				and not Geometry2D.intersect_polygons(boundary, Site.Math.plan_controls(other)).is_empty():
 			return "Новая граница пересекает «%s»." % other.name
-	if not _site._quarter_lot_available(draft, _site._quarter_obstacles(draft.id)):
+	if not _site._quarter_lot_available(draft, _site._quarter_obstacles(draft.id, moving)):
 		return "Новая граница заходит на объект или выходит за сухой рельеф."
-	var limit := Site.Math.plot_rect(draft).grow(0.001)
-	var inverse := Site.Math.plot_frame(draft).affine_inverse()
-	for outline in _site.open_contour_outlines(draft.id):
-		for point in outline:
-			if not limit.has_point(inverse * point): return "Новая граница оставляет часть ограды за участком."
-	var house := _site.find_piece(Site.HOUSE, draft.id)
-	if house != null and not _lot_contains_house(draft, house):
+	for outline in yard:
+		if not Site.Math.plot_encloses(draft, motion * outline): return "Новая граница оставляет часть ограды за участком."
+	if house != null and not _lot_contains_house(draft, house, motion):
 		return "Дом вместе с крышей должен помещаться в новой границе."
 	return ""
 
 
-func _lot_contains_house(lot: Dictionary, house: Node3D) -> bool:
-	var inverse := Site.Math.plot_frame(lot).affine_inverse()
-	var rect := Site.Math.plot_rect(lot).grow(0.01)
+func _lot_contains_house(lot: Dictionary, house: Node3D, motion := Transform2D.IDENTITY) -> bool:
 	var approach := house.get_node_or_null("Подход")
 	var precise: bool = house.get_meta(Site.STYLES, {}).has(Site.CONTOUR)
 	for mesh: MeshInstance3D in house.find_children("*", "MeshInstance3D", true, false):
@@ -4639,29 +6807,96 @@ func _lot_contains_house(lot: Dictionary, house: Node3D) -> bool:
 		if vertices.is_empty():
 			var box := mesh.get_aabb()
 			for i in 8: vertices.append(box.get_endpoint(i))
+		var projected := PackedVector2Array()
 		for vertex in vertices:
-			var point := _site.coords(mesh.to_global(vertex))
-			if not rect.has_point(inverse * point): return false
+			var point := motion * _site.coords(mesh.to_global(vertex))
+			if not Site.Math.plot_has_point(lot, point, 0.01): return false
+			if lot.has("plot_outline_m"): projected.append(point)
+		if projected.size() >= 3:
+			var hull := Geometry2D.convex_hull(projected)
+			if hull.size() > 3 and not Site.Math.plot_encloses(lot, hull.slice(0, -1), 0.01): return false
 	return true
 
 
 func _draw_lot_edit(overlay: Control, camera: Camera3D) -> void:
 	var road := _site.road_for_lot(_site.read_plan().regions, _lot_edit)
 	var frontage := Site.Math.street_frontage(road, _lot_edit)
-	var color := SELECTED if _lot_edit_error.is_empty() and not frontage.is_empty() else Color("f18b78")
+	var color := SELECTED if _lot_edit_error.is_empty() else Color("f18b78")
 	_outline(overlay, camera, Site.Math.plan_controls(_lot_edit), color)
-	if frontage.is_empty(): return
-	var gate: Vector2 = frontage.approach[0]
-	_segment(overlay, camera, gate, frontage.approach[1], color, 0.0, 0.0, true)
+	var frame := Site.Math.plot_frame(_lot_edit)
+	var outline := Site.Math.plot_outline(_lot_edit)
+	if _lot_edit_error.is_empty():
+		var world_at := func(point: Vector2) -> Vector3: return _site.construction_global_surface(frame * point) + Vector3.UP * 0.08
+		_draw_build_grid(overlay, camera, Site.Math.outline_rect(outline), 1.0, world_at, outline)
+	if _lot_edit_mode in [LotEdit.POINTS, LotEdit.MOVE, LotEdit.ROTATE]:
+		for point in _lot_handles():
+			var handle := _site.construction_global_surface(point) + Vector3.UP * 0.12
+			if not handle.is_finite() or camera.is_position_behind(handle): continue
+			if _lot_edit_mode == LotEdit.ROTATE:
+				_draw_overlay_marker(overlay, camera.unproject_position(handle), color, "%.0f°" % rad_to_deg(frame.get_rotation()))
+			else:
+				_draw_wall_handle(overlay, camera, handle, color)
+	if _lot_edit_mode == LotEdit.INSERT and not _lot_edit_edge.is_empty():
+		var handle := _site.construction_global_surface(_lot_edit_edge.point) + Vector3.UP * 0.12
+		if handle.is_finite(): _draw_wall_handle(overlay, camera, handle, SELECTED)
+	var gate := Vector2.INF
+	if not frontage.is_empty():
+		gate = frontage.approach[0]
+		_segment(overlay, camera, gate, frontage.approach[1], color, 0.0, 0.0, true)
 	var house := _site.find_piece(Site.HOUSE, _lot_edit.id)
 	if house != null:
+		if not _lot_edit_motion.is_equal_approx(Transform2D.IDENTITY) and _lot_edit_source != null:
+			var index: int = _lot_edit_source.index_of(_lot_edit.id)
+			if index >= 0:
+				var before: Dictionary = _lot_edit_source.regions[index]
+				_outline(overlay, camera, _lot_edit_motion * _site.lot_house_outline(before, house), color)
 		var door := _site.entrance_frame(house)
-		if door != Transform3D.IDENTITY:
-			var point := _site.coords(_site.props.to_global(door.origin))
+		if door != Transform3D.IDENTITY and gate.is_finite():
+			var point := _lot_edit_motion * _site.coords(_site.props.to_global(door.origin))
 			_segment(overlay, camera, gate, point, color)
+	if not _lot_edit_motion.is_equal_approx(Transform2D.IDENTITY):
+		for wall in _site.open_contour_outlines(_lot_edit.id):
+			_outline(overlay, camera, _lot_edit_motion * wall, color)
+	if _lot_edit.has("free_gates"):
+		for index in _lot_edit.free_gates.size():
+			var at := Site.Math.free_gate_center(_lot_edit, _lot_edit.free_gates[index])
+			var tint := OUTLINE if index == _lot_gate_index and _lot_edit_mode == LotEdit.ENTRANCE else color
+			_draw_lot_entrance_marker(overlay, camera, at, tint, "Вход %d" % (index + 1))
+	elif gate.is_finite():
+		_draw_lot_entrance_marker(overlay, camera, gate, color)
+
+
+func _draw_lot_entrance_marker(overlay: Control, camera: Camera3D, gate: Vector2, color: Color, label := "Вход") -> void:
+	if not gate.is_finite(): return
 	var at := _site.construction_global_surface(gate)
 	if at.is_finite() and not camera.is_position_behind(at):
-		_draw_overlay_marker(overlay, camera.unproject_position(at), color, "Вход")
+		_draw_overlay_marker(overlay, camera.unproject_position(at), color, label)
+
+
+func _draw_lot_corners(overlay: Control, camera: Camera3D) -> void:
+	_draw_ground_handles(overlay, camera, PackedVector2Array([_lot_corner]), OUTLINE, 0)
+	if not _pointer.is_finite() or _pointer == _lot_corner: return
+	var bounds := Rect2(_lot_corner.min(_pointer), (_pointer - _lot_corner).abs())
+	var color := SELECTED if _lot_corner_error.is_empty() else Color("f18b78")
+	_outline(overlay, camera, Site.Math.rectangle_points(bounds), color)
+
+
+func _load_lot_fence_options() -> void:
+	var fence := _site.find_piece(Site.LOT_FENCE, _selected)
+	_choices.lot_fence = int(fence.get_meta(Site.LOT_FENCE_STYLE, 0)) if fence != null else 0
+	_choices.lot_gate = int(fence.get_meta(Site.LOT_GATE_STYLE, 0)) if fence != null else 0
+	if fence == null: return
+	var asset: String = fence.get_meta(Site.LOT_FENCE_ASSET, "")
+	if asset.is_empty(): return
+	var parts: Array = _library_parts.get("lot_fence", [])
+	var index := parts.find_custom(func(part: Dictionary): return part.previewPath == asset)
+	_choices.lot_fence = CARDS.lot_fence.size() + index if index >= 0 else -1
+
+
+func _apply_selected_lot_fence() -> void:
+	var plan := _site.read_plan()
+	var lot := _selected_lot(plan)
+	if not lot.is_empty(): _edit_lot_fence(plan, lot)
 
 
 func _edit_lot_fence(plan: Resource, lot: Dictionary) -> void:
@@ -4669,6 +6904,9 @@ func _edit_lot_fence(plan: Resource, lot: Dictionary) -> void:
 	var fence: Node3D
 	var style := int(_choices.get("lot_fence", 0))
 	var asset: String = _library_part(style).get("previewPath", "")
+	if style < 0:
+		_message("Выберите секцию ограды во вкладке «Варианты».")
+		return
 	if style >= CARDS.lot_fence.size() and asset.is_empty():
 		_message("Выбранной секции больше нет в библиотеке.")
 		return
@@ -4704,7 +6942,7 @@ func _edit_lot_fence(plan: Resource, lot: Dictionary) -> void:
 
 
 func _level_cards() -> void:
-	var shape := _choice_card("Граница", ["Два угла", "По точкам", "Набережная", "По линии"],
+	var shape := _choice_card("Граница", ["Два угла", "Свободный контур по точкам", "Набережная", "По линии"],
 		3 if _level_quay.has("line") else (2 if not _level_quay.is_empty() else int(_level_by_contour)))
 	shape.name = "LevelBoundary"
 	shape.disabled = not _level_corners.is_empty()
@@ -4728,6 +6966,24 @@ func _level_cards() -> void:
 	apply.disabled = not _level_ready()
 	apply.pressed.connect(_commit_level)
 	_cards.add_child(apply)
+	var reset := _button("Новая площадка", "WorkshopSegmentButton", "Add")
+	reset.name = "NewLevelDraft"
+	reset.pressed.connect(_start_new_level)
+	_cards.add_child(reset)
+
+
+func _start_new_level() -> void:
+	var contour := _level_by_contour
+	var style := {}
+	if not _level_quay.is_empty():
+		style = {"paving": _level_quay.paving, "masonry": _level_quay.masonry, "rail": _level_quay.rail, "gates": []}
+		if _level_quay.has("line"): style.line = {"width": _level_quay.line.width}
+	_reset_pointer()
+	_level_by_contour = contour
+	_level_quay = style
+	_refresh_cards()
+	_message(_level_hint())
+	_plugin.update_overlays()
 
 
 func _set_level_height(value: float) -> void:
@@ -4747,7 +7003,7 @@ func _level_height_handle() -> Vector3:
 func _level_hint() -> String:
 	if _level_quay.has("line"):
 		return "Поставьте точки оси. Щёлкните по внутренней точке, чтобы настроить поворот. Enter применяет."
-	return "Поставьте углы контура. Enter применяет." if _level_by_contour else INSTRUCTIONS.level
+	return "Поставьте углы. Щёлкните по первой точке или нажмите Enter, чтобы замкнуть площадку." if _level_by_contour else INSTRUCTIONS.level
 
 
 func _level_line_cards() -> void:
@@ -5145,6 +7401,12 @@ func _level_input(camera: Camera3D, event: InputEvent) -> int:
 			_level_error = ""
 			_plugin.update_overlays()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode == KEY_BACKSPACE and _level_loop_draft():
+			_level_corners.resize(_level_corners.size() - 1)
+			_level_error = ""
+			_refresh_cards()
+			_plugin.update_overlays()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _level_ready():
 			_commit_level()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -5191,6 +7453,10 @@ func _level_input(camera: Camera3D, event: InputEvent) -> int:
 	if not event.pressed:
 		_level_drag = -1
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if _plain_point_click(event) and _level_loop_draft() and _level_corners.size() >= 3 \
+			and not _level_gate_mode and _loop_start_hit(camera, event.position, _level_corner(_level_corners[0])):
+		_commit_level()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	var hit := _construction_hit(camera.project_ray_origin(event.position),
 		camera.project_ray_normal(event.position), camera.far)
 	var raw: Vector3 = hit.get("position", Vector3.INF)
@@ -5247,6 +7513,10 @@ func _level_input(camera: Camera3D, event: InputEvent) -> int:
 
 func _level_outline() -> PackedVector2Array:
 	return _level_line_boundary if _level_quay.has("line") else _level_corners
+
+
+func _level_loop_draft() -> bool:
+	return _level_by_contour and _level_id.is_empty() and not _level_corners.is_empty() and not _level_quay.has("line")
 
 
 func _level_edge_hit(camera: Camera3D, pixel: Vector2) -> Dictionary:
@@ -5311,28 +7581,33 @@ func _toggle_level_wall(camera: Camera3D, pixel: Vector2) -> void:
 
 
 func _select_level(point: Vector2) -> void:
-	_reset_pointer()
 	for node in _site.props.get_children():
-		if not node.has_meta(Levels.TAG): continue
-		var level: Dictionary = node.get_meta(Levels.TAG)
-		var rect: Rect2 = level.rect
+		var level: Variant = node.get_meta(Levels.TAG, {})
+		if not level is Dictionary or level.is_empty(): continue
 		if not Levels.contains(level, point, 0.1): continue
-		_level_id = level.id
-		_level_height = level.height
-		_level_corners = level.get("points", PackedVector2Array()).duplicate()
-		_level_by_contour = not _level_corners.is_empty()
-		if not _level_by_contour: _level_corners = PackedVector2Array([rect.position, rect.end])
-		_level_walls = level.get("walls", PackedInt32Array()).duplicate()
-		_level_quay = level.get("quay", {}).duplicate(true)
-		_level_paving_closed = _level_quay.has("paving_inset") and not _level_quay.has("paving_split")
-		if _level_quay.has("line"):
-			_level_line_boundary = _level_corners
-			_level_corners = _level_quay.line.points.duplicate()
-		if not _level_quay.is_empty() and not _level_quay.has("grade_ground"):
-			_level_quay.grade_ground = not level.patch.cells.is_empty()
-		break
+		_open_level_edit(level)
+		return
+	_message("Щёлкните по готовой площадке или набережной.")
+
+
+func _open_level_edit(level: Dictionary) -> void:
+	_reset_pointer()
+	var rect: Rect2 = level.rect
+	_level_id = level.id
+	_level_height = level.height
+	_level_corners = level.get("points", PackedVector2Array()).duplicate()
+	_level_by_contour = not _level_corners.is_empty()
+	if not _level_by_contour: _level_corners = PackedVector2Array([rect.position, rect.end])
+	_level_walls = level.get("walls", PackedInt32Array()).duplicate()
+	_level_quay = level.get("quay", {}).duplicate(true)
+	_level_paving_closed = _level_quay.has("paving_inset") and not _level_quay.has("paving_split")
+	if _level_quay.has("line"):
+		_level_line_boundary = _level_corners
+		_level_corners = _level_quay.line.points.duplicate()
+	if not _level_quay.is_empty() and not _level_quay.has("grade_ground"):
+		_level_quay.grade_ground = not level.patch.cells.is_empty()
 	_refresh_cards()
-	_message(INSTRUCTIONS.level if _level_id.is_empty() else "Перетащите угол или измените высоту. Enter применяет.")
+	_message("Перетащите угол или измените высоту. Enter применяет.")
 
 
 func _level_corner(point: Vector2) -> Vector3:
@@ -5347,6 +7622,8 @@ func _level_rect() -> Rect2:
 func _draw_level(overlay: Control, camera: Camera3D) -> void:
 	if _level_corners.is_empty() or not is_finite(_level_height): return
 	var color := SELECTED if _level_error.is_empty() else Color("f18b78")
+	if not _level_error.is_empty() and _level_blocker.get("error") == _level_error:
+		_draw_construction_blocker(overlay, camera, _level_blocker)
 	if not _level_ready() and _surface_cursor.has("point"):
 		var next: Vector2 = _surface_cursor.point
 		var preview := _level_corners.duplicate()
@@ -5370,6 +7647,8 @@ func _draw_level(overlay: Control, camera: Camera3D) -> void:
 		var at := _level_corner(point)
 		if not camera.is_position_behind(at):
 			overlay.draw_circle(camera.unproject_position(at), 7.0, color, true, -1.0, true)
+	if _level_loop_draft() and _level_corners.size() >= 3 and not _level_gate_mode:
+		_draw_loop_start(overlay, camera, _level_corner(_level_corners[0]), OUTLINE)
 	var height_handle := _level_height_handle()
 	if height_handle.is_finite() and not camera.is_position_behind(height_handle):
 		_water_level_segment(overlay, camera, height_handle - Vector3.UP * 0.55, height_handle, OUTLINE)
@@ -5485,6 +7764,7 @@ func _commit_level() -> void:
 	_level_error = level.get("error", "")
 	if not _level_error.is_empty(): _message(_level_error)
 	_plugin.update_overlays()
+	_plugin.update_overlays()
 
 
 func _stage_level(id: String, rect: Rect2, old: Node3D, points: PackedVector2Array, walls: PackedInt32Array,
@@ -5523,6 +7803,7 @@ func _stage_level(id: String, rect: Rect2, old: Node3D, points: PackedVector2Arr
 
 func _stage_level_connections(plan: Resource, changed: Dictionary, changes: Array[Dictionary],
 		area: Rect2, old: Node3D, record: Dictionary, skip_stair: Node3D = null) -> String:
+	_level_blocker.clear()
 	var previous: Array = plan.regions.duplicate(true)
 	var original: Dictionary = old.get_meta(Levels.TAG) if old != null else record
 	var old_rect: Rect2 = original.rect
@@ -5536,7 +7817,8 @@ func _stage_level_connections(plan: Resource, changed: Dictionary, changes: Arra
 		if data.is_empty() or piece == skip_stair: continue
 		var points: PackedVector2Array = data.points.duplicate()
 		if not Grade._near(area, points, _site.origin, 1.5): continue
-		if data.kind == "retaining_wall" and record.points.is_empty() and Levels.wall_follows(points, old_rect, _site.terrain.vertex_spacing):
+		if data.kind == "retaining_wall" and not data.has("wall_height_m") \
+				and record.points.is_empty() and Levels.wall_follows(points, old_rect, _site.terrain.vertex_spacing):
 			for i in points.size(): points[i] = Levels.move_anchor(points[i], old_rect, rect)
 		elif data.kind == "stairs":
 			points = Levels.stair_connections(points, original, record)
@@ -5547,9 +7829,21 @@ func _stage_level_connections(plan: Resource, changed: Dictionary, changes: Arra
 			var last_inside := Levels.contains(record, points[-1], 0.01)
 			if first_inside != last_inside: exit_length = 0.65
 		var coastal_stair: bool = data.kind == "stairs" and Levels.quay_stair_ends(record, points)
-		var rebuilt := _quay_stair({"points": points, "variant": data.variant}, record) if coastal_stair else \
-			_site.make_terrace_piece(data.kind, points[0], points[-1], data.variant, landing, exit_length)
-		if rebuilt.has("error"): return "%s — %s" % [piece.name, rebuilt.error]
+		var rebuilt: Dictionary
+		if data.has("wall_height_m"):
+			var authored := _site.retaining_path(points, data.variant, data.wall_height_m, data.closed)
+			rebuilt = authored if authored.has("error") else {"node": _site.make_retaining_path(authored)}
+		elif data.has("point_lifts"):
+			var authored := _site.stair_route_profile(points, data.point_lifts, data.variant)
+			rebuilt = authored if authored.has("error") else {"node": _site.make_stair_route(authored)}
+		elif coastal_stair:
+			rebuilt = _quay_stair({"points": points, "variant": data.variant}, record)
+		else:
+			rebuilt = _site.make_terrace_piece(data.kind, points[0], points[-1], data.variant, landing, exit_length)
+		if rebuilt.has("error"):
+			var error := "%s — %s" % [piece.name, rebuilt.error]
+			_level_blocker = {"error": error, "blocker": piece}
+			return error
 		var fresh: Node3D = rebuilt.node
 		fresh.name = piece.name
 		if piece.has_meta(Site.WALL_ID):
@@ -5565,7 +7859,10 @@ func _stage_level_connections(plan: Resource, changed: Dictionary, changes: Arra
 		var profile := Site.Math.road_attachment_profile(road, plan.regions)
 		var outline := Site.Math.road_end_outline(road, Site.Math.road_curve(road), profile)
 		if wall == null and not Grade._near(area, outline, _site.origin, 0.0): continue
-		if _canal_bank_street(road.id): return "Площадка затрагивает береговую улицу канала."
+		if _canal_bank_street(road.id):
+			var error := "Площадка затрагивает береговую улицу канала."
+			_level_blocker = {"error": error, "outline": outline, "label": road.name}
+			return error
 		var join: Dictionary = road.get("road_end_join", road.get("road_join", {}))
 		var host_index: int = plan.index_of(join.get("host", ""))
 		if changed.has(join.get("host", "")) or changed.has(join.get("opposite", "")) or changed.has(road.get("road_finish_join", {}).get("host", "")):
@@ -5668,6 +7965,7 @@ func _refresh_terrace_preview() -> void:
 		var landing := _path_points[1] if _path_points.size() == 2 else Vector2.INF
 		var finish := _terrace_end(_pointer, landing)
 		if _tool == "stairs": finish = Levels.quay_gate(_site, finish).get("point", finish)
+		elif not _retaining_road.is_empty(): finish = _retaining_street_edge(finish, _retaining_road_side)
 		_terrace_preview = _terrace_profile(_path_points[0], finish, variant, landing)
 		_message(_terrace_preview.get("error", _stair_angle(_terrace_preview) + "Щёлкните для постройки · Esc отменяет."))
 
@@ -5685,6 +7983,12 @@ func _terrace_profile(first: Vector2, last: Vector2, variant: int, landing: Vect
 func _terrace_click(point: Vector2) -> void:
 	if _tool == "stairs" and (_path_points.size() != 1 or int(_choices.get(_tool, 0)) < 2):
 		point = Levels.quay_gate(_site, point).get("point", point)
+	elif _tool == "retaining_wall" and not _retaining_road.is_empty():
+		if _path_points.is_empty():
+			var curve := Site.Math.road_curve(_retaining_road)
+			var frame := Site.Math.road_frame(curve, curve.get_closest_offset(point))
+			_retaining_road_side = -1.0 if (point - frame.origin).dot(frame.x) < 0.0 else 1.0
+		point = _retaining_street_edge(point, _retaining_road_side)
 	if _path_points.is_empty():
 		_terrace_selected = null
 		_path_points.append(point)
@@ -5701,6 +8005,100 @@ func _terrace_click(point: Vector2) -> void:
 		return
 	var landing := _path_points[1] if _path_points.size() == 2 else Vector2.INF
 	_commit_terrace(_path_points[0], _terrace_end(point, landing), null, landing)
+
+
+func _start_retaining_at_road(road: Dictionary) -> void:
+	_choices.free_retaining_wall = false
+	_set_tool("retaining_wall")
+	_retaining_road = road.duplicate(true)
+	_refresh_cards()
+	_message("Выберите сторону дороги и поставьте две точки вдоль уступа.")
+
+
+func _retaining_street_edge(point: Vector2, side: float) -> Vector2:
+	var curve := Site.Math.road_curve(_retaining_road)
+	var station := curve.get_closest_offset(point)
+	var frame := Site.Math.road_frame(curve, station)
+	var fraction := station / maxf(0.001, curve.get_baked_length())
+	var variant: int = _choices.get("retaining_wall", 0)
+	var width := Site.Math.road_width_on_line(_retaining_road, fraction) + float(Site.TERRACE_WIDTHS.retaining_wall[variant])
+	var direction := side if side != 0.0 else (-1.0 if (point - frame.origin).dot(frame.x) < 0.0 else 1.0)
+	return frame.origin + frame.x * direction * width * 0.5
+
+
+func _retaining_path_cards() -> void:
+	var free: bool = _choices.get("free_retaining_wall", false)
+	var mode := _choice_card("Опора кладки", ["Следовать уступу", "Задать высоту по точкам"], int(free))
+	mode.disabled = not _retaining_road.is_empty()
+	mode.item_selected.connect(func(index: int):
+		_choices.free_retaining_wall = index == 1
+		_set_tool("retaining_wall")
+		if index == 1: _message("Поставьте точки на сухой земле. Задайте высоту справа."))
+	if not free: return
+	var height := _numeric_card("Высота кладки", _retaining_height, 0.35, 5.0, 0.05, "м")
+	height.value_changed.connect(func(value: float):
+		_retaining_height = value
+		_refresh_retaining_path(_terrace_preview.get("closed", false)))
+	var apply := _button("Применить кладку · Enter", "WorkshopPrimaryButton", "CheckBox")
+	apply.disabled = _path_points.size() < 2
+	apply.pressed.connect(func(): _commit_retaining_path(_terrace_preview.get("closed", false)))
+	_cards.add_child(apply)
+
+
+func _retaining_path_input(camera: Camera3D, event: InputEvent) -> int:
+	if event is InputEventKey and event.pressed and not event.echo and not event.is_command_or_control_pressed():
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _path_points.size() >= 2:
+			_commit_retaining_path(_terrace_preview.get("closed", false))
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode == KEY_BACKSPACE and not _path_points.is_empty() and not is_instance_valid(_terrace_selected):
+			_path_points.resize(_path_points.size() - 1)
+			_refresh_cards()
+			_refresh_retaining_path(false)
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.keycode == KEY_ESCAPE:
+			_set_tool("retaining_wall")
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if not event is InputEventMouse or event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	_camera = camera
+	if _plain_point_click(event) and not is_instance_valid(_terrace_selected) and _path_points.size() >= 3 \
+			and _loop_start_hit(camera, event.position, _lot_control_position(_path_points[0])):
+		_commit_retaining_path(true)
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if event is InputEventMouseMotion and _path_points.is_empty(): return EditorPlugin.AFTER_GUI_INPUT_PASS
+	var point := _terrain_mouse_ground(camera, event.position)
+	_pointer = point.snapped(Vector2.ONE * 0.5) if point.is_finite() and _snap_map_grid else point
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.shift_pressed and point.is_finite(): _select_terrace(point)
+		elif not is_instance_valid(_terrace_selected) and point.is_finite() and _path_points.size() < 32:
+			if _path_points.is_empty() or _path_points[-1].distance_to(_pointer) >= 1.0:
+				_path_points.append(_pointer)
+				_refresh_cards()
+				_refresh_retaining_path(false)
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	_plugin.update_overlays()
+	return EditorPlugin.AFTER_GUI_INPUT_PASS
+
+
+func _refresh_retaining_path(closed: bool) -> void:
+	_terrace_preview = _site.retaining_path(_path_points, _choices.get("retaining_wall", 0),
+		_retaining_height, closed) if _path_points.size() >= 2 else {}
+	# Keep the intended topology if validation fails while changing the height.
+	_terrace_preview.closed = closed
+	_message(_terrace_preview.get("error", "Enter применяет линию. Щелчок по первой точке замыкает контур."))
+	_plugin.update_overlays()
+
+
+func _commit_retaining_path(closed: bool) -> void:
+	_refresh_retaining_path(closed)
+	if not _terrace_preview.has("edge"): return
+	var wall := _site.make_retaining_path(_terrace_preview)
+	var replaced := _terrace_selected if is_instance_valid(_terrace_selected) and _terrace_selected.is_inside_tree() else null
+	if replaced != null: wall.name = replaced.name
+	_commit_facade("Применить кладку по точкам", [{"parent": _site.props, "added": wall, "removed": replaced}])
+	_terrace_selected = wall
+	_refresh_cards()
+	_message("Кладка готова. Можно изменить высоту или начать новую стену.")
 
 
 func _terrace_end(point: Vector2, landing: Vector2) -> Vector2:
@@ -5720,6 +8118,163 @@ func _selected_turn_stair() -> Dictionary:
 		_terrace_selected = restored
 	var data: Dictionary = _terrace_selected.get_meta(Site.TERRACE, {})
 	return data if data.has("landing") else {}
+
+
+func _stair_route_cards() -> void:
+	var route := CheckBox.new()
+	route.name = "StairRouteMode"
+	route.text = "Задавать высоту каждой точки"
+	route.tooltip_text = "Поставьте точки на любом сухом месте, затем поднимите их квадратными ручками."
+	route.button_pressed = _choices.get("stair_route", false)
+	route.toggled.connect(func(enabled: bool):
+		_choices.stair_route = enabled
+		_set_tool("stairs"))
+	_cards.add_child(route)
+	if not route.button_pressed: return
+	_add_path_point_choice(_path_points.size(), _stair_route_point, _select_stair_route_point)
+	if _stair_route_point >= 0 and _stair_route_point < _stair_route_lifts.size():
+		var field := _numeric_card("Подъём точки над землёй", _stair_route_lifts[_stair_route_point], 0.0, 12.0, 0.05, "м")
+		field.name = "StairRouteLift"
+		field.value_changed.connect(_set_stair_route_lift)
+	var apply := _button("Применить лестницу · Enter", "WorkshopPrimaryButton", "CheckBox")
+	apply.disabled = _path_points.size() < 2
+	apply.pressed.connect(_commit_stair_route)
+	_cards.add_child(apply)
+	if not _path_points.is_empty():
+		var fresh := _button("Новая лестница", "WorkshopSegmentButton", "Add")
+		fresh.pressed.connect(_set_tool.bind("stairs"))
+		_cards.add_child(fresh)
+
+
+func _select_stair_route_point(index: int) -> void:
+	_stair_route_point = index
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
+func _set_stair_route_lift(value: float) -> void:
+	if _stair_route_point < 0 or is_equal_approx(_stair_route_lifts[_stair_route_point], value): return
+	_stair_route_lifts[_stair_route_point] = value
+	var field := _cards.find_child("StairRouteLift", true, false) as SpinBox
+	if field != null: field.set_value_no_signal(value)
+	if _stair_route_drag.is_empty(): _refresh_stair_route()
+	else: _plugin.update_overlays()
+
+
+func _refresh_stair_route() -> void:
+	_terrace_preview = _site.stair_route_profile(_path_points, _stair_route_lifts, int(_choices.get("stairs", 0))) if _path_points.size() >= 2 else {}
+	var hint := "Щёлкните по любой точке для выбора. Тяните квадрат для высоты. Enter применяет."
+	if _path_points.size() >= 2 and _stair_route_lifts.count(0.0) == _path_points.size() \
+			and str(_terrace_preview.get("error", "")).begins_with("Поднимите одну"):
+		hint = "Поднимите любую точку за квадратную ручку или задайте подъём справа."
+	else: hint = _terrace_preview.get("error", hint)
+	_message(hint)
+	_plugin.update_overlays()
+
+
+func _stair_route_handles() -> PackedVector3Array:
+	var handles := PackedVector3Array()
+	for index in _path_points.size():
+		var at := _site.global_surface(_path_points[index])
+		handles.append(at + Vector3.UP * (_stair_route_lifts[index] + 0.08))
+	return handles
+
+
+func _stair_route_input(camera: Camera3D, event: InputEvent) -> int:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER: _commit_stair_route()
+			KEY_ESCAPE:
+				if not _stair_route_drag.is_empty():
+					_path_points[_stair_route_point] = _stair_route_drag.point
+					_stair_route_lifts[_stair_route_point] = _stair_route_drag.lift
+					_stair_route_drag = {}
+					_refresh_cards()
+					_refresh_stair_route()
+				else: _set_tool("stairs")
+			KEY_BACKSPACE:
+				if _path_points.is_empty() or is_instance_valid(_terrace_selected): return EditorPlugin.AFTER_GUI_INPUT_PASS
+				_path_points.resize(_path_points.size() - 1)
+				_stair_route_lifts.resize(_path_points.size())
+				_stair_route_point = _path_points.size() - 1
+				_refresh_cards()
+				_refresh_stair_route()
+			_: return EditorPlugin.AFTER_GUI_INPUT_PASS
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if not event is InputEventMouse or event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	_camera = camera
+	if event is InputEventMouseMotion:
+		if _stair_route_drag.is_empty(): return EditorPlugin.AFTER_GUI_INPUT_PASS
+		var vertical: Vector2 = _stair_route_drag.get("axis", Vector2.ZERO)
+		if not vertical.is_zero_approx():
+			var delta: Vector2 = event.position - _stair_route_drag.pixel
+			_set_stair_route_lift(clampf(snappedf(_stair_route_drag.lift + delta.dot(vertical) / vertical.length_squared(), 0.05), 0.0, 12.0))
+		elif not _stair_route_drag.has("axis"):
+			var at := _road_drag_ground(camera, event.position, null, _stair_route_drag.height)
+			if at.is_finite() and Vector2(_stair_route_drag.ground).is_finite():
+				var next: Vector2 = Vector2(_stair_route_drag.point) + at - Vector2(_stair_route_drag.ground)
+				_path_points[_stair_route_point] = next.snapped(Vector2.ONE * 0.5) if _snap_map_grid else next
+				_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if not event.pressed:
+		if _stair_route_drag.is_empty(): return EditorPlugin.AFTER_GUI_INPUT_PASS
+		_stair_route_drag = {}
+		_refresh_stair_route()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if not event.shift_pressed and _begin_stair_point_drag(camera, event.position):
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if _path_points.is_empty() or event.shift_pressed:
+		var ray := camera.project_ray_origin(event.position)
+		var direction := camera.project_ray_normal(event.position)
+		for item in _map_selection_hits(ray, direction, camera.far):
+			if item.kind == "stairs":
+				_open_terrace_edit(item.node)
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+	var ground := _terrain_mouse_ground(camera, event.position)
+	if not ground.is_finite(): return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if event.shift_pressed:
+		_select_terrace(ground)
+	elif not is_instance_valid(_terrace_selected) and _path_points.size() < 16:
+		var at := ground.snapped(Vector2.ONE * 0.5) if _snap_map_grid else ground
+		if _path_points.is_empty() or at.distance_to(_path_points[-1]) >= 1.0:
+			_path_points.append(at)
+			_stair_route_lifts.append(0.0)
+			_select_stair_route_point(_path_points.size() - 1)
+			_refresh_stair_route()
+	return EditorPlugin.AFTER_GUI_INPUT_STOP
+
+
+func _begin_stair_point_drag(camera: Camera3D, pixel: Vector2) -> bool:
+	var handles := _stair_route_handles()
+	var picks := handles.duplicate()
+	for at in handles: picks.append(at + Vector3.UP * 0.7)
+	var hit := _point_handle_at(camera, picks, pixel)
+	if hit < 0: return false
+	var lift := hit >= handles.size()
+	var index := hit % handles.size()
+	var height := handles[index].y
+	_stair_route_drag = {"point": _path_points[index], "lift": _stair_route_lifts[index],
+		"pixel": pixel, "height": height, "ground": _road_drag_ground(camera, pixel, null, height)}
+	if lift:
+		var at := picks[hit]
+		_stair_route_drag.axis = camera.unproject_position(at + Vector3.UP) - camera.unproject_position(at)
+	_select_stair_route_point(index)
+	return true
+
+
+func _commit_stair_route() -> void:
+	_refresh_stair_route()
+	if _terrace_preview.is_empty() or _terrace_preview.has("error"): return
+	var stair := _site.make_stair_route(_terrace_preview)
+	var old := _terrace_selected if is_instance_valid(_terrace_selected) and _terrace_selected.is_inside_tree() else null
+	if old != null: stair.name = old.name
+	_commit_facade("Изменить лестницу" if old != null else "Поставить лестницу",
+		[{"parent": _site.props, "added": stair, "removed": old}])
+	_terrace_selected = stair
+	_refresh_cards()
+	_message("Лестница готова. Продолжите правку точек или начните новую.")
 
 
 func _stair_angle(profile: Dictionary) -> String:
@@ -5788,7 +8343,7 @@ func _end_stair_drag() -> void:
 
 
 func _select_terrace(point: Vector2) -> void:
-	_reset_pointer()
+	var selected: Node3D
 	var distance := INF
 	for piece in _site.props.get_children():
 		var data: Dictionary = piece.get_meta(Site.TERRACE, {})
@@ -5798,29 +8353,59 @@ func _select_terrace(point: Vector2) -> void:
 			var nearest := Geometry2D.get_closest_point_to_segment(point, data.points[index], data.points[index+1])
 			offset = minf(offset, point.distance_to(nearest))
 		if offset < distance and offset <= float(Site.TERRACE_WIDTHS[_tool][data.variant]) * 0.5 + 0.35:
-			_terrace_selected = piece as Node3D
+			selected = piece as Node3D
 			distance = offset
-	if _terrace_selected == null:
+	if selected == null:
 		_message("Щёлкните ближе к сооружению выбранного типа.")
+		return
+	_open_terrace_edit(selected)
+
+
+func _open_terrace_edit(piece: Node3D) -> void:
+	_reset_pointer()
+	_terrace_selected = piece
+	var data: Dictionary = piece.get_meta(Site.TERRACE)
+	_choices[_tool] = data.variant
+	if _tool == "retaining_wall":
+		_choices.free_retaining_wall = data.has("wall_height_m")
+		if _choices.free_retaining_wall:
+			_path_points = data.points.duplicate()
+			_retaining_height = data.wall_height_m
+			_terrace_preview = data
+			_refresh_cards()
+			_message("Высота кладки доступна справа. Enter применяет правку.")
+			return
+	if _tool == "stairs":
+		_choices.stair_route = data.has("point_lifts")
+		if _choices.stair_route:
+			_path_points = data.points.duplicate()
+			_stair_route_lifts = data.point_lifts.duplicate()
+			_stair_route_point = 0
+			_refresh_cards()
+			_refresh_stair_route()
+			return
+	var landing: Vector2 = data.points[1] if data.points.size() == 3 else Vector2.INF
+	var current := _terrace_profile(data.points[0], data.points[-1], data.variant, landing, data.get("exit_length", 0.0))
+	if current.has("error"):
+		_message("Стык изменился. " + str(current.error))
+	elif current.edge != data.edge or current.bottoms != data.bottoms or current.get("flights", []) != data.get("flights", []):
+		_message("Рельеф изменился. Нажмите «Обновить по рельефу».")
 	else:
-		var data: Dictionary = _terrace_selected.get_meta(Site.TERRACE)
-		_choices[_tool] = data.variant
-		var landing: Vector2 = data.points[1] if data.points.size() == 3 else Vector2.INF
-		var current := _terrace_profile(data.points[0], data.points[-1], data.variant, landing, data.get("exit_length", 0.0))
-		if current.has("error"):
-			_message("Стык изменился. " + str(current.error))
-		elif current.edge != data.edge or current.bottoms != data.bottoms or current.get("flights", []) != data.get("flights", []):
-			_message("Рельеф изменился. Нажмите «Обновить по рельефу».")
-		else:
-			_message(_stair_angle(current) + ("Перетащите площадку или конец марша." if landing.is_finite()
-				else "Стык с рельефом совпадает. Ширину можно выбрать в карточках."))
+		_message(_stair_angle(current) + ("Перетащите площадку или конец марша." if landing.is_finite()
+			else "Стык с рельефом совпадает. Ширину можно выбрать в карточках."))
 	_refresh_cards()
 
 
 func _rebuild_terrace() -> void:
+	if _tool == "stairs" and _choices.get("stair_route", false):
+		_commit_stair_route()
+		return
 	if _tool == "stairs": _selected_turn_stair()
 	if not is_instance_valid(_terrace_selected) or not _terrace_selected.is_inside_tree(): return
 	var data: Dictionary = _terrace_selected.get_meta(Site.TERRACE)
+	if data.has("wall_height_m"):
+		_commit_retaining_path(data.closed)
+		return
 	var landing: Vector2 = data.points[1] if data.points.size() == 3 else Vector2.INF
 	if _tool == "stairs" and landing.is_finite() != (int(_choices.get(_tool, 0)) >= 2):
 		_message("Для лестницы другой формы поставьте новые точки.")
@@ -6065,15 +8650,14 @@ func _preview_balcony(wall: Node3D, settings: Dictionary) -> void:
 	var index: int = plan.index_of(_selected)
 	if index < 0: return
 	var lot: Dictionary = plan.regions[index]
-	var inverse := Site.Math.plot_frame(lot).affine_inverse()
-	var bounds := Site.Math.plot_rect(lot).grow(0.001)
 	var half := float(settings.width) * 0.5 + Site.BALCONY_END_MARGIN
 	var run := Site.balcony_wall_run(wall)
 	var span := run.y - run.x
 	var center := span * float(settings.station)
 	_balcony_fits = center >= half - 0.001 and center <= span - half + 0.001
-	for point in _balcony_outline:
-		_balcony_fits = _balcony_fits and bounds.has_point(inverse * _site.coords(point))
+	var outline := PackedVector2Array()
+	for point in _balcony_outline: outline.append(_site.coords(point))
+	_balcony_fits = _balcony_fits and Site.Math.plot_encloses(lot, outline)
 	_plugin.update_overlays()
 
 
@@ -6301,10 +8885,14 @@ func _apply_porch(house: Node3D, porch: Dictionary) -> void:
 
 func _house_variant_cards() -> void:
 	if not DirAccess.dir_exists_absolute(_house_variant_dir): return
+	var has_saved := false
 	for file in DirAccess.get_files_at(_house_variant_dir):
 		if file.get_extension() != "tres": continue
 		var recipe := ResourceLoader.load(_house_variant_dir.path_join(file), "Resource", ResourceLoader.CACHE_MODE_IGNORE)
 		if recipe == null or not recipe.has_meta(&"house_styles"): continue
+		if not has_saved:
+			_tool_dock.add_variant_section("Сохранённые дома")
+			has_saved = true
 		var item := {"file": file, "title": recipe.resource_name}
 		var choose := func():
 			_house_variant = item
@@ -6384,24 +8972,21 @@ func _write_construction_variant(recipe: Resource, kind: String) -> String:
 
 
 func _house_edit_cards(house: Node3D) -> void:
-	var embedded := house.has_meta(Rooms.SHELL_META)
-	_house_apron_card(house, not embedded)
-	var move := _button("Отменить перенос" if _house_moving else "Перенести дом", "WorkshopCardButton", "ToolMove")
-	move.name = "MoveHouse"
-	move.pressed.connect(func(): _set_house_moving(not _house_moving))
-	_cards.add_child(move)
 	if _house_moving: return
+	var embedded := house.has_meta(Rooms.SHELL_META)
+	_tool_dock.actions.text = "Действия с домом"
+	_tool_dock.add_action("Перенести дом", _set_house_moving.bind(true))
 	if house.has_meta(Site.STYLES):
-		var variant := _button("Сохранить как вариант", "WorkshopCardButton", "Save")
-		variant.pressed.connect(_ask_house_variant_name.bind(house))
-		_cards.add_child(variant)
+		_tool_dock.add_action("Сохранить как вариант", _ask_house_variant_name.bind(house))
+	_tool_dock.add_action("Меши дома…", _open_house_mesh.bind(house))
+	if house.has_node("PlotRoof"): _house_contour_card(house)
 	if embedded:
-		if house.has_node("PlotRoof"):
-			_house_contour_card(house)
-		var inside := _button("Редактировать внутри", "WorkshopCardButton", "PackedScene")
-		inside.pressed.connect(_open_house_interior)
-		_cards.add_child(inside)
+		_tool_dock.add_action("Редактировать внутри", _open_house_interior)
 		return
+	var door := house.get_node_or_null(NodePath(Rooms.ENTRY)) as EmberInteract
+	if door == null:
+		_tool_dock.add_action("Подключить комнаты в этом доме", _create_shared_interior.bind(house))
+	_tool_dock.add_action("Открыть интерьер" if door != null else "Создать отдельный интерьер…", _open_house_interior)
 	var styles: Dictionary = house.get_meta(Site.STYLES)
 	var roof := house.get_node_or_null("PlotRoof")
 	if roof != null:
@@ -6449,44 +9034,753 @@ func _house_edit_cards(house: Node3D) -> void:
 					field.apply()
 				_rebuild_house(house, draft.call()))
 			_cards.add_child(resize)
-	_house_contour_card(house)
 	if styles.has(Site.CONTOUR):
 		var shape := Site.contour_geometry(styles[Site.CONTOUR])
 		var rectangle := Site.rectangular_contour_bounds(shape.get("outline", PackedVector2Array()))
 		_contour_house_dimensions_cards(house, styles, rectangle)
 		if int(styles.get("wing_side", 0)) > 0 or rectangle.has_area():
-			_contour_wing_cards(house, styles)
+			_contour_wing_cards(house, styles, _house_parameter_fold("Пристройка"))
 	if not styles.has(Site.CONTOUR):
 		var floors := _numeric_card("Этажи фасада", _house_floors(styles), 1, 2, 1, "")
 		var apply := _button("Применить этажность", "WorkshopCardButton")
 		apply.pressed.connect(func(): _set_house_floors(int(floors.value)))
 		_cards.add_child(apply)
-	_facade_trim_cards(house, styles)
+		_house_storey_height_cards(house, styles)
+
+
+func _clear_compound_draft() -> void:
+	_compound_corner = Vector2.INF
+	_compound_start.clear()
+	_compound_preview.clear()
+	_compound_edit = 0
+
+
+func _rampart_cards(free: bool) -> void:
+	var width := _numeric_card("Ширина стены", _rampart_width, 2.0, 4.0, 0.25, "м")
+	width.name = "RampartWidth"
+	width.value_changed.connect(func(value: float):
+		_rampart_width = value
+		_compound_preview.clear()
+		_plugin.update_overlays())
+	if not free: return
+	var height := _numeric_card("Высота настила над землёй", _rampart_height, 1.5, 12.0, 0.25, "м")
+	height.name = "RampartHeight"
+	height.value_changed.connect(func(value: float):
+		_rampart_height = value
+		_compound_preview.clear()
+		_plugin.update_overlays())
+
+
+func _rampart_gate_cards(wall: Node3D, saved: Dictionary, commit: Callable) -> void:
+	var layout := _site.existing_rampart_layout(wall)
+	if layout.is_empty() or layout.span < 2.5: return
+	var label := Label.new()
+	label.text = "Ворота"
+	_cards.add_child(label)
+	var center := _numeric_card("От начала стены", saved.get("center", float(layout.span) * 0.5), 0.0, layout.span, 0.05, "м")
+	var width := _numeric_card("Ширина ворот", saved.get("width", minf(2.2, float(layout.span) - 1.0)),
+		1.5, minf(6.0, float(layout.span) - 1.0), 0.05, "м")
+	var height := _numeric_card("Высота арки", saved.get("height", 2.55), 2.3, 6.0, 0.05, "м")
+	center.name = "RampartGateCenter"
+	width.name = "RampartGateWidth"
+	height.name = "RampartGateHeight"
+	var read_gate := func() -> Dictionary: return {"center": center.value, "width": width.value, "height": height.value}
+	var preview := func(_value: float):
+		var gate: Dictionary = read_gate.call()
+		_rampart_gate_preview = {"layout": layout, "gate": gate, "opening": _site.rampart_gate_opening(layout, gate), "dirty": true}
+		_plugin.update_overlays()
+	for field: SpinBox in [center, width, height]: field.value_changed.connect(preview)
+	var apply := _button("Поставить ворота" if saved.is_empty() else "Обновить ворота", "WorkshopCardButton")
+	apply.name = "ApplyRampartGate"
+	apply.mouse_entered.connect(preview.bind(0.0))
+	apply.pressed.connect(func():
+		center.apply()
+		width.apply()
+		height.apply()
+		var gate: Dictionary = read_gate.call()
+		var opening := _site.rampart_gate_opening(layout, gate)
+		if opening.has("error"):
+			_message(opening.error)
+			return
+		commit.call(gate))
+	_cards.add_child(apply)
+	if not saved.is_empty():
+		var remove := _button("Заложить ворота", "WorkshopCardButton")
+		remove.name = "RemoveRampartGate"
+		remove.pressed.connect(func(): commit.call({}))
+		_cards.add_child(remove)
+
+
+func _apply_free_rampart_gate(gate: Dictionary, wall: Node3D) -> void:
+	var layout := _site.existing_rampart_layout(wall)
+	if layout.is_empty(): return
+	var opening := {} if gate.is_empty() else _site.rampart_gate_opening(layout, gate)
+	if opening.has("error"):
+		_message(opening.error)
+		return
+	var replacement := _site.make_free_rampart(layout, gate, opening)
+	if replacement == null:
+		_message("Не удалось собрать крепостную стену с этой аркой.")
+		return
+	replacement.name = wall.name
+	replacement.set_meta(Site.RAMPART, true)
+	_commit_facade("Заложить ворота" if gate.is_empty() else "Настроить ворота",
+		[{"parent": _site.props, "removed": wall, "added": replacement}])
+	_selection_target.node = replacement
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
+func _draw_rampart_gate(overlay: Control, camera: Camera3D) -> void:
+	var preview := _rampart_gate_preview
+	if preview.is_empty(): return
+	var layout: Dictionary = preview.layout
+	var gate: Dictionary = preview.gate
+	var opening: Dictionary = preview.opening
+	var strip: Dictionary = layout.strip
+	var a: Vector2 = strip.left[0].lerp(strip.right[0], 0.5)
+	var b: Vector2 = strip.left[1].lerp(strip.right[1], 0.5)
+	var normal: Vector2 = strip.left[0] - a
+	var axis := a.direction_to(b)
+	var color := Color("f18b78") if opening.has("error") else SELECTED
+	var top := float(opening.get("height", gate.height))
+	var rise := minf(float(gate.width) * 0.5, top * 0.45)
+	var outline := Site.Plot.opening_cap(gate.center, top - rise, float(gate.width) * 0.5, rise, Site.Plot.TOP_ARCH)
+	outline.insert(0, Vector2(outline[0].x, 0.0))
+	outline.append(Vector2(outline[-1].x, 0.0))
+	var y := _site.props.global_position.y + float(layout.base)
+	for side: float in [-1.0, 1.0]:
+		var origin: Vector2 = a + _site.origin + normal * side * 1.005
+		for i in outline.size():
+			var from := outline[i]
+			var to := outline[(i + 1) % outline.size()]
+			var p := origin + axis * from.x
+			var q := origin + axis * to.x
+			_draw_grid_segment(overlay, camera, Vector3(p.x, y + from.y, p.y), Vector3(q.x, y + to.y, q.y), color, 2.5)
+
+
+func _free_rampart_input(camera: Camera3D, event: InputEvent) -> int:
+	if event is InputEventKey and event.pressed and event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y]:
+		_clear_compound_draft()
+		_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if _compound_corner.is_finite():
+			_clear_compound_draft()
+			_message(INSTRUCTIONS.rampart)
+		else: _set_tool("select")
+		_plugin.update_overlays()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	var click := _plain_point_click(event)
+	if not (click or event is InputEventMouseMotion) or event.alt_pressed:
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	_camera = camera
+	var point := _terrain_mouse_ground(camera, event.position)
+	if point.is_finite() and _snap_map_grid: point = point.snapped(Vector2.ONE * BUILD_GRID_FINE)
+	_free_rampart_point(point, click)
+	_plugin.update_overlays()
+	return EditorPlugin.AFTER_GUI_INPUT_STOP if click else EditorPlugin.AFTER_GUI_INPUT_PASS
+
+
+func _free_rampart_point(point: Vector2, click: bool) -> void:
+	_compound_preview.clear()
+	if not point.is_finite(): return
+	if not _compound_corner.is_finite():
+		if click:
+			_compound_corner = point
+			_message("Поставь конец крепостной стены.")
+		return
+	_compound_preview = _site.rampart_layout(_compound_corner, point, _rampart_width, _rampart_height)
+	if not click: return
+	if _compound_preview.has("error"):
+		_message(_compound_preview.error)
+		return
+	var wall := _site.make_free_rampart(_compound_preview)
+	if wall == null:
+		_message("Не удалось собрать крепостную стену.")
+		return
+	wall.set_meta(Site.RAMPART, true)
+	_commit_facade("Поставить крепостную стену", [{"parent": _site.props, "added": wall}])
+	_clear_compound_draft()
+	_message("Стена готова. Поставь следующую или нажми Esc.")
+
+
+func _draw_free_rampart(overlay: Control, camera: Camera3D) -> void:
+	if _compound_corner.is_finite():
+		var at := _site.construction_global_surface(_compound_corner)
+		if at.is_finite(): _draw_wall_handle(overlay, camera, at + Vector3.UP * 0.05, SELECTED)
+	var outline: PackedVector2Array = _compound_preview.get("outline", PackedVector2Array())
+	var y := _site.props.global_position.y + float(_compound_preview.get("deck", _compound_preview.get("base", 0.0)))
+	var color := Color("f18b78") if _compound_preview.has("error") else SELECTED
+	for i in outline.size():
+		var a := outline[i] + _site.origin
+		var b := outline[(i + 1) % outline.size()] + _site.origin
+		_draw_grid_segment(overlay, camera, Vector3(a.x, y, a.y), Vector3(b.x, y, b.y), color, 2.0)
+
+
+func _compound_supported(house: Node3D) -> bool:
+	return house != null and house.has_meta(Rooms.SHELL_META) \
+		and int(house.get_meta(Site.STYLES, {}).get(Site.HOUSE_PHASE, -1)) >= Site.HousePhase.WALLS
+
+
+func _compound_cards(house: Node3D) -> void:
+	if not _compound_supported(house):
+		var hint := Label.new()
+		hint.text = "Сначала поднимите стены основного корпуса."
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_cards.add_child(hint)
+		return
+	var action := _choice_card("Действие", ["Выбрать корпус", "Поставить крыло", "Поставить башню",
+		"Соединить стены", "Поставить круглую башню", "Соединить площадки стеной"], _compound_mode)
+	action.name = "CompoundAction"
+	action.item_selected.connect(func(index: int):
+		_clear_compound_draft()
+		_compound_mode = index
+		_refresh_cards()
+		match index:
+			0: _message(INSTRUCTIONS.house_compound)
+			3: _message("Выбери первую наружную стену перехода.")
+			COMPOUND_ROUND_MODE: _message("Поставь центр башни. Второй щелчок задаст радиус и сторону проёма.")
+			COMPOUND_RAMPART_MODE:
+				_house_section = false
+				_sync_construction_view()
+				_message("Щёлкни по открытой площадке первой башни, затем второй.")
+			_: _message("Поставь два противоположных угла корпуса.")
+		_plugin.update_overlays())
+	var plan := Site.compound_plan(house)
+	if _compound_mode == COMPOUND_RAMPART_MODE:
+		_rampart_cards(false)
+		return
+	if _compound_mode == 3:
+		var shape := _choice_card("Форма перехода", ["Прямой", "С поворотом"], int(_compound_turn))
+		shape.name = "CompoundLinkShape"
+		shape.item_selected.connect(func(index: int):
+			_compound_turn = index == 1
+			_compound_preview.clear()
+			_refresh_cards()
+			_plugin.update_overlays())
+		var hint := Label.new()
+		hint.text = "Щёлкни по месту каждого проёма на выбранном этаже." if _compound_turn else \
+			"Переход соединяет стены этажа, выбранного слева."
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_cards.add_child(hint)
+		var width := _numeric_card("Ширина перехода", _compound_width, 1.25, 2.5, 0.05, "м")
+		width.name = "CompoundWidth"
+		width.value_changed.connect(func(value: float):
+			_compound_width = value
+			_compound_preview.clear()
+			_plugin.update_overlays())
+	if _compound_mode != 0: return
+	var ids: Array = [0] + plan.volumes.keys()
+	var labels := _compound_body_labels(plan)
+	if _compound_selected not in ids: _compound_selected = 0
+	var body := _choice_card("Активный корпус", labels, ids.find(_compound_selected))
+	body.name = "CompoundSelection"
+	body.item_selected.connect(func(index: int):
+		_compound_selected = ids[index]
+		_refresh_cards()
+		_plugin.update_overlays())
+	var interior := _button("Комнаты корпуса", "WorkshopCardButton")
+	interior.name = "EditCompoundRooms"
+	interior.pressed.connect(func(): _select_room_body(_compound_selected))
+	_cards.add_child(interior)
+	if _compound_selected != 0:
+		var volume: Dictionary = plan.volumes[_compound_selected]
+		var styles: Dictionary = house.get_meta(Site.STYLES)
+		var round_tower: bool = volume.has("round_facing")
+		var levels := Site.compound_volume_levels(volume)
+		if levels == 1 or round_tower:
+			var upper := _button("Добавить второй этаж" if levels == 1 else "Добавить этаж сверху", "WorkshopCardButton")
+			upper.name = "AddCompoundUpperFloor"
+			upper.disabled = not round_tower and Site.contour_wall_storeys(styles) < 2
+			upper.tooltip_text = "Сначала построй второй этаж основного корпуса." if upper.disabled else ""
+			upper.pressed.connect(func():
+				var height := Site.compound_volume_height(volume)
+				if levels == 1:
+					var elevation := Site.Plot.storey_elevation(styles, 1)
+					volume.upper_floor_m = elevation
+					volume.height_m = maxf(height, elevation + Site.COMPOUND_UPPER_MIN_M)
+				else:
+					var rise := (height - float(volume.upper_floor_m)) / (levels - 1)
+					volume.height_m = height + rise
+					volume[Site.TOWER_LEVELS] = levels + 1
+				if _rebuild_house(house, {Site.COMPOUND: plan}, "Добавить второй этаж корпуса"):
+					_message("Этаж добавлен. Винтовая лестница доходит до нового этажа." if volume.has("spiral_radius") else "Этаж добавлен."))
+			_cards.add_child(upper)
+		if round_tower: _tower_interior_cards(house, plan, volume)
+		var edit := _button("Переразметить корпус", "WorkshopCardButton")
+		edit.name = "RedrawCompoundVolume"
+		edit.pressed.connect(func():
+			_compound_edit = _compound_selected
+			_compound_mode = COMPOUND_ROUND_MODE if volume.has("round_facing") else (2 if volume.tower else 1)
+			_refresh_cards()
+			_message("Поставь новый центр, затем край со стороны проёма." if _compound_mode == COMPOUND_ROUND_MODE
+				else "Поставь два новых угла корпуса."))
+		_cards.add_child(edit)
+		var remove := _button("Убрать корпус и его переходы", "WorkshopCardButton")
+		remove.name = "RemoveCompoundVolume"
+		remove.pressed.connect(func():
+			plan.volumes.erase(_compound_selected)
+			plan.links = plan.links.filter(func(link: Dictionary): return link.from.id != _compound_selected and link.to.id != _compound_selected)
+			if _rebuild_house(house, {Site.COMPOUND: plan}, "Убрать корпус"): _compound_selected = 0)
+		_cards.add_child(remove)
+	if not plan.links.is_empty():
+		var names: Array[String] = []
+		for link: Dictionary in plan.links:
+			var level := "крепостная стена" if link.get("kind", "") == Site.RAMPART else "этаж %d" % (int(link.get("level", 0)) + 1)
+			names.append("%s — %s · %s" % [labels[ids.find(link.from.id)], labels[ids.find(link.to.id)], level])
+		_compound_link_index = clampi(_compound_link_index, 0, names.size() - 1)
+		var links := _choice_card("Переход", names, _compound_link_index)
+		links.name = "CompoundLinkSelection"
+		links.item_selected.connect(func(index: int):
+			_compound_link_index = index
+			_refresh_cards()
+			_plugin.update_overlays())
+		var link: Dictionary = plan.links[_compound_link_index]
+		if link.get("kind", "") == Site.RAMPART:
+			var ordinal := 0
+			for i in _compound_link_index:
+				if plan.links[i].get("kind", "") == Site.RAMPART: ordinal += 1
+			var walls := house.get_node(NodePath(Site.COMPOUND_ROOT)).find_children("КрепостнаяСтена*", "Node3D", false, false)
+			if ordinal < walls.size():
+				var index := _compound_link_index
+				_rampart_gate_cards(walls[ordinal], link.get(Site.RAMPART_GATE, {}), func(gate: Dictionary):
+					var draft := Site.compound_plan(house)
+					if gate.is_empty(): draft.links[index].erase(Site.RAMPART_GATE)
+					else: draft.links[index][Site.RAMPART_GATE] = gate
+					_rebuild_house(house, {Site.COMPOUND: draft}, "Заложить ворота" if gate.is_empty() else "Настроить ворота"))
+		var remove_link := _button("Убрать переход", "WorkshopCardButton")
+		remove_link.name = "RemoveCompoundLink"
+		remove_link.name = "RemoveCompoundLink"
+		remove_link.pressed.connect(func():
+			plan.links.remove_at(links.selected)
+			_rebuild_house(house, {Site.COMPOUND: plan}, "Убрать переход"))
+		_cards.add_child(remove_link)
+
+
+func _tower_interior_cards(house: Node3D, plan: Dictionary, volume: Dictionary) -> void:
+	var installed: bool = volume.has("spiral_radius")
+	var current := float(volume.get("spiral_radius", Rooms.TowerStair.DEFAULT_RADIUS))
+	if Site.compound_volume_levels(volume) > 1:
+		var radius := _numeric_card("Радиус винтовой лестницы", current, 1.75, 4.15, 0.05, "м")
+		radius.name = "TowerSpiralRadius"
+		radius.value_changed.connect(func(value: float):
+			_compound_preview = {"outline": Rooms.TowerStair.opening(Site.compound_spiral_profile(volume, value))}
+			var issue := Site.compound_spiral_error(volume, value)
+			if not issue.is_empty(): _compound_preview.error = issue
+			_plugin.update_overlays())
+		var stair := _button("Применить радиус" if installed else "Поставить винтовую лестницу", "WorkshopCardButton")
+		stair.name = "ApplyTowerSpiral"
+		stair.pressed.connect(func():
+			radius.apply()
+			volume.spiral_radius = radius.value
+			if _rebuild_house(house, {Site.COMPOUND: plan}, "Настроить винтовую лестницу"):
+				_compound_preview.clear()
+			else:
+				_refresh_cards()
+			_plugin.update_overlays())
+		_cards.add_child(stair)
+		if installed:
+			var remove := _button("Убрать винтовую лестницу", "WorkshopCardButton")
+			remove.name = "RemoveTowerSpiral"
+			remove.disabled = volume.get("roof", {}).get(Site.ROOF_LANDING, false)
+			if remove.disabled: remove.tooltip_text = "Сначала закрой выход на площадку в настройках крыши."
+			remove.pressed.connect(func():
+				volume.erase("spiral_radius")
+				_rebuild_house(house, {Site.COMPOUND: plan}, "Убрать винтовую лестницу"))
+			_cards.add_child(remove)
+	var box: Rect2 = volume.rect
+	if box.size.x * 0.5 >= current + 3.05 and not volume.has("interior"):
+		var rooms := _choice_card("План башни", ["Общий зал", "Боковые комнаты с проёмами", "Боковые комнаты с дверями"],
+			int(volume.get("tower_rooms", 0)))
+		rooms.name = "TowerRoomLayout"
+		rooms.item_selected.connect(func(index: int):
+			volume.tower_rooms = index
+			if not _rebuild_house(house, {Site.COMPOUND: plan}, "Изменить комнаты башни"):
+				_refresh_cards())
+
+
+func _compound_body_labels(plan: Dictionary) -> Array[String]:
+	var labels: Array[String] = ["Основной корпус"]
+	for id: int in plan.volumes:
+		var volume: Dictionary = plan.volumes[id]
+		var title := "Круглая башня" if volume.has("round_facing") else ("Башня" if volume.tower else "Крыло")
+		labels.append("%s %d" % [title, id])
+	return labels
+
+
+func _contour_main_roof_cards(house: Node3D, styles: Dictionary) -> void:
+	var edit := _button("Править точки крыши", "WorkshopPrimaryButton", "Curve3D")
+	edit.name = "EditRoofOutline"
+	edit.pressed.connect(func():
+		_set_tool("contour")
+		_set_contour_storey(CONTOUR_ROOF_LEVEL))
+	_cards.add_child(edit)
+	_contour_eave_cards(house, styles)
+
+
+func _roof_profile_action(body: Node3D, compound: Node3D) -> Callable:
+	var id := _compound_selected
+	return func(profile: Dictionary, action: String):
+		_clear_dormer_draft()
+		if compound == null or body == compound:
+			_edit_contour_roof(body, {Site.CONTOUR_ROOF: profile}, action)
+		else:
+			var plan := Site.compound_plan(compound)
+			profile.erase(Site.ROOF_RAMPART_PORTS)
+			plan.volumes[id].roof = profile
+			_rebuild_house(compound, {Site.COMPOUND: plan}, action)
+		_refresh_cards()
+		_plugin.update_overlays()
+
+
+func _compound_roof_cards(house: Node3D, body: Node3D) -> void:
+	var plan := Site.compound_plan(house)
+	var ids: Array = [0] + plan.volumes.keys()
+	var select := _choice_card("Крыша корпуса", _compound_body_labels(plan), ids.find(_compound_selected))
+	select.name = "CompoundRoofBody"
+	select.item_selected.connect(func(index: int):
+		_compound_selected = ids[index]
+		_clear_dormer_draft()
+		_refresh_cards()
+		_plugin.update_overlays())
+	var styles: Dictionary = body.get_meta(Site.STYLES)
+	var profile: Dictionary = styles.get(Site.CONTOUR_ROOF, {})
+	if body != house:
+		var id := _compound_selected
+		var volume: Dictionary = plan.volumes[id]
+		var minimum := Site.compound_min_height(volume)
+		var maximum := 12.0
+		if volume.has("round_facing"): maximum = maxf(maximum, 4.5 * Site.compound_volume_levels(volume))
+		var height := _numeric_card("Высота стен до крыши", Site.compound_volume_height(volume), minimum, maximum, 0.05, "м")
+		height.name = "CompoundRoofWallHeight"
+		var apply_height := _button("Применить высоту стен", "WorkshopCardButton")
+		apply_height.name = "ApplyCompoundRoofWallHeight"
+		apply_height.pressed.connect(func():
+			height.apply()
+			_clear_dormer_draft()
+			plan.volumes[id].height_m = height.value
+			_rebuild_house(house, {Site.COMPOUND: plan}, "Изменить высоту корпуса"))
+		_cards.add_child(apply_height)
+		if volume.has("round_facing") and int(profile.get("form", Site.Plot.ContourRoof.FLAT)) == Site.Plot.ContourRoof.FLAT:
+			var open := bool(profile.get(Site.ROOF_LANDING, false))
+			var landing := _button("Закрыть выход на крышу" if open else "Открыть площадку на крыше", "WorkshopCardButton")
+			landing.name = "ToggleRoofLanding"
+			landing.disabled = not volume.has("spiral_radius")
+			landing.tooltip_text = ("Добавь винтовую лестницу в «Корпуса и переходы»." if landing.disabled else
+				"Продлевает лестницу до плоской крыши. Ограждения ставятся по краю крыши и вокруг проёма.")
+			landing.pressed.connect(func():
+				var next := profile.duplicate()
+				if open: next.erase(Site.ROOF_LANDING)
+				else:
+					next[Site.ROOF_LANDING] = true
+					_house_section = false
+					_sync_construction_view()
+				_roof_profile_action(body, house).call(next, "Закрыть выход на крышу" if open else "Открыть площадку на крыше"))
+			_cards.add_child(landing)
+			if open:
+				var edge := _choice_card("Ограждение края", ["Перила", "Каменный парапет с зубцами"],
+					int(profile.get(Site.ROOF_LANDING_EDGE, Site.Plot.RAIL_METAL) == Site.Plot.RAIL_CRENEL))
+				edge.name = "RoofLandingEdge"
+				var apply := _roof_profile_action(body, house)
+				edge.item_selected.connect(func(index: int):
+					var next := profile.duplicate()
+					if index == 1: next[Site.ROOF_LANDING_EDGE] = Site.Plot.RAIL_CRENEL
+					else: next.erase(Site.ROOF_LANDING_EDGE)
+					apply.call(next, "Изменить ограждение площадки"))
+	if int(profile.get("form", Site.Plot.ContourRoof.FLAT)) == Site.Plot.ContourRoof.FLAT: return
+	var update_profile := _roof_profile_action(body, house)
+	var installed := profile.has("dormer_at")
+	var placing := not _dormer_target.is_empty()
+	var place := _button("Отменить примерку" if placing else
+		("Переставить слуховое окно" if installed else "Поставить слуховое окно"), "WorkshopCardButton")
+	place.name = "PlaceCompoundDormer"
+	place.pressed.connect(func():
+		if not _dormer_target.is_empty():
+			_cancel_dormer()
+			return
+		var target := _site.contour_dormer_target(body)
+		if target.has("error"):
+			_message(target.error)
+			return
+		_house_section = false
+		_sync_construction_view()
+		target["commit"] = func(at: Vector2):
+			update_profile.call(profile.merged({"dormer_at": at}, true), "Поставить слуховое окно")
+		_dormer_target = target
+		_refresh_cards()
+		_message("Наведи на скат выбранной крыши и щёлкни, когда окно помещается. Esc отменяет примерку.")
+		_plugin.update_overlays())
+	_cards.add_child(place)
+	if installed and not placing:
+		var remove := _button("Убрать слуховое окно", "WorkshopCardButton")
+		remove.name = "RemoveCompoundDormer"
+		remove.pressed.connect(func():
+			var next := profile.duplicate()
+			next.erase("dormer_at")
+			update_profile.call(next, "Убрать слуховое окно"))
+		_cards.add_child(remove)
+
+
+func _clear_dormer_draft() -> void:
+	_dormer_target = {}
+	_dormer_preview = {}
+
+
+func _cancel_dormer() -> void:
+	_clear_dormer_draft()
+	_refresh_cards()
+	_message("Примерка слухового окна отменена.")
+	_plugin.update_overlays()
+
+
+func _dormer_input(camera: Camera3D, event: InputEvent) -> int:
+	var roof := _dormer_target.roof as Node3D
+	if not is_instance_valid(roof) or not roof.is_inside_tree():
+		_cancel_dormer()
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			_cancel_dormer()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.is_command_or_control_pressed() and event.keycode in [KEY_Z, KEY_Y]: _cancel_dormer()
+	if not (event is InputEventMouseMotion or _plain_point_click(event)) or event.alt_pressed:
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	_camera = camera
+	var direction := camera.project_ray_normal(event.position)
+	var origin := camera.project_ray_origin(event.position)
+	_dormer_preview = Site.pick_contour_dormer(_dormer_target, origin, direction, camera.far)
+	_plugin.update_overlays()
+	if not _plain_point_click(event): return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if _dormer_preview.has("points"):
+		_dormer_target.commit.call(_dormer_preview.center)
+	else:
+		_message("Нужен свободный участок одного ската, в стороне от карниза и конька.")
+	return EditorPlugin.AFTER_GUI_INPUT_STOP
+
+
+func _draw_dormer_preview(overlay: Control, camera: Camera3D) -> void:
+	if _dormer_preview.has("blocked"):
+		_draw_wall_handle(overlay, camera, _dormer_preview.blocked, Color("f18b78"))
+	if not _dormer_preview.has("points"): return
+	var points: PackedVector3Array = _dormer_preview.points
+	var screen := PackedVector2Array()
+	for point in points:
+		if camera.is_position_behind(point): return
+		screen.append(camera.unproject_position(point))
+	overlay.draw_colored_polygon(screen, Color(SELECTED, 0.2))
+	screen.append(screen[0])
+	overlay.draw_polyline(screen, SELECTED, 2.5, true)
+
+
+func _compound_pick(house: Node3D, eye: Vector3, ray: Vector3, far: float) -> Dictionary:
+	var origin := Vector2(eye.x, eye.z)
+	var direction := Vector2(ray.x, ray.z)
+	var nearest := far
+	var result := {}
+	var ids: Array = [0] + Site.compound_plan(house).volumes.keys()
+	for id: int in ids:
+		var body := Site.compound_body(house, id)
+		if body == null: continue
+		for wall: Node in body.get_children():
+			if not wall.has_meta(Facade.WALL_SECTION) or not wall.has_node("Wall") \
+					or int(wall.get_meta(Site.Plot.LEVEL_META, 0)) != _house_level: continue
+			var edge := Site._compound_wall_outline(house, wall)
+			var at: Variant = Geometry2D.segment_intersects_segment(origin, origin + direction * far, edge[0], edge[1])
+			if at == null: continue
+			var distance := origin.distance_to(at) / direction.length()
+			var y := eye.y + ray.y * distance
+			var floor_y := Rooms.node_under(wall, house).origin.y
+			if distance >= nearest or y < floor_y or y > floor_y + Site.Plot.wall_height(wall): continue
+			nearest = distance
+			result = {"id": id, "wall": wall.name, "station": snappedf(edge[0].distance_to(at), BUILD_GRID_FINE)}
+	return result
+
+
+func _compound_roof_pick(house: Node3D, plan: Dictionary, ray: Vector3, direction: Vector3, limit: float) -> Dictionary:
+	if is_zero_approx(direction.y): return {}
+	var result := {}
+	for id: int in plan.volumes:
+		var dock := Site.compound_roof_dock(Site.compound_body(house, id))
+		if dock.is_empty(): continue
+		var distance := (float(dock.y) - ray.y) / direction.y
+		if distance < 0.0 or distance >= limit: continue
+		var point := ray + direction * distance
+		if Geometry2D.is_point_in_polygon(Vector2(point.x, point.z), dock.outline):
+			result = {"id": id}
+			limit = distance
+	return result
+
+
+func _compound_input(event: InputEvent, ray: Vector3, direction: Vector3, far: float) -> int:
+	if _site == null: return EditorPlugin.AFTER_GUI_INPUT_PASS
+	var house := _site.find_piece(Site.HOUSE, _selected)
+	if not _compound_supported(house): return EditorPlugin.AFTER_GUI_INPUT_PASS
+	var local := house.to_local(ray)
+	var line := house.global_basis.inverse() * direction
+	var click := _plain_point_click(event)
+	var plan := Site.compound_plan(house)
+	var lot := _selected_lot(_site.read_plan())
+	_compound_preview.clear()
+	if _compound_mode == COMPOUND_RAMPART_MODE:
+		var port := _compound_roof_pick(house, plan, local, line, far)
+		if not port.is_empty():
+			if _compound_start.is_empty():
+				if click:
+					_compound_start = port
+					_message("Выбери площадку второй башни на той же высоте.")
+			else:
+				var link := {"kind": Site.RAMPART, "from": _compound_start.duplicate(), "to": port, "width": _rampart_width}
+				_compound_preview = _site.compound_rampart_layout(lot, house, link)
+				if click and not _compound_preview.has("error"):
+					plan.links.append(link)
+					if _rebuild_house(house, {Site.COMPOUND: plan}, "Соединить площадки крепостной стеной"):
+						_clear_compound_draft()
+	elif _compound_mode == 3:
+		var port := _compound_pick(house, local, line, far)
+		if not port.is_empty():
+			if _compound_start.is_empty():
+				var wall := Site.compound_wall(house, port)
+				_compound_preview.outline = Site._compound_wall_outline(house, wall)
+				_compound_preview.elevation = Rooms.node_under(wall, house).origin.y
+				if wall.has_meta(Site.COMPOUND_PORT) or Site.Plot.placed_opening_kind(wall) != Site.Plot.WALL_SOLID:
+					_compound_preview.error = "Выбери свободную стену на выбранном этаже."
+				elif click:
+					_compound_start = port
+					_message("Выбери место второго проёма." if _compound_turn else "Выбери обращённую к ней стену другого корпуса.")
+			else:
+				var target := port.duplicate() if _compound_turn else {"id": port.id, "wall": port.wall}
+				var link := {"from": _compound_start.duplicate(), "to": target, "width": _compound_width, "level": _house_level}
+				_compound_preview = _site.compound_link_layout(lot, house, link)
+				if click and not _compound_preview.has("error"):
+					plan.links.append(link)
+					if _rebuild_house(house, {Site.COMPOUND: plan}, "Соединить корпуса"):
+						_clear_compound_draft()
+	else:
+		var distance := -local.y / line.y if not is_zero_approx(line.y) else INF
+		if distance >= 0.0 and distance < far:
+			var point := local + line * distance
+			var at := Vector2(point.x, point.z).snapped(Vector2.ONE * 0.5)
+			if _compound_mode == 0 and click:
+				_compound_selected = 0
+				for volume: Dictionary in plan.volumes.values():
+					if Geometry2D.is_point_in_polygon(at, Site.compound_outline(volume)): _compound_selected = volume.id
+				_refresh_cards()
+			elif _compound_mode in [1, 2, COMPOUND_ROUND_MODE]:
+				var round_tower := _compound_mode == COMPOUND_ROUND_MODE
+				if _compound_corner.is_finite():
+					var id := _compound_edit if _compound_edit > 0 else int(plan.next_id)
+					var rect := Rect2(_compound_corner, at - _compound_corner).abs()
+					if round_tower:
+						var radius := snappedf(_compound_corner.distance_to(at), 0.25)
+						rect = Rect2(_compound_corner - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
+					var previous: Dictionary = plan.volumes.get(id, {})
+					var volume := previous.merged({"id": id, "tower": _compound_mode != 1, "rect": rect}, true)
+					if round_tower: volume.round_facing = at - _compound_corner
+					var roof: Dictionary = volume.get("roof", {})
+					if roof.has("dormer_at"):
+						var before: Rect2 = previous.rect
+						roof.dormer_at = rect.position + (Vector2(roof.dormer_at) - before.position) / before.size * rect.size
+					_compound_preview.outline = Site.compound_outline(volume)
+					if round_tower and _compound_preview.outline.size() > 2:
+						_compound_preview.dock = PackedVector2Array([_compound_preview.outline[-1], _compound_preview.outline[0]])
+					var issue := _site.compound_volume_error(lot, house, volume)
+					if not issue.is_empty(): _compound_preview.error = issue
+					elif click:
+						plan.volumes[id] = volume
+						if _compound_edit == 0: plan.next_id += 1
+						if _rebuild_house(house, {Site.COMPOUND: plan}, "Поставить корпус"):
+							_compound_selected = id
+							_clear_compound_draft()
+				elif click:
+					_compound_corner = at
+					_message("Поставь край башни со стороны будущего проёма." if round_tower
+						else "Поставь противоположный угол корпуса.")
+	if click and _compound_preview.has("error"): _message(_compound_preview.error)
+	_plugin.update_overlays()
+	return EditorPlugin.AFTER_GUI_INPUT_STOP if click else EditorPlugin.AFTER_GUI_INPUT_PASS
+
+
+func _draw_compound(overlay: Control, camera: Camera3D) -> void:
+	var house := _site.find_piece(Site.HOUSE, _selected)
+	if not _compound_supported(house): return
+	var plan := Site.compound_plan(house)
+	for volume: Dictionary in plan.volumes.values():
+		if _compound_mode == COMPOUND_RAMPART_MODE:
+			var dock := Site.compound_roof_dock(Site.compound_body(house, volume.id))
+			if not dock.is_empty():
+				var color := SELECTED if int(_compound_start.get("id", -1)) == int(volume.id) else OUTLINE
+				_draw_compound_outline(overlay, camera, house, dock.outline, color, dock.y)
+			continue
+		var color := SELECTED if volume.id == _compound_selected else OUTLINE
+		_draw_compound_outline(overlay, camera, house, Site.compound_outline(volume), color)
+	if _compound_selected == 0 and _compound_mode == 0:
+		_draw_compound_outline(overlay, camera, house, house.get_meta(Rooms.SHELL_META), SELECTED)
+	if _compound_corner.is_finite():
+		var a := _compound_corner
+		_draw_wall_handle(overlay, camera, house.to_global(Vector3(a.x, 0.06, a.y)), SELECTED)
+	if not _compound_start.is_empty() and _compound_mode != COMPOUND_RAMPART_MODE:
+		var wall := Site.compound_wall(house, _compound_start)
+		if wall != null:
+			_draw_compound_outline(overlay, camera, house, Site._compound_wall_outline(house, wall), SELECTED,
+				Rooms.node_under(wall, house).origin.y)
+	if _compound_preview.has("outline"):
+		var color := Color("f18b78") if _compound_preview.has("error") else SELECTED
+		_draw_compound_outline(overlay, camera, house, _compound_preview.outline, color, _compound_preview.get("elevation", 0.0))
+		if _compound_preview.has("dock"):
+			var ends: PackedVector2Array = _compound_preview.dock
+			_draw_grid_segment(overlay, camera, house.to_global(Vector3(ends[0].x, 0.09, ends[0].y)),
+				house.to_global(Vector3(ends[1].x, 0.09, ends[1].y)), color, 5.0)
+
+
+func _draw_compound_outline(overlay: Control, camera: Camera3D, house: Node3D, outline: PackedVector2Array,
+		color: Color, elevation := 0.0) -> void:
+	for i in outline.size():
+		var a := outline[i]
+		var b := outline[(i + 1) % outline.size()]
+		_draw_grid_segment(overlay, camera, house.to_global(Vector3(a.x, elevation + 0.06, a.y)),
+			house.to_global(Vector3(b.x, elevation + 0.06, b.y)), color, 2.5)
+
+
+func _house_storey_height_cards(house: Node3D, styles: Dictionary) -> void:
+	var heights_panel := _house_parameter_fold("Высоты этажей")
 	var heights: Array[SpinBox] = []
 	for level in _house_floors(styles):
-		var field := _numeric_card("Высота %d-го этажа" % (level + 1), Site.Plot.storey_height(styles, level), 2.5, 4.5, 0.125, "м")
+		var field := _storey_height_card("Высота %d-го этажа" % (level + 1), Site.Plot.storey_height(styles, level), heights_panel)
 		field.name = "StoreyHeight%d" % (level + 1)
 		heights.append(field)
 	var apply_heights := _button("Применить высоты этажей", "WorkshopCardButton")
 	apply_heights.name = "ApplyStoreyHeights"
-	apply_heights.tooltip_text = "Высоты наружного корпуса. Планировка интерьера хранится в отдельной сцене."
+	apply_heights.tooltip_text = "Изменяет высоту от пола до пола и перестраивает детали, связанные с этим этажом."
 	apply_heights.pressed.connect(func():
 		var values := PackedFloat32Array()
 		for field in heights:
 			field.apply()
 			values.append(field.value)
-		_rebuild_house(house, {"floor_heights_m": values}, "Изменить высоты этажей"))
-	_cards.add_child(apply_heights)
-	var door := house.get_node_or_null(NodePath(Rooms.ENTRY)) as EmberInteract
-	if door == null:
-		var shared := _button("Комнаты в этом доме", "WorkshopCardButton", "PackedScene")
-		shared.name = "ShareHouseInterior"
-		shared.pressed.connect(_create_shared_interior.bind(house))
-		_cards.add_child(shared)
-	var interior := _button("Открыть интерьер" if door != null else "Создать отдельный интерьер", "WorkshopCardButton", "PackedScene")
-	interior.tooltip_text = "Интерьер хранится в отдельной сцене. Сохраните наружную карту после привязки двери."
-	interior.pressed.connect(_open_house_interior)
-	_cards.add_child(interior)
+		if _rebuild_house(house, {"floor_heights_m": values}, "Изменить высоты этажей"):
+			_message("Высоты этажей обновлены · Ctrl + Z отменяет."))
+	heights_panel.add_child(apply_heights)
+
+
+func _storey_height_card(label: String, value: float, panel: Container = null) -> SpinBox:
+	var field := _numeric_card(label, value, 2.5, 4.5, 0.001, "м", panel)
+	field.custom_arrow_step = 0.125
+	return field
+
+
+func _house_parameter_fold(title: String) -> VBoxContainer:
+	var toggle := _button(title, "WorkshopDisclosureButton")
+	toggle.toggle_mode = true
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var body := VBoxContainer.new()
+	body.visible = _house_parameter_folds.get(title, false)
+	toggle.set_pressed_no_signal(body.visible)
+	toggle.toggled.connect(func(open: bool):
+		_house_parameter_folds[title] = open
+		body.visible = open)
+	_cards.add_child(toggle)
+	_cards.add_child(body)
+	return body
 
 
 func _contour_house_dimensions_cards(house: Node3D, styles: Dictionary, rectangle: Rect2) -> void:
@@ -6508,14 +9802,14 @@ func _contour_house_dimensions_cards(house: Node3D, styles: Dictionary, rectangl
 	_cards.add_child(apply)
 
 
-func _contour_wing_cards(house: Node3D, styles: Dictionary) -> void:
+func _contour_wing_cards(house: Node3D, styles: Dictionary, panel: VBoxContainer) -> void:
 	var index := int(styles.get("wing_side", 0))
 	if index > 0 and styles.get("wing_on_side", false): index += 2
-	var side := _choice_card("Пристройка", ["Нет", "Сзади справа", "Сзади слева", "Справа", "Слева"], index)
+	var side := _choice_card("Расположение", ["Нет", "Сзади справа", "Сзади слева", "Справа", "Слева"], index, panel)
 	side.name = "HouseWingSide"
-	var width := _numeric_card("Ширина пристройки", styles.get("wing_width_m", 2.0), 1.5, 3.0, 0.25, "м")
+	var width := _numeric_card("Ширина пристройки", styles.get("wing_width_m", 2.0), 1.5, 3.0, 0.25, "м", panel)
 	width.name = "HouseWingWidth"
-	var length := _numeric_card("Вылет пристройки", styles.get("wing_length_m", 2.0), 1.0, 3.0, 0.25, "м")
+	var length := _numeric_card("Вылет пристройки", styles.get("wing_length_m", 2.0), 1.0, 3.0, 0.25, "м", panel)
 	length.name = "HouseWingDepth"
 	var apply := _button("Применить пристройку", "WorkshopCardButton")
 	apply.name = "ApplyContourWing"
@@ -6525,24 +9819,26 @@ func _contour_wing_cards(house: Node3D, styles: Dictionary) -> void:
 		_rebuild_house(house, {"wing_side": 1 + (side.selected - 1) % 2 if side.selected > 0 else 0,
 			"wing_on_side": side.selected >= 3, "wing_width_m": width.value, "wing_length_m": length.value},
 			"Изменить пристройку дома"))
-	_cards.add_child(apply)
+	panel.add_child(apply)
 
 
 func _draw_room_shell_wall(overlay: Control, camera: Camera3D, layout: Dictionary) -> void:
-	var guide := layout.merged({"level": float(layout.level) + 1.15}, true)
 	var motion: Dictionary = _contour_wall_drag.get("move", {})
 	var points: PackedVector2Array = motion.get("points", layout.points)
 	var selected: int = _contour_wall_drag.get("edge", _contour_edge.get("index", -1))
 	for i in points.size():
-		var a := _contour_world(guide, points[i])
-		var b := _contour_world(guide, points[(i + 1) % points.size()])
+		var a := _contour_world(layout, points[i])
+		var b := _contour_world(layout, points[(i + 1) % points.size()])
 		var color := Color("f18b78") if motion.has("error") else SELECTED if i == selected else OUTLINE
 		_draw_grid_segment(overlay, camera, a, b, color, 3.2 if i == selected else 1.8)
-		_draw_wall_handle(overlay, camera, (a + b) * 0.5, color)
+		if _contour_operation != 1: _draw_wall_handle(overlay, camera, (a + b) * 0.5, color)
+	if _contour_operation == 1 and not _contour_edge.is_empty():
+		var color := SELECTED if _contour_edge.get("error", "").is_empty() else Color("f18b78")
+		_draw_wall_handle(overlay, camera, _contour_world(layout, _contour_edge.point), color)
 
 
 func _house_contour_card(house: Node3D) -> void:
-	var edit := _button("Править контур", "WorkshopCardButton", "GridMap")
+	var edit := _button("Изменить контур", "WorkshopPrimaryButton", "GridMap")
 	edit.name = "EditHouseContour"
 	edit.pressed.connect(_open_house_contour.bind(house))
 	_cards.add_child(edit)
@@ -6558,6 +9854,7 @@ func _open_house_contour(house: Node3D) -> void:
 			return
 		_commit_facade("Открыть общий контур дома", [{"parent": house.get_parent(), "added": edited, "removed": house}])
 	_set_tool("contour")
+	_message("Потяните стену в 3D." if house.has_meta(Rooms.SHELL_META) else "Потяните угол в 3D. Отпустите, чтобы применить контур.")
 
 
 func _house_apron_card(house: Node3D, can_toggle := true) -> void:
@@ -6778,7 +10075,7 @@ func _open_house_interior() -> void:
 
 
 func _house_floors(styles: Dictionary) -> int:
-	if styles.has(Site.CONTOUR): return 2 if styles[Site.CONTOUR].has(Site.UPPER_CONTOUR) else 1
+	if styles.has(Site.CONTOUR): return Site.contour_wall_storeys(styles)
 	return int(styles.get("floors", clampi(int(styles.get("house", 0)), 0, Site.WIDTHS.size() - 1) + 1))
 
 
@@ -6833,49 +10130,43 @@ func _roof_size_cards(house: Node3D) -> void:
 	if roof == null: return
 	var data: Dictionary = roof.get_meta(Facade.Plot.ROOF_META, {})
 	var styles: Dictionary = house.get_meta(Site.STYLES)
-	var selected_shape := Site.roof_shape(styles)
-	var tabs := TabContainer.new()
-	tabs.name = "RoofParameterTabs"
-	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cards.add_child(tabs)
-	var materials := _parameter_tab(tabs, "Материалы")
-	var sizes := _parameter_tab(tabs, "Размеры")
-	var details := _parameter_tab(tabs, "Детали")
-	var color := _choice_card("Цвет кровли", Site.ROOF_TINTS, Site.roof_color_index(styles), materials)
-	color.item_selected.connect(func(index: int): _edit_house_style(index))
-	_roof_texture_card(styles, int(styles.get("roof_texture", 0)), materials)
-	if selected_shape != Site.Layout.ROOF_FLAT:
-		_roof_detail_card(details, "Цвет парапета" if selected_shape == Site.Layout.ROOF_PARAPET else "Цвет карниза", "roof_eave",
-			["По умолчанию", "Тёплый коричневый", "Тёмный коричневый", "Светлый серо-бежевый"], styles)
-	if selected_shape in [Site.Layout.ROOF_GABLE, Site.Layout.ROOF_HIP]:
-		_roof_detail_card(details, "Профиль карниза", "roof_eave_profile", Site.Plot.EAVE_PROFILES, styles)
-	if selected_shape == Site.Layout.ROOF_GABLE:
-		_roof_detail_card(details, "Цвет фронтона", "roof_gable", ["В цвет стены"] + CARDS.wall, styles)
-		var ridge_default := "Как кровля" if int(styles.get("roof_texture", 0)) > 0 else "Без накладки"
-		_roof_detail_card(details, "Конёк", "roof_ridge", [ridge_default] + Site.ROOF_TINTS, styles)
-		if styles.get("corner_offsets_m", PackedVector2Array()).is_empty():
-			_roof_detail_card(details, "Дымоход", "chimney", ["Без дымохода", "Каменный"], styles)
-			if styles.get("chimney", false):
-				_roof_detail_card(details, "Колпак дымохода", "chimney_cap", ["Открытый", "Плоский металлический", "Двускатный"], styles)
-			_roof_detail_card(details, "Балки фронтона", "braces", ["Только обводка", "С раскосами"], styles)
-			_roof_detail_card(details, "Слуховое окно", "dormer", ["Без окна", "Правый скат", "Левый скат"], styles)
-			_roof_detail_card(details, "Окно во фронтоне", "gable_window", ["Без окна", "Переднее"], styles)
-	if house.has_node("WingRoof"):
-		_roof_detail_card(details, "Цвет кровли пристройки", "wing_roof_color", ["Как основная"] + Site.ROOF_TINTS, styles)
 	var overhang: Vector2 = data.get("overhang_axes", Vector2.ONE * float(data.get("overhang", Facade.Plot.ROOF_OVERHANG)))
-	var width := _numeric_card("Свес по ширине", overhang.x, 0.125, 1.25, 0.025, "м", sizes)
-	var depth := _numeric_card("Свес по длине", overhang.y, 0.125, 1.25, 0.025, "м", sizes)
-	var height := _numeric_card("Высота крыши", data.get("height", 1.25), 0.25, 3.0, 0.05, "м", sizes)
+	var width := _numeric_card("Свес по ширине", overhang.x, 0.125, 1.25, 0.025, "м")
+	var depth := _numeric_card("Свес по длине", overhang.y, 0.125, 1.25, 0.025, "м")
+	var height := _numeric_card("Высота крыши", data.get("height", 1.25), 0.25, 3.0, 0.05, "м")
 	width.tooltip_text = "Дополнительная ширина с каждой стороны дома."
 	depth.tooltip_text = "Дополнительная длина спереди и сзади дома."
-	var apply := _button("Применить размеры", "WorkshopCardButton")
+	var apply := _button("Изменить высоту и свесы", "WorkshopCardButton")
 	apply.pressed.connect(func():
 		for field in [width, depth, height]: field.apply()
 		_edit_house_style(Site.roof_color_index(styles), {
 			"roof_overhang_axes": Vector2(width.value, depth.value), "roof_rise_m": height.value}))
-	sizes.add_child(apply)
-	tabs.current_tab = _roof_settings_tab
-	tabs.tab_changed.connect(func(index: int): _roof_settings_tab = index)
+	_cards.add_child(apply)
+
+
+func _legacy_roof_details_cards(house: Node3D, styles: Dictionary) -> void:
+	var selected_shape := Site.roof_shape(styles)
+	var color := _choice_card("Цвет кровли", Site.ROOF_TINTS, Site.roof_color_index(styles))
+	color.item_selected.connect(func(index: int): _edit_house_style(index))
+	_roof_texture_card(styles, int(styles.get("roof_texture", 0)))
+	if selected_shape != Site.Layout.ROOF_FLAT:
+		_roof_detail_card(_cards, "Цвет парапета" if selected_shape == Site.Layout.ROOF_PARAPET else "Цвет карниза", "roof_eave",
+			["По умолчанию", "Тёплый коричневый", "Тёмный коричневый", "Светлый серо-бежевый"], styles)
+	if selected_shape in [Site.Layout.ROOF_GABLE, Site.Layout.ROOF_HIP]:
+		_roof_detail_card(_cards, "Профиль карниза", "roof_eave_profile", Site.Plot.EAVE_PROFILES, styles)
+	if selected_shape == Site.Layout.ROOF_GABLE:
+		_roof_detail_card(_cards, "Цвет фронтона", "roof_gable", ["В цвет стены"] + CARDS.wall, styles)
+		var ridge_default := "Как кровля" if int(styles.get("roof_texture", 0)) > 0 else "Без накладки"
+		_roof_detail_card(_cards, "Конёк", "roof_ridge", [ridge_default] + Site.ROOF_TINTS, styles)
+		if styles.get("corner_offsets_m", PackedVector2Array()).is_empty():
+			_roof_detail_card(_cards, "Дымоход", "chimney", ["Без дымохода", "Каменный"], styles)
+			if styles.get("chimney", false):
+				_roof_detail_card(_cards, "Колпак дымохода", "chimney_cap", ["Открытый", "Плоский металлический", "Двускатный"], styles)
+			_roof_detail_card(_cards, "Балки фронтона", "braces", ["Только обводка", "С раскосами"], styles)
+			_roof_detail_card(_cards, "Слуховое окно", "dormer", ["Без окна", "Правый скат", "Левый скат"], styles)
+			_roof_detail_card(_cards, "Окно во фронтоне", "gable_window", ["Без окна", "Переднее"], styles)
+	if house.has_node("WingRoof"):
+		_roof_detail_card(_cards, "Цвет кровли пристройки", "wing_roof_color", ["Как основная"] + Site.ROOF_TINTS, styles)
 
 
 func _roof_texture_card(styles: Dictionary, selected: int, container: Container = null) -> void:
@@ -6917,16 +10208,19 @@ func _size_cards() -> void:
 			var key: String = spec[0]
 			var field := _numeric_card(spec[1], _custom_house[key], spec[2], spec[3],
 				1.0 if key == "floors" else 0.25, "" if key == "floors" else "м")
+			field.name = "NewHouse" + key.to_pascal_case()
 			field.value_changed.connect(_set_house_size.bind(key))
 	else:
 		for axis in 2:
 			var field := _numeric_card("Ширина участка" if axis == 0 else "Глубина участка",
-				_custom_lot[axis], 4.0, 24.0, 1.0, "м")
+				_custom_lot[axis], Site.LOT_MIN_SIZE, Site.LOT_MAX_SIZE, 1.0, "м")
 			field.value_changed.connect(_set_lot_size.bind(axis))
 
 
 func _set_house_size(value: float, key: String) -> void:
 	_custom_house[key] = value
+	_preview_new_house()
+	_plugin.update_overlays()
 
 
 func _set_lot_size(value: float, axis: int) -> void:
@@ -6940,17 +10234,27 @@ func _set_lot_size(value: float, axis: int) -> void:
 
 
 func _river_cards() -> void:
-	var connected := _scene.get_node_or_null("ConnectedWater")
-	if connected != null and connected.get("prepared_water_path") is String \
-			and not str(connected.get("prepared_water_path")).is_empty():
+	var connected := _scene.get_node_or_null("ConnectedWater") as ConnectedWater
+	var bake_path := ""
+	if connected != null:
+		bake_path = connected.runoff_prepared_path if connected.water_mode == ConnectedWater.WaterMode.GRID else connected.prepared_water_path
+	if not bake_path.is_empty():
 		var bake := _button("Сохранить и запечь воду", "WorkshopCardButton", "Save")
 		bake.name = "BakeNativeWater"
 		bake.tooltip_text = "Сохраняет карту и готовит данные течения и волн в фоне."
 		bake.disabled = _water_bake_pid > 0
 		bake.pressed.connect(_bake_native_water)
 		_cards.add_child(bake)
-	var lake := Watercourse.lake_at(_site, _path_points[0]) if not _path_points.is_empty() else {}
-	var receiving := Watercourse.lake_at(_site, _path_points[-1]) if _path_points.size() >= 2 and _river_link.is_empty() else {}
+	if _path_points.size() >= 2:
+		var fit := _button("Подогнать уровень по берегам", "WorkshopSegmentButton")
+		fit.name = "FitRiverBanks"
+		fit.tooltip_text = "Показывает понижение воды до применения русла. Стыки с озером и каналом сохраняют свой уровень."
+		fit.disabled = not _river_preview.has("axis") or _river_point >= 0
+		fit.pressed.connect(_fit_river_banks)
+		_cards.add_child(fit)
+	var authored_lakes: bool = _river_settings.get("authored_lake_ends", false)
+	var lake := Watercourse.lake_at(_site, _path_points[0], authored_lakes) if not _path_points.is_empty() else {}
+	var receiving := Watercourse.lake_at(_site, _path_points[-1], authored_lakes) if _path_points.size() >= 2 and _river_link.is_empty() else {}
 	var marine_outlet := Watercourse.adjustable_outlet(_site, receiving)
 	for spec in [["width_m", "Ширина", Watercourse.MIN_WIDTH, Watercourse.MAX_WIDTH], ["depth_m", "Глубина", 0.25, 8.0],
 			["shore_m", "Ширина откоса", 0.5, 8.0],
@@ -6980,8 +10284,33 @@ func _river_cards() -> void:
 	if _path_points.size() >= 2:
 		_river_width_point = clampi(_river_width_point, 0, _path_points.size() - 1)
 		_add_path_point_choice(_path_points.size(), _river_width_point, _select_river_width_point)
+		if not _river_id.is_empty():
+			var move := _button("Переместить выбранную точку", "WorkshopSegmentButton")
+			move.pressed.connect(func(): _begin_river_point_move(_river_width_point))
+			_cards.add_child(move)
+		var insert := _button("Вставить точку на русле", "WorkshopSegmentButton", "Add")
+		insert.name = "InsertRiverPoint"
+		insert.toggle_mode = true
+		insert.set_pressed_no_signal(_river_inserting)
+		insert.toggled.connect(func(enabled: bool):
+			_river_inserting = enabled
+			_river_point = -1
+			_message("Щёлкните по линии русла между соседними точками." if enabled else INSTRUCTIONS.river)
+			_plugin.update_overlays())
+		_cards.add_child(insert)
+		if _river_preview.has("point"):
+			var station: Vector2 = _river_preview.point
+			var closest := 0
+			for index in range(1, _path_points.size()):
+				if station.distance_squared_to(_path_points[index]) < station.distance_squared_to(_path_points[closest]):
+					closest = index
+			var select_issue := _button("Выбрать точку у ошибки", "WorkshopSegmentButton")
+			select_issue.pressed.connect(_select_river_width_point.bind(closest))
+			_cards.add_child(select_issue)
 		_add_river_point_width_cards()
 		_add_river_point_level_cards()
+		_add_river_section_cards()
+		_add_starting_water_cards()
 	if _path_points.is_empty() and _pointer.is_finite() and _river_hover_host.begins_with("@/"):
 		var intake := Watercourse.snap(_pointer, _river_targets, _river_hover_host)
 		var opening := Watercourse.stone_end(_site, intake)
@@ -7004,6 +10333,152 @@ func _river_cards() -> void:
 		_cards.add_child(remove)
 
 
+func _add_starting_water_cards() -> void:
+	var controller := _scene.get_node_or_null("ConnectedWater")
+	if _river_id.is_empty() or controller == null or (controller.get("runoff_source") as NodePath).is_empty(): return
+	var preview := _button("Стартовая вода", "WorkshopCardButton", "PlaneMesh")
+	preview.toggle_mode = true
+	preview.set_pressed_no_signal(_starting_water_enabled)
+	preview.toggled.connect(func(enabled: bool):
+		if enabled:
+			_starting_water_enabled = true
+			_refresh_starting_water()
+		else:
+			_close_starting_water()
+		_refresh_cards())
+	_cards.add_child(preview)
+	if not _starting_water_enabled: return
+	var caustics := _button("Настроить каустики", "WorkshopCardButton")
+	caustics.tooltip_text = "Открывает параметры дна у узла ConnectedWater в инспекторе."
+	caustics.pressed.connect(func() -> void:
+		EditorInterface.edit_node(controller)
+		EditorInterface.inspect_object.call_deferred(controller, "runoff_caustic_enabled", true))
+	_cards.add_child(caustics)
+	var ripples := _button("Настроить рябь", "WorkshopCardButton")
+	ripples.tooltip_text = "Открывает рисунки и настройки ряби у узла ConnectedWater в инспекторе."
+	ripples.pressed.connect(func() -> void:
+		EditorInterface.edit_node(controller)
+		EditorInterface.inspect_object.call_deferred(controller, "runoff_normal_ripple_pattern", true))
+	_cards.add_child(ripples)
+	var save := _button("Сохранить профиль", "WorkshopCardButton")
+	save.disabled = not _river_fit_preview.is_empty()
+	if save.disabled: save.tooltip_text = "Подгонка уровня сохраняется через «Применить русло» вместе с выемкой."
+	save.pressed.connect(_save_starting_water)
+	_cards.add_child(save)
+	_starting_water_flow_button = _button("Вернуть профиль" if is_instance_valid(_starting_water) and _starting_water.active else "Пустить течение", "WorkshopCardButton")
+	_starting_water_flow_button.pressed.connect(_toggle_starting_water_flow)
+	_cards.add_child(_starting_water_flow_button)
+
+
+func _close_starting_water() -> void:
+	_starting_water_enabled = false
+	if is_instance_valid(_starting_water): _starting_water.queue_free()
+	_starting_water = null
+	_starting_water_flow_button = null
+
+
+func _queue_starting_water() -> void:
+	if not _starting_water_enabled or _starting_water_pending: return
+	_starting_water_pending = true
+	_refresh_starting_water.call_deferred()
+
+
+func _draft_starting_water(plan: Resource) -> String:
+	var index: int = plan.index_of(_river_id)
+	if index < 0: return "Сначала выбери существующее русло."
+	var region: Dictionary = plan.regions[index]
+	if _path_points != region.points_m: return "Верни точки на прежние места или сначала примени изменение русла."
+	var settings: Dictionary = region.parameters.merged(region.native_water, true)
+	for key in ["point_levels", "point_widths"]:
+		settings[key] = _river_settings.get(key, {}).duplicate()
+	if _river_settings.has("bank_fit"):
+		for key in ["bank_fit", "source_m", "end_m"]: settings[key] = _river_settings[key]
+	else:
+		settings.erase("bank_fit")
+	var profile := Watercourse.starting_profile(region.points_m, settings)
+	if profile.has("error"): return str(profile.error)
+	for key in ["point_levels", "point_widths"]: region.native_water[key] = settings[key]
+	for key in ["bank_fit", "source_m", "end_m"]:
+		if settings.has(key): region.native_water[key] = settings[key]
+		else: region.native_water.erase(key)
+	return ""
+
+
+func _refresh_starting_water() -> void:
+	_starting_water_pending = false
+	if not _starting_water_enabled or not is_instance_valid(_scene) or _site == null: return
+	var plan: Resource = _site.read_plan()
+	var error := _draft_starting_water(plan)
+	if not error.is_empty():
+		_message(error)
+		return
+	var controller := _scene.get_node_or_null("ConnectedWater")
+	if controller == null: return
+	if not is_instance_valid(_starting_water):
+		_starting_water = RunoffGrid.build(controller, _site.map, _scene, plan)
+		if _starting_water == null:
+			_message("Стартовая вода недоступна. Проверь источник и режим Forward+.")
+			return
+		var pending := _starting_water
+		var deadline := Time.get_ticks_msec() + 6000
+		while is_instance_valid(pending) and not pending.initialized and pending.failure.is_empty() and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		if not _starting_water_enabled or not is_instance_valid(pending) or _starting_water != pending: return
+		if not pending.initialized:
+			var reason: String = pending.failure
+			_close_starting_water()
+			_refresh_cards()
+			_message("Предпросмотр не запустился." if reason.is_empty() else reason)
+			return
+		plan = _site.read_plan()
+		if not _draft_starting_water(plan).is_empty(): return
+	if _starting_water.initialized:
+		_starting_water.preview_profiles(RunoffGrid.profiles_for(_site, controller, plan))
+		if is_instance_valid(_starting_water_flow_button): _starting_water_flow_button.text = "Пустить течение"
+		if _river_fit_preview.is_empty():
+			_message("Стартовая вода · измени высоту или ширину точки. Профиль сохраняется вместе с картой.")
+
+
+func _toggle_starting_water_flow() -> void:
+	if not is_instance_valid(_starting_water) or not _starting_water.initialized: return
+	if _starting_water.active:
+		_refresh_starting_water()
+	else:
+		_starting_water.active = true
+		_starting_water_flow_button.text = "Вернуть профиль"
+
+
+func _save_starting_water() -> void:
+	if not _river_fit_preview.is_empty():
+		_message("Подгонку уровня примените вместе с руслом.")
+		return
+	var before: Resource = Site.Plan.read(_site.map)
+	var after: Resource = _site.read_plan()
+	var error := _draft_starting_water(after)
+	if not error.is_empty():
+		_message(error)
+		return
+	var undo := _plugin.get_undo_redo()
+	undo.create_action("Сохранить профиль стартовой воды", UndoRedo.MERGE_DISABLE, _scene)
+	undo.add_do_method(self, "_apply_starting_water_plan", _site.map, after, _river_id)
+	undo.add_undo_method(self, "_apply_starting_water_plan", _site.map, before, _river_id)
+	undo.commit_action()
+	_message("Профиль применён. Ctrl+S сохраняет его в карте.")
+
+
+func _apply_starting_water_plan(map: EmberMapLoader, plan: Resource, id: String) -> void:
+	if not is_instance_valid(map): return
+	map.set_meta(Site.Plan.META, plan)
+	if _site == null or _site.map != map or _river_id != id: return
+	var water: Dictionary = plan.regions[plan.index_of(id)].native_water
+	for key in ["point_levels", "point_widths"]: _river_settings[key] = water.get(key, {}).duplicate()
+	if water.has("bank_fit"): _river_settings.bank_fit = water.bank_fit
+	else: _river_settings.erase("bank_fit")
+	_refresh_river_preview()
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
 func _add_river_point_level_cards() -> void:
 	if _river_width_point <= 0 or _river_width_point >= _path_points.size() - 1: return
 	_river_level_point = _river_width_point
@@ -7014,7 +10489,8 @@ func _add_river_point_level_cards() -> void:
 		var axis: Curve2D = _river_preview.axis
 		var station := axis.get_closest_offset(_path_points[_river_level_point])
 		shore_locked = station >= float(_river_preview.get("sea_station", INF)) - 0.05
-		if not levels.has(_river_level_point) or shore_locked: height = Watercourse.level_at(_river_preview, station)
+		if not levels.has(_river_level_point) or shore_locked or _river_settings.has("bank_fit"):
+			height = Watercourse.level_at(_river_preview, station)
 	var value := _numeric_card("Высота точки", height, -512.0, 512.0, 0.05, "м")
 	value.name = "RiverPointElevation"
 	value.editable = not shore_locked
@@ -7028,6 +10504,7 @@ func _add_river_point_level_cards() -> void:
 
 
 func _change_river_point_level(height: float) -> void:
+	_release_river_bank_fit()
 	var levels: Dictionary = _river_settings.get("point_levels", {})
 	levels[_river_level_point] = height
 	_river_settings.point_levels = levels
@@ -7037,6 +10514,7 @@ func _change_river_point_level(height: float) -> void:
 
 
 func _reset_river_point_level() -> void:
+	_release_river_bank_fit()
 	var levels: Dictionary = _river_settings.get("point_levels", {})
 	levels.erase(_river_level_point)
 	if _river_level_point == _path_points.size() - 2: _river_settings.erase("outlet_m")
@@ -7057,6 +10535,132 @@ func _add_river_point_width_cards() -> void:
 	reset.disabled = not widths.has(_river_width_point)
 	reset.pressed.connect(_reset_river_point_width)
 	_cards.add_child(reset)
+
+
+func _add_river_section_cards() -> void:
+	for spec in [["depth", "Глубина точки", "point_depths", 0.25], ["shore", "Откос у точки", "point_shores", 0.5]]:
+		var kind: String = spec[0]
+		var key: String = spec[2]
+		var values: Dictionary = _river_settings.get(key, {})
+		var value: float = values.get(_river_width_point, _river_settings[kind + "_m"])
+		if _river_preview.has("axis"):
+			var axis: Curve2D = _river_preview.axis
+			value = Watercourse.section_at(_river_preview, kind, axis.get_closest_offset(_path_points[_river_width_point]))
+		var field := _numeric_card(spec[1], value, spec[3], 8.0, 0.05, "м")
+		field.name = ("RiverPoint" + kind.capitalize())
+		field.value_changed.connect(func(next: float):
+			values[_river_width_point] = next
+			_river_settings[key] = values
+			_river_point = -1
+			_refresh_river_preview()
+			_plugin.update_overlays())
+		var reset := _button("Общий профиль точки" if kind == "depth" else "Общий откос точки", "WorkshopSegmentButton")
+		reset.pressed.connect(func():
+			values.erase(_river_width_point)
+			_river_settings[key] = values
+			_river_point = -1
+			_refresh_river_preview()
+			_refresh_cards()
+			_plugin.update_overlays())
+		_cards.add_child(reset)
+
+
+func _river_section_handles() -> Array[Dictionary]:
+	if _river_width_point < 0 or _river_width_point >= _path_points.size() or not _river_preview.has("axis"):
+		return []
+	var axis: Curve2D = _river_preview.axis
+	var station := axis.get_closest_offset(_path_points[_river_width_point])
+	var frame := Site.Math.road_frame(axis, station)
+	var center := frame.origin + _site.origin
+	var right := Vector3(frame.x.x, 0.0, frame.x.y)
+	var surface := Vector3(center.x, Watercourse.level_at(_river_preview, station), center.y)
+	var width := Watercourse.width_at(_river_preview, station)
+	var depth := Watercourse.section_at(_river_preview, "depth", station)
+	var shore := Watercourse.section_at(_river_preview, "shore", station)
+	var handles: Array[Dictionary] = [
+		{"key": "point_widths", "label": "Ширина", "at": surface + right * width * 0.5, "from": surface,
+			"axis": right * 0.5, "value": width, "limits": Vector2(Watercourse.MIN_WIDTH, Watercourse.MAX_WIDTH)},
+		{"key": "point_depths", "label": "Глубина", "at": surface + Vector3.DOWN * depth, "from": surface,
+			"axis": Vector3.DOWN, "value": depth, "limits": Vector2(0.25, 8.0)},
+		{"key": "point_shores", "label": "Откос", "at": surface - right * (width * 0.5 + shore), "from": surface - right * width * 0.5,
+			"axis": -right, "value": shore, "limits": Vector2(0.5, 8.0)},
+	]
+	if _river_width_point > 0 and _river_width_point < _path_points.size() - 1:
+		handles.append({"key": "point_levels", "label": "Уровень воды", "at": surface + Vector3.UP * 0.8,
+			"from": surface, "axis": Vector3.UP, "value": surface.y, "limits": Vector2(-512.0, 512.0)})
+	return handles
+
+
+func _river_control_position(index: int) -> Vector3:
+	var point := _path_points[index] + _site.origin
+	var level: float = lerpf(_river_settings.source_m, _river_settings.end_m,
+		float(index) / maxi(1, _path_points.size() - 1))
+	level = float(_river_settings.get("point_levels", {}).get(index, level))
+	if _river_preview.has("axis"):
+		var axis: Curve2D = _river_preview.axis
+		level = Watercourse.level_at(_river_preview, axis.get_closest_offset(_path_points[index]))
+	return Vector3(point.x, level, point.y)
+
+
+func _pick_river_point_handle(camera: Camera3D, event: InputEvent) -> bool:
+	if not _plain_point_click(event) or _river_inserting or not _river_section_drag.is_empty(): return false
+	var points := PackedVector3Array()
+	for index in _path_points.size(): points.append(_river_control_position(index))
+	var index := _point_handle_at(camera, points, event.position, 9.0)
+	if index < 0: return false
+	_select_river_width_point(index)
+	if not _river_id.is_empty() and event.double_click: _begin_river_point_move(index)
+	else: _message("Точка %d. Её параметры справа." % (index + 1))
+	return true
+
+
+func _begin_river_point_move(index: int) -> void:
+	_river_inserting = false
+	_river_point = index
+	_refresh_cards()
+	_message("Щёлкните по новому месту точки %d." % (index + 1))
+	_plugin.update_overlays()
+
+
+func _river_section_input(camera: Camera3D, event: InputEvent) -> bool:
+	if not _river_section_drag.is_empty():
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_river_section_drag.clear()
+		elif event is InputEventMouseMotion:
+			var axis: Vector2 = _river_section_drag.screen_axis
+			var delta: Vector2 = event.position - _river_section_drag.pixel
+			var limits: Vector2 = _river_section_drag.limits
+			_river_section_drag.next = clampf(snappedf(_river_section_drag.value + delta.dot(axis) / axis.length_squared(), 0.05), limits.x, limits.y)
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			var key: String = _river_section_drag.key
+			if key == "point_levels": _release_river_bank_fit()
+			var values: Dictionary = _river_settings.get(key, {})
+			values[_river_width_point] = _river_section_drag.next
+			_river_settings[key] = values
+			_river_section_drag.clear()
+			_river_point = -1
+			_refresh_river_preview()
+			_refresh_cards()
+		else:
+			return false
+		_plugin.update_overlays()
+		return true
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT \
+			or _river_inserting or event.shift_pressed or event.alt_pressed or event.is_command_or_control_pressed() \
+			or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		return false
+	var nearest := 12.0
+	for handle in _river_section_handles():
+		var at: Vector3 = handle.at
+		if camera.is_position_behind(at): continue
+		var pixel := camera.unproject_position(at)
+		var distance := pixel.distance_to(event.position)
+		if distance >= nearest: continue
+		var screen_axis := camera.unproject_position(at + Vector3(handle.axis)) - pixel
+		if screen_axis.length_squared() < 4.0: continue
+		nearest = distance
+		_river_section_drag = handle.merged({"pixel": event.position, "screen_axis": screen_axis, "next": handle.value})
+	return not _river_section_drag.is_empty()
 
 
 func _river_point_width() -> float:
@@ -7107,8 +10711,15 @@ func _bake_native_water() -> void:
 		return
 	var log := ProjectSettings.globalize_path("user://native-water-%s.log" % str(Time.get_ticks_usec()))
 	var root_path := ProjectSettings.globalize_path("res://")
-	var args := PackedStringArray(["--headless", "--path", root_path, "--log-file", log,
-		"--script", "res://tools/prepare_native_water.gd", "--", "bake-water",
+	var water := scene.get_node_or_null("ConnectedWater") as ConnectedWater
+	var runoff := water != null and water.water_mode == ConnectedWater.WaterMode.GRID
+	var args := PackedStringArray(["--path", root_path, "--log-file", log])
+	if runoff:
+		args.append_array(["--rendering-method", "forward_plus", "--resolution", "640x360", "--disable-vsync"])
+	else:
+		args.append("--headless")
+	args.append_array(["--script", "res://tools/prepare_native_water.gd", "--",
+		"bake-runoff" if runoff else "bake-water",
 		"--map=" + scene.scene_file_path, "--ember-library-check=water-preparation"])
 	_water_bake_pid = OS.create_process(OS.get_executable_path(), args, false)
 	if _water_bake_pid < 0:
@@ -7128,11 +10739,57 @@ func _bake_native_water() -> void:
 
 
 func _river_value_changed(value: float, key: String) -> void:
+	if key in ["source_m", "end_m"]: _release_river_bank_fit()
 	_river_settings[key] = value
 	_refresh_river_preview()
 	if key == "width_m" and _river_width_point >= 0 and _river_width_point < _path_points.size():
 		var field := _cards.find_child("RiverPointWidth", true, false) as SpinBox
 		if field != null: field.set_value_no_signal(_river_point_width())
+	_plugin.update_overlays()
+
+
+func _water_level_cards() -> void:
+	var sea := Watercourse.sea_level_target(_site)
+	var open_sea := _button("Море", "WorkshopSegmentButton")
+	open_sea.name = "SelectSeaLevel"
+	open_sea.disabled = sea.is_empty()
+	open_sea.pressed.connect(_select_water_level.bind(sea))
+	_cards.add_child(open_sea)
+	var lakes := Watercourse.level_lakes(_site)
+	var lake := _button("Озеро" if lakes.size() == 1 else "Выбрать озеро в 3D", "WorkshopSegmentButton")
+	lake.name = "SelectLakeLevel"
+	lake.disabled = lakes.is_empty()
+	lake.pressed.connect(func():
+		if lakes.size() == 1:
+			var mesh := lakes[0]
+			var bounds := mesh.get_aabb()
+			var center := mesh.to_global(bounds.get_center())
+			var target := Watercourse._mesh_lake_at(_site, mesh, _site.coords(center))
+			if not target.is_empty():
+				_select_water_level(target)
+				return
+		_water_level_target = {}
+		_water_level_preview = {}
+		_refresh_cards()
+		_message("Щёлкните по поверхности нужного озера.")
+		_plugin.update_overlays())
+	_cards.add_child(lake)
+	if _water_level_target.is_empty(): return
+	var surface := _site.props.get_node_or_null(_water_level_target.path)
+	var title := "Море" if surface == _site.terrain else "Озеро"
+	_tool_dock.set_target("Уровень воды", title)
+	var level := _numeric_card("Высота воды", _water_level_value, -512.0, 512.0, 0.05, "м")
+	level.value_changed.connect(_preview_water_level)
+	var apply := _button("Применить уровень", "WorkshopCardButton", "PlaneMesh")
+	apply.pressed.connect(_commit_water_level)
+	_cards.add_child(apply)
+
+
+func _select_water_level(target: Dictionary) -> void:
+	_water_level_target = target
+	_water_level_value = target.level
+	_refresh_cards()
+	_preview_water_level(_water_level_value)
 	_plugin.update_overlays()
 
 
@@ -7254,10 +10911,10 @@ func _river_click(point: Vector2) -> void:
 				_river_width_point = index
 				_river_level_point = index if index > 0 and index < _path_points.size() - 1 else -1
 				_refresh_cards()
-				_message("Укажите новое место точки или задайте её высоту или ширину снизу.")
+				_message("Укажите новое место точки или задайте её высоту или ширину справа.")
 				_plugin.update_overlays()
 				return
-		_message("Выберите одну из отмеченных точек русла.")
+		_message("Выберите точку русла или щёлкните по линии с Ctrl, чтобы вставить точку.")
 		return
 	if _path_points.is_empty():
 		var source := _site.sample(point)
@@ -7265,7 +10922,7 @@ func _river_click(point: Vector2) -> void:
 			_message("Выберите точку истока на Terrain3D.")
 			return
 		var height: float = float(source.position.y) - 0.25
-		var lake := Watercourse.lake_at(_site, point)
+		var lake := Watercourse.lake_at(_site, point, true)
 		if _river_hover_host.begins_with("@/"):
 			var intake := Watercourse.snap(point, _river_targets, _river_hover_host)
 			var opening := Watercourse.stone_end(_site, intake)
@@ -7278,10 +10935,13 @@ func _river_click(point: Vector2) -> void:
 				point = intake.point
 				lake = {"level": intake.level}
 		_river_settings.source_m = lake.get("level", snappedf(height + _site.props.global_position.y, 0.05))
+		_river_settings.authored_lake_ends = true
 		_river_settings.end_m = _river_settings.source_m
 		_river_settings.erase("outlet_m")
 		_river_settings.erase("point_levels")
 		_river_settings.erase("point_widths")
+		_river_settings.erase("point_depths")
+		_river_settings.erase("point_shores")
 		_path_points.append(point)
 		_refresh_cards()
 		_message("Исток · %.2f м. Поставьте следующую точку." % lake.level if not lake.is_empty()
@@ -7291,6 +10951,7 @@ func _river_click(point: Vector2) -> void:
 		_message("Enter применяет русло. Backspace удаляет последнюю точку.")
 		return
 	var at_end := _river_id.is_empty() or _river_point == _path_points.size() - 1
+	if at_end or _river_point == 0: _river_settings.authored_lake_ends = true
 	var join := _snap_river_mouth(point) if at_end else {}
 	point = join.get("point", point)
 	if _river_id.is_empty():
@@ -7309,6 +10970,34 @@ func _river_click(point: Vector2) -> void:
 	_refresh_river_preview()
 	_refresh_cards()
 	_plugin.update_overlays()
+
+
+func _insert_river_point(pointer: Vector2) -> void:
+	if _path_points.size() < 2 or _path_points.size() >= 32: return
+	var nearest := 2.25
+	var insert := -1
+	var at := Vector2.INF
+	for index in range(1, _path_points.size()):
+		var start := _path_points[index - 1]
+		var end := _path_points[index]
+		var point := Geometry2D.get_closest_point_to_segment(pointer, start, end)
+		var distance := point.distance_squared_to(pointer)
+		if distance >= nearest or minf(point.distance_to(start), point.distance_to(end)) < 1.0: continue
+		nearest = distance
+		insert = index
+		at = point
+	if insert < 0:
+		_message("Щёлкните ближе к линии, оставив хотя бы 1 м до соседних точек.")
+		return
+	_path_points.insert(insert, at)
+	_river_inserting = false
+	for key in ["point_levels", "point_widths", "point_depths", "point_shores"]:
+		var prior: Dictionary = _river_settings.get(key, {})
+		var shifted := {}
+		for index in prior:
+			shifted[index + 1 if index >= insert else index] = prior[index]
+		_river_settings[key] = shifted
+	_select_river_width_point(insert)
 
 
 func _select_river(point: Vector2) -> void:
@@ -7340,6 +11029,7 @@ func _edit_picked_water(target: Dictionary) -> void:
 	var river: Dictionary = plan.regions[index]
 	var heights: Dictionary = river.get("native_water", {})
 	if heights.is_empty(): return
+	_river_fit_preview = {}
 	_river_id = river.id
 	_river_targets = Watercourse.edit_targets(_site, plan, _river_id)
 	_path_points = river.points_m.duplicate()
@@ -7349,9 +11039,12 @@ func _edit_picked_water(target: Dictionary) -> void:
 		"shore_m": river.parameters.get("shore_m", Watercourse.BANK),
 		"source_m": heights.source_m, "end_m": heights.end_m,
 		"flow": river.parameters.get("flow", Site.Math.RIVER_DEFAULTS.flow)}
+	if heights.get("authored_lake_ends", false): _river_settings.authored_lake_ends = true
 	if heights.has("outlet_m"): _river_settings.outlet_m = heights.outlet_m
+	if heights.has("bank_fit"): _river_settings.bank_fit = heights.bank_fit
 	if heights.has("point_levels"): _river_settings.point_levels = heights.point_levels.duplicate()
-	if heights.has("point_widths"): _river_settings.point_widths = heights.point_widths.duplicate()
+	for key in ["point_widths", "point_depths", "point_shores"]:
+		if heights.has(key): _river_settings[key] = heights[key].duplicate()
 	_refresh_river_preview()
 	_refresh_cards()
 	_message("Щёлкните по точке русла, затем по её новому месту. Enter применяет изменения.")
@@ -7373,7 +11066,61 @@ func _snap_river_mouth(point: Vector2) -> Dictionary:
 	return Watercourse.snap(point, candidates, _river_hover_host)
 
 
+func _fit_river_banks() -> void:
+	if not _river_preview.has("axis") or _river_point >= 0: return
+	var existing := _site.find_piece(Watercourse.TAG, _river_id)
+	var heights := {}
+	if existing != null:
+		var previous: Array[Node3D] = [existing]
+		for branch: Dictionary in Watercourse.dependents(_site.read_plan(), _river_id):
+			var node := _site.find_piece(Watercourse.TAG, branch.id)
+			if node != null: previous.append(node)
+		var restored := Watercourse._restore_cuts(_site.terrain, previous, true)
+		if restored.has("error"):
+			_message(restored.error)
+			return
+		heights = restored.heights
+	var fit := Watercourse.fit_to_banks(_site, _river_preview, heights)
+	if fit.has("error"):
+		_river_preview.merge(fit, true)
+		_message(fit.error)
+		_plugin.update_overlays()
+		return
+	if fit.is_empty():
+		_message("Уровень уже помещается между берегами.")
+		return
+	var before := _river_preview
+	var original := _river_settings.duplicate(true)
+	var original_fit := _river_fit_preview
+	_river_settings.merge(fit, true)
+	_river_fit_preview = {"previous": before, "points": _path_points.duplicate(), "heights": heights}
+	_refresh_river_preview()
+	if _river_preview.has("error"):
+		var reason: String = _river_preview.error
+		_river_settings = original
+		_river_fit_preview = original_fit
+		_refresh_river_preview()
+		_message(reason)
+	_refresh_cards()
+	_plugin.update_overlays()
+
+
+func _release_river_bank_fit() -> void:
+	if not _river_settings.erase("bank_fit"): return
+	_river_fit_preview = {}
+	if not _river_preview.has("axis"): return
+	var axis: Curve2D = _river_preview.axis
+	var levels := {}
+	for index in range(1, _path_points.size() - 1):
+		var station := axis.get_closest_offset(_path_points[index])
+		if station < float(_river_preview.get("sea_station", INF)) - 0.05:
+			levels[index] = Watercourse.level_at(_river_preview, station)
+	_river_settings.point_levels = levels
+
+
 func _refresh_river_preview(moving_point := false) -> void:
+	if not _river_fit_preview.is_empty() and _river_fit_preview.points != _path_points:
+		_river_fit_preview = {}
 	_river_preview = {}
 	_refresh_river_cursor()
 	if _path_points.size() < 2:
@@ -7387,16 +11134,20 @@ func _refresh_river_preview(moving_point := false) -> void:
 			join = _snap_river_mouth(_pointer)
 			points[_river_point] = join.get("point", _pointer)
 	if not join.is_empty(): points[-1] = join.point
-	var draft := {"points_m": points, "parameters": _river_settings, "native_water": {"source_host": _river_source_host},
+	var settings := _river_settings
+	if moving_point and _river_point in [0, points.size() - 1]:
+		settings = settings.merged({"authored_lake_ends": true}, true)
+	var draft := {"points_m": points, "parameters": settings, "native_water": {"source_host": _river_source_host},
 		"river_join": {"host": join.target.id, "fraction": join.fraction} if not join.is_empty() else {}}
 	_river_preview = Watercourse.record_profile(_site, draft, _river_targets)
 	if not _river_preview.has("error"):
 		var plan := _site.read_plan()
-		var bank := Geometry2D.offset_polygon(_river_preview.outline, _river_preview.shore, Geometry2D.JOIN_ROUND)
-		if bank.size() == 1:
-			var error := Watercourse.conflict(_site, plan, bank[0], _river_preview)
-			if error.is_empty() and not moving_point: error = Watercourse._check_bank_support(_site, _river_preview, {})
-			if not error.is_empty(): _river_preview.error = error
+		var bank := Watercourse.protected_bank(_river_preview)
+		if not bank.is_empty():
+			var issue := Watercourse.conflict_detail(_site, plan, bank, _river_preview)
+			if issue.is_empty() and not moving_point:
+				issue = Watercourse._bank_support_issue(_site, _river_preview, _river_fit_preview.get("heights", {}), {})
+			_river_preview.merge(issue, true)
 		if not _river_id.is_empty() and not _river_preview.has("error"):
 			var branches := Watercourse.dependent_preview(_site, plan, _river_id, _river_preview)
 			_river_preview.branches = branches.profiles
@@ -7406,11 +11157,18 @@ func _refresh_river_preview(moving_point := false) -> void:
 		status = "Примыкание · уровень %.2f м · Enter применяет." % float(join.level)
 	elif Watercourse.adjustable_outlet(_site, _river_preview.get("receiving_lake", {})):
 		status = "Стык с морем на %.2f м · Enter применяет." % float(_river_preview.finish)
+	elif _river_preview.get("same_lake", false):
+		status = "Русло возвращается в исходное озеро на уровне %.2f м · Enter применяет." % float(_river_preview.finish)
 	elif not _river_preview.get("receiving_lake", {}).is_empty():
 		status = "Впадение в озеро · уровень %.2f м · Enter применяет." % float(_river_preview.finish)
 	if not _river_preview.get("branches", []).is_empty():
 		status = "Притоков в предпросмотре: %d · Enter применяет всю правку." % _river_preview.branches.size()
+	if not _river_fit_preview.is_empty() and not moving_point:
+		status = "Голубая линия — новый уровень. Enter применяет, Esc сбрасывает."
+	var fit := _cards.find_child("FitRiverBanks", true, false) as Button
+	if fit != null: fit.disabled = not _river_preview.has("axis") or _river_point >= 0
 	_message(_river_preview.get("error", status))
+	_queue_starting_water()
 
 
 func _commit_river(remove: bool) -> void:
@@ -7431,14 +11189,19 @@ func _commit_river(remove: bool) -> void:
 		region.parameters.flow = _river_settings.flow
 		region.parameters.shore_m = _river_settings.shore_m
 		region.native_water = {"source_m": _river_settings.source_m, "end_m": _river_settings.end_m}
+		if _river_settings.get("authored_lake_ends", false): region.native_water.authored_lake_ends = true
 		if _river_settings.has("outlet_m"): region.native_water.outlet_m = _river_settings.outlet_m
+		if _river_settings.has("bank_fit"): region.native_water.bank_fit = _river_settings.bank_fit
 		if _river_settings.has("point_levels"): region.native_water.point_levels = _river_settings.point_levels.duplicate()
-		if _river_settings.has("point_widths"): region.native_water.point_widths = _river_settings.point_widths.duplicate()
+		for key in ["point_widths", "point_depths", "point_shores"]:
+			if _river_settings.has(key): region.native_water[key] = _river_settings[key].duplicate()
 		if not _river_source_host.is_empty(): region.native_water.source_host = _river_source_host
 		region.river_join = _river_link.duplicate()
 	var staged := Watercourse.stage_edit(_site, plan, region, remove)
 	if staged.has("error"):
+		_river_preview.merge(staged, true)
 		_message(staged.error)
+		_plugin.update_overlays()
 		return
 	var before: Resource = Site.Plan.read(_site.map)
 	var old_origin: Variant = _site.map.get_meta(Site.ORIGIN, null) if _site.map.has_meta(Site.ORIGIN) else null
@@ -7637,6 +11400,19 @@ func _road_point_input(camera: Camera3D, event: InputEventMouse) -> int:
 		_move_road_point(camera, event.position)
 		_finish_road_drag(plan)
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	var widths := _canal_width_handles(axis, canal)
+	var width_handle := _point_handle_at(camera, widths, event.position)
+	if width_handle >= 0:
+		var start := _road_drag_ground(camera, event.position, canal)
+		if not start.is_finite(): return EditorPlugin.AFTER_GUI_INPUT_STOP
+		_canal_feedback = {}
+		_road_drag = {"index": _corner_index, "road": road.duplicate(true), "plan": plan,
+			"points": points, "original": points, "canal": canal, "start": start, "error": "",
+			"width_origin": widths[0].distance_to(widths[1]),
+			"width_direction": Vector2(widths[1].x - widths[0].x, widths[1].z - widths[0].z).normalized()
+				* (-1.0 if width_handle == 0 else 1.0)}
+		_message("Тяните край воды · отпустите для применения · Esc отменяет.")
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	var junctions := _road_junctions(plan, road.get("id", ""))
 	var markers := PackedVector3Array()
 	for junction in junctions: markers.append(_road_handle_position(junction.point, null))
@@ -7660,6 +11436,7 @@ func _road_point_input(camera: Camera3D, event: InputEventMouse) -> int:
 			_corner_index = handle
 			_corner_preview = NAN
 			_road_width_preview = NAN
+			_canal_feedback = {}
 			_refresh_cards()
 			_road_drag = {"index": handle, "road": road.duplicate(true), "plan": plan, "start": ground,
 				"points": points.duplicate(), "original": points.duplicate(), "canal": canal,
@@ -7672,6 +11449,7 @@ func _road_point_input(camera: Camera3D, event: InputEventMouse) -> int:
 		_corner_index = -1
 		_corner_preview = NAN
 		_road_width_preview = NAN
+		_canal_feedback = {}
 		_refresh_cards()
 		var picked_canal := _editable_canal(_selected)
 		_message("Перетащите точку общей оси канала." if picked_canal != null else
@@ -7777,16 +11555,17 @@ func _construction_hit(ray: Vector3, direction: Vector3, limit: float) -> Dictio
 		var quay := Levels.pick_quay_surface(_site, ray, direction, ground, limit)
 		if quay.is_finite() and quay != ground:
 			hit = {"position": quay, "kind": "Настил", "normal": Vector3.UP}
-	if _tool in ["road", "curve", "branch", "bridge", "road_points"]:
+	if _tool in ["road", "curve", "branch", "bridge", "road_points", "map_passage", "roadside"]:
 		var end := ray + direction * limit
 		var world := _site.props.get_world_3d()
 		var physical := world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(ray, end, 1))
 		var node := physical.get("collider") as Node
 		while node != null and node != _site.props:
-			if node.has_meta(Site.ROAD):
+			if node.has_meta(Site.ROAD) or (_tool == "map_passage" and physical.normal.y > 0.55):
 				var at: Vector3 = physical.position
 				if hit.is_empty() or ray.distance_squared_to(at) <= ray.distance_squared_to(hit.position) + 0.01:
-					hit = {"position": at, "normal": physical.normal, "kind": "Дорога", "road": node.get_meta(Site.ROAD)}
+					var id: String = node.get_meta(Site.ROAD, "")
+					hit = {"position": at, "normal": physical.normal, "kind": "Настил" if id.is_empty() else "Дорога", "road": id}
 				break
 			node = node.get_parent()
 	if _tool == "traversal":
@@ -7868,8 +11647,9 @@ func _set_grid_snap(value: bool) -> void:
 
 
 func _map_grid_step() -> float:
+	if _lot_uses_corners(): return 1.0
 	if _mode == 0 and _tool in FREE_MAP_TOOLS and not _snap_map_grid: return 0.0
-	return 0.25 if _tool in TERRACE_TOOLS or _tool in ["river", "hedge", "basement_entry"] else 0.5
+	return 0.25 if _tool in TERRACE_TOOLS or _tool in ["river", "basement_entry"] else 0.5
 
 
 func _show_road_point_cursor(at: Vector3, step: float, error := "") -> void:
@@ -7904,12 +11684,21 @@ func _road_grid_anchor() -> void:
 		if target.is_empty() and _tool == "branch":
 			_surface_cursor.error = "Выберите главную дорогу"
 			return
-	elif _tool == "branch" or (_tool == "curve" and _road_span_toggle.button_pressed):
-		target = _road_finish_anchor(_pointer, [_path_join.get("host", "")])
+	elif not points.is_empty():
+		var span := _tool == "curve" and _road_span_toggle.button_pressed
+		target = _road_placement_finish(_pointer, _snap_road_point(_pointer), span)
 	if not target.is_empty():
-		_move_grid_to_map_anchor(target.point, "Дорога", true)
+		var label: String = target.get("label", "Дорога")
+		var occupied: bool = target.get("occupied", false)
+		var edit_end := points.is_empty() and _tool == "curve" and not _separate_segment and not _road_span_toggle.button_pressed
+		if edit_end: label = "Править дорогу" if occupied else "Продлить дорогу"
+		_move_grid_to_map_anchor(target.point, label, true)
 		_grid_on_linked_road(str(target.get("anchor_road", target.get("host", ""))))
-		if target.get("occupied", false): _surface_cursor.error = "Этот конец дороги занят"
+		if target.has("error"): _surface_cursor.error = target.error
+		elif not points.is_empty() and not _road_support_error.is_empty(): _surface_cursor.error = _road_support_error
+		elif occupied and not edit_end: _surface_cursor.error = "Этот конец дороги занят"
+	elif points.is_empty() and _tool == "curve" and _surface_cursor.has("road"):
+		_surface_cursor.kind = "Править дорогу"
 	elif _tool in ["curve", "branch", "parallel"]:
 		var snapped := _snap_road_point(_pointer)
 		if snapped != _pointer: _move_grid_to_map_anchor(snapped, str(_surface_cursor.kind), false)
@@ -7977,9 +11766,9 @@ func _level_pointer_height(hit: Dictionary, point: Vector2) -> Vector3:
 	return _site.global_surface(point) if point.is_finite() else Vector3.INF
 
 
-func _point_handle_at(camera: Camera3D, handles: PackedVector3Array, pixel: Vector2) -> int:
+func _point_handle_at(camera: Camera3D, handles: PackedVector3Array, pixel: Vector2, radius := 13.0) -> int:
 	var closest := -1
-	var distance := 13.0
+	var distance := radius
 	for index in handles.size():
 		var at := handles[index]
 		if not at.is_finite() or camera.is_position_behind(at): continue
@@ -8003,6 +11792,21 @@ func _move_road_point(camera: Camera3D, pixel: Vector2) -> void:
 	var saved: PackedVector2Array = _road_drag.original
 	var canal: Path3D = _road_drag.canal
 	var point := _road_drag_ground(camera, pixel, canal, _road_drag.get("height", INF))
+	if _road_drag.has("width_origin"):
+		if not point.is_finite(): return
+		var delta: Vector2 = point - _road_drag.start
+		var direction: Vector2 = _road_drag.width_direction
+		var minimum := 5.0 * Canal.WATER_WIDTH_FRACTION
+		var maximum := Site.Math.MAX_BANK_GAP * Canal.WATER_WIDTH_FRACTION
+		var width := clampf(snappedf(float(_road_drag.width_origin) + 2.0 * delta.dot(direction), 0.05), minimum, maximum)
+		if is_equal_approx(width, _road_width_preview): return
+		_road_width_preview = width
+		_canal_feedback = {}
+		var field := _cards.find_child("PathPointWidth", true, false) as SpinBox
+		if field != null: field.set_value_no_signal(width)
+		_queue_road_drag_preview()
+		_plugin.update_overlays()
+		return
 	var draft := saved.duplicate()
 	var finish := {}
 	var error := "Выберите сухую поверхность Terrain3D."
@@ -8036,16 +11840,40 @@ func _move_road_point(camera: Camera3D, pixel: Vector2) -> void:
 	_road_drag.error = error
 	_road_drag.erase("dependencies")
 	_refresh_road_grade()
-	if not _road_preview_pending:
-		_road_preview_pending = true
-		get_tree().create_timer(0.12).timeout.connect(_refresh_road_drag_preview)
+	_queue_road_drag_preview()
 	_message(error if not error.is_empty() else ("Тяните перекрёсток · отпустите для применения · Esc отменяет."
 		if _road_drag.has("junction") else "Тяните точку · отпустите для применения · Esc отменяет."))
 	_plugin.update_overlays()
 
 
+func _queue_road_drag_preview() -> void:
+	if _tool == "road_points" and _editable_canal(_selected) != null:
+		_canal_preview_timer.start()
+		return
+	if _road_preview_pending: return
+	_road_preview_pending = true
+	get_tree().create_timer(0.12).timeout.connect(_refresh_road_drag_preview)
+
+
 func _refresh_road_drag_preview() -> void:
 	_road_preview_pending = false
+	if _active and _tool == "road_points" and _road_drag.is_empty() and not _canal_street_widths.is_empty():
+		var canal := _editable_canal(_selected)
+		if canal != null:
+			var guide := _canal_guide(_site.read_plan(), canal)
+			_canal_feedback = _preview_canal_axis(canal, guide.points_m, PackedFloat32Array(), _canal_street_widths)
+			_message(_canal_feedback.get("error", "Проверьте кромки улиц. Стыки будут проверены при применении."))
+			_plugin.update_overlays()
+		return
+	if _active and _tool == "road_points" and is_finite(_road_width_preview) and _corner_index >= 0:
+		var canal := _editable_canal(_selected)
+		if canal != null:
+			var guide := _canal_guide(_site.read_plan(), canal)
+			if not guide.is_empty() and _corner_index < guide.points_m.size():
+				_canal_feedback = _preview_canal_axis(canal, guide.points_m, _canal_gaps(guide, _road_width_preview))
+				_message(_canal_feedback.get("error", "Отпустите ручку или примените ширину справа."))
+				_plugin.update_overlays()
+			return
 	if _road_drag.is_empty() or not _road_drag.error.is_empty() or (_road_drag.points == _road_drag.original and _road_drag.get("finish", {}).is_empty()):
 		return
 	var plan := Site.Plan.read(_site.map)
@@ -8056,10 +11884,10 @@ func _refresh_road_drag_preview() -> void:
 	if _road_drag.has("junction"):
 		staged = _stage_junction(_road_drag)
 	elif canal != null:
-		staged = _stage_canal_axis(canal, _road_drag.points)
+		staged = _preview_canal_axis(canal, _road_drag.points)
 	else:
 		staged = _stage_road(_road_drag.points, id, {}, true, PackedFloat32Array(), _road_drag.get("finish", {}))
-	_road_drag.dependencies = staged if staged.has("error") else _road_dependency_preview(staged)
+	_road_drag.dependencies = staged if canal != null or staged.has("error") else _road_dependency_preview(staged)
 	var error: String = _road_drag.dependencies.get("error", "")
 	if not error.is_empty():
 		_message(error)
@@ -8095,11 +11923,19 @@ func _road_dependency_preview(staged: Dictionary) -> Dictionary:
 
 
 func _finish_road_drag(plan: Resource) -> void:
+	_canal_preview_timer.stop()
 	var draft := _road_drag
 	_road_drag = {}
 	var index: int = plan.index_of(draft.road.id) if plan != null else -1
 	if plan != draft.plan or index < 0 or plan.regions[index] != draft.road:
 		_message("План изменился. Выберите точку заново.")
+	elif draft.has("width_origin"):
+		if is_finite(_road_width_preview) and absf(_road_width_preview - float(draft.width_origin)) >= 0.025:
+			_apply_path_width(_road_width_preview)
+		else:
+			_road_width_preview = NAN
+			_canal_feedback = {}
+			_refresh_cards()
 	elif not draft.error.is_empty():
 		_message(draft.error)
 	elif draft.points == draft.original and draft.get("finish", {}).is_empty():
@@ -8114,6 +11950,7 @@ func _finish_road_drag(plan: Resource) -> void:
 	elif draft.canal != null:
 		var staged := _stage_canal_axis(draft.canal, draft.points)
 		if staged.has("error"):
+			_canal_feedback = staged
 			_message(staged.error)
 		else:
 			_commit_road_plan("Сдвинуть точку канала", staged.plan, staged.roads, staged.changes, staged.patch)
@@ -8125,6 +11962,10 @@ func _finish_road_drag(plan: Resource) -> void:
 
 
 func _cancel_road_drag() -> void:
+	_canal_preview_timer.stop()
+	if _road_drag.has("width_origin"):
+		_road_width_preview = NAN
+		_canal_feedback = {}
 	_road_drag.clear()
 	_road_point_hover = -1
 	_refresh_road_grade()
@@ -8144,7 +11985,7 @@ func _draw_road_points(overlay: Control, camera: Camera3D) -> void:
 	var canal := _editable_canal(road.id)
 	var guide := _canal_guide(plan, canal) if canal != null else {}
 	var points: PackedVector2Array = _road_drag.get("points", guide.get("points_m", road.points_m))
-	var dependencies: Dictionary = _road_drag.get("dependencies", {})
+	var dependencies: Dictionary = _road_drag.get("dependencies", _canal_feedback if canal != null else {})
 	var error: String = dependencies.get("error", _road_drag.get("error", ""))
 	var valid := error.is_empty() and not _road_passage.has("error")
 	var color := SELECTED if valid else Color("f18b78")
@@ -8154,14 +11995,18 @@ func _draw_road_points(overlay: Control, camera: Camera3D) -> void:
 		var axis := Site.Math.path_curve(points)
 		if valid and points == guide.get("points_m"):
 			axis = Site.Math.road_curve(guide)
-		elif valid and dependencies.get("axis") != null:
+		elif dependencies.get("axis") != null:
 			axis = dependencies.axis
 		_draw_canal_line(overlay, camera, axis.get_baked_points(), canal, color)
-		if is_finite(_road_width_preview) and _corner_index >= 0 and _corner_index < points.size():
-			var point := points[_corner_index]
-			var frame := Site.Math.road_frame(axis, axis.get_closest_offset(point))
-			var half := frame.x * _road_width_preview * 0.5
-			_draw_canal_line(overlay, camera, PackedVector2Array([point - half, point + half]), canal, OUTLINE)
+		_draw_canal_streets(overlay, camera, canal, plan, dependencies.get("bank_outlines", {}))
+		var width_handles := _canal_width_handles(guide, canal)
+		if width_handles.size() == 2:
+			_draw_grid_segment(overlay, camera, width_handles[0], width_handles[1], color, 2.0)
+			for at in width_handles:
+				if not camera.is_position_behind(at):
+					var pixel := camera.unproject_position(at)
+					overlay.draw_rect(Rect2(pixel - Vector2(6, 6), Vector2(12, 12)), Color("24312b"))
+					overlay.draw_rect(Rect2(pixel - Vector2(4, 4), Vector2(8, 8)), color)
 	else:
 		_draw_road_line(overlay, camera, preview, color, preview.has("corner_radii_m") or not profile.is_empty(), profile)
 	_draw_grade_warnings(overlay, camera)
@@ -8171,7 +12016,8 @@ func _draw_road_points(overlay: Control, camera: Camera3D) -> void:
 		for shore: PackedVector2Array in dependencies.get("water", []):
 			_draw_canal_line(overlay, camera, shore, canal, Color("9cdfff"))
 	var handles := _road_edit_handles(preview, points, canal)
-	var junctions := _road_junctions(plan, road.id)
+	var junctions: Array[Dictionary] = []
+	if canal == null: junctions = _road_junctions(plan, road.id)
 	for i in handles.size():
 		var at := handles[i]
 		if not at.is_finite() or camera.is_position_behind(at): continue
@@ -8263,13 +12109,51 @@ func _road_handle_position(point: Vector2, canal: Path3D, lift := 0.0) -> Vector
 	return Vector3(at.x, canal.to_global(canal.curve.get_point_position(0)).y + 0.98, at.y)
 
 
+func _canal_width_handles(guide: Dictionary, canal: Path3D) -> PackedVector3Array:
+	if canal == null or guide.is_empty() or _corner_index < 0 or _corner_index >= guide.points_m.size() \
+			or (not _road_drag.is_empty() and not _road_drag.has("width_origin")):
+		return PackedVector3Array()
+	var points: PackedVector2Array = guide.points_m
+	var gaps: PackedFloat32Array = guide.get("gap_profile_m", PackedFloat32Array())
+	var width := (gaps[_corner_index] if _corner_index < gaps.size() and gaps[_corner_index] > 0.0 \
+		else float(guide.gap_m)) * Canal.WATER_WIDTH_FRACTION
+	if is_finite(_road_width_preview): width = _road_width_preview
+	var axis := Site.Math.road_curve(guide)
+	var point := points[_corner_index]
+	var across := Site.Math.road_frame(axis, axis.get_closest_offset(point)).x * width * 0.5
+	return PackedVector3Array([_road_handle_position(point - across, canal), _road_handle_position(point + across, canal)])
+
+
 func _draw_canal_line(overlay: Control, camera: Camera3D, line: PackedVector2Array, canal: Path3D, color: Color) -> void:
 	for index in range(1, line.size()):
 		_water_level_segment(overlay, camera, _road_handle_position(line[index - 1], canal),
 			_road_handle_position(line[index], canal), color)
 
 
+func _draw_canal_streets(overlay: Control, camera: Camera3D, canal: Path3D, plan: Resource, outlines: Dictionary) -> void:
+	var ids: PackedStringArray = canal.get_node("Берега").bank_road_ids
+	for side in ids.size():
+		var id := ids[side]
+		var index: int = plan.index_of(id)
+		if index < 0: continue
+		var road: Dictionary = plan.regions[index]
+		var curve := Site.Math.road_curve(road)
+		var point := curve.sample_baked(curve.get_baked_length() * 0.5)
+		var at := _site.global_surface(point) + Vector3.UP * 0.11
+		var color := Color("80d8ff") if side == 0 else Color("ffc381")
+		if at.is_finite() and not camera.is_position_behind(at):
+			_draw_overlay_marker(overlay, camera.unproject_position(at), color, "Улица " + _canal_street_label(side))
+		var outline: PackedVector2Array = outlines.get(id, PackedVector2Array())
+		if outline.is_empty() and id == _canal_street_focus:
+			outline = Site.Math.road_end_outline(road, curve, {})
+		if not outline.is_empty():
+			_draw_canal_line(overlay, camera, outline + PackedVector2Array([outline[0]]), canal, color)
+
+
 func _draw_road_dependencies(overlay: Control, camera: Camera3D, preview: Dictionary, label_branches := true) -> void:
+	if preview.has("blocker") or preview.has("outline"):
+		_draw_construction_blocker(overlay, camera, preview)
+		return
 	if preview.has("passage"):
 		_draw_road_passage(overlay, camera, preview.passage)
 		return
@@ -8300,49 +12184,37 @@ func _draw_road_dependencies(overlay: Control, camera: Camera3D, preview: Dictio
 		_draw_overlay_marker(overlay, camera.unproject_position(point), approach_color, marker.label)
 
 
-func _hedge_click(point: Vector2) -> void:
-	if not _site.dry(point).is_finite():
-		_message("Поставьте точку на сухой земле.")
-	elif _path_points.size() >= 32:
-		_message("На линии 32 точки. Нажмите Enter, чтобы построить изгородь.")
-	elif not _path_points.is_empty() and _path_points[-1].distance_to(point) < 0.75:
-		_message("Между соседними точками нужно хотя бы 0,75 м.")
-	else:
-		_path_points.append(point)
-		_message(INSTRUCTIONS.hedge)
+func _draw_construction_blocker(overlay: Control, camera: Camera3D, issue: Dictionary) -> void:
+	var blocker := issue.get("blocker") as Node3D
+	var outline: PackedVector2Array = issue.get("outline", PackedVector2Array())
+	var color := Color("f18b78")
+	var world := Vector3.INF
+	if is_instance_valid(blocker):
+		if outline.is_empty(): outline = blocker.get_meta(Watercourse.FOOTPRINT, PackedVector2Array())
+		if outline.is_empty():
+			if not issue.has("box"):
+				var item := {"kind": "bridge", "node": blocker}
+				_measure_selection_box(item)
+				if item.has("box"): issue.box = item.box
+			if issue.has("box"):
+				var box: AABB = issue.box
+				for index in 8:
+					for bit in [1, 2, 4]:
+						if (index & bit) == 0:
+							_draw_grid_segment(overlay, camera, box.get_endpoint(index), box.get_endpoint(index | bit), color, 2.0)
+				world = box.get_center()
+		if not world.is_finite(): world = blocker.global_position
+	if not outline.is_empty(): _outline(overlay, camera, outline, color)
+	if issue.has("point") or not outline.is_empty():
+		var at: Vector2 = issue.get("point", outline[0] if not outline.is_empty() else Vector2.ZERO)
+		var surface := _site.global_surface(at) + Vector3.UP * 0.15
+		if surface.is_finite():
+			if world.is_finite() and outline.is_empty(): surface.y = maxf(surface.y, world.y)
+			world = surface
+	if world.is_finite() and not camera.is_position_behind(world):
+		var label: String = issue.get("label", str(blocker.name) if is_instance_valid(blocker) else "Препятствие")
+		_draw_overlay_marker(overlay, camera.unproject_position(world), color, label)
 
-
-func _commit_hedge() -> void:
-	if _path_points.size() < 2:
-		_message("Поставьте хотя бы две точки изгороди.")
-		return
-	var path := Site.Math.path_curve(_path_points)
-	if path.get_baked_length() < 1.0 or path.get_baked_length() > HedgePath.MAX_LENGTH:
-		_message("Длина изгороди должна быть от 1 до %d м." % int(HedgePath.MAX_LENGTH))
-		return
-	for point in path.get_baked_points():
-		if not _site.dry(point).is_finite():
-			_message("Проведите всю изгородь по сухой земле.")
-			return
-	var hedge := HedgePath.new()
-	hedge.name = "ИзгородьПоКривой"
-	hedge.position = _site.dry(_path_points[0])
-	var axis := Curve3D.new()
-	axis.resource_local_to_scene = true
-	for index in _path_points.size():
-		var handle := path.get_point_out(index)
-		var tangent := _site.props.global_basis.inverse() * Vector3(handle.x, 0, handle.y)
-		axis.add_point(_site.dry(_path_points[index]) - hedge.position, -tangent, tangent)
-	if axis.get_baked_length() > HedgePath.MAX_LENGTH:
-		hedge.free()
-		_message("С учётом рельефа длина изгороди превышает %d м." % int(HedgePath.MAX_LENGTH))
-		return
-	hedge.curve = axis
-	_commit_facade("Поставить изгородь", [{"parent": _site.props, "added": hedge}])
-	close()
-	EditorInterface.get_selection().clear()
-	EditorInterface.get_selection().add_node(hedge)
-	EditorInterface.edit_node(hedge)
 
 
 func _bridge_pier_mode_changed(enabled: bool) -> void:
@@ -8416,6 +12288,18 @@ func _load_bridge_settings() -> void:
 	if index >= 0: _choices.bridge = index
 
 
+func _has_bridge_profile_draft() -> bool:
+	var bridge := _bridge_rail_target
+	if not is_instance_valid(bridge): return false
+	var profile: Dictionary = bridge.get_meta(Site.Plot.BRIDGE_PROFILE_META, {})
+	var style: String = bridge.get_meta(Site.Plot.BRIDGE_STYLE_META, "")
+	var rail: String = bridge.get_meta(Site.Plot.BRIDGE_RAIL_META, "preset")
+	return style != Site.BRIDGE_STYLES[int(_choices.get("bridge", 0))] or rail != BRIDGE_RAILS[_bridge_rail] \
+		or not is_equal_approx(float(profile.get("rise", 0.0)), _bridge_rise) \
+		or not is_equal_approx(float(profile.get("bend", 0.24)), _bridge_bend) \
+		or int(profile.get("piers", 0)) != _bridge_pier_count
+
+
 func _refresh_bridge_profile() -> void:
 	var bridge := _bridge_rail_target
 	if not is_instance_valid(bridge) or not bridge.is_inside_tree():
@@ -8476,8 +12360,9 @@ func _update_bridge_pointer(point: Vector2, road_id := "") -> void:
 		_bridge_hover = {}
 		_bridge_preview = {}
 		return
-	var plan := Site.Plan.read(_site.map)
-	_bridge_hover = Grade.bridge_anchor(plan.regions if plan != null else [], point, road_id)
+	var plan: Resource = _bridge_offer.get("approach", {}).get("plan", Site.Plan.read(_site.map))
+	var regions: Array = plan.regions if plan != null else []
+	_bridge_hover = Grade.bridge_anchor(regions, point, road_id)
 	if _bridge_start.is_empty():
 		if _bridge_is_pier:
 			var gate := Levels.quay_gate(_site, point)
@@ -8486,7 +12371,7 @@ func _update_bridge_pointer(point: Vector2, road_id := "") -> void:
 					"link": {"level": gate.level.id, "quay_gate": gate.gate.id}}
 				_message("Вход причала привяжется к проходу набережной.")
 		return
-	_bridge_preview = Grade.bridge_draft(_site, plan.regions if plan != null else [],
+	_bridge_preview = Grade.bridge_draft(_site, regions,
 		_bridge_start, _bridge_hover, _bridge_bend, _bridge_rise, null, _bridge_is_pier)
 	_preview_bridge_piers()
 	var status := _bridge_end_prompt()
@@ -8497,12 +12382,15 @@ func _update_bridge_pointer(point: Vector2, road_id := "") -> void:
 		var length: float = _bridge_preview.spacing * (stations.size() - 1)
 		var grade := (end.origin.y - start.origin.y) / length * 100.0
 		var entries: Array = _bridge_preview.links
-		status = "%s → %s · %.1f м · уклон %+.1f%% · Щёлкните для применения" % [
+		status = "%s → %s · %.1f м · уклон %+.1f%%" % [
 			_bridge_entry_label(entries[0]), "Конец причала" if _bridge_is_pier else _bridge_entry_label(entries[1]), length, grade]
+		if _bridge_offer.is_empty(): status += " · Щёлкните для применения"
+		else: status += " · Enter строит" if _bridge_offer.get("locked", false) else " · Щёлкните, чтобы закрепить въезд"
 	_message(_bridge_preview.get("error", status))
 
 
 func _bridge_end_prompt() -> String:
+	if not _bridge_offer.is_empty(): return "Укажите сухой въезд на другом берегу · Esc возвращает к дороге."
 	return "Укажите конец причала в море · Esc отменяет." if _bridge_is_pier else "Поставьте второй въезд · Esc отменяет."
 
 
@@ -8529,26 +12417,57 @@ func _bridge_click() -> void:
 	if _bridge_preview.is_empty() or _bridge_preview.has("error"):
 		_message(_bridge_preview.get("error", _bridge_end_prompt()))
 		return
+	if not _bridge_offer.is_empty() and Site.Plan.read(_site.map) != _bridge_offer.source:
+		_message("План застройки изменился. Вернитесь к дороге и примеряйте мост заново.")
+		return
 	var bridge := _site.make_connected_bridge(_bridge_preview, int(_choices.get("bridge", 0)), _bridge_bend,
 		{"rail": BRIDGE_RAILS[_bridge_rail], "piers": _bridge_preview.get("piers", [])})
 	bridge.set_meta(Grade.BRIDGE_LINKS, _bridge_preview.links)
 	var previous := Grade.bridge_at_entries(_site, _bridge_preview.links)
 	if previous != null: bridge.name = previous.name
 	var pier := _bridge_is_pier
-	var piers := _bridge_pier_count
 	var action := "Поставить причал" if pier else ("Поставить мост" if previous == null else "Обновить мост")
-	_commit_facade(action, [{"parent": _site.props, "added": bridge, "removed": previous}])
+	var change := {"parent": _site.props, "added": bridge, "removed": previous}
+	var approach: Dictionary = _bridge_offer.get("approach", {})
+	if approach.is_empty():
+		_commit_facade(action, [change])
+	else:
+		_bridge_offer.erase("approach")
+		approach.changes.append(change)
+		_commit_road_plan("Построить мост с подъездом", approach.plan, approach.roads, approach.changes)
 	_reset_pointer()
-	_bridge_is_pier = pier
-	if pier: _bridge_pier_count = piers
-	_refresh_cards()
-	_message("Причал готов." if pier else "Мост готов.")
+	_edit_picked_bridge(bridge)
+	_message(("Причал готов." if pier else "Мост готов.") + " Настройте пролёт или щёлкните по следующему въезду.")
+
+
+func _confirmed_road_path() -> Dictionary:
+	var points := _path_points.duplicate()
+	var radii := _path_radii.duplicate()
+	var lifts := _path_lifts.duplicate()
+	if _path_reversed:
+		points.reverse()
+		radii.reverse()
+		lifts.reverse()
+	var structure := {}
+	if _tool == "curve":
+		if _road_span_toggle.button_pressed:
+			structure = _road_span_structure()
+			lifts.clear()
+		elif lifts.count(0.0) < lifts.size():
+			structure.finish = _road_wall_finish.get_selected_id()
+	return {"points": points, "radii": radii, "lifts": lifts, "structure": structure}
 
 
 func _selected_path_size() -> int:
-	var plan := _site.read_plan()
+	var plan := Site.Plan.read(_site.map)
+	if plan == null: return 0
 	var index: int = plan.index_of(_path_existing)
 	return plan.regions[index].points_m.size() if index >= 0 else 0
+
+
+func _open_road_edit(id: String) -> void:
+	_selected = id
+	_set_tool("road_points")
 
 
 func _road_click(point: Vector2) -> void:
@@ -8580,6 +12499,12 @@ func _road_click(point: Vector2) -> void:
 			_path_radii.append(-1.0)
 		elif _tool in ["curve", "road"]:
 			endpoint = _site.road_endpoint(plan.regions, point)
+			if _tool == "curve" and not _separate_segment and not _road_span_toggle.button_pressed \
+					and not gate.has("point") and (endpoint.is_empty() or endpoint.get("occupied", false)):
+				var picked: Dictionary = _road_at(plan, point) if endpoint.is_empty() else endpoint.road
+				if not picked.is_empty():
+					_open_road_edit(picked.id)
+					return
 			if endpoint.get("occupied", false):
 				_message("Этот конец уже соединён. Выберите свободный конец.")
 				return
@@ -8589,7 +12514,7 @@ func _road_click(point: Vector2) -> void:
 					return
 				_path_points.append(point)
 				_path_radii.append(-1.0)
-			elif _tool == "road" or _separate_segment or _road_span_toggle.button_pressed \
+			elif _tool == "road" or _separate_segment or _road_span_toggle.button_pressed or endpoint.road.points_m.size() >= 32 \
 					or endpoint.road.has("wall_join") or _canal_bank_street(endpoint.road.id) \
 					or (endpoint.end == 0 and endpoint.road.has("road_lift_m")):
 				_path_points.append(endpoint.points[-1])
@@ -8625,17 +12550,28 @@ func _road_click(point: Vector2) -> void:
 		return
 	if gate.is_empty(): point = _snap_road_point(point)
 	var span := _tool == "curve" and _road_span_toggle.button_pressed
-	var finish := _road_finish_anchor(_pointer if _pointer.is_finite() else point, [_path_join.get("host", "")]) if _tool == "branch" or span else {}
-	if span and finish.is_empty(): finish = _span_end_anchor(plan, point)
+	if not span and _tool in ["road", "curve", "branch"] and _site.crossing_sample(point).get("submerged", false):
+		_refresh_road_grade()
+		if _road_bridge_end().is_finite():
+			_message("Впереди вода. «Примерить мост» продолжит от последней сухой точки.")
+			return
+	var finish := _road_placement_finish(_pointer, point, span) if gate.is_empty() or span else {}
+	if finish.has("error"):
+		_message(finish.error)
+		return
 	if not finish.is_empty(): point = finish.point
 	if _path_points[-1].distance_to(point) < 1.0:
 		_message("Между соседними точками нужен хотя бы 1 м.")
 		return
-	if not finish.is_empty() and _path_points.size() < 32:
-		var points := _path_points.duplicate()
-		points.append(point)
+	if not finish.is_empty():
+		var points := _road_connection_points(point)
+		var join := _path_join
+		if not _path_existing.is_empty():
+			# A connection is stored after both hosts so rebuilding either road also rebuilds the link.
+			join = {"host": _path_existing, "end": int(not _path_reversed)}
+		var radii := _draft_road_radii(true)
 		var structure := _road_span_structure() if span else {}
-		_build_road(points, "", _path_join, false, _draft_road_radii(true),
+		_build_road(points, "", join, false, radii.slice(radii.size() - points.size()),
 			{"host": finish.host, "fraction": finish.fraction}, PackedFloat32Array(), structure)
 	elif _tool == "road":
 		_build_road(PackedVector2Array([_path_points[0], point]), "", _path_join.duplicate())
@@ -8651,16 +12587,64 @@ func _road_click(point: Vector2) -> void:
 		_message("Продолжайте линию или нажмите Enter.")
 
 
+func _road_connection_points(finish: Vector2) -> PackedVector2Array:
+	var points := _path_points.slice(maxi(0, _selected_path_size() - 1)) if not _path_existing.is_empty() else _path_points.duplicate()
+	points.append(finish)
+	return points
+
+
 func _span_end_anchor(plan: Resource, point: Vector2) -> Dictionary:
 	var target := _site.road_endpoint(plan.regions, point)
 	if target.is_empty() or target.get("occupied", false) or target.road.id == _path_join.get("host", ""): return {}
 	return {"host": target.road.id, "fraction": float(target.end), "point": target.points[-1]}
 
 
-func _road_finish_anchor(point: Vector2, exclude: Array) -> Dictionary:
+func _road_placement_finish(pointer: Vector2, snapped: Vector2, span: bool) -> Dictionary:
+	var at := pointer if pointer.is_finite() else snapped
+	if not at.is_finite(): return {}
+	var exclude := [_path_join.get("host", ""), _path_existing]
+	var plan := Site.Plan.read(_site.map)
+	if plan == null: return {}
+	var finish := {}
+	if _tool == "branch" or span:
+		var side := _road_finish_anchor(at, exclude)
+		finish = _span_end_anchor(plan, snapped) if span and side.is_empty() else side
+	else:
+		var ground_curve := _tool == "curve" and not _road_lift_toggle.button_pressed \
+				and _path_lifts.count(0.0) == _path_lifts.size()
+		if _tool != "road" and not ground_curve: return {}
+		var endpoint := _site.road_endpoint(plan.regions, at)
+		if not endpoint.is_empty():
+			var road: Dictionary = endpoint.road
+			if road.id not in exclude and not road.has("road_lift_m") and not road.get("road_structure", {}).get("span", false):
+				finish = {"host": road.id, "fraction": float(endpoint.end), "point": endpoint.points[-1], "occupied": endpoint.occupied}
+		if finish.is_empty(): finish = _road_finish_anchor(at, exclude, true)
+	if finish.is_empty(): return {}
+	finish.label = "Стык концов" if finish.fraction in [0.0, 1.0] else "Т-образный стык"
+	var points := _road_connection_points(finish.point)
+	var error := ""
+	if finish.get("occupied", false):
+		error = "Конец принимающей улицы уже занят."
+	elif points[-2].distance_to(points[-1]) < 1.0:
+		error = "Между соседними точками нужен хотя бы 1 м."
+	elif points.size() > 32:
+		error = "На линии 32 точки. Уберите последнюю точку."
+	else:
+		error = _road_finish_error(plan, finish, points)
+		var start: Dictionary = _path_join if _path_existing.is_empty() else {"host": _path_existing, "end": int(not _path_reversed)}
+		if error.is_empty() and start.has("end"):
+			var host := _road_link_host(plan, start)
+			if not host.is_empty():
+				var width := 6.0 if int(_choices.get(_tool, 0)) >= Site.ROAD_SURFACES.size() else 3.0
+				error = Site.Math.road_end_error(Site.Math.road_end_profile(host, start.end), points, width)
+	if not error.is_empty(): finish.error = error
+	return finish
+
+
+func _road_finish_anchor(point: Vector2, exclude: Array, ground_only := false) -> Dictionary:
 	if not point.is_finite(): return {}
-	var plan := _site.read_plan()
-	var target := _road_at(plan, point, exclude)
+	var plan := Site.Plan.read(_site.map)
+	var target := _road_at(plan, point, exclude, ground_only)
 	if target.is_empty() or target.has("support_placement_id"): return {}
 	return Site.Math.road_branch_anchor(target, point)
 
@@ -9001,7 +12985,7 @@ func _select_room_shelf(camera: Camera3D, event: InputEvent) -> int:
 			_room_index = owner
 			_room_item_index = index
 			_refresh_cards()
-			_message("Деталь выбрана. Её настройки доступны внизу.")
+			_message("Деталь выбрана. Её настройки доступны в настройках.")
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	at.tool = "room_decor"
 	at = _apply_room_item_variant(at, int(_choices.get("room_decor", 0)))
@@ -9144,7 +13128,7 @@ func _select_room_passage(camera: Camera3D, event: InputEvent) -> int:
 	_room_passage_wall = _room_passage_hover.duplicate()
 	_reload_room_passage()
 	_refresh_cards()
-	_message("Выставь ширину и положение, затем нажми «Применить проход»." if not _room_passage_wall.is_empty() else INSTRUCTIONS.room_passage)
+	_message("Выбери вид и положение проёма, затем нажми «Применить проход»." if not _room_passage_wall.is_empty() else INSTRUCTIONS.room_passage)
 	_plugin.update_overlays()
 	return EditorPlugin.AFTER_GUI_INPUT_STOP
 
@@ -9170,8 +13154,9 @@ func _room_passage_cards() -> void:
 	var width := _numeric_card("Ширина прохода", _room_passage_draft.width,
 		Rooms.MIN_PASSAGE_WIDTH, minf(Rooms.MAX_PASSAGE_WIDTH, length - 0.5), 0.01, "м")
 	width.name = "RoomPassageWidth"
-	var door := _choice_card("Заполнение", Rooms.DOOR_VARIANTS, int(_room_passage_draft.door))
-	door.name = "RoomPassageDoor"
+	var variant := Rooms.PASSAGE_ARCH_VARIANT if _room_passage_draft.top_shape == Rooms.Plot.TOP_ARCH else int(_room_passage_draft.door)
+	var kind := _choice_card("Вид прохода", Rooms.PASSAGE_VARIANTS, variant)
+	kind.name = "RoomPassageKind"
 	var swing := _choice_card("Куда открывается", ["В сторону первой комнаты", "В сторону второй комнаты"],
 		int(_room_passage_draft.swing))
 	swing.name = "RoomPassageSwing"
@@ -9185,21 +13170,25 @@ func _room_passage_cards() -> void:
 	var away: int = _room_passage_wall.owners[1 if negative else 0] + 1
 	swing.set_item_text(0, "В комнату %d" % toward)
 	swing.set_item_text(1, "В комнату %d" % away)
-	swing.get_parent().visible = door.selected > 0
-	var update_door := func(_value: int):
-		_room_passage_draft.door = door.selected
+	swing.get_parent().visible = int(_room_passage_draft.door) > 0
+	var update_passage := func(_value: int):
+		var arch := kind.selected == Rooms.PASSAGE_ARCH_VARIANT
+		_room_passage_draft.door = 0 if arch else kind.selected
+		_room_passage_draft.top_shape = Rooms.Plot.TOP_ARCH if arch else 0
 		_room_passage_draft.swing = swing.selected
-		swing.get_parent().visible = door.selected > 0
-		var error := Rooms.passage_error(Rooms.read(_room_props), _room_passage_wall, _room_passage_draft)
-		_message("Дуга на полу показывает, куда откроется дверь." if error.is_empty() else error)
+		var has_door := int(_room_passage_draft.door) > 0
+		swing.get_parent().visible = has_door
+		var error := _room_passage_error(Rooms.read(_room_props), _room_passage_wall, _room_passage_draft)
+		var hint := "Дуга на полу показывает, куда откроется дверь." if has_door else "Контур проёма показан на стене."
+		_message(hint if error.is_empty() else error)
 		_plugin.update_overlays()
-	door.item_selected.connect(update_door)
-	swing.item_selected.connect(update_door)
+	kind.item_selected.connect(update_passage)
+	swing.item_selected.connect(update_passage)
 	for control in [center, width]:
 		control.value_changed.connect(func(_value: float):
 			_room_passage_draft.center = center.value
 			_room_passage_draft.width = width.value
-			var error := Rooms.passage_error(Rooms.read(_room_props), _room_passage_wall, _room_passage_draft)
+			var error := _room_passage_error(Rooms.read(_room_props), _room_passage_wall, _room_passage_draft)
 			_message("Контур проёма показан на стене." if error.is_empty() else error)
 			_plugin.update_overlays())
 	var apply := _button("Применить проход", "WorkshopCardButton", "CheckBox")
@@ -9225,6 +13214,14 @@ func _room_passage_cards() -> void:
 	_cards.add_child(apply)
 
 
+func _room_passage_error(rooms: Array, wall: Dictionary, options: Dictionary) -> String:
+	var error := Rooms.passage_error(rooms, wall, options)
+	if not error.is_empty(): return error
+	var layout := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {}))
+	return Rooms.wall_access_error(wall, options, layout.get(Site.TOWER_SPIRAL, {}),
+		Site.compound_room_landings(_room_props).get(wall.level, []))
+
+
 func _draw_room_passage(overlay: Control, camera: Camera3D, rooms: Array) -> void:
 	var wall := _room_passage_wall if not _room_passage_wall.is_empty() else _room_passage_hover
 	if wall.is_empty(): return
@@ -9237,20 +13234,23 @@ func _draw_room_passage(overlay: Control, camera: Camera3D, rooms: Array) -> voi
 	var cam := _room_props.to_local(camera.global_position)
 	if face.dot(Vector2(cam.x, cam.z) - a) < 0.0: face = -face
 	a += face
-	var color := SELECTED if Rooms.passage_error(rooms, wall, options).is_empty() else Color("f18b78")
+	var color := SELECTED if _room_passage_error(rooms, wall, options).is_empty() else Color("f18b78")
 	var wall_at := func(point: Vector2) -> Vector3: return _room_wall_world(a + heading * point.x, point.y)
 	_draw_build_grid(overlay, camera, Rect2(0, 0, length, _room_ceiling_y()), BUILD_GRID_FINE, wall_at)
-	var first := a + heading * (float(options.center) - float(options.width) * 0.5)
-	var last := first + heading * float(options.width)
-	var points := [_room_wall_world(first, 0.02), _room_wall_world(first, options.height),
-		_room_wall_world(last, options.height), _room_wall_world(last, 0.02)]
-	for i in points.size():
-		_draw_grid_segment(overlay, camera, points[i], points[(i + 1) % points.size()], color, 2.6)
+	_draw_room_passage_outline(overlay, camera, options, wall_at, color)
 	_draw_wall_handle(overlay, camera, _room_wall_world(a, _room_ceiling_y() + 0.10), OUTLINE)
 	var sweep := Rooms.door_sweep(wall, options)
 	for i in sweep.size():
 		_draw_grid_segment(overlay, camera, _room_wall_world(sweep[i], 0.04),
 			_room_wall_world(sweep[(i + 1) % sweep.size()], 0.04), color, 2.0)
+
+
+func _draw_room_passage_outline(overlay: Control, camera: Camera3D, options: Dictionary, wall_at: Callable, color: Color) -> void:
+	var outline := _opening_preview_outline(options, Facade.opening_bounds(options))
+	for i in outline.size():
+		var a: Vector3 = wall_at.call(outline[i])
+		var b: Vector3 = wall_at.call(outline[(i + 1) % outline.size()])
+		_draw_grid_segment(overlay, camera, a, b, color, 2.6)
 
 
 func _room_wall_plane(camera: Camera3D, pixel: Vector2, height: float) -> Vector2:
@@ -9266,13 +13266,17 @@ func _room_wall_handles(camera: Camera3D, pixel: Vector2) -> Dictionary:
 	var candidates := Rooms.shared_walls(Rooms.read(_room_props), _room_level)
 	var handles := PackedVector3Array()
 	for wall: Dictionary in candidates:
-		handles.append(_room_wall_world((wall.a + wall.b) * 0.5, _room_ceiling_y() + 0.13))
+		handles.append(_room_wall_world((wall.a + wall.b) * 0.5, _room_move_height()))
 	var index := _point_handle_at(camera, handles, pixel)
 	return candidates[index] if index >= 0 else {}
 
 
 func _room_wall_world(point: Vector2, height: float) -> Vector3:
 	return _room_props.to_global(Vector3(point.x, height + _room_floor_y(), point.y))
+
+
+func _room_move_height() -> float:
+	return 0.045 if _room_props.has_meta(Rooms.SHELL_META) else _room_ceiling_y() + 0.13
 
 
 func _room_wall_input(camera: Camera3D, event: InputEvent) -> int:
@@ -9293,7 +13297,7 @@ func _room_wall_input(camera: Camera3D, event: InputEvent) -> int:
 		if event.pressed:
 			var wall := _room_wall_handles(camera, event.position)
 			if wall.is_empty(): return passthrough
-			var start := _room_wall_plane(camera, event.position, _room_ceiling_y() + 0.13)
+			var start := _room_wall_plane(camera, event.position, _room_move_height())
 			if not start.is_finite(): return passthrough
 			_room_wall_drag = {"wall": wall, "start": start, "offset": 0.0, "preview": {}}
 			_plugin.update_overlays()
@@ -9302,8 +13306,10 @@ func _room_wall_input(camera: Camera3D, event: InputEvent) -> int:
 		_preview_room_wall(camera, event.position)
 		var draft: Dictionary = _room_wall_drag.preview
 		_room_wall_drag.clear()
-		if draft.has("rooms") and _commit_rooms("Сдвинуть общую стену", draft.rooms):
-			_message("Общая стена сдвинута. Ctrl + Z отменяет обе комнаты сразу.")
+		if draft.has("rooms") and _commit_rooms("Сдвинуть общую границу", draft.rooms):
+			_message("Граница сдвинута. Ctrl + Z отменяет правку обеих областей.")
+		elif draft.has("error"):
+			_message(draft.error)
 		_plugin.update_overlays()
 		return stop
 	if event is InputEventMouseMotion and not _room_wall_drag.is_empty():
@@ -9313,7 +13319,7 @@ func _room_wall_input(camera: Camera3D, event: InputEvent) -> int:
 
 
 func _preview_room_wall(camera: Camera3D, pixel: Vector2) -> void:
-	var point := _room_wall_plane(camera, pixel, _room_ceiling_y() + 0.13)
+	var point := _room_wall_plane(camera, pixel, _room_move_height())
 	var wall: Dictionary = _room_wall_drag.wall
 	var a: Vector2 = wall.a
 	var normal := a.direction_to(wall.b).orthogonal()
@@ -9323,6 +13329,11 @@ func _preview_room_wall(camera: Camera3D, pixel: Vector2) -> void:
 	if _room_level == 0: fixed = _room_entries()
 	var keep_perimeter := _room_props.has_meta(Rooms.SHELL_META)
 	var preview := Rooms.shift_shared_wall(Rooms.read(_room_props), wall, offset, fixed, keep_perimeter) if offset != 0.0 else {}
+	if preview.has("rooms"):
+		var issue := _room_access_error(preview.rooms)
+		if not issue.is_empty():
+			preview.erase("rooms")
+			preview.error = issue
 	_room_wall_drag.offset = offset
 	_room_wall_drag.preview = preview
 	_message(preview.get("error", "Сдвиг %.2f м · Отпусти, чтобы применить." % offset))
@@ -9330,7 +13341,7 @@ func _preview_room_wall(camera: Camera3D, pixel: Vector2) -> void:
 
 
 func _draw_room_walls(overlay: Control, camera: Camera3D, rooms: Array) -> void:
-	var height := _room_ceiling_y() + 0.13
+	var height := _room_move_height()
 	for wall: Dictionary in Rooms.shared_walls(rooms, _room_level):
 		var from := _room_wall_world(wall.a, height)
 		var to := _room_wall_world(wall.b, height)
@@ -9353,16 +13364,12 @@ func _draw_room_walls(overlay: Control, camera: Camera3D, rooms: Array) -> void:
 	var to := _room_wall_world(draft.get("b", b + delta), height)
 	_draw_grid_segment(overlay, camera, from, to, color, 3.2)
 	_draw_wall_handle(overlay, camera, (from + to) * 0.5, color)
-	if not draft.has("rooms"): return
+	if not draft.has("rooms") or _room_is_floor_plan(): return
 	var moved: Dictionary = draft.wall
 	var options := Rooms.passage_options(draft.rooms, moved)
 	var direction: Vector2 = moved.a.direction_to(moved.b)
-	var first: Vector2 = moved.a + direction * (float(options.center) - float(options.width) * 0.5)
-	var last := first + direction * float(options.width)
-	var door_height: float = options.height
-	_draw_grid_segment(overlay, camera, _room_wall_world(first, 0.025), _room_wall_world(first, door_height), color, 2.0)
-	_draw_grid_segment(overlay, camera, _room_wall_world(first, door_height), _room_wall_world(last, door_height), color, 2.0)
-	_draw_grid_segment(overlay, camera, _room_wall_world(last, door_height), _room_wall_world(last, 0.025), color, 2.0)
+	var wall_at := func(point: Vector2) -> Vector3: return _room_wall_world(moved.a + direction * point.x, point.y)
+	_draw_room_passage_outline(overlay, camera, options, wall_at, color)
 
 
 func _room_storeys() -> PackedFloat32Array:
@@ -9389,18 +13396,36 @@ func _room_stair_level() -> int:
 
 func _room_stair_pick_level() -> int:
 	if not _room_stair_start.is_finite(): return _room_level
+	if _room_stair_turning and not _room_stair_turn.is_finite(): return _room_level
 	return _room_level + (-1 if _room_stair_down else 1)
 
 
 func _room_saved_stair() -> Dictionary:
 	var level := _room_stair_level()
-	if level == 0: return Rooms.read_stair(_room_props)
+	if level >= 0:
+		for stair: Dictionary in Rooms.stairs_at(Rooms.read_stair(_room_props), level):
+			if stair.id == _room_stair_id: return stair
+		return {}
 	return Rooms.basement_stair(Rooms.read_basement(_room_props), level)
 
 
 func _room_stair_commit(action: String, rooms: Array, stair: Dictionary) -> bool:
 	var level := _room_stair_level()
-	if level == 0: return _commit_rooms(action, rooms, stair)
+	if level >= 0:
+		var plan := Rooms.stair_plan(Rooms.read_stair(_room_props))
+		var flights: Array = plan.flights.get(level, [])
+		var index := flights.find_custom(func(flight: Dictionary): return flight.id == _room_stair_id)
+		if stair.is_empty():
+			if index < 0: return false
+			flights.remove_at(index)
+		elif index >= 0:
+			flights[index] = stair.merged({"id": _room_stair_id}, true)
+		else:
+			flights.append(stair.merged({"id": plan.next_id}, true))
+			plan.next_id += 1
+		if flights.is_empty(): plan.flights.erase(level)
+		else: plan.flights[level] = flights
+		return _commit_rooms(action, rooms, plan)
 	var basement := Rooms.read_basement(_room_props)
 	if level == Rooms.BASEMENT:
 		if stair.is_empty(): basement.erase("stair")
@@ -9420,6 +13445,36 @@ func _clear_room_slice() -> void:
 	_room_hidden_meshes.clear()
 
 
+func _sync_construction_view() -> void:
+	if _upper_floor_cover_mode: return
+	if _room_props != null and (_site == null or _house_section):
+		_sync_room_slice()
+		return
+	_clear_room_slice()
+	if not _house_section or _mode == 0 or _site == null: return
+	var house := _site.find_piece(Site.HOUSE, _selected)
+	if house == null: return
+	var cover := house.get_node_or_null("ВнутриДома") as EmberCutawayVolume
+	if cover != null:
+		for path in cover.connected_cover_paths:
+			var part := cover.get_node_or_null(path) as VisualInstance3D
+			if part != null: _hide_room_mesh(part)
+	for part in house.get_children():
+		if part.name == &"PlotRoof" or int(part.get_meta(Site.Plot.LEVEL_META, 0)) > _house_level:
+			for mesh: VisualInstance3D in part.find_children("*", "VisualInstance3D", true, false):
+				_hide_room_mesh(mesh)
+	var branch := house.get_node_or_null(NodePath(Rooms.NAME)) as Node3D
+	if branch != null and house.get_meta(Rooms.SHELL_FLOORS_META, 1) >= 3:
+		var storeys: PackedFloat32Array = house.get_meta(Rooms.SHELL_STOREYS_META)
+		var floor_y := Rooms.level_height(_house_level, Rooms.STOREY_HEIGHT, storeys)
+		for part in Rooms.BasementView.upper_parts(branch, floor_y):
+			if _house_level == 0 and part.has_meta(Rooms.BasementView.GALLERY_DECK_META): continue
+			for mesh: VisualInstance3D in part.find_children("*", "VisualInstance3D", true, false):
+				_hide_room_mesh(mesh)
+		for ceiling: VisualInstance3D in branch.find_children("Потолок*", "VisualInstance3D", true, false):
+			_hide_room_mesh(ceiling)
+
+
 func _sync_room_slice() -> void:
 	_clear_room_slice()
 	if _tool == "select_inside": return
@@ -9430,13 +13485,14 @@ func _sync_room_slice() -> void:
 			if part.has_meta(Facade.WALL_SECTION) or part.has_node("Wall") or part.name in [&"Крыша", &"PlotRoof"]:
 				for mesh: VisualInstance3D in part.find_children("*", "VisualInstance3D", true, false):
 					_hide_room_mesh(mesh)
-		if level < 1:
-			var terrace := _room_props.get_node_or_null("PlotFloor2")
-			if terrace != null:
-				for mesh: VisualInstance3D in terrace.find_children("*", "VisualInstance3D", true, false):
-					_hide_room_mesh(mesh)
+		for upper_level in range(maxi(1, level + 1), int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 1))):
+			var terrace := _room_props.get_node_or_null("PlotFloor%d" % (upper_level + 1))
+			if terrace == null: continue
+			for mesh: VisualInstance3D in terrace.find_children("*", "VisualInstance3D", true, false):
+				_hide_room_mesh(mesh)
 		if branch != null:
 			for ceiling: VisualInstance3D in branch.find_children("Потолок*", "VisualInstance3D", true, false):
+				if level == 0 and ceiling.get_parent().has_meta(Rooms.BasementView.HALL_ROOM_META): continue
 				_hide_room_mesh(ceiling)
 	if level >= 0 and (not _room_props.has_meta(Rooms.SHELL_META) or _room_props.get_meta(Rooms.SHELL_FLOORS_META, 1) < 2): return
 	var parts: Array[Node3D] = []
@@ -9446,6 +13502,7 @@ func _sync_room_slice() -> void:
 		var exit := _room_props.get_node_or_null("Exit") as Node3D
 		if exit != null: parts.append(exit)
 	for part in parts:
+		if level == 0 and part.has_meta(Rooms.BasementView.GALLERY_DECK_META): continue
 		for mesh: VisualInstance3D in part.find_children("*", "VisualInstance3D", true, false):
 			_hide_room_mesh(mesh)
 
@@ -9459,31 +13516,130 @@ func _hide_room_mesh(mesh: VisualInstance3D) -> void:
 
 func _select_room_level(level: int) -> void:
 	_room_level = level
-	_room_stair_down = level == 1
+	if _site != null and _room_props == _site.find_piece(Site.HOUSE, _selected): _house_level = level
+	_room_stair_down = level > 0
 	_reset_pointer()
 	_room_stair_width = _room_saved_stair().get("width", 1.5)
-	_sync_room_slice()
+	_sync_construction_view()
 	_refresh_cards()
-	_message(INSTRUCTIONS[_tool])
+	_message("Для правки проёма вернитесь на второй этаж." if _tool == "room_opening" and level != 1 else INSTRUCTIONS[_tool])
 	_plugin.update_overlays()
 
 
-func _room_level_controls() -> void:
-	var lowest := mini(Rooms.BASEMENT, Rooms.lowest_level(Rooms.read(_room_props)))
+func _install_room_context() -> void:
+	_room_context = VBoxContainer.new()
+	_room_context.name = "InteriorContext"
+	_left_column.add_child(_room_context)
+	_room_context_name = Label.new()
+	_room_context_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_room_context.add_child(_room_context_name)
+	_room_body_row = HBoxContainer.new()
+	_room_context.add_child(_room_body_row)
+	var body_label := Label.new()
+	body_label.text = "Корпус"
+	_room_body_row.add_child(body_label)
+	_room_body_picker = OptionButton.new()
+	_room_body_picker.name = "RoomBody"
+	_room_body_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_room_body_picker.fit_to_longest_item = false
+	_room_body_picker.clip_text = true
+	_room_body_picker.item_selected.connect(func(index: int): _select_room_body(_room_body_picker.get_item_id(index)))
+	_room_body_row.add_child(_room_body_picker)
+	var row := HBoxContainer.new()
+	_room_context.add_child(row)
+	var label := Label.new()
+	label.text = "Этаж"
+	row.add_child(label)
+	_room_floor = OptionButton.new()
+	_room_floor.name = "RoomLevel"
+	_room_floor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_room_floor.fit_to_longest_item = false
+	_room_floor.clip_text = true
+	_room_floor.item_selected.connect(func(index: int):
+		var level := _room_floor_levels[index]
+		if _site != null and _mode == 1:
+			_house_level = level
+			if _tool == "house_compound": _clear_compound_draft()
+			if _tool == "house_floor" and level > 0: _set_tool("house_levels")
+			elif _tool == "house_levels" and level == 0: _set_tool("house_floor")
+			elif _tool in ["contour", "house_levels"]: _set_contour_storey(level)
+			else:
+				_sync_construction_view()
+				_refresh_cards()
+				_plugin.update_overlays()
+		elif level != _room_level: _select_room_level(level))
+	row.add_child(_room_floor)
+	_house_view = _button("В разрезе", "WorkshopSegmentButton")
+	_house_view.name = "HouseSectionView"
+	_house_view.toggle_mode = true
+	_house_view.tooltip_text = "Убрать крыши и верхние части из вида редактора"
+	_house_view.toggled.connect(func(value: bool):
+		_house_section = value
+		_sync_construction_view()
+		_plugin.update_overlays())
+	_room_context.add_child(_house_view)
+	_room_context.hide()
+
+
+func _refresh_room_context(lowest: int) -> void:
+	var house := _site.find_piece(Site.HOUSE, _selected) if _site != null and _mode != 0 else null
+	_room_context.visible = is_instance_valid(_room_props) or is_instance_valid(house)
+	if not _room_context.visible: return
+	_house_view.visible = house != null
+	_house_view.set_pressed_no_signal(_house_section)
+	var compound := Site.compound_plan(house) if house != null and _mode == 2 else {}
+	_room_body_row.visible = not compound.is_empty() and not compound.volumes.is_empty()
+	if _room_body_row.visible:
+		var ids: Array = [0] + compound.volumes.keys()
+		var labels := _compound_body_labels(compound)
+		_room_body_picker.clear()
+		_room_body_picker.select(-1)
+		for i in ids.size():
+			_room_body_picker.add_item(labels[i], ids[i])
+			if Site.compound_body(house, ids[i]) == _room_props: _room_body_picker.select(i)
+	if _room_props == null:
+		var styles: Dictionary = house.get_meta(Site.STYLES, {})
+		var house_levels: Array[int] = [0]
+		if _tool == "house_levels" or (styles.has(Site.CONTOUR) and Site.has_upper_floor(styles)) or _house_level == 1:
+			house_levels.append(1)
+		if styles.get(Site.CONTOUR, {}).has(Site.THIRD_STOREY): house_levels.append(2)
+		if _house_level == 2 and 2 not in house_levels:
+			_house_level = house_levels[-1]
+			if _contour_storey == 2: _contour_storey = _house_level
+		_room_context_name.text = str(house.name)
+		_show_level_options(house_levels, _house_level)
+		return
 	var embedded := _room_props.has_meta(Rooms.SHELL_META)
-	var values := [0, 1]
-	if embedded and _room_props.get_meta(Rooms.SHELL_FLOORS_META, 1) < 2: values = [0]
-	if not embedded or Rooms.lowest_level(Rooms.read(_room_props)) < 0:
-		for level in range(Rooms.BASEMENT, mini(lowest, _room_level) - 1, -1): values.append(level)
-	var labels := values.map(func(level: int): return Rooms.level_label(level))
-	var levels := _choice_card("Этаж", labels, values.find(_room_level))
-	levels.name = "RoomLevel"
-	levels.item_selected.connect(func(index: int): _select_room_level(values[index]))
+	_room_context_name.text = str(house.name if house != null else (_room_props.name if embedded else _scene.name))
+	_room_context_name.tooltip_text = _room_context_name.text
+	var levels: Array[int] = [0]
+	for level in range(1, int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 1)) if embedded else 2):
+		levels.append(level)
+	if not embedded or lowest < 0:
+		var bottom := mini(Rooms.BASEMENT, mini(lowest, _room_level))
+		for level in range(Rooms.BASEMENT, bottom - 1, -1): levels.append(level)
+	_show_level_options(levels, _room_level)
+
+
+func _show_level_options(levels: Array[int], active: int) -> void:
+	if levels != _room_floor_levels:
+		_room_floor_levels = levels
+		_room_floor.clear()
+		for level in levels: _room_floor.add_item(Rooms.level_label(level).trim_suffix(" этаж"))
+	_room_floor.select(levels.find(active))
+	_room_floor.tooltip_text = Rooms.level_label(active)
+
+
+func _room_tool_controls(lowest: int) -> void:
+	var embedded := _room_props.has_meta(Rooms.SHELL_META)
+	if _tool == "room_opening":
+		_floor_opening_cards()
+		return
 	if embedded and _tool in ["room", "room_contour", "room_stair"]: _house_mesh_card(_room_props)
 	if _tool in ["room", "room_contour"]:
 		var add := _button("Строить этаж ниже", "WorkshopCardButton", "MoveDown")
 		add.name = "AddLowerRoomLevel"
-		add.disabled = embedded or _room_level < lowest
+		add.disabled = embedded or _room_level < mini(Rooms.BASEMENT, lowest)
 		add.pressed.connect(func():
 			var rooms := Rooms.read(_room_props)
 			_select_room_level(Rooms.lowest_level(rooms) - 1)
@@ -9493,15 +13649,49 @@ func _room_level_controls() -> void:
 	if _tool != "room_stair": return
 	var directions := _choice_card("Направление", ["Вверх", "Вниз"], int(_room_stair_down))
 	directions.name = "RoomStairDirection"
-	directions.set_item_disabled(0, _room_level == 1)
+	directions.set_item_disabled(0, _room_level >= int(_room_props.get_meta(Rooms.SHELL_FLOORS_META, 2)) - 1)
 	directions.item_selected.connect(func(index: int):
 		_room_stair_down = index == 1
 		_room_stair_start = Vector2.INF
+		_room_stair_turn = Vector2.INF
+		_room_stair_turning = false
+		_room_stair_id = -1
 		_room_stair_width = _room_saved_stair().get("width", 1.5)
-		_sync_room_slice()
+		_sync_construction_view()
 		_refresh_cards()
 		_message(INSTRUCTIONS.room_stair)
 		_plugin.update_overlays())
+	if _room_stair_level() >= 0:
+		var flights := Rooms.stairs_at(Rooms.read_stair(_room_props), _room_stair_level())
+		var ids: Array[int] = [-1]
+		var labels := ["Новая лестница"]
+		for stair: Dictionary in flights:
+			ids.append(stair.id)
+			labels.append("Лестница %d" % stair.id)
+		if _room_stair_id not in ids: _room_stair_id = -1
+		var choice := _choice_card("Лестница", labels, ids.find(_room_stair_id))
+		choice.name = "RoomStairFlight"
+		choice.item_selected.connect(func(index: int):
+			_room_stair_id = ids[index]
+			_room_stair_start = Vector2.INF
+			_room_stair_turn = Vector2.INF
+			_room_guard_edge = -1
+			var current := _room_saved_stair()
+			_room_stair_width = current.get("width", 1.5)
+			_room_stair_turning = current.has("turn")
+			_sync_construction_view()
+			_refresh_cards()
+			_message(INSTRUCTIONS.room_stair if _room_stair_id < 0 else "Поставьте новые точки выбранной лестницы или измените её параметры.")
+			_plugin.update_overlays())
+		var shape := _choice_card("Форма", ["Прямая", "С поворотом"], int(_room_stair_turning))
+		shape.name = "RoomStairShape"
+		shape.item_selected.connect(func(index: int):
+			_room_stair_turning = index == 1
+			_room_stair_start = Vector2.INF
+			_room_stair_turn = Vector2.INF
+			_sync_construction_view()
+			_message("Поставьте вход, центр площадки и выход." if _room_stair_turning else INSTRUCTIONS.room_stair)
+			_plugin.update_overlays())
 	var saved := _room_saved_stair()
 	var width := _numeric_card("Ширина марша", _room_stair_width, 1.25, 2.5, 0.25, "м")
 	width.name = "RoomStairWidth"
@@ -9516,7 +13706,7 @@ func _room_level_controls() -> void:
 			_message("Введи ширину марша числом в метрах.")
 			return
 		_room_stair_width = raw.to_float()
-		_save_room_stair(saved.a, saved.b))
+		_save_room_stair(saved.a, saved.b, saved.get("turn", Vector2.INF)))
 	_cards.add_child(resize)
 	_room_stair_guard_cards(saved)
 	var remove := _button("Убрать лестницу", "WorkshopCardButton", "Remove")
@@ -9524,7 +13714,8 @@ func _room_level_controls() -> void:
 	remove.pressed.connect(func():
 		if _room_stair_commit("Убрать лестницу и закрыть проём", Rooms.read(_room_props), {}):
 			_room_stair_start = Vector2.INF
-			_message("Лестница убрана. Перекрытие восстановлено."))
+			_room_stair_turn = Vector2.INF
+			_message("Лестница убрана, её проём закрыт."))
 	_cards.add_child(remove)
 
 
@@ -9569,20 +13760,28 @@ func _room_stair_guard_cards(saved: Dictionary) -> void:
 	_cards.add_child(apply)
 
 
-func _save_room_stair(a: Vector2, b: Vector2) -> void:
+func _save_room_stair(a: Vector2, b: Vector2, turn := Vector2.INF) -> void:
 	var rooms := Rooms.read(_room_props)
 	var width := _room_stair_width
 	var next := _room_saved_stair().merged({"a": a, "b": b, "width": width}, true)
+	if turn.is_finite():
+		next.turn = turn
+		next.erase("covered_run_m")
+	else:
+		next.erase("turn")
 	if _room_stair_commit("Соединить этажи лестницей", rooms, next):
 		_room_stair_start = Vector2.INF
-		_sync_room_slice()
+		_room_stair_turn = Vector2.INF
+		_sync_construction_view()
 		_message("Лестница соединяет этажи. Проём и ограждение построены.")
+	else:
+		_room_stair_rejected_end = a if _room_stair_down else b
 	_plugin.update_overlays()
 
 
 func _room_stair_entry_error(profile: Dictionary) -> String:
 	if not profile.has("bottom"): return ""
-	if profile.level < Rooms.BASEMENT: return ""
+	if profile.level not in [Rooms.BASEMENT, 0]: return ""
 	var area: PackedVector2Array = profile.top if profile.level == Rooms.BASEMENT else profile.bottom
 	for entry in _room_entries():
 		if Geometry2D.is_point_in_polygon(entry, area):
@@ -9607,6 +13806,10 @@ func _room_entries() -> Array[Vector2]:
 
 func _room_stair_end(raw: Vector2) -> Vector2:
 	var at := raw.snapped(Vector2.ONE * BUILD_GRID_FINE)
+	if _room_stair_turn.is_finite():
+		if absf(_room_stair_turn.x - _room_stair_start.x) > 0.001: at.x = _room_stair_turn.x
+		else: at.y = _room_stair_turn.y
+		return at
 	var delta := at - _room_stair_start
 	if absf(delta.x) >= absf(delta.y): at.y = _room_stair_start.y
 	else: at.x = _room_stair_start.x
@@ -9614,31 +13817,79 @@ func _room_stair_end(raw: Vector2) -> Vector2:
 
 
 func _draw_room_stair(overlay: Control, camera: Camera3D, rooms: Array) -> void:
+	var lower := _room_stair_level()
+	var base := _room_level_y(lower) - _room_floor_y()
+	var rise := _room_level_y(lower + 1) - _room_floor_y()
+	for stair: Dictionary in Rooms.stairs_at(Rooms.read_stair(_room_props), lower):
+		var first := _room_wall_world(stair.a, base + 0.04)
+		var last := _room_wall_world(stair.b, rise + 0.04)
+		var color := SELECTED if stair.id == _room_stair_id else OUTLINE
+		if stair.has("turn"):
+			var leg := Vector2(stair.a).distance_to(stair.turn) - float(stair.width) * 0.5
+			var total := leg + Vector2(stair.b).distance_to(stair.turn) - float(stair.width) * 0.5
+			var middle := _room_wall_world(stair.turn, lerpf(base, rise, leg / total) + 0.04)
+			_draw_grid_segment(overlay, camera, first, middle, color, 1.8)
+			_draw_grid_segment(overlay, camera, middle, last, color, 1.8)
+		else:
+			_draw_grid_segment(overlay, camera, first, last, color, 1.8)
+		var endpoint := first if _room_level == lower else last
+		if not camera.is_position_behind(endpoint):
+			overlay.draw_string(ThemeDB.fallback_font, camera.unproject_position(endpoint) + Vector2(10, -6),
+				"Лестница %d" % stair.id, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
 	var saved := _room_saved_stair()
 	var a: Vector2 = saved.get("a", Vector2.INF)
 	var b: Vector2 = saved.get("b", Vector2.INF)
+	var turn: Vector2 = saved.get("turn", Vector2.INF)
 	var width := _room_stair_width
 	if _room_stair_start.is_finite():
 		var target := _room_stair_end(_room_pointer) if _room_pointer.is_finite() else _room_stair_start
+		if _room_stair_turning and not _room_stair_turn.is_finite():
+			var first := _room_wall_world(_room_stair_start, 0.035)
+			var pending := _room_wall_world(target, 0.035)
+			_draw_grid_segment(overlay, camera, first, pending, SELECTED, 2.5)
+			_draw_wall_handle(overlay, camera, first, OUTLINE)
+			_draw_wall_handle(overlay, camera, pending, SELECTED)
+			return
 		a = target if _room_stair_down else _room_stair_start
 		b = _room_stair_start if _room_stair_down else target
+		turn = _room_stair_turn
 		if a.is_equal_approx(b):
 			_draw_wall_handle(overlay, camera, _room_wall_world(_room_stair_start, 0.035), OUTLINE)
 			return
 	if not a.is_finite(): return
-	var lower := _room_stair_level()
-	var base := _room_level_y(lower) - _room_floor_y()
 	var upper_y := _room_level_y(lower + 1)
 	var floor := _room_wall_world(a, base + 0.035)
 	_draw_wall_handle(overlay, camera, floor, OUTLINE)
 	if not b.is_finite() or a.is_equal_approx(b): return
-	var profile := Rooms.stair_profile(rooms, a, b, width, lower, _room_basement_depth, _room_storeys())
-	var color := Color("f18b78") if profile.has("error") or not _room_stair_entry_error(profile).is_empty() else SELECTED
+	var profile := Rooms.stair_profile(rooms, a, b, width, lower, _room_basement_depth, _room_storeys(), turn)
+	var issue: String = profile.get("error", "") if profile.has("error") else _room_stair_entry_error(profile)
+	if issue.is_empty() and _room_stair_start.is_finite():
+		var profiles := Rooms.stair_profiles(rooms, Rooms.read_stair(_room_props), Rooms.read_basement(_room_props), _room_storeys())
+		var same: Array = profiles.get(lower, []) if lower >= 0 else []
+		issue = Rooms.stair_conflict(profile, same, profiles.get(lower - 1, []), profiles.get(lower + 1, []), _room_stair_id)
+		if issue.is_empty(): issue = Rooms.floor_opening_error(_saved_floor_opening(), rooms, {lower: [profile]})
+		if issue.is_empty():
+			for landing in Rooms.shared_stair_landings(profile, profiles, _room_stair_id):
+				_draw_shared_stair_landing(overlay, camera, landing)
+	var color := Color("f18b78") if not issue.is_empty() else SELECTED
+	var upper := _room_wall_world(b, upper_y - _room_floor_y() + 0.035)
+	if turn.is_finite():
+		var middle_y := base + float(profile.get("landing_y", (rise - base) * 0.5)) + 0.035
+		var middle := _room_wall_world(turn, middle_y)
+		_draw_grid_segment(overlay, camera, floor, middle, color, 3.0)
+		_draw_grid_segment(overlay, camera, middle, upper, color, 3.0)
+		_draw_wall_handle(overlay, camera, middle, color)
+		_draw_wall_handle(overlay, camera, upper, color)
+		if profile.has("footprint"):
+			for guard in Rooms.turn_stair_guards(profile):
+				var ink := color if guard.edge == _room_guard_edge else OUTLINE
+				_draw_grid_segment(overlay, camera, _room_wall_world(guard.a, rise + 0.04),
+					_room_wall_world(guard.b, rise + 0.04), ink, 1.6)
+		return
 	var stripe := Rooms.stair_strip(a, b, a.direction_to(b).orthogonal() * (width * 0.5 + 0.1))
 	for i in stripe.size():
 		_draw_grid_segment(overlay, camera, _room_wall_world(stripe[i], base + 0.035),
 			_room_wall_world(stripe[(i + 1) % stripe.size()], base + 0.035), color, 1.6)
-	var upper := _room_wall_world(b, upper_y - _room_floor_y() + 0.035)
 	_draw_grid_segment(overlay, camera, floor, upper, color, 3.0)
 	_draw_wall_handle(overlay, camera, upper, color)
 	if _room_guard_edge >= 0 and not _room_stair_start.is_finite() and not saved.is_empty():
@@ -9649,6 +13900,23 @@ func _draw_room_stair(overlay: Control, camera: Camera3D, rooms: Array) -> void:
 		var first := _room_props.to_global(origin + basis * Vector3(run[0].x, 0.0, run[0].y))
 		var last := _room_props.to_global(origin + basis * Vector3(run[1].x, 0.0, run[1].y))
 		_draw_grid_segment(overlay, camera, first, last, SELECTED, 3.4)
+
+
+func _draw_shared_stair_landing(overlay: Control, camera: Camera3D, landing: Dictionary) -> void:
+	var height := _room_level_y(landing.level) - _room_floor_y() + 0.055
+	var projected := PackedVector2Array()
+	var center := Vector2.ZERO
+	for point: Vector2 in landing.area:
+		var position := _room_wall_world(point, height)
+		if camera.is_position_behind(position): return
+		var pixel := camera.unproject_position(position)
+		projected.append(pixel)
+		center += pixel
+	overlay.draw_colored_polygon(projected, Color(OUTLINE, 0.36))
+	projected.append(projected[0])
+	overlay.draw_polyline(projected, OUTLINE, 2.0, true)
+	overlay.draw_string(ThemeDB.fallback_font, center / float(landing.area.size()) + Vector2(8, -8),
+		"Общая площадка", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, OUTLINE)
 
 
 func _room_input(camera: Camera3D, event: InputEvent, ray: Vector3, direction: Vector3) -> int:
@@ -9665,6 +13933,11 @@ func _room_input(camera: Camera3D, event: InputEvent, ray: Vector3, direction: V
 	else:
 		var at := start + line * distance
 		_room_pointer = Vector2(at.x, at.z)
+	if _tool == "room_stair" and event is InputEventMouseMotion and _room_pointer.is_finite() \
+			and _room_stair_start.is_finite() and _room_stair_rejected_end.is_finite() \
+			and _room_stair_end(_room_pointer) != _room_stair_rejected_end:
+		_room_stair_rejected_end = Vector2.INF
+		_message("Щёлкни на уровне «%s» у конца лестницы · Esc отменяет." % Rooms.level_label(_room_stair_pick_level()))
 	if _tool == "room_split":
 		_room_split_preview = _room_split_target(Rooms.read(_room_props), _room_pointer)
 	elif _tool == "room_template":
@@ -9699,7 +13972,9 @@ func _room_split_target(rooms: Array, raw: Vector2) -> Dictionary:
 		return {"point": point, "error": "Сохрани комнату с люком для доступа в подвал."}
 	var fixed: Array[Vector2] = []
 	if _room_level == 0: fixed = _room_entries()
-	var preview := Rooms.split_room(rooms, index, _room_first, point, fixed)
+	var access_check := Callable()
+	if _room_has_protected_access(): access_check = _room_access_error
+	var preview := Rooms.split_room(rooms, index, _room_first, point, fixed, access_check)
 	preview.point = point
 	return preview
 
@@ -9714,11 +13989,24 @@ func _room_split_point(outline: PackedVector2Array, raw: Vector2) -> Vector2:
 		var hit := Geometry2D.get_closest_point_to_segment(raw, a, b)
 		if hit.distance_to(raw) >= distance: continue
 		best = Geometry2D.get_closest_point_to_segment(snapped, a, b)
+		var corner_snap := 0.125 if outline.size() > Rooms.Layout.CONTOUR_LIMIT else 0.10
+		if best.distance_to(a) < corner_snap: best = a
+		elif best.distance_to(b) < corner_snap: best = b
 		distance = hit.distance_to(raw)
 	return best
 
 
 func _draw_room_split(overlay: Control, camera: Camera3D) -> void:
+	var draft: Array = _room_split_preview.get("rooms", [])
+	if not draft.is_empty() and _room_index >= 0:
+		for index in [_room_index, draft.size() - 1]:
+			var pixels := PackedVector2Array()
+			for corner in Rooms.outline(draft[index]):
+				var at := _room_wall_world(corner, 0.04)
+				if camera.is_position_behind(at): break
+				pixels.append(camera.unproject_position(at))
+			if pixels.size() == Rooms.outline(draft[index]).size():
+				overlay.draw_colored_polygon(pixels, Color(SELECTED if index == _room_index else OUTLINE, 0.16))
 	if _room_first.is_finite():
 		_draw_wall_handle(overlay, camera, _room_wall_world(_room_first, 0.045), OUTLINE)
 	if not _room_split_preview.has("point"): return
@@ -10298,6 +14586,9 @@ func _draw_room_template(overlay: Control, camera: Camera3D) -> void:
 
 func _room_click(point: Vector2) -> void:
 	var rooms := Rooms.read(_room_props)
+	if _tool == "room_opening":
+		_click_floor_opening(point)
+		return
 	if _tool == "room_template":
 		_click_room_template(rooms, point)
 		return
@@ -10308,12 +14599,14 @@ func _room_click(point: Vector2) -> void:
 		elif not _room_first.is_finite() and draft.has("point"):
 			_room_first = draft.point
 			_room_index = draft.index
-			_message("Поставь вторую точку на границе этой комнаты.")
+			_message("Поставьте конец разреза на другой стороне этой области.")
 		elif draft.has("rooms"):
-			if _commit_rooms("Разделить комнату стеной", draft.rooms):
+			var floor_only := _room_is_floor_plan()
+			if _commit_rooms("Разрезать пол" if floor_only else "Разделить комнату стеной", draft.rooms):
 				_room_first = Vector2.INF
 				_room_split_preview.clear()
-				_message("Перегородка с дверью готова. Двигай её инструментом «Общая стена».")
+				_message("Две области пола готовы. При подъёме стен по линии появится перегородка." if floor_only else
+					"Перегородка готова. Проём можно настроить инструментом «Проход».")
 		else:
 			_message(INSTRUCTIONS.room_split)
 		return
@@ -10324,12 +14617,19 @@ func _room_click(point: Vector2) -> void:
 				_message("Сначала построй комнату на уровне «%s»." % Rooms.level_label(target_level))
 				return
 			_room_stair_start = point.snapped(Vector2.ONE * BUILD_GRID_FINE)
-			_sync_room_slice()
-			_message("Теперь щёлкни на уровне «%s» у конца марша." % Rooms.level_label(target_level))
+			_room_stair_rejected_end = Vector2.INF
+			_sync_construction_view()
+			_message("Поставьте центр поворотной площадки на сетке." if _room_stair_turning else
+				"Теперь щёлкните на уровне «%s» у конца марша." % Rooms.level_label(target_level))
 		else:
 			var target := _room_stair_end(point)
-			if _room_stair_down: _save_room_stair(target, _room_stair_start)
-			else: _save_room_stair(_room_stair_start, target)
+			if _room_stair_turning and not _room_stair_turn.is_finite():
+				if target == _room_stair_start: return
+				_room_stair_turn = target
+				_sync_construction_view()
+				_message("Поставьте выход со второго марша на соседнем этаже.")
+			elif _room_stair_down: _save_room_stair(target, _room_stair_start, _room_stair_turn)
+			else: _save_room_stair(_room_stair_start, target, _room_stair_turn)
 		return
 	if _tool in ["room_contour", "room_platform"]:
 		if _tool == "room_platform" and _room_level != 1:
@@ -10367,7 +14667,7 @@ func _room_click(point: Vector2) -> void:
 		_message(INSTRUCTIONS[_tool])
 		return
 	_refresh_cards()
-	_message("Выберите вариант на нижней полке.")
+	_message("Выберите карточку во вкладке «Варианты».")
 
 
 func _find_room_surface(rooms: Array, start: Vector3, ray: Vector3, nearest: float) -> Dictionary:
@@ -10526,7 +14826,7 @@ func _room_item_click(camera: Camera3D, pixel: Vector2, point: Vector2) -> void:
 				_room_index = i
 				_room_item_index = j
 				_refresh_cards()
-				_message("Предмет выбран. Другой вариант снизу заменит модель.")
+				_message("Предмет выбран. Карточка во вкладке «Варианты» заменит модель.")
 				return
 	var target := Rooms.room_at(rooms, point, _room_level)
 	if target < 0: return
@@ -10592,25 +14892,18 @@ func _room_item_cards() -> void:
 	var rooms := Rooms.read(_room_props)
 	var item := _selected_room_item(rooms)
 	if item.is_empty(): return
+	_tool_dock.actions.text = "Действия с предметом"
 	for action in [["Перенести", "move"], ["Дублировать", "copy"]]:
-		var button := _button(action[0], "WorkshopCardButton")
-		button.name = "RoomItem_" + action[1]
-		button.pressed.connect(func():
+		_tool_dock.add_action(action[0], func():
 			_room_item_mode = action[1]
 			_message("Щёлкни по новому месту на выбранном этаже. Esc отменяет.")
 			_plugin.update_overlays())
-		_cards.add_child(button)
-	var turn := _button("Повернуть на 90°", "WorkshopCardButton")
-	turn.name = "RoomItemTurn"
-	turn.pressed.connect(func():
+	_tool_dock.add_action("Повернуть на 90°", func():
 		var current := Rooms.read(_room_props)
 		var selected := _selected_room_item(current)
 		selected.turn = posmod(int(selected.get("turn", 0)) + 1, 4)
 		_write_room_item(current, selected, _room_index, false))
-	_cards.add_child(turn)
-	var remove := _button("Убрать предмет", "WorkshopCardButton")
-	remove.name = "RoomItemRemove"
-	remove.pressed.connect(func():
+	_tool_dock.add_action("Убрать предмет", func():
 		var current := Rooms.read(_room_props)
 		if _selected_room_item(current).is_empty(): return
 		current[_room_index].items.remove_at(_room_item_index)
@@ -10618,7 +14911,6 @@ func _room_item_cards() -> void:
 			_room_item_index = -1
 			_room_item_mode = ""
 			_refresh_cards())
-	_cards.add_child(remove)
 	if _tool != "pendant": return
 	var branch := _room_props.get_node(NodePath(Rooms.NAME))
 	var part := branch.get_node(NodePath("Комната%d" % (_room_index + 1)))
@@ -10770,7 +15062,9 @@ func _commit_room_covering(rooms: Array) -> void:
 	if profiles.has("error"):
 		_message(profiles.error)
 		return
-	var next := Rooms.covering_visuals(rooms, _room_index, profiles, _tool, basement.get("depth", Rooms.STOREY_HEIGHT))
+	var upper_layout := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {}))
+	var next := Rooms.covering_visuals(rooms, _room_index, profiles, _tool, basement.get("depth", Rooms.STOREY_HEIGHT),
+		_saved_floor_opening(), _room_storeys(), upper_layout)
 	var changes: Array[Dictionary] = []
 	for i in maxi(previous.size(), next.size()):
 		var removed: MeshInstance3D = previous[i] if i < previous.size() else null
@@ -10786,21 +15080,38 @@ func _commit_room_covering(rooms: Array) -> void:
 	_message("Рисунок сохранён в настройках комнаты · Ctrl + Z отменяет.")
 
 
-func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, basement_edit: Variant = null) -> bool:
+func _room_has_protected_access() -> bool:
+	return (Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {})).has(Site.TOWER_SPIRAL) or
+		not Site.compound_room_landings(_room_props).is_empty())
+
+
+func _room_access_error(rooms: Array) -> String:
+	var shell: PackedVector2Array = _room_props.get_meta(Rooms.SHELL_META, PackedVector2Array())
+	var layout := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {}))
+	return Rooms.room_access_error(rooms, shell, layout, Site.compound_room_landings(_room_props))
+
+
+func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, basement_edit: Variant = null,
+		opening_edit: Variant = null) -> bool:
+	var access_error := _room_access_error(rooms)
+	if not access_error.is_empty():
+		_message(access_error)
+		return false
 	var previous := _room_props.get_node_or_null(NodePath(Rooms.NAME))
 	var stair: Dictionary = Rooms.read_stair(_room_props) if replacement == null else replacement
 	var basement: Dictionary = Rooms.read_basement(_room_props) if basement_edit == null else basement_edit
 	var storeys := _room_storeys()
+	Rooms.update_storey_room_heights(rooms, storeys)
 	var profiles := Rooms.stair_profiles(rooms, stair, basement, storeys)
 	if profiles.has("error"):
 		_message(profiles.error)
 		return false
-	for profile: Dictionary in profiles.values():
+	for profile in Rooms.all_stair_profiles(profiles):
 		var error := _room_stair_entry_error(profile)
 		if not error.is_empty():
 			_message(error)
 			return false
-	var balcony_error := Rooms.balcony_exit_error(rooms, profiles.get(0, {}))
+	var balcony_error := Rooms.balcony_exit_error(rooms, profiles)
 	if not balcony_error.is_empty():
 		_message(balcony_error)
 		return false
@@ -10808,7 +15119,7 @@ func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, ba
 	if not exit_error.is_empty():
 		_message(exit_error)
 		return false
-	var window_error := Rooms.window_layout_error(rooms, basement.get("depth", Rooms.STOREY_HEIGHT))
+	var window_error := Rooms.window_layout_error(rooms, basement.get("depth", Rooms.STOREY_HEIGHT), storeys)
 	if not window_error.is_empty():
 		_message(window_error)
 		return false
@@ -10817,7 +15128,23 @@ func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, ba
 		_message(shelf_error)
 		return false
 	var shell: PackedVector2Array = _room_props.get_meta(Rooms.SHELL_META, PackedVector2Array())
-	var upper_layout := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {}))
+	var styles: Dictionary = _room_props.get_meta(Site.STYLES, {})
+	var metadata: Array[Dictionary] = []
+	if opening_edit != null:
+		styles = styles.duplicate(true)
+		if opening_edit.is_empty(): styles[Site.CONTOUR].erase(Site.FLOOR_OPENING)
+		else: styles[Site.CONTOUR][Site.FLOOR_OPENING] = opening_edit.duplicate()
+		metadata.append({"node": _room_props, "key": Site.STYLES, "value": styles})
+	var upper_layout := Site.shared_room_layout(styles)
+	var opening: PackedVector2Array = upper_layout.get("opening", PackedVector2Array())
+	var opening_error := Rooms.floor_opening_error(opening, rooms, profiles)
+	if not opening_error.is_empty():
+		_message(opening_error)
+		return false
+	var gallery_error := Site.compound_gallery_error(_room_props, upper_layout, profiles)
+	if not gallery_error.is_empty():
+		_message(gallery_error)
+		return false
 	if not shell.is_empty():
 		var lowest := Rooms.lowest_level(Rooms.read(_room_props))
 		for room: Dictionary in rooms:
@@ -10829,14 +15156,14 @@ func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, ba
 			if not Geometry2D.clip_polygons(Rooms.outline(room), boundary).is_empty():
 				_message("Комната должна помещаться внутри стен выбранного этажа.")
 				return false
-			if level >= 0 and not storeys.is_empty():
-				room.height_m = Rooms.room_height(level, _room_basement_depth, storeys)
-			elif level == 0:
+			if level == 0 and storeys.is_empty():
 				room.height_m = _room_props.get_meta(Rooms.SHELL_HEIGHT_META, Rooms.HEIGHT)
 		if Rooms.read_basement(_room_props) != basement:
 			_message("Марш и люк этого дома используют готовый проём.")
 			return false
-	var built := Rooms.build(rooms, stair, basement, shell, storeys, upper_layout)
+	var floor_only := _room_is_floor_plan()
+	var built := Rooms.build(rooms, stair, basement, shell, storeys, upper_layout,
+		floor_only or styles.get(Site.HOUSE_PHASE, -1) == Site.HousePhase.WALLS, floor_only)
 	if built == null:
 		_message("Не удалось собрать пол и стены по этому контуру.")
 		return false
@@ -10854,7 +15181,9 @@ func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, ba
 		changes.append({"parent": _room_props, "removed": old_flues, "added": chimney.node})
 		for detail in Rooms.decorative_chimney(roof):
 			properties.append({"node": detail, "property": &"visible", "value": chimney.node == null})
-	var cover := _room_props.get_node_or_null("ВнутриДома") as EmberCutawayVolume
+	var host := Site.compound_room_host(_room_props)
+	var cover_parent := _room_props if host == null else host
+	var cover := cover_parent.get_node_or_null("ВнутриДома") as EmberCutawayVolume
 	if not shell.is_empty():
 		var issue := Rooms.keep_basement_hatches(previous, built, rooms)
 		if not issue.is_empty():
@@ -10864,13 +15193,20 @@ func _commit_rooms(action: String, rooms: Array, replacement: Variant = null, ba
 			return false
 	var paths: Array[NodePath] = []
 	if cover != null:
-		for path in cover.ceiling_paths:
-			if not str(path).begins_with("../" + str(Rooms.NAME) + "/"): paths.append(path)
+		var prefix := str(cover.get_path_to(_room_props)) + "/" + str(Rooms.NAME) + "/"
+		var ceilings := cover.ceiling_paths if host == null else cover.connected_cover_paths
+		for path in ceilings:
+			if not str(path).begins_with(prefix): paths.append(path)
 		for mesh in built.find_children("Потолок*", "MeshInstance3D", true, false):
-			paths.append(NodePath("../" + str(Rooms.NAME) + "/" + str(built.get_path_to(mesh))))
-		properties.append({"node": cover, "property": &"ceiling_paths", "value": paths})
-	_commit_facade(action, changes, [], [], false, {}, {}, properties)
+			paths.append(NodePath(prefix + str(built.get_path_to(mesh))))
+		var property := &"ceiling_paths" if host == null else &"connected_cover_paths"
+		properties.append({"node": cover, "property": property, "value": paths})
+	_commit_facade(action, changes, metadata, [], false, {}, {}, properties)
 	return true
+
+
+func _room_is_floor_plan() -> bool:
+	return _room_props.get_meta(Site.STYLES, {}).get(Site.HOUSE_PHASE, -1) == Site.HousePhase.FLOOR
 
 
 func _room_boundary(level: int) -> PackedVector2Array:
@@ -10903,7 +15239,7 @@ func _draw_room_floor_grid(overlay: Control, camera: Camera3D, rooms: Array) -> 
 	if _tool == "pendant": height = _room_ceiling_y() - 0.015
 	var world_at := func(point: Vector2) -> Vector3: return _room_wall_world(point, height)
 	var step := BUILD_GRID_MAJOR if _tool in ["room", "floor", "ceiling"] else BUILD_GRID_FINE
-	if _tool in ["room_contour", "room_platform"]: step = _contour_step()
+	if _tool in ["room_contour", "room_platform", "room_opening"]: step = _contour_step()
 	var boundary := _room_boundary(level)
 	if not boundary.is_empty():
 		_draw_build_grid(overlay, camera, Rooms.bounds(boundary), step, world_at, boundary)
@@ -10981,6 +15317,83 @@ func _click_room_contour(raw: Vector2, rooms: Array) -> void:
 	else: _message(error)
 
 
+func _saved_floor_opening() -> PackedVector2Array:
+	var styles: Dictionary = _room_props.get_meta(Site.STYLES, {})
+	return styles.get(Site.CONTOUR, {}).get(Site.FLOOR_OPENING, PackedVector2Array())
+
+
+func _floor_opening_cards() -> void:
+	if _room_level != 1:
+		var upstairs := _button("К проёму на втором этаже", "WorkshopCardButton", "MoveUp")
+		upstairs.pressed.connect(_select_room_level.bind(1))
+		_cards.add_child(upstairs)
+		return
+	var apply := _button("Вырезать проём · Enter", "WorkshopPrimaryButton", "CheckBox")
+	apply.name = "ApplyFloorOpening"
+	apply.pressed.connect(func(): _apply_floor_opening(_room_draft))
+	_cards.add_child(apply)
+	if not _saved_floor_opening().is_empty():
+		var fill := _button("Восстановить перекрытие", "WorkshopCardButton", "Reload")
+		fill.name = "FillFloorOpening"
+		fill.pressed.connect(_apply_floor_opening.bind(PackedVector2Array(), true))
+		_cards.add_child(fill)
+
+
+func _click_floor_opening(raw: Vector2) -> void:
+	if _room_level != 1: return
+	var point := raw.snapped(Vector2.ONE * _contour_step())
+	if _room_draft.size() >= 3 and (point == _room_draft[0] or raw.distance_to(_room_draft[0]) < 0.20):
+		_apply_floor_opening(_room_draft)
+		return
+	if not Geometry2D.is_point_in_polygon(point, _room_boundary(1)):
+		_message("Поставьте точку внутри стен второго этажа.")
+		return
+	var draft := _room_draft.duplicate()
+	draft.append(point)
+	var error := Site.Layout.contour_error(draft, false, 0.5, 24)
+	if error.is_empty(): _room_draft = draft
+	else: _message(error.replace("Стены", "Края").replace("Стена", "Сторона"))
+
+
+func _apply_floor_opening(points: PackedVector2Array, fill := false) -> void:
+	if _room_level != 1 or not is_instance_valid(_room_props): return
+	if not fill and points.size() < 3:
+		_message("Поставьте хотя бы три угла проёма.")
+		return
+	if points == _saved_floor_opening():
+		_room_draft.clear()
+		_plugin.update_overlays()
+		return
+	var action := "Восстановить перекрытие" if fill else "Вырезать проём второго этажа"
+	if _commit_rooms(action, Rooms.read(_room_props), null, null, points):
+		_room_draft.clear()
+		_message("Перекрытие восстановлено." if fill else "Проём готов. По краю остался проход с ограждением.")
+		_plugin.update_overlays()
+
+
+func _draw_floor_opening(overlay: Control, camera: Camera3D, rooms: Array) -> void:
+	if _room_level != 1: return
+	var saved := _saved_floor_opening()
+	for i in saved.size():
+		_draw_grid_segment(overlay, camera, _room_wall_world(saved[i], 0.04),
+			_room_wall_world(saved[(i + 1) % saved.size()], 0.04), OUTLINE, 2.0)
+	var draft := _room_draft.duplicate()
+	var cursor := _room_pointer.snapped(Vector2.ONE * _contour_step()) if _room_pointer.is_finite() else Vector2.INF
+	if cursor.is_finite() and not draft.has(cursor): draft.append(cursor)
+	var closed := draft.size() >= 3
+	var error := Site.Layout.contour_error(draft, closed, 0.5, 24)
+	if closed and error.is_empty():
+		var profiles := Rooms.stair_profiles(rooms, Rooms.read_stair(_room_props), Rooms.read_basement(_room_props), _room_storeys())
+		if not profiles.has("error"): error = Rooms.floor_opening_error(draft, rooms, profiles)
+	var color := SELECTED if error.is_empty() else Color("f18b78")
+	for i in draft.size() if closed else maxi(0, draft.size() - 1):
+		_draw_grid_segment(overlay, camera, _room_wall_world(draft[i], 0.04),
+			_room_wall_world(draft[(i + 1) % draft.size()], 0.04), color, 2.8)
+	for i in _room_draft.size():
+		_draw_wall_handle(overlay, camera, _room_wall_world(_room_draft[i], 0.04), OUTLINE if i == 0 else SELECTED)
+	if cursor.is_finite(): _draw_wall_handle(overlay, camera, _room_wall_world(cursor, 0.04), color)
+
+
 func _select_platform_rail(camera: Camera3D, event: InputEvent) -> int:
 	if event is InputEventMouseMotion: return EditorPlugin.AFTER_GUI_INPUT_PASS
 	_room_rail_edge = {}
@@ -10998,7 +15411,7 @@ func _select_platform_rail(camera: Camera3D, event: InputEvent) -> int:
 					_room_rail_edge = edge
 	_refresh_cards()
 	_plugin.update_overlays()
-	_message("Выбери материал ограждения снизу." if not _room_rail_edge.is_empty() else INSTRUCTIONS.room_platform_rail)
+	_message("Выбери материал ограждения во вкладке «Варианты»." if not _room_rail_edge.is_empty() else INSTRUCTIONS.room_platform_rail)
 	return EditorPlugin.AFTER_GUI_INPUT_STOP
 
 
@@ -11080,6 +15493,9 @@ func _draw_rooms(overlay: Control, camera: Camera3D) -> void:
 	if _tool == "room_passage":
 		_draw_room_passage(overlay, camera, rooms)
 		return
+	if _tool == "room_opening":
+		_draw_floor_opening(overlay, camera, rooms)
+		return
 	if _tool in ["room_contour", "room_platform"]:
 		_draw_room_contour(overlay, camera, rooms)
 		return
@@ -11121,8 +15537,8 @@ func _opening_fields(wall: Node3D) -> void:
 	var tabs := TabContainer.new()
 	tabs.name = "OpeningParameterTabs"
 	sheet.add_child(tabs)
-	var placement := _parameter_tab(tabs, "Размер и положение")
-	var design := _parameter_tab(tabs, "Оформление")
+	var placement := _parameter_tab(tabs, "Размеры")
+	var design := _parameter_tab(tabs, "Отделка")
 	var lighting := _parameter_tab(tabs, "Ставни и свет") if not door else null
 	var actions := HFlowContainer.new()
 	actions.add_theme_constant_override("h_separation", 8)
@@ -11214,6 +15630,7 @@ func _opening_fields(wall: Node3D) -> void:
 			entrance.pressed.connect(_choose_entrance.bind(house, wall))
 			actions.add_child(entrance)
 	tabs.current_tab = mini(_opening_settings_tab, tabs.get_tab_count() - 1)
+	_parameter_section_buttons(tabs)
 	tabs.tab_changed.connect(func(index: int): _opening_settings_tab = index)
 	_window_controls.show()
 
@@ -11225,6 +15642,24 @@ func _parameter_tab(tabs: TabContainer, title: String) -> HFlowContainer:
 	form.add_theme_constant_override("v_separation", 8)
 	tabs.add_child(form)
 	return form
+
+
+func _parameter_section_buttons(tabs: TabContainer) -> void:
+	tabs.tabs_visible = false
+	var navigation := HFlowContainer.new()
+	navigation.name = "ParameterSections"
+	var parent := tabs.get_parent()
+	parent.add_child(navigation)
+	parent.move_child(navigation, tabs.get_index())
+	var group := ButtonGroup.new()
+	for index in tabs.get_tab_count():
+		var button := _button(tabs.get_tab_title(index), "WorkshopSegmentButton")
+		button.toggle_mode = true
+		button.button_group = group
+		button.set_pressed_no_signal(index == tabs.current_tab)
+		button.pressed.connect(func(): tabs.current_tab = index)
+		navigation.add_child(button)
+	tabs.tab_changed.connect(func(index: int): navigation.get_child(index).set_pressed_no_signal(true))
 
 
 func _opening_option(form: Container, key: String, title: String, values: Array, flag := false) -> void:
@@ -11267,7 +15702,7 @@ func refresh_facade_assets() -> void:
 	var card := int(_choices.get("lot_fence", 0)) if _tool == "lot_fence" else _opening_card
 	var previous: String = _library_part(card).get("id", "")
 	_library_parts = Facade.library_parts()
-	if _tool == "roof":
+	if _tool == "roof_details":
 		_refresh_cards()
 		return
 	if _tool in ROOM_PLACEMENT_TOOLS:
@@ -11286,10 +15721,13 @@ func refresh_facade_assets() -> void:
 func _house_mesh_card(house: Node3D) -> void:
 	var edit := _button("Меши дома…", "WorkshopCardButton", "MeshInstance3D")
 	edit.name = "EditHouseMeshes"
-	edit.pressed.connect(func():
-		if is_instance_valid(house) and house.is_inside_tree():
-			_plugin.open_house_mesh_authoring(_scene, house, _commit_house_mesh))
+	edit.pressed.connect(_open_house_mesh.bind(house))
 	_cards.add_child(edit)
+
+
+func _open_house_mesh(house: Node3D) -> void:
+	if is_instance_valid(house) and house.is_inside_tree():
+		_plugin.open_house_mesh_authoring(_scene, house, _commit_house_mesh)
 
 
 func _commit_house_mesh(house: Node3D, part: Dictionary, mesh: Mesh, source: String) -> bool:
@@ -11352,7 +15790,7 @@ func _door_landing_error(wall: Node3D, options: Dictionary, side: float) -> Stri
 	var balcony := Site.house_balcony(house, wall.name)
 	if side <= 0.0: return "Выберите наружную стену с выходом на настил."
 	var terrace := Site.contour_terrace_fits(wall, options)
-	if not terrace and balcony == null: return "На этом месте двери нужен балкон или настил второго этажа."
+	if not terrace and balcony == null: return "На этом месте двери нужен балкон или настил этого этажа."
 	if not terrace and not Site.balcony_door_fits(wall, balcony.get_meta(Site.BALCONY), options):
 		return "Дверь должна выходить на свободный настил. Сдвиньте точку или расширьте балкон."
 	if options.get("double_leaf", false): return "Для балкона выберите одну открывающуюся створку."
@@ -11361,6 +15799,7 @@ func _door_landing_error(wall: Node3D, options: Dictionary, side: float) -> Stri
 
 func _facade_opening_error(hit: Dictionary, options: Dictionary, door: bool) -> String:
 	var wall: Node3D = hit.wall
+	if wall.has_meta(Site.COMPOUND_PORT): return "Проём связан с переходом. Измени его в «Корпуса и переходы»."
 	var error := _window_error(wall, options)
 	return _door_landing_error(wall, options, hit.side) if door and error.is_empty() else error
 
@@ -11368,8 +15807,14 @@ func _facade_opening_error(hit: Dictionary, options: Dictionary, door: bool) -> 
 func _window_error(wall: Node3D, options: Dictionary) -> String:
 	if bool(options.get("double_leaf", false)) and float(options.width) < Facade.Plot.DOUBLE_DOOR_MIN_WIDTH:
 		return "Для двух створок нужна ширина от 1,5 м."
-	if not Facade.Plot.opening_fits(options, Facade.Plot.wall_height(wall)) or not Facade.Plot.opening_position_fits(options, Facade.Plot.wall_end(wall)):
-		return "Проём должен помещаться в стене. Уменьшите размер или сдвиньте проём."
+	var span := Facade.Plot.wall_end(wall)
+	var needed := Facade.Plot.opening_horizontal_margin(options) * 2.0
+	if needed > span + 0.0002:
+		return "Длина секции %.2f м, проёму нужно %.2f м." % [span, needed]
+	if not Facade.Plot.opening_position_fits(options, span):
+		return "Сдвиньте проём дальше от края секции."
+	if not Facade.Plot.opening_fits(options, Facade.Plot.wall_height(wall)):
+		return "Уменьшите высоту проёма или сдвиньте его по вертикали."
 	var house := wall.get_parent() as Node3D
 	if house != null and house.has_node(NodePath(Rooms.FLUES)):
 		var half := float(options.width) * 0.5
@@ -11435,7 +15880,7 @@ func _apply_opening() -> void:
 		if insert == null:
 			_message("Модель окна не помещается в этот проём.")
 			return
-	_replace_opening(wall, options, insert, "Изменить дверь" if door else "Изменить окно", colors,
+	_replace_opening(wall, options, insert, _opening_action_title(wall, door), colors,
 		Facade.Plot.WALL_DOOR if door else Facade.Plot.WALL_WINDOW, _opening_asset if door else "")
 
 
@@ -11617,8 +16062,10 @@ func _wall_decor_cards() -> void:
 func _light_cards(light: Light3D, settings: Dictionary, ceiling: bool, apply_settings: Callable) -> void:
 	var prefix := "RoomItemLight" if ceiling else "WallDecor"
 	var is_spot: bool = settings.get("kind", "spot" if light is SpotLight3D else "point") == "spot"
-	var type := _choice_card("Тип света", ["Точечный · во все стороны", "Прожектор · конус"], int(is_spot))
+	var type := _choice_card("Тип света", ["Точечный", "Прожектор"], int(is_spot))
 	type.name = prefix + "Kind"
+	type.get_popup().set_item_tooltip(0, "Свет во все стороны")
+	type.get_popup().set_item_tooltip(1, "Свет направленным конусом")
 	var color := ColorPickerButton.new()
 	color.name = prefix + "Color"
 	color.tooltip_text = "Цвет света"
@@ -11634,7 +16081,7 @@ func _light_cards(light: Light3D, settings: Dictionary, ceiling: bool, apply_set
 	shadows.text = "Тени"
 	shadows.button_pressed = settings.get("shadows", light != null and light.shadow_enabled)
 	_cards.add_child(shadows)
-	var cone := HBoxContainer.new()
+	var cone := HFlowContainer.new()
 	_cards.add_child(cone)
 	cone.visible = is_spot
 	type.item_selected.connect(func(index: int): cone.visible = index == 1)
@@ -11692,6 +16139,37 @@ func _draw_wall_decor(overlay: Control, camera: Camera3D) -> void:
 	_draw_wall_handle(overlay, camera, wall.to_global(point), color)
 
 
+func _opening_structure_error(wall: Node3D, edit_round_passage := false) -> String:
+	var house := wall.get_parent() as Node3D
+	if not edit_round_passage and Site.round_part(house, wall.name) != null:
+		return "Проход связан с круглой пристройкой. Настройте его в «Отделке стен»."
+	if Facade.wall_module(wall) != null:
+		return "Для отдельного проёма верните обычную стену через «Отделку стен»."
+	if house.has_meta(Rooms.SHELL_META) and int(wall.get_meta(Site.Plot.LEVEL_META, 0)) == 0 \
+		and wall.has_node("НаружнаяДверь") and not wall.get_meta(Site.SECONDARY_DOOR, false):
+		return "Вход этого дома связан с анимированной дверью."
+	return ""
+
+
+func _opening_host_error(hit: Dictionary, door: bool) -> String:
+	var wall: Node3D = hit.wall
+	var structure_error := _opening_structure_error(wall)
+	if not structure_error.is_empty(): return structure_error
+	var kind := Site.Plot.placed_opening_kind(wall)
+	var desired := Site.Plot.WALL_DOOR if door else Site.Plot.WALL_WINDOW
+	var upper := int(wall.get_meta(Site.Plot.LEVEL_META, 0)) > 0
+	if kind == Site.Plot.WALL_SOLID: return ""
+	if hit.opening and (kind == desired or (door and upper and kind == Site.Plot.WALL_WINDOW)): return ""
+	return "Секция занята. Выберите свободную секцию стены."
+
+
+func _opening_action_title(wall: Node3D, door: bool) -> String:
+	var kind := Site.Plot.placed_opening_kind(wall)
+	if door and kind == Site.Plot.WALL_WINDOW: return "Заменить окно дверью"
+	var verb := "Поставить" if kind == Site.Plot.WALL_SOLID else "Изменить"
+	return verb + (" дверь" if door else " окно")
+
+
 func _select_facade(hit: Dictionary) -> void:
 	_facade_selection = {}
 	var wall := hit.get("wall") as Node3D
@@ -11705,36 +16183,32 @@ func _select_facade(hit: Dictionary) -> void:
 			_message("Выбери наружную сторону стены выше первого этажа, длиной от 2,94 м.")
 			_refresh_cards()
 			return
-	if _tool == "window":
-		var kind := Facade.Plot.placed_opening_kind(wall)
-		if kind != Facade.Plot.WALL_SOLID and (kind != Facade.Plot.WALL_WINDOW or not hit.opening):
-			_message("Щёлкните по стеклу или по свободной стене.")
+	if _tool in ["window", "door"]:
+		var door := _tool == "door"
+		var error := _opening_host_error(hit, door)
+		if not error.is_empty():
+			_message(error)
 			_refresh_cards()
 			return
-	if _tool == "door":
 		var kind := Facade.Plot.placed_opening_kind(wall)
 		var upper := int(wall.get_meta(Site.Plot.LEVEL_META, 0)) > 0
-		if kind != Site.Plot.WALL_SOLID and (not hit.opening or (kind != Site.Plot.WALL_DOOR and not (upper and kind == Site.Plot.WALL_WINDOW))):
-			_message("Выберите дверь, свободную секцию или окно над балконом.")
-			_refresh_cards()
-			return
-		if upper and kind != Site.Plot.WALL_DOOR:
-			var error := _door_landing_error(wall, _new_opening_draft(hit), hit.side)
+		if door and upper and kind != Site.Plot.WALL_DOOR:
+			error = _door_landing_error(wall, _new_opening_draft(hit), hit.side)
 			if not error.is_empty():
 				_message(error)
 				_refresh_cards()
 				return
 	_selected = str(wall.get_parent().get_meta(Site.HOUSE))
-	_facade_selection = hit
+	_facade_selection = hit.duplicate()
 	if _tool == "decor":
 		_decor_click(hit)
 		return
-	var hint := "Место выбрано · Enter подтвердить · Esc отменить." if _tool in ["window", "door"] else "Выберите вариант на нижней полке."
-	if _tool == "balcony": hint = "Настрой балкон снизу и нажми «Применить балкон»."
+	var hint := "Настройте проём в параметрах или подтвердите Enter." if _tool in ["window", "door"] else "Выберите карточку во вкладке «Варианты»."
+	if _tool == "balcony": hint = "Настрой балкон в параметрах и нажми «Применить балкон»."
 	if _tool == "wall" and _editing_house_corners:
 		hint = "Потяните угловую точку." if not _site.house_corner_handles(wall.get_parent(), wall).is_empty() else "Углы пока доступны на корпусе без пристройки."
 	elif _tool == "wall" and not _site.house_wall_handle(wall.get_parent(), wall).is_empty():
-		hint = "Потяните точку, чтобы сдвинуть стену · отделка внизу."
+		hint = "Потяните точку, чтобы сдвинуть стену · отделка во вкладке «Варианты»."
 	_message(hint)
 	_refresh_cards()
 
@@ -12009,7 +16483,6 @@ func _facade_split_error(wall: Node3D, at: float) -> String:
 	var house := wall.get_parent() as Node3D
 	if Site.round_part(house, wall.name) != null: return "Сначала уберите связанную круглую пристройку."
 	if house.get_meta(Site.STYLES, {}).has(Site.CONTOUR):
-		if house.has_meta(Rooms.SHELL_META): return "Согласуйте новый контур с планом комнат."
 		if minf(at, Site.Plot.wall_end(wall) - at) < Site.CONTOUR_MIN_EDGE - 0.001:
 			return "Оставьте по метру стены с каждой стороны."
 	if Site.house_balcony(wall.get_parent(), wall.name) != null:
@@ -12049,12 +16522,12 @@ func _split_facade_wall(hit: Dictionary) -> void:
 	_decor_placement = ""
 	_commit_facade("Разделить стену", [{"parent": parent, "added": first, "removed": wall},
 		{"parent": parent, "added": second}])
-	_message("Стена разделена. Щёлкните по секции для отделки.")
+	_message("Стена разделена. " + INSTRUCTIONS[_tool])
 
 
 func _split_contour_facade(house: Node3D, wall: Node3D, base: Dictionary, at: float) -> void:
 	var level := int(wall.get_meta(Site.Plot.LEVEL_META, 0))
-	var contour: Dictionary = base if level == 0 else base.get(Site.UPPER_CONTOUR, {})
+	var contour := Site.contour_storey(base, level)
 	if contour.is_empty(): return
 	var ids := Site.contour_ids(contour)
 	var points: PackedVector2Array = contour.points
@@ -12074,7 +16547,7 @@ func _split_contour_facade(house: Node3D, wall: Node3D, base: Dictionary, at: fl
 		_facade_selection.clear()
 		_facade_hover.clear()
 		_commit_facade("Разделить стену контура", [{"parent": _site.props, "added": result.node, "removed": house}])
-		_message("Стена разделена по сетке · Ctrl + Z отменяет.")
+		_message("Стена разделена по сетке. " + INSTRUCTIONS[_tool])
 		return
 
 
@@ -12188,32 +16661,32 @@ func _replace_opening(wall: Node3D, options: Dictionary, insert: Node3D, action:
 		if entrance and not _stage_entrance(house, wall, options, changes):
 			_discard_openings(changes)
 			return
+		if entrance and house.has_meta(Rooms.SHELL_META):
+			var frame := house.transform.affine_inverse() * _site.door_frame(house, wall, options)
+			var point := frame.origin - frame.basis.z * 0.45
+			metadata.append({"node": house, "key": Rooms.SHELL_ENTRY_META, "value": Vector2(point.x, point.z)})
 	elif kind == Facade.Plot.WALL_SOLID:
 		metadata.append({"node": wall, "key": Site.SECONDARY_DOOR, "value": null})
+	var placed := Facade.Plot.placed_opening_kind(wall) == Facade.Plot.WALL_SOLID
+	if placed:
+		_facade_selection = {}
+		_facade_hover = {}
 	_opening_card = -1
 	_commit_facade(action, changes, metadata)
-	_message("Проём обновлён · Ctrl + Z отменяет.")
+	_message("Проём установлен. Выберите следующую секцию." if placed else "Проём обновлён · Ctrl + Z отменяет.")
 
 
 func _stage_opening(wall: Node3D, options: Dictionary, insert: Node3D, colors: Dictionary,
 		kind: int, changes: Array[Dictionary], metadata: Array[Dictionary], source: Node3D = null,
 		door_asset := "", edit_round_passage := false) -> bool:
-	if not edit_round_passage and Site.round_part(wall.get_parent(), wall.name) != null:
+	var error := _opening_structure_error(wall, edit_round_passage)
+	if not error.is_empty():
 		if insert != null: insert.free()
-		_message("Проход связан с башней. Меняйте его в инструменте «Круглая пристройка».")
-		return false
-	if Facade.wall_module(wall) != null:
-		if insert != null: insert.free()
-		_message("Для отдельного проёма сначала верни обычную стену.")
+		_message(error)
 		return false
 	var is_door := kind == Facade.Plot.WALL_DOOR
 	var upper := int(wall.get_meta(Site.Plot.LEVEL_META, 0)) > 0
 	var shared := wall.get_parent().has_meta(Rooms.SHELL_META)
-	var old_entry := wall.get_node_or_null("НаружнаяДверь")
-	if shared and not upper and old_entry != null and not wall.get_meta(Site.SECONDARY_DOOR, false):
-		if insert != null: insert.free()
-		_message("Вход этого дома связан с анимированной дверью.")
-		return false
 	var finish := Facade.Plot.window_wall_finish(wall)
 	var next := Facade.Plot.remake_opening_wall(wall, options, finish.color, finish.finish, 1.0,
 		null if is_door else insert, kind)
@@ -12420,6 +16893,9 @@ func _stage_entrance(house: Node3D, wall: Node3D, options: Dictionary, changes: 
 
 func _edit_contour_roof(house: Node3D, draft: Dictionary, action: String) -> void:
 	var saved: Dictionary = house.get_meta(Site.STYLES)
+	if saved.get(Site.HOUSE_PHASE, -1) == Site.HousePhase.WALLS:
+		_advance_house_phase(Site.HousePhase.ROOF, draft)
+		return
 	var styles := saved.merged(draft, true)
 	if saved == styles: return
 	var plan := _site.read_plan()
@@ -12553,9 +17029,45 @@ func _refresh_house_meshes(houses: Array[Node3D]) -> void:
 			HouseMeshes.apply(house)
 
 
+func _compound_interior_edit(changes: Array[Dictionary], metadata: Array) -> Dictionary:
+	if not is_instance_valid(_room_props): return {}
+	var host := Site.compound_room_host(_room_props)
+	if host == null: return {}
+	var plan := Site.compound_plan(host)
+	var id := int(str(_room_props.name).trim_prefix("Корпус"))
+	if not plan.volumes.has(id): return {}
+	var current := _room_props.get_node_or_null(NodePath(Rooms.NAME))
+	var branch := current
+	for change in changes:
+		var added: Node = change.get("added")
+		if change.parent == _room_props and added != null and added.name == Rooms.NAME:
+			branch = added
+	if branch == null: return {}
+	var layout := Site.shared_room_layout(_room_props.get_meta(Site.STYLES, {}))
+	var interior := {"rooms": branch.get_meta(Rooms.PLAN_META, []), "stair": branch.get_meta(Rooms.STAIR_META, {}),
+		"basement": branch.get_meta(Rooms.BASEMENT_META, {}), "opening": layout.get("opening", PackedVector2Array())}
+	var edited := branch != current
+	for record in metadata:
+		if record.node == branch and record.key in [Rooms.PLAN_META, Rooms.STAIR_META, Rooms.BASEMENT_META]:
+			var key: String = {Rooms.PLAN_META: "rooms", Rooms.STAIR_META: "stair", Rooms.BASEMENT_META: "basement"}[record.key]
+			interior[key] = record.value
+			edited = true
+		if record.node == _room_props and record.key == Site.STYLES:
+			var opening: PackedVector2Array = Site.shared_room_layout(record.value).get("opening", PackedVector2Array())
+			edited = edited or interior.opening != opening
+			interior.opening = opening
+	if not edited: return {}
+	plan.volumes[id].interior = interior.duplicate(true)
+	var styles: Dictionary = host.get_meta(Site.STYLES)
+	return {"node": host, "key": Site.STYLES, "value": styles.merged({Site.COMPOUND: plan}, true)}
+
+
 func _commit_facade(label: String, changes: Array[Dictionary], metadata: Array = [], materials: Array = [],
 		refresh_streets := false, excavation := {}, decor_selection := {}, properties: Array = []) -> void:
+	var interior := _compound_interior_edit(changes, metadata)
+	if not interior.is_empty(): metadata = metadata + [interior]
 	var mesh_houses: Array[Node3D] = []
+	var refresh_rows := false
 	for record in changes:
 		_mesh_edit_house(record.parent, mesh_houses)
 		_mesh_edit_house(record.get("removed"), mesh_houses)
@@ -12572,6 +17084,7 @@ func _commit_facade(label: String, changes: Array[Dictionary], metadata: Array =
 		var added: Node = change.get("added")
 		var removed: Node = change.get("removed")
 		refresh_streets = refresh_streets or _affects_road_finish(added) or _affects_road_finish(removed)
+		refresh_rows = refresh_rows or _affects_roadside(added) or _affects_roadside(removed)
 		history.add_do_method(self, "_swap_facade_node", _scene, change.parent, removed, added)
 		history.add_undo_method(self, "_swap_facade_node", _scene, change.parent, added, removed)
 		if added != null: history.add_do_reference(added)
@@ -12593,8 +17106,8 @@ func _commit_facade(label: String, changes: Array[Dictionary], metadata: Array =
 	if not mesh_houses.is_empty():
 		history.add_do_method(self, "_refresh_house_meshes", mesh_houses)
 		history.add_undo_method(self, "_refresh_house_meshes", mesh_houses)
-	history.add_do_method(self, "_refresh_facade_view", _scene, refresh_streets)
-	history.add_undo_method(self, "_refresh_facade_view", _scene, refresh_streets)
+	history.add_do_method(self, "_refresh_facade_view", _scene, refresh_streets, refresh_rows)
+	history.add_undo_method(self, "_refresh_facade_view", _scene, refresh_streets, refresh_rows)
 	history.commit_action()
 
 
@@ -12620,28 +17133,41 @@ func _swap_facade_node(scene: Node, parent: Node, removed: Node, added: Node3D) 
 
 func _affects_road_finish(node: Node) -> bool:
 	return node != null and (node.has_meta(Site.ROAD) or node.has_meta(Site.Plot.BRIDGE_AXES_META)
-		or node.has_meta(Site.HOUSE) or node.has_meta(Site.LOT_FENCE) or node.has_meta(Site.TERRACE)
-		or node.has_meta(Roadside.TAG) or node.has_meta(Levels.TAG) or node.name == &"Подход")
+		or node.has_meta(Site.HOUSE) or node.has_meta(Site.LOT_FENCE) or node.has_meta(Levels.TAG) or node.name == &"Подход")
 
 
-func _refresh_facade_view(scene: Node, refresh_streets: bool) -> void:
-	if refresh_streets:
+func _affects_roadside(node: Node) -> bool:
+	return node != null and (node.has_meta(Roadside.TAG) or node.get_meta(Site.TERRACE, {}).get("kind") == "stairs")
+
+
+func _refresh_facade_view(scene: Node, refresh_streets: bool, refresh_rows := false) -> void:
+	if refresh_streets or refresh_rows:
 		var map := scene as EmberMapLoader
 		if map == null: map = scene.get_node_or_null("Map") as EmberMapLoader
-		if map != null: map.queue_native_road_finish()
+		if map != null: map.queue_native_road_finish(refresh_streets)
 	if _active:
 		if scene == _scene and _site != null: _site.refresh_decks()
+		if scene == _scene and _site != null and _selection_target.get("kind") == "rampart":
+			var wall := _site.props.get_node_or_null(NodePath(_selection_target.id))
+			if wall == null: _selection_target.clear()
+			else: _selection_target.node = wall
 		if scene == _scene and _tool in ["room_balcony", "room_basement_entry"] and not _room_balcony_edge.is_empty():
 			var edge := _room_balcony_edge
 			if not Rooms.exterior_edges(Rooms.read(_room_props), _room_level).any(func(item: Dictionary): return item == edge):
 				_room_balcony_edge.clear()
 		if scene == _scene and _mode == 2 and _site != null:
 			var house := _site.find_piece(Site.HOUSE, _selected)
-			var host := house if house != null and house.has_meta(Rooms.SHELL_META) else null
-			if _room_props != host: _set_mode(2)
+			var host := _room_target(house)
+			if _room_props != host:
+				_room_props = host
+				if host == null: _set_mode(1)
+				else:
+					_room_index = -1
+					_room_level = clampi(_room_level, Rooms.lowest_level(Rooms.read(host)),
+						int(host.get_meta(Rooms.SHELL_FLOORS_META, 1)) - 1)
 		if scene == _scene and _room_props != null:
 			_room_basement_depth = Rooms.read_basement(_room_props).get("depth", Rooms.STOREY_HEIGHT)
-			_sync_room_slice()
+			_sync_construction_view()
 			if _tool == "room_stair":
 				_room_stair_width = _room_saved_stair().get("width", _room_stair_width)
 		if scene == _scene and _tool == "room_platform_rail" and not _room_rail_edge.is_empty():
@@ -12659,13 +17185,15 @@ func _refresh_facade_view(scene: Node, refresh_streets: bool) -> void:
 			if selected != null and selected.get_instance_id() != _bridge_loaded_id:
 				_load_bridge_settings()
 				_refresh_bridge_profile()
-		if scene == _scene and _tool == "roadside" and not _row_settings.is_empty():
-			var saved := Roadside.row(_site.props, _row_settings.id)
-			if saved != _row_source:
-				_row_source = saved
-				_row_settings = saved.get_meta(Roadside.TAG).duplicate(true) if saved != null else {}
-				_row_layout = {}
-			_preview_roadside()
+		if scene == _scene and _tool == "roadside":
+			_clear_roadside_hover()
+			if not _row_settings.is_empty():
+				var saved := Roadside.row(_site.props, _row_settings.id)
+				if saved != _row_source:
+					_row_source = saved
+					_row_settings = saved.get_meta(Roadside.TAG).duplicate(true) if saved != null else {}
+					_row_layout = {}
+				_preview_roadside()
 		if scene == _scene and _tool == "lot" and not _lot_edit.is_empty():
 			var current: Resource = Site.Plan.read(_site.map)
 			if current != _lot_edit_source:
@@ -12673,6 +17201,10 @@ func _refresh_facade_view(scene: Node, refresh_streets: bool) -> void:
 				_lot_edit = current.regions[index].duplicate(true) if index >= 0 else {}
 				_lot_edit_source = current
 				_lot_edit_error = ""
+				_lot_edit_drag.clear()
+				_lot_edit_edge.clear()
+				_lot_edit_motion = Transform2D.IDENTITY
+		if scene == _scene and _room_props == null: _sync_construction_view()
 		_refresh_cards()
 		_plugin.update_overlays()
 
@@ -12736,18 +17268,11 @@ func _build_parallel() -> void:
 	_message("Канал и две береговые улицы готовы." if not bank_ids.is_empty() else "Две улицы готовы. Каждую можно править через «Точки дороги».")
 
 
-func _stage_canal_axis(old: Path3D, points: PackedVector2Array, gaps := PackedFloat32Array()) -> Dictionary:
+func _stage_canal_axis(old: Path3D, points: PackedVector2Array, gaps := PackedFloat32Array(), street_widths := {}) -> Dictionary:
 	var plan := _site.read_plan()
-	var previous: Array = plan.regions.duplicate(true)
-	var guide := _canal_guide(plan, old)
-	var ids: PackedStringArray = old.get_node("Берега").bank_road_ids
-	if guide.is_empty() or ids.size() != 2 or plan.index_of(ids[0]) < 0 or plan.index_of(ids[1]) < 0:
-		return {"error": "В плане не найдены направляющая и обе улицы канала."}
-	var first: float = plan.regions[plan.index_of(ids[0])].parameters.width_m
-	var last: float = plan.regions[plan.index_of(ids[1])].parameters.width_m
-	if gaps.is_empty(): gaps = guide.get("gap_profile_m", PackedFloat32Array())
-	var layout := Site.Math.parallel_roads(points, first, guide.gap_m, _site.extent, last, gaps)
+	var layout := _canal_axis_layout(plan, old, points, gaps, street_widths)
 	if layout.has("error"): return layout
+	var previous: Array = plan.regions.duplicate(true)
 
 	var target_id := "@/" + str(_site.props.get_path_to(old))
 	var records := Watercourse.canal_records(plan, target_id)
@@ -12763,11 +17288,47 @@ func _stage_canal_axis(old: Path3D, points: PackedVector2Array, gaps := PackedFl
 
 	var changes: Array[Dictionary] = []
 	_site.terrain_draft = restored.heights
-	var result := _rebuild_canal_axis(plan, previous, guide, layout, ids, old, records, exclude, changes)
+	var result := _rebuild_canal_axis(plan, previous, layout.guide, layout, layout.ids, old, records, exclude, changes)
 	_site.terrain_draft = {}
 	if result.has("error"):
 		for change in changes: change.added.free()
 	return result
+
+
+func _canal_axis_layout(plan: Resource, canal: Path3D, points: PackedVector2Array, gaps: PackedFloat32Array,
+		street_widths: Dictionary) -> Dictionary:
+	var guide := _canal_guide(plan, canal)
+	var ids: PackedStringArray = canal.get_node("Берега").bank_road_ids
+	if guide.is_empty() or ids.size() != 2 or plan.index_of(ids[0]) < 0 or plan.index_of(ids[1]) < 0:
+		return {"error": "В плане не найдены направляющая и обе улицы канала."}
+	var first: float = street_widths.get(ids[0], plan.regions[plan.index_of(ids[0])].parameters.width_m)
+	var last: float = street_widths.get(ids[1], plan.regions[plan.index_of(ids[1])].parameters.width_m)
+	if gaps.is_empty(): gaps = guide.get("gap_profile_m", PackedFloat32Array())
+	var layout := Site.Math.parallel_roads(points, first, guide.gap_m, _site.extent, last, gaps)
+	layout.guide = guide
+	layout.ids = ids
+	return layout
+
+
+func _preview_canal_axis(canal: Path3D, points: PackedVector2Array, gaps := PackedFloat32Array(), street_widths := {}) -> Dictionary:
+	var plan := _site.read_plan()
+	var layout := _canal_axis_layout(plan, canal, points, gaps, street_widths)
+	if layout.has("error"): return layout
+	var shape := Canal.draft_boundary(layout, layout.guide.gap_m, _site.terrain.vertex_spacing)
+	if shape.has("error"): return shape
+	var outlines := {}
+	for side in layout.ids.size():
+		var id: String = layout.ids[side]
+		var index: int = plan.index_of(id)
+		plan.regions[index].merge(layout.roads[side], true)
+		outlines[id] = layout.outlines[side]
+	var level := canal.to_global(canal.curve.get_point_position(0)).y
+	var boundary: PackedVector2Array = shape.outline
+	var issue := Watercourse.conflict_detail(_site, plan, boundary,
+		{"axis": shape.axis, "start": level, "finish": level, "width": shape.widest * 2.0, "lake": {}},
+		{}, canal.get_meta(Watercourse.FOOTPRINT, PackedVector2Array()))
+	return issue.merged({"axis": shape.axis, "bank_outlines": outlines,
+		"water": [boundary + PackedVector2Array([boundary[0]])]})
 
 
 func _rebuild_canal_axis(plan: Resource, previous: Array, guide: Dictionary, layout: Dictionary,
@@ -12779,7 +17340,8 @@ func _rebuild_canal_axis(plan: Resource, previous: Array, guide: Dictionary, lay
 		var index: int = plan.index_of(id)
 		var road: Dictionary = plan.regions[index]
 		var next: Dictionary = layout.roads[side]
-		var built := _site.make_road(id, next.points_m, _site.road_style(road), {}, next.corner_radii_m)
+		var built := _site.make_road(id, next.points_m, _site.road_style(road), {}, next.corner_radii_m,
+			{}, false, {}, PackedFloat32Array(), {}, {}, true, next.parameters.width_m)
 		if built.has("error"): return built
 		changes.append({"parent": _site.props, "removed": _site.find_piece(Site.ROAD, id), "added": built.node})
 		if road.has("curb_style"): built.region.curb_style = road.curb_style
@@ -12792,22 +17354,25 @@ func _rebuild_canal_axis(plan: Resource, previous: Array, guide: Dictionary, lay
 		plan.regions[index] = built.region
 
 	var heights := _site.terrain_draft
-	var relocated: bool = layout.center.points_m != guide.points_m or layout.center.corner_radii_m != guide.corner_radii_m
-	var original := {"node": old, "heights": heights, "exclude": exclude}
-	if not relocated:
-		original.level = old.to_global(old.curve.get_point_position(0)).y - _site.props.global_position.y
+	var original := {"node": old, "heights": heights, "exclude": exclude,
+		"level": old.to_global(old.curve.get_point_position(0)).y - _site.props.global_position.y}
 	var canal := Canal.stage(_site, plan, layout, guide.gap_m, ids, original)
 	if canal.has("error"): return canal
 	changes.append({"parent": _site.props, "removed": old, "added": canal.node})
 	var cut: Dictionary = canal.patch
 	for index in cut.cells.size():
 		heights[Vector2i(cut.cells[index])] = cut.after[index]
-	var error := _update_road_dependents(plan, previous, roads, changes)
-	if not error.is_empty(): return {"error": error}
+	var conflict := {}
+	var error := _update_road_dependents(plan, previous, roads, changes, conflict)
+	if not error.is_empty(): return conflict.merged({"error": error}, true)
 	var target := Watercourse._node_target(_site, canal.node, "@/" + str(_site.props.get_path_to(old)))
 	if target.is_empty(): return {"error": "Не удалось построить поверхность канала."}
-	target.relocated = relocated
-	var rivers := Watercourse.stage_canal_rivers(_site, plan, records, target, heights)
+	target.edited_canal = true
+	var bridges := {}
+	for change in changes:
+		if is_instance_valid(change.removed) and change.added.has_meta(Site.Plot.BRIDGE_AXES_META):
+			bridges[change.removed] = change.added
+	var rivers := Watercourse.stage_canal_rivers(_site, plan, records, target, heights, bridges)
 	if rivers.has("error"): return rivers
 	for change in rivers.changes:
 		change.new.name = change.old.name
@@ -12840,12 +17405,19 @@ func _build_road(points: PackedVector2Array, id := "", join := {}, moving_point 
 	if _tool == "road_points":
 		action = "Изменить угол дороги" if editing_corner else ("Сдвинуть точку дороги" if moving_point else "Изменить профиль дороги")
 	_commit_road_plan(action, staged.plan, staged.roads, staged.changes)
-	var corner := _corner_index
-	_reset_pointer()
-	_corner_index = corner
-	_selected = staged.id
-	_refresh_cards()
-	if _tool == "road_points":
+	var drawing := _tool == "curve"
+	if drawing:
+		_open_road_edit(staged.id)
+	else:
+		var corner := _corner_index
+		_reset_pointer()
+		_corner_index = corner
+		_selected = staged.id
+		_refresh_cards()
+	if drawing:
+		var result := "Дорога состыкована." if not finish.is_empty() else "Дорога готова."
+		_message(result + " Потяните точку или выберите покрытие во вкладке «Варианты».")
+	elif _tool == "road_points":
 		_message("Дорога, примыкания и подходы обновлены.")
 	elif staged.roads[staged.id].get("road_structure", {}).has("quay_entry"):
 		_message("Дорога привязана к набережной. Точки и отделку можно изменить.")
@@ -13145,7 +17717,7 @@ func _update_road_dependents(plan: Resource, previous: Array, changed: Dictionar
 			changes.append({"parent": house, "added": approach, "removed": house.get_node_or_null("Подход"), "road": road})
 			_site.stage_apron_connection(house, lot, approach, changes)
 	conflict.erase("point")
-	return Grade.stage_moved_bridges(_site, previous, changed, changes)
+	return Grade.stage_moved_bridges(_site, previous, changed, changes, conflict)
 
 
 func _stage_road_medians(plan: Resource, changed: Dictionary, changes: Array[Dictionary]) -> void:
@@ -13287,16 +17859,29 @@ func draw(overlay: Control) -> void:
 		var viewport := EditorInterface.get_editor_viewport_3d(0)
 		if viewport != null: camera = viewport.get_camera_3d()
 	if not is_instance_valid(camera): return
+	_draw_rampart_gate(overlay, camera)
+	if _tool == "map_passage":
+		_draw_map_links(overlay, camera)
+		return
 	if _mode == 0 and _tool == "select":
 		_draw_map_selection(overlay, camera)
 		return
 	if _mode == 0:
 		_draw_construction_cursor(overlay, camera)
+	if _tool == "rampart":
+		_draw_free_rampart(overlay, camera)
+		return
 	if _tool == "traversal":
 		_draw_traversal(overlay, camera)
 		return
-	if _tool in ["contour", "open_contour"]:
+	if _tool in CONTOUR_TOOLS:
 		_draw_contour(overlay, camera)
+		return
+	if _tool == "house_compound" and _site != null:
+		_draw_compound(overlay, camera)
+		return
+	if _tool == "roof" and not _dormer_target.is_empty():
+		_draw_dormer_preview(overlay, camera)
 		return
 	if _room_props != null:
 		_draw_rooms(overlay, camera)
@@ -13334,12 +17919,12 @@ func draw(overlay: Control) -> void:
 	if _tool == "bridge":
 		_draw_bridge(overlay, camera)
 		return
-	if _tool == "hedge":
-		_draw_hedge(overlay, camera)
-		return
 	for region: Dictionary in _site.read_plan().regions:
 		if region.kind == "construction" and region.id != _lot_edit.get("id", ""):
 			_outline(overlay, camera, Site.Math.plan_controls(region), SELECTED if region.id == _selected else OUTLINE)
+	if _tool == "house" and not _new_house_outline.is_empty():
+		var color := SELECTED if _new_house_outline.fits else Color("f18b78")
+		_outline(overlay, camera, _new_house_outline.outline, color)
 	if _tool == "house" and not _house_outline.is_empty():
 		var color := SELECTED if _house_outline.fits else Color("f18b78")
 		var outline: PackedVector2Array = _house_outline.outline
@@ -13356,19 +17941,52 @@ func draw(overlay: Control) -> void:
 	if _tool == "lot" and not _lot_edit.is_empty():
 		_draw_lot_edit(overlay, camera)
 		return
+	if _tool == "lot_fence":
+		var plan := Site.Plan.read(_site.map)
+		var lot := _selected_lot(plan)
+		if not lot.is_empty():
+			var frontage := Site.Math.street_frontage(_site.road_for_lot(plan.regions, lot), lot)
+			if not frontage.is_empty(): _draw_lot_entrance_marker(overlay, camera, frontage.approach[0], SELECTED)
+		return
 	if _tool == "quarter":
 		_draw_quarter(overlay, camera)
 		return
+	if _tool == "lot" and _choices.get("lot_placement", 0) == 0:
+		for candidate in _lot_zones:
+			_outline(overlay, camera, Site.Math.plan_controls(candidate), Color("aad775"))
+			if _pointer.is_finite() and Site.Math.plot_has_point(candidate, _pointer):
+				var frame := Site.Math.plot_frame(candidate)
+				var world_at := func(point: Vector2) -> Vector3: return _site.construction_global_surface(frame * point) + Vector3.UP * 0.08
+				_draw_build_grid(overlay, camera, Site.Math.plot_rect(candidate), 1.0, world_at)
+	if _lot_draws_outline() and not _lot_outline_draft.is_empty():
+		for index in _lot_outline_draft.size():
+			var point := _lot_outline_draft[index]
+			var at := _lot_control_position(point)
+			if at.is_finite() and not camera.is_position_behind(at):
+				overlay.draw_circle(camera.unproject_position(at), 5, SELECTED)
+			if index > 0: _segment(overlay, camera, _lot_outline_draft[index - 1], point, SELECTED, 0.02, 0.02, true)
+		var first := _lot_control_position(_lot_outline_draft[0])
+		var closing := _lot_outline_draft.size() >= 3 and _draw_loop_start(overlay, camera, first, OUTLINE)
+		if closing or _pointer.is_finite():
+			var target := _lot_outline_draft[0] if closing else _pointer
+			_segment(overlay, camera, _lot_outline_draft[-1], target, OUTLINE, 0.02, 0.02, true)
+	if _lot_uses_corners() and _lot_corner.is_finite():
+		_draw_lot_corners(overlay, camera)
 	if not _lot_preview.is_empty():
 		_outline(overlay, camera, Site.Math.plan_controls(_lot_preview), SELECTED)
 	if _tool == "parallel":
 		_draw_parallel(overlay, camera)
 		return
-	var hint := _join_hint(Site.Plan.read(_site.map)) if _tool in ["curve", "branch"] else {}
+	var plan := Site.Plan.read(_site.map) if _tool in ["curve", "branch"] else null
+	var hint := _join_hint(plan)
 	if _tool in PATH_TOOLS:
 		var road := _draft_road()
 		if not road.is_empty():
-			var profile := hint if _path_join.has("end") else {}
+			var profile := {}
+			var start: Dictionary = road.get("road_end_join", {})
+			if plan != null and start.has("end"):
+				var host := _road_link_host(plan, start)
+				if not host.is_empty(): profile = Site.Math.road_end_profile(host, start.end)
 			var valid := profile.is_empty() or Site.Math.road_end_error(profile, road.points_m, road.parameters.width_m).is_empty()
 			if _tool == "ring":
 				var endpoint: Dictionary = road.endpoint
@@ -13378,7 +17996,8 @@ func draw(overlay: Control) -> void:
 			if hint.has("direction"):
 				var direction: Vector2 = hint.direction
 				valid = direction.dot(road.points_m[1] - road.points_m[0]) > 0.0
-			valid = valid and not _road_passage.has("error") and not _through_preview.has("error")
+			valid = valid and not road.has("join_error") and _road_support_error.is_empty() \
+				and not _road_passage.has("error") and not _through_preview.has("error")
 			_draw_road_line(overlay, camera, road, SELECTED if valid else Color("f18b78"), _tool in ROAD_TOOLS, profile)
 			_draw_grade_warnings(overlay, camera)
 			_draw_road_passage(overlay, camera, _road_passage)
@@ -13432,26 +18051,35 @@ func _water_level_segment(overlay: Control, camera: Camera3D, start: Vector3, fi
 
 
 func _draw_river(overlay: Control, camera: Camera3D) -> void:
+	if _river_preview.has("error") and (_river_preview.has("blocker") or _river_preview.has("point")):
+		_draw_road_dependencies(overlay, camera, _river_preview)
 	var color := Color("f18b78") if _river_preview.has("error") else Color("8ce1e8")
-	if _river_preview.has("outline"):
+	if _river_preview.has("outline") and not _starting_water_enabled:
 		_draw_river_outline(overlay, camera, _river_preview, color)
 		for branch: Dictionary in _river_preview.get("branches", []):
 			_draw_river_outline(overlay, camera, branch, color)
-	elif _river_preview.has("error"):
+	elif _river_preview.has("error") and not _starting_water_enabled:
 		for index in range(1, _path_points.size()):
 			_segment(overlay, camera, _path_points[index - 1], _path_points[index], color)
+	_draw_river_bank_fit(overlay, camera)
 	for index in _path_points.size():
-		var point := _path_points[index] + _site.origin
-		var at := Vector3(point.x, _river_settings.source_m, point.y)
-		if _river_preview.has("axis"):
-			at.y = Watercourse.level_at(_river_preview, _river_preview.axis.get_closest_offset(_path_points[index]))
+		var at := _river_control_position(index)
 		if at.is_finite() and not camera.is_position_behind(at):
 			var selected := index == _river_point or index == _river_width_point or index == _river_level_point
 			overlay.draw_circle(camera.unproject_position(at), 6.0 if selected else 4.0, SELECTED)
-			if index == _river_width_point and _river_preview.has("axis"):
-				var axis: Curve2D = _river_preview.axis
-				var width := Watercourse.width_at(_river_preview, axis.get_closest_offset(_path_points[index]))
-				_draw_overlay_marker(overlay, camera.unproject_position(at), color, "%.2f м" % width)
+	for handle in _river_section_handles():
+		var value: float = handle.value
+		var at: Vector3 = handle.at
+		var dragging: bool = _river_section_drag.get("key") == handle.key
+		if dragging:
+			value = _river_section_drag.next
+			at += Vector3(handle.axis) * (value - float(handle.value))
+		if camera.is_position_behind(at): continue
+		_water_level_segment(overlay, camera, handle.from, at, OUTLINE)
+		var pixel := camera.unproject_position(at)
+		overlay.draw_rect(Rect2(pixel - Vector2.ONE * 4.0, Vector2.ONE * 8.0), OUTLINE)
+		if dragging or pixel.distance_squared_to(_cursor_pixel) <= 100.0:
+			_draw_overlay_marker(overlay, pixel, OUTLINE, "%s %.2f м" % [handle.label, value])
 	if _can_extend_river():
 		_draw_river_cursor(overlay, camera)
 	elif _path_points.is_empty() and not _river_hover_water.is_empty() and _river_hover_host.is_empty():
@@ -13460,7 +18088,53 @@ func _draw_river(overlay: Control, camera: Camera3D) -> void:
 			_draw_overlay_marker(overlay, camera.unproject_position(at), color, "Озеро · %.2f м" % at.y)
 
 
+func _draw_river_bank_fit(overlay: Control, camera: Camera3D) -> void:
+	if _river_fit_preview.is_empty() or not _river_preview.has("axis") or _river_point >= 0: return
+	var before: Dictionary = _river_fit_preview.previous
+	var axis: Curve2D = _river_preview.axis
+	var length := axis.get_baked_length()
+	var count := maxi(2, ceili(length / 0.65))
+	var former := Vector3.INF
+	var current := Vector3.INF
+	var label_at := Vector3.INF
+	var drop := 0.0
+	var previous_color := Color("f2bd83")
+	var current_color := Color("8ce1e8")
+	var markers: Array[Dictionary] = []
+	for index in range(count + 1):
+		var station := length * float(index) / count
+		var at := axis.sample_baked(station) + _site.origin
+		var old_y := Watercourse.level_at(before, station)
+		var new_y := Watercourse.level_at(_river_preview, station)
+		if old_y - new_y < 0.01:
+			former = Vector3.INF
+			if label_at.is_finite(): markers.append({"at": label_at, "drop": drop})
+			label_at = Vector3.INF
+			drop = 0.0
+			continue
+		var top := Vector3(at.x, old_y, at.y)
+		var bottom := Vector3(at.x, new_y, at.y)
+		if former.is_finite():
+			_water_level_segment(overlay, camera, former, top, previous_color)
+			_water_level_segment(overlay, camera, current, bottom, current_color)
+		former = top
+		current = bottom
+		if old_y - new_y > drop:
+			label_at = bottom
+			drop = old_y - new_y
+	if label_at.is_finite(): markers.append({"at": label_at, "drop": drop})
+	for marker in markers:
+		var at: Vector3 = marker.at
+		var above := at + Vector3.UP * float(marker.drop)
+		_water_level_segment(overlay, camera, above, at, current_color)
+		if not camera.is_position_behind(at):
+			_draw_overlay_marker(overlay, camera.unproject_position(at), current_color, "−%.2f м" % marker.drop)
+
+
 func _draw_construction_cursor(overlay: Control, camera: Camera3D) -> void:
+	if _tool == "roadside" or (_tool == "lot" and not _lot_edit.is_empty()):
+		_surface_grid.hide()
+		return
 	if not _cursor_pixel.is_finite() or camera.get_viewport() != _cursor_viewport:
 		return
 	if _surface_cursor.is_empty():
@@ -13477,7 +18151,14 @@ func _draw_construction_cursor(overlay: Control, camera: Camera3D) -> void:
 	var color := SurfaceCursor.color_for(_surface_cursor)
 	var step: float = _surface_cursor.get("step", 0.0)
 	var mode := "Стык" if _surface_cursor.get("linked", false) else ("Сетка %.2f м" % step if step > 0.0 else "Точная точка")
-	var label := "%s · %s · %.2f м" % [mode, _surface_cursor.get("kind", "Опора"), at.y]
+	var kind: String = _surface_cursor.get("kind", "Опора")
+	var label := "%s · %.2f м" % [kind, at.y] if mode == "Стык" and kind in ["Продлить дорогу", "Править дорогу", "Стык концов", "Т-образный стык"] \
+		else "%s · %s · %.2f м" % [mode, kind, at.y]
+	if _lot_uses_corners() and _lot_corner.is_finite() and _pointer.is_finite() and _pointer != _lot_corner:
+		var size := (_pointer - _lot_corner).abs()
+		if int(_choices.get("lot_turn", 0)) % 2 == 1: size = Vector2(size.y, size.x)
+		label = "Участок %d × %d м" % [size.x, size.y]
+		color = SELECTED if _lot_corner_error.is_empty() else Color("f18b78")
 	var screen := camera.unproject_position(at)
 	if at.distance_squared_to(support) > 0.0025:
 		var foot := camera.unproject_position(support)
@@ -13530,6 +18211,12 @@ func _draw_river_outline(overlay: Control, camera: Camera3D, profile: Dictionary
 
 
 func _draw_terrace(overlay: Control, camera: Camera3D) -> void:
+	if _tool == "stairs" and _choices.get("stair_route", false):
+		_draw_stair_route(overlay, camera)
+		return
+	if _tool == "retaining_wall" and _choices.get("free_retaining_wall", false):
+		_draw_retaining_path(overlay, camera)
+		return
 	var profile := _terrace_preview
 	var stair := _selected_turn_stair() if _tool == "stairs" else {}
 	if _stair_drag < 0 and is_instance_valid(_terrace_selected) and _terrace_selected.is_inside_tree():
@@ -13543,10 +18230,14 @@ func _draw_terrace(overlay: Control, camera: Camera3D) -> void:
 			_segment(overlay, camera, points[1], points[2], color)
 		_draw_ground_handles(overlay, camera, points, color, _stair_drag, 1)
 	if edge.is_empty():
+		var target := _pointer
+		if not _retaining_road.is_empty() and target.is_finite():
+			target = _retaining_street_edge(target, _retaining_road_side)
+			if _path_points.is_empty(): _draw_ground_handles(overlay, camera, PackedVector2Array([target]), SELECTED, 0)
 		if not _path_points.is_empty() and _pointer.is_finite():
 			if _path_points.size() == 2:
 				_segment(overlay, camera, _path_points[0], _path_points[1], SELECTED)
-			_segment(overlay, camera, _path_points[-1], _pointer, Color("f18b78"))
+			_segment(overlay, camera, _path_points[-1], target, Color("f18b78"))
 		return
 	var variant := int(profile.get("variant", _choices.get(_tool, 0)))
 	if profile.has("flights"):
@@ -13568,49 +18259,194 @@ func _draw_terrace(overlay: Control, camera: Camera3D) -> void:
 	_terrace_line(overlay, camera, edge[-1] - side, edge[-1] + side)
 
 
+func _draw_retaining_path(overlay: Control, camera: Camera3D) -> void:
+	if _path_points.is_empty(): return
+	var color := Color("f18b78") if _terrace_preview.has("error") else SELECTED
+	for point in _path_points:
+		_draw_wall_handle(overlay, camera, _lot_control_position(point), color)
+	var edge: PackedVector3Array = _terrace_preview.get("edge", PackedVector3Array())
+	var sides: PackedVector3Array = _terrace_preview.get("sides", PackedVector3Array())
+	for index in range(1, edge.size()):
+		for sign_value in [-1.0, 1.0]:
+			_terrace_line(overlay, camera, edge[index - 1] + sides[index - 1] * sign_value,
+				edge[index] + sides[index] * sign_value)
+	if is_instance_valid(_terrace_selected): return
+	var closing := _path_points.size() >= 3 and _draw_loop_start(overlay, camera, _lot_control_position(_path_points[0]), OUTLINE)
+	if closing or _pointer.is_finite():
+		_segment(overlay, camera, _path_points[-1], _path_points[0] if closing else _pointer, color)
+	if _terrace_preview.has("point"): _draw_road_dependencies(overlay, camera, _terrace_preview)
+
+
+func _draw_stair_route(overlay: Control, camera: Camera3D) -> void:
+	var color := Color("f18b78") if _terrace_preview.has("error") else SELECTED
+	var handles := _stair_route_handles()
+	for index in handles.size():
+		var world := handles[index]
+		if not world.is_finite() or camera.is_position_behind(world): continue
+		if index > 0: _draw_grid_segment(overlay, camera, handles[index - 1], world, color, 2.0)
+		var focused := index == _stair_route_point
+		var tint := OUTLINE if focused else color
+		overlay.draw_circle(camera.unproject_position(world), 7.0 if focused else 5.0, tint, true, -1.0, true)
+		var lift := world + Vector3.UP * 0.7
+		_draw_grid_segment(overlay, camera, world, lift, color, 1.0)
+		var pixel := camera.unproject_position(lift)
+		overlay.draw_rect(Rect2(pixel - Vector2(5, 5), Vector2(10, 10)), tint)
+		if focused:
+			_draw_overlay_marker(overlay, pixel, tint, "Точка %d · подъём %.2f м" % [index + 1, _stair_route_lifts[index]])
+	if not _stair_route_drag.is_empty(): return
+	for flight: Dictionary in _terrace_preview.get("flights", []):
+		_draw_stair_flight(overlay, camera, flight.edge, flight.bottoms.size(), flight.width)
+	for deck: Dictionary in _terrace_preview.get("platforms", []):
+		var outline: PackedVector2Array = deck.outline
+		for index in outline.size():
+			var a := outline[index] + _site.origin
+			var b := outline[(index + 1) % outline.size()] + _site.origin
+			var y: float = deck.top + _site.props.global_position.y
+			_draw_grid_segment(overlay, camera, Vector3(a.x, y, a.y), Vector3(b.x, y, b.y), color, 2.0)
+	if _terrace_preview.has("point"): _draw_road_dependencies(overlay, camera, _terrace_preview)
+
+
 func _roadside_cards() -> void:
-	if _row_settings.is_empty(): return
-	var kinds := ["hedge", "lamp", "tree"]
-	var kind: String = _row_settings.kind
+	var kind: String = _row_settings.get("kind", ROW_KINDS[int(_choices.get("roadside_kind", 0))])
+	var area: bool = _row_settings.get("area", _roadside_binding() == ROW_AREA)
+	var type := _choice_card("Что поставить", ROW_TITLES, ROW_KINDS.find(kind))
+	type.name = "RoadsideKind"
+	type.set_item_disabled(0, area)
+	type.item_selected.connect(_choose_roadside_kind)
+	_roadside_variants(kind, int(_row_settings.get("variant", _choices.get("roadside_" + kind, 0))))
+	if _row_settings.is_empty():
+		var target := _choice_card("Размещение", ["Авто", "Дорога", "Край участка", "Свободная линия", "Площадь по точкам"], _roadside_binding())
+		target.name = "RoadsideTarget"
+		target.item_selected.connect(func(index: int):
+			if _row_context_binding >= 0:
+				_row_context_binding = index
+			else:
+				_choices.roadside_target = index
+			_clear_roadside_hover()
+			if index == ROW_AREA and kind == "hedge": _choices.roadside_kind = ROW_KINDS.find("asset")
+			_refresh_cards()
+			if index == ROW_AREA: _message("Обведите площадь. Щёлкните по первой точке или нажмите Enter.")
+			elif index == ROW_FREE_LINE: _message("Поставьте точки линии. Enter применяет. Щелчок по первой точке замыкает ряд.")
+			_plugin.update_overlays())
+		return
+	var free := _row_settings.has("path_m")
 	var on_road: bool = _row_settings.edge < 0
-	_roadside_option("Объект", ["Изгородь", "Фонари", "Деревья"], kinds.find(kind), func(index: int):
-		_row_settings.kind = kinds[index]
-		_row_settings.variant = 0
-		_row_settings.skipped = PackedInt32Array()
-		_row_settings.gaps = []
-		_preview_roadside()
-		_refresh_cards())
-	var sides := ["Слева", "Справа"] if on_road else ["Снаружи", "Внутри"]
-	var side := _choice_card("Сторона", sides, 0 if _row_settings.side > 0 else 1)
-	side.tooltip_text = "Сторона по направлению стрелки от начала улицы к концу." if on_road else ""
-	side.item_selected.connect(func(index: int):
-		_row_settings.side = 1 if index == 0 else -1
-		_preview_roadside())
-	if kind != "hedge":
-		var variants := ["Уличный", "Бумажный"] if kind == "lamp" else ["Дуб", "Берёза"]
-		_roadside_option("Вариант", variants, _row_settings.variant, func(index: int):
-			_row_settings.variant = index
+	var plan := Site.Plan.read(_site.map)
+	var index: int = plan.index_of(_row_settings.host) if plan != null else -1
+	if index >= 0:
+		var host: Dictionary = plan.regions[index]
+		var detail: String = host.name if on_road else "%s · край %d" % [host.name, _row_settings.edge + 1]
+		_tool_dock.set_target("Ряд вдоль дороги" if on_road else "Ряд по краю участка", detail)
+	if free: _tool_dock.set_target("Расстановка по площади" if area else "Свободный ряд по точкам")
+	else:
+		var sides := ["Слева", "Справа"] if on_road else ["Снаружи", "Внутри"]
+		var side := _choice_card("Сторона", sides, 0 if _row_settings.side > 0 else 1)
+		side.name = "RoadsideSide"
+		side.tooltip_text = "Сторона по направлению стрелки от начала улицы к концу." if on_road else ""
+		side.item_selected.connect(func(index: int):
+			_row_settings.side = 1 if index == 0 else -1
 			_preview_roadside())
+	if kind != "hedge":
 		_roadside_number("Шаг", "spacing", 1.5, 30.0, 0.25, "м")
-	_roadside_number("Отступ", "offset", 0.35, 15.0, 0.1, "м")
-	_roadside_number("Начало", "start", 0, 100, 1, "%", 100.0)
-	_roadside_number("Конец", "end", 0, 100, 1, "%", 100.0)
+	if area:
+		_roadside_number("Вариант раскладки", "seed", 0, 9999, 1, "", 1.0)
+		var vary := CheckBox.new()
+		vary.text = "Разные повороты"
+		vary.set_pressed_no_signal(_row_settings.get("vary_yaw", true))
+		vary.toggled.connect(func(enabled: bool):
+			_row_settings.vary_yaw = enabled
+			_preview_roadside())
+		_cards.add_child(vary)
+	if not free:
+		_roadside_number("Отступ", "offset", 0.35, 15.0, 0.1, "м")
+		_roadside_number("Начало", "start", 0, 100, 1, "%", 100.0)
+		_roadside_number("Конец", "end", 0, 100, 1, "%", 100.0)
 	var saved := Roadside.row(_site.props, _row_settings.id)
-	var apply := _button("Сохранить ряд" if saved == null else "Сохранить изменения", "WorkshopCardButton", "Save")
+	var place := "Расставить объекты · Enter" if area else "Поставить ряд · Enter"
+	var apply := _button(place if saved == null else "Применить правку · Enter", "WorkshopPrimaryButton", "CheckBox")
+	apply.name = "ApplyRoadsideRow"
+	apply.disabled = int(_row_layout.get("usable", 0)) == 0
 	apply.pressed.connect(_commit_roadside)
 	_cards.add_child(apply)
+	var clear := _button("Начать новую разметку" if area else "Выбрать другую линию", "WorkshopSegmentButton")
+	clear.name = "PickRoadsideLine"
+	clear.pressed.connect(_clear_roadside_row)
+	_cards.add_child(clear)
 	if saved != null:
-		var add := _button("Добавить ряд", "WorkshopCardButton", "Add")
-		add.tooltip_text = "Сохраняет выбор улицы и стороны для нового ряда."
-		add.pressed.connect(_new_roadside_row)
-		_cards.add_child(add)
-		var remove := _button("Убрать ряд", "WorkshopCardButton", "Remove")
-		remove.pressed.connect(func():
-			_row_settings = {}
-			_row_layout = {}
+		_tool_dock.actions.text = "Действия с расстановкой" if area else "Действия с рядом"
+		_tool_dock.add_action("Добавить объекты в этой области" if area else "Добавить ряд на этой линии", _new_roadside_row)
+		_tool_dock.add_action("Убрать расстановку" if area else "Убрать ряд", func():
 			_commit_facade("Убрать оформление", [{"parent": _site.props, "added": null, "removed": saved}])
-			_message(INSTRUCTIONS.roadside))
-		_cards.add_child(remove)
+			_clear_roadside_row())
+
+
+func _roadside_variants(kind: String, selected: int) -> void:
+	if kind == "asset":
+		_roadside_asset_cards()
+		return
+	var titles: Array = {"hedge": ["Стриженая изгородь"], "lamp": ["Уличный фонарь", "Бумажный фонарь"],
+		"tree": ["Дуб", "Берёза"]}[kind]
+	for index in titles.size():
+		var card := _gallery_card(titles[index], "MeshInstance3D", index == selected, _choose_roadside_variant.bind(kind, index))
+		_preview_asset_card(card, Roadside.preview_path(kind, index))
+
+
+func _roadside_asset_cards() -> void:
+	var current: String = _row_settings.get("asset_id", _choices.get("roadside_asset_id", ""))
+	var picker := FurnishPicker.new() as EmberVisualLibraryPicker
+	picker.set_page_size(20)
+	if _row_asset_catalog.is_empty(): _row_asset_catalog = Roadside.asset_entries()
+	picker.setup("Модели", _row_asset_catalog, current)
+	picker.set_choose_text("Выбрать")
+	picker.set_choice_hint_visible(false)
+	picker.custom_minimum_size = Vector2(0.0, 260.0)
+	picker.value_chosen.connect(_choose_roadside_asset)
+	_variant_cards.add_child(picker)
+	var entry := picker.selected_entry() if picker.selected_id() == current else {}
+	var browse := _button(entry.get("title", "Выбрать модель"), "WorkshopSegmentButton", "MeshInstance3D")
+	browse.name = "PickRoadsideAsset"
+	browse.tooltip_text = "Выбрать модель из «Ассетов»"
+	browse.pressed.connect(func(): _tool_dock._tabs.current_tab = ToolDock.VARIANTS)
+	_cards.add_child(browse)
+	if not entry.is_empty():
+		var card := _gallery_card(entry.title, "MeshInstance3D", true, func(): _tool_dock._tabs.current_tab = ToolDock.VARIANTS)
+		_preview_asset_card(card, entry.previewPath)
+
+
+func _choose_roadside_asset(id: String) -> void:
+	_choices.roadside_asset_id = id
+	if not _row_settings.is_empty():
+		_row_settings.asset_id = id
+		_preview_roadside()
+	_clear_roadside_hover()
+	_refresh_cards()
+	_tool_dock._tabs.current_tab = ToolDock.PARAMETERS
+	_plugin.update_overlays()
+
+
+func _choose_roadside_kind(index: int) -> void:
+	var kind: String = ROW_KINDS[index]
+	_choices.roadside_kind = index
+	var current := _row_hover_settings if _row_settings.is_empty() else _row_settings
+	if not current.is_empty() and current.kind != kind:
+		current.kind = kind
+		current.skipped = PackedInt32Array()
+		current.gaps = []
+		if kind == "asset": current.asset_id = _choices.get("roadside_asset_id", "")
+	_choose_roadside_variant(kind, int(_choices.get("roadside_" + kind, 0)))
+
+
+func _choose_roadside_variant(kind: String, variant: int) -> void:
+	_choices["roadside_" + kind] = variant
+	if not _row_settings.is_empty():
+		_row_settings.variant = variant
+		_preview_roadside()
+	elif not _row_hover_settings.is_empty():
+		_row_hover_settings.variant = variant
+		var plan := Site.Plan.read(_site.map)
+		_row_hover_layout = Roadside.layout(_site, plan.regions, _row_hover_settings) if plan != null else {}
+	_refresh_cards()
+	_plugin.update_overlays()
 
 
 func _new_roadside_row() -> void:
@@ -13620,11 +18456,8 @@ func _new_roadside_row() -> void:
 	_row_settings.gaps = []
 	_preview_roadside()
 	_refresh_cards()
-	_message("Выберите объект и отступ нового ряда, затем нажмите Enter.")
-
-
-func _roadside_option(title: String, labels: Array, selected: int, change: Callable) -> void:
-	_choice_card(title, labels, selected).item_selected.connect(change)
+	_message("Выберите модель и шаг, затем нажмите Enter." if _row_settings.get("area", false)
+		else "Выберите объект и отступ нового ряда, затем нажмите Enter.")
 
 
 func _choice_card(title: String, labels: Array, selected: int, container: Container = null) -> OptionButton:
@@ -13642,8 +18475,11 @@ func _choice_card(title: String, labels: Array, selected: int, container: Contai
 
 func _roadside_number(title: String, key: String, low: float, high: float, step: float, unit: String, scale := 1.0) -> void:
 	var control := _numeric_card(title, _row_settings[key] * scale, low, high, step, unit)
+	control.name = "Roadside_" + key
 	control.value_changed.connect(func(value: float):
 		_row_settings[key] = value / scale
+		if _row_settings.get("area", false) and key in ["spacing", "seed"]:
+			_row_settings.skipped = PackedInt32Array()
 		_preview_roadside())
 
 
@@ -13652,15 +18488,144 @@ func _has_roadside(map: EmberMapLoader) -> bool:
 	return props != null and props.get_children().any(func(node: Node): return node.has_meta(Roadside.TAG))
 
 
-func _roadside_click(point: Vector2, existing: bool, camera: Camera3D = null, pixel := Vector2.ZERO) -> void:
-	var plan := _site.read_plan()
+func _open_roadside_tool(mode: int) -> void:
+	if _tool in ["lot", "lot_fence"] and not _lot_navigation_allowed(): return
+	_set_tool("roadside", mode)
+
+
+func _roadside_binding() -> int:
+	return _row_context_binding if _row_context_binding >= 0 else int(_choices.get("roadside_target", 0))
+
+
+func _drawing_free_row() -> bool:
+	return _row_settings.has("path_m") and _row_settings.id.is_empty() and not _row_settings.get("closed", false)
+
+
+func _append_free_row_point(point: Vector2) -> void:
+	if not _site.crossing_floor(point).is_finite():
+		_message("Поставь точку ряда на сухой опоре.")
+		return
+	if _row_settings.is_empty():
+		var kind: String = ROW_KINDS[int(_choices.get("roadside_kind", 0))]
+		var area := _roadside_binding() == ROW_AREA
+		if area and kind == "hedge": kind = "asset"
+		_row_settings = {"id": "", "host": "", "edge": -1, "side": 1, "kind": kind,
+			"path_m": PackedVector2Array(), "offset": 0.0, "start": 0.0, "end": 1.0, "spacing": 5.0,
+			"variant": int(_choices.get("roadside_" + kind, 0)), "skipped": PackedInt32Array(), "gaps": []}
+		if kind == "asset": _row_settings.asset_id = _choices.get("roadside_asset_id", "")
+		if area: _row_settings.merge({"area": true, "seed": 0, "vary_yaw": true})
+	var points: PackedVector2Array = _row_settings.path_m
+	if points.size() >= 32 or (not points.is_empty() and point.distance_to(points[-1]) < 1.0):
+		_message("Между точками нужен 1 м. В контуре может быть до 32 точек.")
+		return
+	points.append(point)
+	_row_settings.path_m = points
+	if points.size() == 1: _refresh_cards()
+	_preview_roadside()
+
+
+func _roadside_has_draft() -> bool:
+	return not _row_settings.is_empty() and (_row_settings.id.is_empty() or (
+		is_instance_valid(_row_source) and _row_settings != _row_source.get_meta(Roadside.TAG)))
+
+
+func _restore_roadside_draft() -> String:
+	if _row_draft.is_empty(): return ""
+	var draft := _row_draft
+	_row_draft = {}
+	var settings: Dictionary = draft.settings
+	if not settings.id.is_empty():
+		var saved := Roadside.row(_site.props, settings.id)
+		if saved == null or saved.get_instance_id() != draft.source_id:
+			return "Правка ряда сброшена, потому что исходный ряд изменился."
+		_row_source = saved
+	_row_settings = settings
+	_selected = settings.host
+	return ""
+
+
+func _roadside_target(plan: Resource, point: Vector2, road_id: String) -> Dictionary:
+	if plan == null or not point.is_finite(): return {}
+	var mode := _roadside_binding()
+	if mode in [ROW_FREE_LINE, ROW_AREA]: return {}
+	if mode != 2:
+		var index: int = plan.index_of(road_id) if not road_id.is_empty() else -1
+		var road: Dictionary = plan.regions[index] if index >= 0 else _road_at(plan, point, [], true)
+		if road.get("kind", "") == "road" and road.get("enabled", true):
+			var previous: int = _row_hover_settings.get("side", 1) if _row_hover_settings.get("host") == road.id else 1
+			return {"host": road.id, "edge": -1, "side": Roadside.road_side(road, point, previous)}
+	if mode == 1: return {}
+	var target := Roadside.plot_edge(plan.regions, point)
+	if not target.is_empty(): target.side = 1
+	return target
+
+
+func _hover_roadside(point: Vector2, road_id: String) -> void:
+	var plan := Site.Plan.read(_site.map)
+	var target := _roadside_target(plan, point, road_id)
+	if target.is_empty():
+		_clear_roadside_hover()
+		return
+	var kind: String = ROW_KINDS[int(_choices.get("roadside_kind", 0))]
+	var draft := {"id": "", "host": target.host, "edge": target.edge, "kind": kind, "side": target.side,
+		"offset": 0.95, "start": 0.02, "end": 0.98, "spacing": 5.0, "variant": int(_choices.get("roadside_" + kind, 0)),
+		"skipped": PackedInt32Array(), "gaps": []}
+	if kind == "asset": draft.asset_id = _choices.get("roadside_asset_id", "")
+	if draft == _row_hover_settings: return
+	_row_hover_settings = draft
+	_row_hover_layout = Roadside.layout(_site, plan.regions, draft)
+
+
+func _clear_roadside_hover() -> void:
+	_row_hover_settings = {}
+	_row_hover_layout = {}
+
+
+func _clear_roadside_row() -> void:
+	_row_source = null
+	_row_settings = {}
+	_row_layout = {}
+	_selected = ""
+	_clear_roadside_hover()
+	_refresh_cards()
+	_message(INSTRUCTIONS.roadside)
+	_plugin.update_overlays()
+
+
+func _open_roadside_row(row: Node3D) -> void:
+	_row_source = row
+	_row_settings = row.get_meta(Roadside.TAG).duplicate(true)
+	_selected = _row_settings.host
+	_choices.roadside_kind = ROW_KINDS.find(_row_settings.kind)
+	_choices["roadside_" + _row_settings.kind] = _row_settings.variant
+	if _row_settings.kind == "asset": _choices.roadside_asset_id = _row_settings.asset_id
+	_clear_roadside_hover()
+	_preview_roadside()
+	_refresh_cards()
+
+
+func _cancel_roadside() -> void:
+	var saved := Roadside.row(_site.props, _row_settings.id)
+	if saved != null and _row_settings != saved.get_meta(Roadside.TAG):
+		_open_roadside_row(saved)
+		_message("Правка ряда отменена.")
+	else:
+		_clear_roadside_row()
+
+
+func _roadside_click(point: Vector2, existing: bool, road_id := "", gap := false) -> void:
 	if existing:
+		if _roadside_has_draft():
+			_message("Сначала примените примерку ряда или отмените её через Esc.")
+			return
+		var plan := Site.Plan.read(_site.map)
+		var regions: Array = plan.regions if plan != null else []
 		var best := 1.35
 		var selected: Node3D
 		for child in _site.props.get_children():
 			if not child.has_meta(Roadside.TAG): continue
 			var settings: Dictionary = child.get_meta(Roadside.TAG)
-			var layout := Roadside.layout(_site, plan.regions, settings)
+			var layout := Roadside.layout(_site, regions, settings)
 			for slot: Dictionary in layout.get("slots", []):
 				var distance: float = point.distance_to(slot.point)
 				if distance >= best: continue
@@ -13669,37 +18634,22 @@ func _roadside_click(point: Vector2, existing: bool, camera: Camera3D = null, pi
 		if selected == null:
 			_message("Щёлкните ближе к готовому ряду.")
 			return
-		_row_source = selected
-		_row_settings = selected.get_meta(Roadside.TAG).duplicate(true)
-		_selected = _row_settings.host
-	elif _toggle_roadside_gap(point):
-		_preview_roadside()
+		_open_roadside_row(selected)
 		return
-	else:
-		var road := _road_at_cursor(plan, camera, pixel) if camera != null else _road_at(plan, point)
-		var host := road if not road.is_empty() else _site.lot_at(plan.regions, point)
-		if host.is_empty():
-			_message(INSTRUCTIONS.roadside)
-			return
-		var edge := -1
-		if road.is_empty():
-			var corners := Site.Math.plan_controls(host)
-			var best := INF
-			for i in corners.size():
-				var near := Geometry2D.get_closest_point_to_segment(point, corners[i], corners[(i + 1) % corners.size()])
-				var distance := point.distance_squared_to(near)
-				if distance >= best: continue
-				best = distance
-				edge = i
-		var side := 1
-		if not road.is_empty():
-			var previous := int(_row_settings.side) if _row_settings.get("host") == host.id else 1
-			side = Roadside.road_side(road, point, previous)
-		_row_source = null
-		_row_settings = {"id": "", "host": host.id, "edge": edge, "kind": "hedge", "side": side,
-			"offset": 0.95, "start": 0.02, "end": 0.98, "spacing": 5.0, "variant": 0,
-			"skipped": PackedInt32Array(), "gaps": []}
-		_selected = host.id
+	if not gap and (_drawing_free_row() or (_row_settings.is_empty() and _roadside_binding() in [ROW_FREE_LINE, ROW_AREA])):
+		_append_free_row_point(point)
+		return
+	if not _row_settings.is_empty():
+		if _toggle_roadside_gap(point): _preview_roadside()
+		return
+	_hover_roadside(point, road_id)
+	if _row_hover_settings.is_empty():
+		_message(INSTRUCTIONS.roadside)
+		return
+	_row_source = null
+	_row_settings = _row_hover_settings
+	_selected = _row_settings.host
+	_clear_roadside_hover()
 	_preview_roadside()
 	_refresh_cards()
 
@@ -13733,75 +18683,118 @@ func _toggle_roadside_gap(point: Vector2) -> bool:
 
 func _preview_roadside() -> void:
 	if _row_settings.is_empty() or _site == null: return
-	_row_layout = Roadside.layout(_site, _site.read_plan().regions, _row_settings)
-	if _row_layout.is_empty():
-		_message("Конец ряда должен быть дальше начала на выбранной линии.")
+	var plan := Site.Plan.read(_site.map)
+	_row_layout = Roadside.layout(_site, plan.regions if plan != null else [], _row_settings)
+	var apply := _cards.find_child("ApplyRoadsideRow", true, false) as Button
+	if apply != null: apply.disabled = int(_row_layout.get("usable", 0)) == 0
+	var area: bool = _row_settings.get("area", false)
+	if _row_layout.has("error"):
+		_message(_row_layout.error)
+	elif _row_layout.is_empty():
+		_message("Поставь следующую точку контура." if area else ("Поставь следующую точку свободной линии."
+			if _drawing_free_row() else "Выберите существующую линию и проверьте начало и конец ряда."))
+	elif _row_layout.usable == 0:
+		_message("Здесь ничего не помещается. Наведите на метку, чтобы узнать причину.")
 	else:
 		var blocked := 0
 		for slot: Dictionary in _row_layout.slots:
 			if not slot.reason.is_empty(): blocked += 1
-		var summary := "Оранжевые метки — пропуски. Наведите курсор, чтобы увидеть причину." if blocked > 0 else "Щёлкните по метке, чтобы оставить проход. Enter сохраняет ряд."
-		_message(summary)
+		var summary := "Добавь точки или нажми Enter. Ctrl + щелчок по метке оставит проход." if _drawing_free_row() \
+			else ("Оранжевые метки показывают пропуски · Enter применяет ряд." if blocked > 0 else "Щёлкните по метке, чтобы оставить проход · Enter применяет ряд.")
+		_message("Щёлкни по первой точке или нажми Enter. Ctrl + щелчок исключает объект." if area else summary)
 	_plugin.update_overlays()
 
 
 func _commit_roadside() -> void:
 	_preview_roadside()
-	if _row_layout.is_empty(): return
+	if int(_row_layout.get("usable", 0)) == 0: return
 	var saved := Roadside.row(_site.props, _row_settings.id)
 	if saved == null and _row_settings.id.is_empty(): _row_settings.id = "row_%s" % Time.get_ticks_usec()
 	var row := Node3D.new()
-	row.name = {"hedge": "Изгородь вдоль линии", "lamp": "Фонари вдоль линии", "tree": "Деревья вдоль линии"}[_row_settings.kind]
+	var area: bool = _row_settings.get("area", false)
+	row.name = "Объекты по площади" if area else {"hedge": "Изгородь вдоль линии", "lamp": "Фонари вдоль линии",
+		"tree": "Деревья вдоль линии", "asset": "Ряд объектов"}[_row_settings.kind]
 	row.set_meta(Roadside.TAG, _row_settings.duplicate(true))
-	_commit_facade("Сохранить оформление вдоль линии", [{"parent": _site.props, "added": row, "removed": saved}])
-	_message("Ряд сохранён в сцене. Ctrl + Z отменяет правку.")
+	_row_source = row
+	_commit_facade("Сохранить оформление", [{"parent": _site.props, "added": row, "removed": saved}])
+	_refresh_cards()
+	_message("Расстановка сохранена в сцене. Ctrl + Z отменяет правку.")
 
 
 func _draw_roadside(overlay: Control, camera: Camera3D) -> void:
-	if _row_layout.is_empty(): return
-	var continuous: bool = _row_settings.kind == "hedge"
+	var settings := _row_hover_settings if _row_settings.is_empty() else _row_settings
+	var layout := _row_hover_layout if _row_settings.is_empty() else _row_layout
+	var area: bool = settings.get("area", false)
+	if _drawing_free_row():
+		var points: PackedVector2Array = _row_settings.path_m
+		for point in points: _draw_wall_handle(overlay, camera, _lot_control_position(point), SELECTED)
+		if layout.is_empty() or layout.has("error"):
+			var tint := Color("f18b78") if layout.has("error") and points.size() >= 3 else OUTLINE
+			for i in range(1, points.size()): _segment(overlay, camera, points[i - 1], points[i], tint, 0.08, 0.08, true)
+		var closing := points.size() >= 3 and _draw_loop_start(overlay, camera, _lot_control_position(points[0]), OUTLINE)
+		if closing or _pointer.is_finite():
+			_segment(overlay, camera, points[-1], points[0] if closing else _pointer, OUTLINE, 0.02, 0.02, true)
+	if layout.is_empty() or layout.has("error"): return
+	var continuous: bool = settings.kind == "hedge"
 	var green := Color("b1e5a3")
 	var orange := Color("ffc381")
-	if _row_settings.edge < 0:
-		var guide: Transform2D = _row_layout.guide
+	var edge: PackedVector2Array = layout.edge_line
+	if area or not settings.has("path_m"):
+		for index in range(1, edge.size()):
+			_segment(overlay, camera, edge[index - 1], edge[index], OUTLINE, 0.08, 0.08, true)
+	if not area:
+		var guide: Transform2D = layout.guide
 		var end := guide.origin + guide.y * 0.7
 		_segment(overlay, camera, guide.origin - guide.y * 0.7, end, OUTLINE)
 		for side in [-1.0, 1.0]:
 			_segment(overlay, camera, end, end - guide.y * 0.32 + guide.x * side * 0.22, OUTLINE)
-	for points: PackedVector2Array in _row_layout.runs:
+		if _row_settings.is_empty():
+			var anchor := _site.global_surface(guide.origin)
+			if anchor.is_finite() and not camera.is_position_behind(anchor):
+				_draw_overlay_marker(overlay, camera.unproject_position(anchor), OUTLINE,
+					"Край участка %d" % (settings.edge + 1) if settings.edge >= 0 else ("Левая сторона дороги" if settings.side > 0 else "Правая сторона дороги"))
+	for points: PackedVector2Array in layout.runs:
 		for i in range(1, points.size()): _segment(overlay, camera, points[i - 1], points[i], green)
 	var hover := {}
 	var nearest := 0.85
-	for slot: Dictionary in _row_layout.slots:
+	for slot: Dictionary in layout.slots:
 		var distance: float = _pointer.distance_to(slot.point)
 		if distance < nearest:
 			hover = slot
 			nearest = distance
-		if continuous and int(slot.index) % 3 != 0: continue
-		var at := _site.global_surface(slot.point) + Vector3.UP * 0.18
-		if not at.is_finite() or camera.is_position_behind(at): continue
-		var tint := green if slot.reason.is_empty() else orange
-		overlay.draw_circle(camera.unproject_position(at), 3.0 if continuous else 5.0, tint, true, -1.0, true)
-	if not hover.is_empty():
-		var at := _site.global_surface(hover.point) + Vector3.UP * 0.2
-		if at.is_finite() and not camera.is_position_behind(at):
-			var reason: String = hover.reason
-			_draw_overlay_marker(overlay, camera.unproject_position(at), green if reason.is_empty() else orange,
-				"Оставить проход" if reason.is_empty() else reason)
-
-
-func _draw_hedge(overlay: Control, camera: Camera3D) -> void:
-	var points := _path_points.duplicate()
-	if _pointer.is_finite() and (points.is_empty() or points[-1].distance_to(_pointer) >= 0.75):
-		points.append(_pointer)
-	if points.size() >= 2:
-		var samples := Site.Math.path_curve(points).get_baked_points()
-		for index in range(1, samples.size()):
-			_segment(overlay, camera, samples[index - 1], samples[index], SELECTED)
-	_draw_ground_handles(overlay, camera, points, SELECTED)
+		var floor: Vector3 = slot.floor
+		if not floor.is_finite(): continue
+		var blocked: bool = not slot.reason.is_empty()
+		if continuous and (not blocked or int(slot.index) % 3 != 0): continue
+		var at := _site.props.to_global(floor) + Vector3.UP * 0.12
+		if camera.is_position_behind(at): continue
+		var base := camera.unproject_position(at)
+		var tint := orange if blocked else green
+		overlay.draw_circle(base, 6.0, Color("24312b"), true, -1.0, true)
+		overlay.draw_circle(base, 4.0, tint, true, -1.0, true)
+		if blocked or settings.kind == "asset": continue
+		var tree: bool = settings.kind == "tree"
+		var top := at + Vector3.UP * (1.8 if tree else 2.1)
+		if camera.is_position_behind(top): continue
+		var crown := camera.unproject_position(top)
+		overlay.draw_line(base, crown, Color("24312b"), 4.0, true)
+		overlay.draw_line(base, crown, green, 2.0, true)
+		overlay.draw_circle(crown, 8.0 if tree else 4.0, green, not tree, 2.0 if tree else -1.0, true)
+	if hover.is_empty() or not Vector3(hover.floor).is_finite(): return
+	var at := _site.props.to_global(hover.floor) + Vector3.UP * 0.2
+	if camera.is_position_behind(at): return
+	var reason: String = hover.reason
+	if not reason.is_empty() or not _row_settings.is_empty():
+		_draw_overlay_marker(overlay, camera.unproject_position(at), green if reason.is_empty() else orange,
+			"Оставить пропуск" if reason.is_empty() else reason)
 
 
 func _draw_bridge(overlay: Control, camera: Camera3D) -> void:
+	var approach: Dictionary = _bridge_offer.get("approach", {}).get("roads", {})
+	var road: Dictionary = approach.get(_bridge_start.get("link", {}).get("road", ""), {})
+	if not road.is_empty():
+		var plan: Resource = _bridge_offer.approach.plan
+		_draw_road_line(overlay, camera, road, SELECTED, true, Site.Math.road_attachment_profile(road, plan.regions))
 	var pixels := PackedVector2Array()
 	for anchor: Dictionary in [_bridge_start, _bridge_hover]:
 		if anchor.is_empty(): continue
@@ -13921,9 +18914,7 @@ func _sync_facade_actions() -> void:
 	var title := "Подтвердить перенос" if _moving_opening else "Подтвердить деталь"
 	if _tool in ["door", "window"] and not _moving_opening:
 		var wall: Node3D = _facade_selection.wall
-		var kind := Site.Plot.placed_opening_kind(wall)
-		title = "Подтвердить окно" if _tool == "window" else "Подтвердить дверь"
-		if _tool == "door" and kind == Site.Plot.WALL_WINDOW: title = "Заменить окно дверью"
+		title = _opening_action_title(wall, _tool == "door")
 	_facade_apply.text = title + " · Enter"
 
 
@@ -13956,6 +18947,43 @@ func _draw_wall_grid(overlay: Control, camera: Camera3D, wall: Node3D, side: flo
 	_draw_build_grid(overlay, camera, Rect2(Vector2.ZERO, size), BUILD_GRID_FINE, world_at)
 
 
+func _facade_rect_outline(rect: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y),
+		rect.end, Vector2(rect.position.x, rect.end.y)])
+
+
+func _opening_preview_outline(options: Dictionary, rect: Rect2) -> PackedVector2Array:
+	var outline := Facade.Plot.asset_opening_outline(options)
+	if not outline.is_empty(): return outline
+	var shape := int(options.get("top_shape", 0))
+	if shape not in [Facade.Plot.TOP_ARCH, Facade.Plot.TOP_TRIANGLE]: return _facade_rect_outline(rect)
+	var half := rect.size.x * 0.5
+	var rise := minf(half, rect.size.y * 0.45)
+	outline.append(rect.position)
+	outline.append_array(Facade.Plot.opening_cap(rect.get_center().x, rect.end.y - rise, half, rise, shape))
+	outline.append(Vector2(rect.end.x, rect.position.y))
+	return outline
+
+
+func _facade_screen_outline(camera: Camera3D, wall: Node3D, z: float, outline: PackedVector2Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for corner in outline:
+		var point := wall.to_global(Vector3(corner.x, corner.y, z))
+		if camera.is_position_behind(point): return PackedVector2Array()
+		points.append(camera.unproject_position(point))
+	points.append(points[0])
+	return points
+
+
+func _draw_facade_error(overlay: Control, at: Vector2, reason: String) -> void:
+	var font := overlay.get_theme_default_font()
+	var width := font.get_string_size(reason, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14).x
+	at.x = clampf(at.x + 12.0, 8.0, maxf(8.0, overlay.size.x - width - 8.0))
+	at.y = maxf(20.0, at.y - 8.0)
+	overlay.draw_string_outline(font, at, reason, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, 4, Color("253733"))
+	overlay.draw_string(font, at, reason, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color("ffc1b2"))
+
+
 func _draw_facade_target(overlay: Control, camera: Camera3D) -> void:
 	if _tool == "balcony":
 		var color := SELECTED if _balcony_fits else Color("f18b78")
@@ -13969,45 +18997,50 @@ func _draw_facade_target(overlay: Control, camera: Camera3D) -> void:
 	if _tool == "decor":
 		_draw_wall_decor(overlay, camera)
 		return
-	var hit := _facade_hover if _splitting_wall or _moving_opening or _facade_selection.is_empty() else _facade_selection
+	var target_wall := _facade_selection.get("wall") as Node3D
+	var has_target := is_instance_valid(target_wall) and target_wall.is_inside_tree()
+	var hit := _facade_hover if _splitting_wall or _moving_opening or not has_target else _facade_selection
 	if _moving_opening and not _opening_move_hit.is_empty(): hit = _opening_move_hit
 	var wall := hit.get("wall") as Node3D
 	if not is_instance_valid(wall) or not wall.is_inside_tree(): return
 	var local: Vector3 = hit.local
+	var z: float = hit.side * (Facade.Plot.wall_depth(wall) * 0.5 + 0.025)
 	if _splitting_wall:
 		var cut := snappedf(local.x, BUILD_GRID_FINE)
-		var plane: float = hit.side * (Facade.Plot.wall_depth(wall) * 0.5 + 0.025)
-		var from := wall.to_global(Vector3(cut, 0, plane))
+		var from := wall.to_global(Vector3(cut, 0, z))
 		var to := from + Vector3.UP * Facade.Plot.wall_height(wall)
 		if not camera.is_position_behind(from) and not camera.is_position_behind(to):
-			var color := SELECTED if _facade_split_error(wall, cut).is_empty() else Color("f18b78")
+			var reason := _facade_split_error(wall, cut)
+			var color := SELECTED if reason.is_empty() else Color("f18b78")
 			overlay.draw_line(camera.unproject_position(from), camera.unproject_position(to), color, 3.0, true)
+			if not reason.is_empty(): _draw_facade_error(overlay, camera.unproject_position(to), reason)
 		return
 	var rect := Rect2(0, 0, Facade.Plot.wall_end(wall), Facade.Plot.wall_height(wall))
-	var move_error := false
+	var reason := ""
 	var mark := Vector2.INF
 	var outline := PackedVector2Array()
 	if _tool in ["window", "door"]:
 		_draw_wall_grid(overlay, camera, wall, hit.side)
+		var boundary := _facade_screen_outline(camera, wall, z, _facade_rect_outline(rect))
+		if not boundary.is_empty(): overlay.draw_polyline(boundary, Color(OUTLINE, 0.7), 1.5, true)
 		var door := _tool == "door"
 		var options: Dictionary
 		if _moving_opening:
 			var target := _opening_target(hit)
 			options = target.get("options", {})
-			move_error = target.has("error")
+			reason = target.get("error", "")
 		elif hit == _facade_selection and not _window_draft.is_empty():
 			options = _window_draft
 		else:
 			var kind := Site.Plot.placed_opening_kind(wall)
 			var desired := Site.Plot.WALL_DOOR if door else Site.Plot.WALL_WINDOW
 			options = Site.Plot.placed_opening_options(wall, 1.0) if kind == desired and hit.opening else _new_opening_draft(hit)
-			var balcony_window: bool = door and kind == Site.Plot.WALL_WINDOW and hit.opening and int(wall.get_meta(Site.Plot.LEVEL_META, 0)) > 0
-			move_error = kind != Site.Plot.WALL_SOLID and (kind != desired or not hit.opening) and not balcony_window
+			reason = _opening_host_error(hit, door)
 		if not options.is_empty():
 			rect = Facade.opening_bounds(options)
-			outline = Facade.Plot.asset_opening_outline(options)
+			outline = _opening_preview_outline(options, rect)
 			mark = Vector2(rect.get_center().x, rect.position.y if door else rect.get_center().y)
-			move_error = move_error or not _facade_opening_error(hit, options, door).is_empty()
+			if reason.is_empty(): reason = _facade_opening_error(hit, options, door)
 		else:
 			var snapped := _snap_wall_point(local)
 			mark = Vector2(snapped.x, snapped.y)
@@ -14015,22 +19048,18 @@ func _draw_facade_target(overlay: Control, camera: Camera3D) -> void:
 		for piece in Facade.side_walls(wall):
 			var x := wall.to_local(piece.global_position).x
 			rect = rect.merge(Rect2(x, 0, Facade.Plot.wall_end(piece), rect.size.y))
-	var points := PackedVector2Array()
-	var z: float = hit.side * (Facade.Plot.wall_depth(wall) * 0.5 + 0.025)
-	if outline.is_empty():
-		outline = PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y),
-			rect.end, Vector2(rect.position.x, rect.end.y)])
-	for corner in outline:
-		var point := wall.to_global(Vector3(corner.x, corner.y, z))
-		if camera.is_position_behind(point): return
-		points.append(camera.unproject_position(point))
-	points.append(points[0])
+	if outline.is_empty(): outline = _facade_rect_outline(rect)
+	var points := _facade_screen_outline(camera, wall, z, outline)
+	if points.is_empty(): return
 	var color := SELECTED if hit == _facade_selection or _moving_opening else OUTLINE
-	if move_error: color = Color("f18b78")
+	if not reason.is_empty(): color = Color("f18b78")
 	if mark.is_finite(): overlay.draw_polyline(points, Color("253733"), 4.5, true)
 	overlay.draw_polyline(points, color, 2.0, true)
 	if mark.is_finite():
-		_draw_wall_handle(overlay, camera, wall.to_global(Vector3(mark.x, mark.y, z)), color)
+		var at := wall.to_global(Vector3(mark.x, mark.y, z))
+		_draw_wall_handle(overlay, camera, at, color)
+		if not reason.is_empty() and not camera.is_position_behind(at):
+			_draw_facade_error(overlay, camera.unproject_position(at), reason)
 	if _tool == "wall" and hit == _facade_selection:
 		_draw_wall_move(overlay, camera, wall)
 

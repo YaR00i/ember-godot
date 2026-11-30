@@ -77,6 +77,27 @@ func _check_rotated_plot_grid() -> void:
 	lot.plot_frame = frame.scaled_local(Vector2(2, 1))
 	check(not plan.validation_errors().is_empty(), "a scaled frame is rejected")
 
+func _check_free_plot_outline() -> void:
+	var math = Plan.Influence
+	var frame := Transform2D(deg_to_rad(27.0), Vector2(20, 20))
+	var lot := {"id": "free", "name": "Free plot", "kind": "construction", "parameters": {},
+		"free_placement": true, "plot_frame": frame, "plot_size_m": Vector2i(8, 8)}
+	var outline := PackedVector2Array([Vector2(0, 0), Vector2(8, 0), Vector2(8, 8), Vector2(4, 5), Vector2(0, 8)])
+	math.set_plot_outline(lot, outline)
+	lot.merge(math.free_entrance_at(lot, frame * Vector2(8, 3)), true)
+	check(lot.entrance_edge == 1 and math.plot_has_point(lot, frame * Vector2(7, 7))
+		and not math.plot_has_point(lot, frame * Vector2(4, 7)), "the gate and hit test use the real polygon")
+	var crosses_notch: PackedVector2Array = frame * math.rectangle_points(Rect2(1, 2, 6, 5))
+	check(not math.plot_encloses(lot, crosses_notch), "four inside corners do not allow a floor to bridge the notch")
+	var plan := Plan.new()
+	plan.upgrade_local_layers()
+	plan.regions.append(lot)
+	var restored: Resource = Plan.from_data(plan.data())
+	check(restored != null and Plan.same(restored, plan), "the shaped plot round trips through terrain plan data")
+	var shifted: Resource = plan.translated(Vector2i(4, 7))
+	check(shifted.validation_errors().is_empty() and shifted.regions[0].plot_outline_m == outline,
+		"map expansion translates polygon bounds without moving vertices on the plot grid")
+
 func _check_street_block() -> void:
 	var road := func(id: String, points: Array) -> Dictionary:
 		return {"id": id, "kind": "road", "points_m": PackedVector2Array(points),
@@ -433,8 +454,8 @@ func _check_native_finish() -> void:
 	var material := road.get_active_material(0) as StandardMaterial3D
 	var uv: PackedVector2Array = road.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
 	check(road.mesh.get_faces() == geometry and not material.uv1_triplanar, "native UV finish preserves the road surface")
-	check(uv[0].x == -1.5 and uv[12].x == 1.5 and uv[0].y == uv[12].y
-		and is_equal_approx(uv[-1].y,12.0), "UVs run across and along the road in metres")
+	check(uv[0].y == -1.5 and uv[12].y == 1.5 and uv[0].x == uv[12].x
+		and is_equal_approx(uv[-1].x, 12.0), "straight paving fields use metres along U and across V")
 	var curb := road.get_node_or_null(NodePath(RoadFinish.CURBS)) as MeshInstance3D
 	check(curb != null and curb.owner == null and curb.get_child_count() == 0, "curbs are derived and carry no collision")
 	if curb != null:
@@ -517,6 +538,7 @@ func _run() -> void:
 		return
 	_check_street_frontage()
 	_check_rotated_plot_grid()
+	_check_free_plot_outline()
 	_check_street_block()
 	_check_street_plot_spacing()
 	_check_surface_road_profile()

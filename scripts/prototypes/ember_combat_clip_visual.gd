@@ -1,3 +1,4 @@
+@tool
 extends Node3D
 ## Optional presentation for combat models with the idle, walk and attack clips.
 
@@ -5,6 +6,8 @@ extends Node3D
 
 
 func _ready() -> void:
+	if Engine.is_editor_hint() and not has_meta("combat_authoring_replay"):
+		return
 	for clip in [&"idle", &"walk"]:
 		_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	_player.get_animation(&"attack").loop_mode = Animation.LOOP_NONE

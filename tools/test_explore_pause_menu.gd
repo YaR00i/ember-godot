@@ -82,6 +82,30 @@ func _run(errors: Array[String]) -> void:
 	await process_frame
 	if root.gui_get_focus_owner() != _button("ExplorePauseResume"):
 		errors.append("pause menu did not focus Resume")
+	var hero := _button("ExplorePartySlot1Hero") as OptionButton
+	var second := _button("ExplorePartySlot2Enabled") as CheckButton
+	if hero == null or second == null or not hero.is_visible_in_tree():
+		errors.append("party slots not available in the pause menu")
+		return
+	hero.select(3)
+	hero.item_selected.emit(3)
+	var first := _button("ExplorePartySlot1Enabled") as CheckButton
+	first.button_pressed = false
+	if progress.active_hero_ids != ["mira"] or player.controlled_hero_id != "mira":
+		errors.append("the first slot could not be turned off")
+	first.button_pressed = true
+	second.button_pressed = false
+	if progress.party_slot_order != ["sena", "mira", "orik", "protagonist"] or progress.active_hero_ids != ["sena"]:
+		errors.append("slot swap did not retain the receiving slots' enabled state")
+	if player.controlled_hero_id != "sena" or not _button("ExplorePartySlot1Enabled").disabled:
+		errors.append("switching the active leader or protecting the last slot failed")
+	var autosaved_party := EmberExploreState.new()
+	autosaved_party.storage_root = progress.storage_root
+	if (not autosaved_party.load_autosave()
+			or autosaved_party.party_slot_order != progress.party_slot_order
+			or autosaved_party.active_hero_ids != ["sena"]):
+		errors.append("autosave did not preserve roster and disabled assignments")
+	autosaved_party.free()
 
 	var save_hashes := {}
 	for slot in EmberExploreState.MANUAL_SLOT_COUNT:
@@ -226,6 +250,8 @@ func _assert_loaded(progress: EmberExploreState, slot: int, errors: Array[String
 		errors.append("UI load did not restore slot %d flags/inventory" % (slot + 1))
 	if not Vector2(player.global_position.x, player.global_position.z).is_equal_approx(Vector2(expected.x, expected.z)):
 		errors.append("UI load did not restore slot %d saved position" % (slot + 1))
+	if progress.party_slot_order != ["sena", "mira", "orik", "protagonist"] or progress.active_hero_ids != ["sena"]:
+		errors.append("UI load did not restore the reordered roster")
 
 
 func _wait_scene(path: String, previous_id: int, errors: Array[String]) -> bool:

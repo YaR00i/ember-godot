@@ -17,6 +17,9 @@ const BOUNCE_RANGE_M := 3.2
 const OWNER := &"_ember_interior_view_owner"
 const STOREY_META := &"_ember_construction_level"
 const SHELL_META := &"_ember_shared_house_outline"
+const SHELL_STOREYS_META := &"_ember_shared_house_storeys"
+const ARC_ENDS_META := &"_ember_plot_arc_ends"
+const CONNECTED_BRANCH := &"_ember_connected_interior"
 const ENTRY_INSET_M := 0.21
 
 var _house: Node3D
@@ -35,7 +38,7 @@ var _pieces: Dictionary[Node3D, Dictionary] = {}
 var _walls: Array[Node3D] = []
 var _followers: Dictionary[Node3D, Array] = {}
 var _sensors: Array[Node3D] = []
-var _shell := PackedVector2Array()
+var _entry_outlines: Array[PackedVector2Array] = []
 var _hero_parts: Array = []
 var _player: EmberPlayer
 var _hero_id := ""
@@ -67,7 +70,9 @@ func setup(area: Area3D, isolate: bool, character_wall_cutout: bool, upper_store
 	_volume = area
 	_house = area.get_parent()
 	_rooms = _house.get_node_or_null("Комнаты") as Node3D
-	_shell = _house.get_meta(SHELL_META, PackedVector2Array())
+	var shell: PackedVector2Array = _house.get_meta(SHELL_META, PackedVector2Array())
+	_entry_outlines.assign(area.get("connected_entry_outlines"))
+	if _entry_outlines.is_empty() and not shell.is_empty(): _entry_outlines.append(shell)
 	_isolate = isolate
 	_exterior_glimpses = isolate and exterior_glimpses
 	_upper_storey_y = upper_storey_y
@@ -514,11 +519,29 @@ func _register_house() -> void:
 		if not part is Node3D or part == _rooms or part is Area3D or part.name in [&"PlotFloor", &"Подход", &"КаменнаяОтмостка"] 				or part.has_meta(&"_ember_house_balcony") or part.has_meta(&"_ember_house_yard_wall") \
 				or part.has_meta(&"gutter_drain") or part.has_node("Column") or part.has_node("Cornice"):
 			continue
+		if part.has_meta(CONNECTED_BRANCH):
+			for section in part.get_children():
+				var level_y: float = section.position.y
+				var floors := PackedFloat32Array([level_y])
+				for rise: float in section.get_meta(SHELL_STOREYS_META, PackedFloat32Array()):
+					var current := floors[-1]
+					if current > 0.10 and not Array(_surface_floors).any(func(y: float): return absf(y - current) < 0.015):
+						_surface_floors.append(current)
+					floors.append(floors[-1] + rise)
+				for detail in section.get_children():
+					if detail.name == &"Комнаты":
+						var elevations := FloorView.part_elevations(detail)
+						for room: Node3D in elevations: _register_piece(room, level_y + elevations[room])
+					elif detail is Node3D and not detail is Area3D:
+						var index := int(detail.get_meta(STOREY_META, 0))
+						_register_piece(detail, floors[clampi(index, 0, floors.size() - 1)])
+			continue
 		var level: float = part.position.y
 		if part.has_meta(STOREY_META):
 			var index := int(part.get_meta(STOREY_META))
 			if index >= 0 and index < _surface_floors.size(): level = _surface_floors[index]
 		_register_piece(part, level)
+	_surface_floors.sort()
 
 
 func _register_piece(part: Node3D, level: float) -> void:
@@ -550,6 +573,8 @@ func _update_house_layers() -> void:
 		var stair: bool = entry.stair
 		var on_surface := y >= _surface_floor - 0.10 and _surface_floor == _authored_floor(y)
 		on_surface = on_surface or (stair and absf(y - connecting_surface) < 0.08)
+		if storey_index == 0 and part.has_meta(FloorView.GALLERY_DECK_META): on_surface = true
+		if storey_index == 1 and part.has_meta(FloorView.HALL_ROOM_META): on_surface = true
 		if _roof_visible_in_view and part.name == &"PlotRoof":
 			on_surface = storey_index == _surface_floors.size() - 1
 		var below := below_y < 0.0 and (absf(y - below_y) < 0.08 or (stair and absf(y - connecting_basement) < 0.08))
@@ -604,8 +629,15 @@ func _above_floor(y: float) -> float:
 
 func _between_camera_and_party(wall: Node3D) -> bool:
 	var normal := wall.global_basis.z.normalized()
-	var side := normal.dot(_camera.global_position - wall.global_position)
-	var party_side := normal.dot(_player.global_position - wall.global_position)
+	var origin := wall.global_position
+	var ends: PackedVector3Array = wall.get_meta(ARC_ENDS_META, PackedVector3Array())
+	if ends.size() == 4:
+		var a := wall.to_global(ends[0])
+		var b := wall.to_global(ends[2])
+		origin = (a + b) * 0.5
+		normal = a.direction_to(b).cross(Vector3.UP).normalized()
+	var side := normal.dot(_camera.global_position - origin)
+	var party_side := normal.dot(_player.global_position - origin)
 	return side * party_side < -0.015
 
 
@@ -682,15 +714,11 @@ func _refresh_party() -> void:
 
 
 func contains_point(world: Vector3) -> bool:
-	if not _shell.is_empty():
+	if not _entry_outlines.is_empty():
 		var local := _house.to_local(world)
 		if local.y >= -0.12:
 			var point := Vector2(local.x, local.z)
-			if not Geometry2D.is_point_in_polygon(point, _shell): return false
-			# A body overlapping the sensor from the threshold has not entered yet.
-			for index in _shell.size():
-				var closest := Geometry2D.get_closest_point_to_segment(point, _shell[index], _shell[(index + 1) % _shell.size()])
-				if point.distance_squared_to(closest) < ENTRY_INSET_M * ENTRY_INSET_M: return false
+			if not _entry_outlines.any(func(outline: PackedVector2Array): return _past_entry_edge(point, outline)): return false
 	var at := world + Vector3.UP * 0.12
 	for sensor in _sensors:
 		var local: Vector3 = sensor.to_local(at)
@@ -702,6 +730,15 @@ func contains_point(world: Vector3) -> bool:
 			if absf(local.x) < half.x and absf(local.y) < half.y and absf(local.z) < half.z: return true
 	if _standalone: return FloorView.contains_underground(_rooms, world)
 	return _sensors.is_empty()
+
+
+func _past_entry_edge(point: Vector2, outline: PackedVector2Array) -> bool:
+	if not Geometry2D.is_point_in_polygon(point, outline): return false
+	# The body is allowed to touch a sensor while still outside the threshold.
+	for i in outline.size():
+		var closest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
+		if point.distance_squared_to(closest) < ENTRY_INSET_M * ENTRY_INSET_M: return false
+	return true
 
 
 func _set_layers(parts: Array, mask: int) -> void:

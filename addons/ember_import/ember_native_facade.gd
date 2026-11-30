@@ -16,7 +16,7 @@ const MOUNT_ASSET := &"_ember_wall_decor_asset"
 const FINISH_COLORS := [Color("ecdab5"), Color("c68d70"), Color("b2bd9d")]
 
 
-static func pick(props: Node3D, house_meta: StringName, origin: Vector3, ray: Vector3, limit: float) -> Dictionary:
+static func pick(props: Node3D, house_meta: StringName, origin: Vector3, ray: Vector3, limit: float, level := -1) -> Dictionary:
 	var closest := {}
 	var distance := limit
 	for house in props.get_children():
@@ -25,6 +25,7 @@ static func pick(props: Node3D, house_meta: StringName, origin: Vector3, ray: Ve
 		for wall in house.get_children():
 			if not wall is Node3D or not wall.has_node("Wall") or not wall.is_visible_in_tree():
 				continue
+			if level >= 0 and int(wall.get_meta(Plot.LEVEL_META, 0)) != level: continue
 			var hit := Plot.wall_face_hit(wall, origin, ray, 1.0)
 			if hit.is_empty() or hit.distance >= distance:
 				continue

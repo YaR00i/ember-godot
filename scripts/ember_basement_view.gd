@@ -2,6 +2,8 @@ extends Node3D
 ## Floor data shared by attached houses and existing standalone cellars.
 
 const FLOOR_META := &"_ember_room_lowest_floor_y"
+const GALLERY_DECK_META := &"_ember_gallery_deck"
+const HALL_ROOM_META := &"_ember_double_height_hall"
 const BRANCH_PATH := NodePath("Props/Комнаты")
 
 var _standalone_view: RefCounted

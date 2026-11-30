@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_candlestick/source.glb" id="1_hblm4"]
+
+[node name="residential_candlestick" type="Node3D" unique_id=1103704381]
+metadata/ember_import_source = "res://content/mesh_models/residential_candlestick/source.glb"
+metadata/ember_facade_slot = "room_surface"
+metadata/ember_facade_authoring = {
+"room_role": "vessel",
+"title": "Подсвечник"
+}
+
+[node name="Source" parent="." unique_id=561637086 instance=ExtResource("1_hblm4")]
+
+[editable path="Source"]

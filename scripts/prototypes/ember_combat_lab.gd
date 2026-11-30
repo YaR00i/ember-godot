@@ -9,6 +9,7 @@ extends Control
 
 const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const Grid = preload("res://scripts/prototypes/ember_combat_grid.gd")
+const Terrain = preload("res://scripts/prototypes/ember_combat_terrain.gd")
 const GridView = preload("res://scripts/prototypes/ember_combat_grid_view.gd")
 const Grid3DView = preload("res://scripts/prototypes/ember_combat_grid_3d_view.gd")
 const EncounterCatalog = preload("res://scripts/prototypes/ember_encounter_catalog.gd")
@@ -1047,7 +1048,7 @@ func _build_result_overlay() -> void:
 	buttons.add_child(_result_retry)
 	_result_load = Button.new()
 	_result_load.name = "CombatResultLoad"
-	_result_load.text = "Загрузить сохранение"
+	_result_load.text = "Начать забег заново" if in_place_context.has("restartBattleSession") else "Загрузить сохранение"
 	_result_load.custom_minimum_size = Vector2(210, 48)
 	_result_load.pressed.connect(_open_defeat_load_choices)
 	buttons.add_child(_result_load)
@@ -1174,7 +1175,7 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 	_refresh_mode_copy()
 	var laboratory_field := _field_for_mode()
 	_battle_seed_serial += 1
-	var battle_seed := int(Time.get_ticks_usec()) ^ (_battle_seed_serial * 7919)
+	var battle_seed := int(in_place_context.get("battleSeed", int(Time.get_ticks_usec()) ^ (_battle_seed_serial * 7919)))
 	_state = (
 		_authored_encounter.initial_state(_party_snapshot, battle_seed, _active_hero_ids_snapshot)
 		if _authored_encounter != null
@@ -1189,6 +1190,8 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 	if not in_place_context.is_empty():
 		if active_field != null:
 			_state["grid"] = active_field.to_grid_dictionary()
+		if in_place_context.has("fieldIntro"):
+			_state["log"][0] = in_place_context.fieldIntro
 		for id: String in actor_cells:
 			_state.units[id]["cell"] = actor_cells[id]
 		_state = preload("res://scripts/ember_field_encounter.gd").with_initiative(
@@ -1611,16 +1614,22 @@ func _ensure_selection() -> void:
 func _refresh_timeline() -> void:
 	_clear(_timeline_row)
 	var entries := Combat.timeline(_state, 8)
+	var pending: Dictionary = _state.get("charges", {}).duplicate()
 	for index in entries.size():
 		var entry: Dictionary = entries[index]
-		var unit := Combat.unit_definition(_state, str(entry.get("unitId", "")))
+		var unit_id := str(entry.get("unitId", ""))
+		var unit := Combat.unit_definition(_state, unit_id)
+		var intent: Dictionary = pending.get(unit_id, {})
+		pending.erase(unit_id)
 		var badge := PanelContainer.new()
 		badge.custom_minimum_size = Vector2(0, 42)
 		badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var team_color := _unit_color(unit)
+		var has_threat := not intent.is_empty()
+		var border := Color("ffac87") if has_threat else team_color if index == 0 else team_color.darkened(0.25)
 		badge.add_theme_stylebox_override(
 			"panel",
-			_panel_style(team_color.darkened(0.72), team_color if index == 0 else team_color.darkened(0.25)),
+			_panel_style(team_color.darkened(0.72), border),
 		)
 		var label := Label.new()
 		label.text = "%d · %s" % [index + 1, str(unit.get("name", "?"))]
@@ -1631,6 +1640,13 @@ func _refresh_timeline() -> void:
 		label.tooltip_text = "%s · speed %d · t %.1f" % [
 			str(unit.get("name", "?")), int(unit.get("speed", 0)), float(entry.get("at", 0.0)),
 		]
+		if has_threat:
+			badge.name = "CombatTimelineThreat_" + unit_id
+			var detail := str(intent.get("hint", ""))
+			var name := str(intent.get("name", ""))
+			label.text = "%d · %s" % [index + 1, name] if intent.has("preparedAction") else "! " + label.text
+			label.tooltip_text = "%s · %s" % [unit.get("name", "?"), name] + ("\n" + detail if not detail.is_empty() else "")
+			badge.tooltip_text = label.tooltip_text
 		badge.add_child(label)
 		_timeline_row.add_child(badge)
 
@@ -1758,6 +1774,15 @@ func _public_field_preview(field_action: String) -> Dictionary:
 	# Cell/state deltas in the internal preview depend on the hidden hit result.
 	# Sending them to either field projection would reveal that result visually.
 	var result := {}
+	if _field_preview_move_mode():
+		var movement := _plan_context("__move")
+		result["movementCells"] = movement.movementCells
+		result["iceMoveCells"] = movement.iceMoveCells
+	if _manual_move_selected and not _deployment_active:
+		var movement_field: Dictionary = _plan_context("__move").movementField
+		var path := Grid.movement_path(_state, Combat.current_unit_id(_state), _pending_cell, movement_field)
+		if Terrain.path_slides(_state, path):
+			result["stagedMovementPath"] = path
 	if not field_action.is_empty():
 		var context := _plan_context(field_action)
 		result["movementCells"] = context.get("movementCells", [])
@@ -1813,6 +1838,9 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 			route_copy, Grid.cell_label(destination),
 		]
 	var requested_action := str(preview.get("requestedActionId", preview.get("actionId", "")))
+	if requested_action == "__move":
+		var ice_copy := " · скольжение по льду" if Terrain.path_slides(_state, preview.get("approachPath", [])) else ""
+		return "%s\nОстановка: %s%s" % [route_copy, Grid.cell_label(destination), ice_copy]
 	var action_name := str(Combat.command_definition(_state, requested_action).get("name", requested_action))
 	return "%s\nОстановка: %s · затем %s" % [
 		route_copy, Grid.cell_label(destination), action_name,
@@ -1926,7 +1954,8 @@ func _on_grid_cell_hovered(cell: Vector2i) -> void:
 		_selected_target_cell = cell
 		_selected_target = Grid.action_occupant_id(_selection_state(), _selected_action, cell)
 	_rebuild_action_plan()
-	_preview_label.text = Combat.describe_intent(_state, _selected_action, _selected_target, _pending_cell, _selection_state(), _selected_target_cell)
+	_preview_label.text = Combat.describe_intent(_state, _selected_action, _selected_target,
+		_action_plan.get("destination", _pending_cell), _selection_state(), _selected_target_cell, _current_preview)
 	_preview_label.text += "\n" + _approach_intent_copy(_current_preview)
 	if not bool(_action_plan.get("ok", false)):
 		_preview_label.text += "\n" + str(_action_plan.get("reason", ""))
@@ -1951,7 +1980,7 @@ func _update_deployment_cursor_projection(cell: Vector2i) -> void:
 
 
 func _update_hover_projection(projection: Dictionary) -> void:
-	if _external_3d_world != null:
+	if _external_3d_world != null and _external_3d_world.visible:
 		_external_3d_world.call("update_action_preview", projection, _selected_target, _selected_target_cell, _selected_secondary_cell)
 	elif _field_row.get_child_count() == 1:
 		var view := _field_row.get_child(0)
@@ -2133,7 +2162,7 @@ func _show_radial_entry_help(entry: Dictionary) -> void:
 	_sync_pair_context_visual()
 	match entry_id:
 		"__move":
-			_ability_info_label.text = "[color=#65cfe1]ДВИЖЕНИЕ[/color]\nВыберите доступную клетку."
+			_ability_info_label.text = "[color=#65cfe1]ДВИЖЕНИЕ[/color]\nНаведите на клетку, чтобы увидеть маршрут и остановку."
 			if _state.has("fieldGeometry"):
 				_ability_info_label.text += "\nШтриховка — клетка закрыта. Оранжевая линия — через край нельзя пройти."
 		"__skills":
@@ -2156,9 +2185,11 @@ func _show_radial_entry_help(entry: Dictionary) -> void:
 				if entry_id == _selected_action and _radial_targeting
 				else "[color=#91a0b8]ПРОСМОТР · подтвердите команду, чтобы выбирать цель[/color]"
 			)
+			var selected := entry_id == _selected_action
+			var planned_cell: Vector2i = _action_plan.get("destination", _pending_cell) if selected else _pending_cell
 			_ability_info_label.text = "[b]%s[/b]\n%s" % [Combat.describe_intent(
-				_state, entry_id, _selected_target, _pending_cell, _selection_state(),
-				_selected_target_cell,
+				_state, entry_id, _selected_target, planned_cell, _selection_state(),
+				_selected_target_cell, _current_preview if selected else {},
 			), phase_copy]
 
 
@@ -2353,8 +2384,8 @@ func _refresh_commands() -> void:
 	_lift_choice_row.visible = false
 	_preview_label.text = "[b]%s[/b]" % (
 		Combat.describe_intent(
-			_state, _selected_action, _selected_target, _pending_cell, _selection_state(),
-			_selected_target_cell,
+			_state, _selected_action, _selected_target, _action_plan.get("destination", _pending_cell),
+			_selection_state(), _selected_target_cell, _current_preview,
 		)
 		if not _selected_action.is_empty()
 		else "Выберите действие и цель."
@@ -2378,7 +2409,8 @@ func _refresh_predicted_timeline() -> void:
 	var predicted := Combat.timeline(_state, 6, timeline_action)
 	var names: Array[String] = []
 	for entry in predicted:
-		names.append(str(Combat.unit_definition(_state, str(entry.get("unitId", ""))).get("name", "?")))
+		var name := str(Combat.unit_definition(_state, str(entry.get("unitId", ""))).get("name", "?"))
+		names.append(str(entry.get("preparedName", name)))
 	_predicted_label.text = "После действия: %s" % "  →  ".join(names)
 
 func _refresh_radial_actions() -> void:
@@ -2923,7 +2955,9 @@ func _refresh_result_overlay() -> void:
 		"%s завершена. Нажмите «Продолжить»: результат применится один раз, затем вы вернётесь туда, где начался бой."
 		% encounter_name
 		if outcome == "victory" and _authored_encounter != null
-		else ("%s завершена поражением. Можно повторить точное предбоевое состояние или загрузить сохранение." % encounter_name
+		else ("%s завершена поражением. Можно повторить бой или начать забег заново." % encounter_name
+		if in_place_context.has("restartBattleSession")
+		else "%s завершена поражением. Можно повторить точное предбоевое состояние или загрузить сохранение." % encounter_name
 		if _authored_encounter != null
 		else "%s завершена. Это лабораторный бой — прогресс мира не изменяется." % encounter_name)
 	)
@@ -3301,12 +3335,9 @@ func _refresh_mode_copy() -> void:
 	if _authored_encounter != null:
 		_title_label.text = "EMBER · %s" % _authored_encounter.display_name.to_upper()
 		_subtitle_label.text = _authored_encounter.description
-		_field_heading.text = "ПОЛЕ · %s" % (
-			_authored_encounter.battlefield.display_name
-			if _authored_encounter.battlefield != null
-			else "не назначено"
-		)
-		_source_note.text = _authored_encounter.intro_text
+		var field := in_place_context.get("battlefield", _authored_encounter.battlefield) as EmberBattlefieldResource
+		_field_heading.text = "ПОЛЕ · %s" % (field.display_name if field != null else "не назначено")
+		_source_note.text = str(in_place_context.get("fieldIntro", _authored_encounter.intro_text))
 		_footer.text = "M движение · цифры: команды/категории · G защита · Esc назад/пауза"
 		_scope_label.text = "Авторская встреча. После подтверждения результата исход и награда применяются один раз, затем загружается исходная локация."
 		if _library_test:
@@ -3404,10 +3435,11 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 	if _canceling_lift or not _radial_targeting:
 		return
 	if _move_mode:
-		if cell not in Grid.reachable_cells(_state, Combat.current_unit_id(_state)) or Grid.is_focus_cell(_state, cell):
+		var plan := Grid.action_plan(_state, "__move", cell, _pending_cell, Combat.INVALID_CELL, "hold", _plan_context("__move"))
+		if not plan.ok:
 			return
 		_manual_move_selected = true
-		_pending_cell = cell
+		_pending_cell = plan.destination
 		_move_mode = false
 		_radial_targeting = false
 		_browsed_command_id = ""
@@ -3493,11 +3525,13 @@ func _advance_enemy_turns() -> void:
 		if Combat.outcome(_state) != "active":
 			return
 		var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
-		if str(actor.get("team", "")) != "enemy":
+		var command := Combat.prepared_action(_state)
+		if command.is_empty() and str(actor.get("team", "")) != "enemy":
 			return
 		# Keep the reasoning in the standalone lab journal.
 		var explain := in_place_context.is_empty() and (_authored_encounter == null or _library_test)
-		var command := Grid.enemy_command(_state, explain) if _is_grid_mode() else Combat.enemy_command(_state, [], Callable(), explain)
+		if command.is_empty():
+			command = Grid.enemy_command(_state, explain) if _is_grid_mode() else Combat.enemy_command(_state, [], Callable(), explain)
 		if not bool(command.get("ok", false)):
 			return
 		var committed := Combat.commit(_state, command)
@@ -3607,6 +3641,10 @@ func _retry_encounter() -> void:
 
 func _open_defeat_load_choices() -> void:
 	if _library_test: return
+	var restart: Callable = in_place_context.get("restartBattleSession", Callable())
+	if restart.is_valid() and not _transition_in_progress and Combat.outcome(_state) == "defeat":
+		restart.call_deferred()
+		return
 	if (
 		_transition_in_progress
 		or _authored_encounter == null
