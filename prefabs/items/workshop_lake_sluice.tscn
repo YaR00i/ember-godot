@@ -1,0 +1,483 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_mechanism_circuit.gd" id="circuit"]
+[ext_resource type="Script" path="res://scripts/ember_mechanism_component.gd" id="component"]
+[ext_resource type="Script" path="res://scripts/ember_world_item_3d.gd" id="world_item"]
+[ext_resource type="PackedScene" path="res://prefabs/items/quest_crate.tscn" id="crate"]
+[ext_resource type="Script" path="res://scripts/ember_mechanism_rope.gd" id="rope"]
+
+[ext_resource type="Script" path="res://scripts/ember_camera_zone.gd" id="camera_zone"]
+
+[sub_resource type="StandardMaterial3D" id="stone"]
+albedo_color = Color(0.29, 0.32, 0.32, 1)
+roughness = 0.93
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_color = Color(0.32, 0.19, 0.10, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="metal"]
+albedo_color = Color(0.36, 0.47, 0.49, 1)
+metallic = 0.4
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="brass"]
+albedo_color = Color(0.80, 0.54, 0.24, 1)
+metallic = 0.4
+
+[sub_resource type="BoxMesh" id="wall_mesh"]
+material = SubResource("stone")
+size = Vector3(1.38, 1.58, 0.34)
+
+[sub_resource type="BoxShape3D" id="wall_shape"]
+size = Vector3(1.38, 1.58, 0.34)
+
+[sub_resource type="BoxMesh" id="wall_cap"]
+material = SubResource("wood")
+size = Vector3(1.44, 0.16, 0.43)
+
+[sub_resource type="BoxMesh" id="post"]
+material = SubResource("wood")
+size = Vector3(0.22, 3.6, 0.34)
+
+[sub_resource type="BoxMesh" id="beam"]
+material = SubResource("wood")
+size = Vector3(2.13, 0.25, 0.44)
+
+[sub_resource type="BoxMesh" id="hoist_post"]
+material = SubResource("wood")
+size = Vector3(0.19, 3.1, 0.19)
+
+[sub_resource type="BoxMesh" id="hoist_beam"]
+material = SubResource("wood")
+size = Vector3(1.28, 0.18, 0.23)
+
+[sub_resource type="CylinderMesh" id="beam_roller"]
+material = SubResource("metal")
+top_radius = 0.12
+bottom_radius = 0.12
+height = 0.91
+radial_segments = 12
+rings = 0
+
+[sub_resource type="SphereMesh" id="rope_knot"]
+material = SubResource("brass")
+radius = 0.09
+height = 0.18
+
+[sub_resource type="BoxMesh" id="bar"]
+material = SubResource("metal")
+size = Vector3(0.12, 1.60, 0.12)
+
+[sub_resource type="BoxMesh" id="crossbar"]
+material = SubResource("wood")
+size = Vector3(1.56, 0.19, 0.19)
+
+[sub_resource type="BoxShape3D" id="door_shape"]
+size = Vector3(1.58, 1.60, 0.18)
+
+[sub_resource type="BoxShape3D" id="clear_shape"]
+size = Vector3(1.62, 1.7, 0.67)
+
+[sub_resource type="BoxMesh" id="pedestal"]
+material = SubResource("stone")
+size = Vector3(0.28, 0.58, 0.28)
+
+[sub_resource type="BoxMesh" id="lever_mesh"]
+size = Vector3(0.09, 0.42, 0.09)
+
+[sub_resource type="SphereMesh" id="grip"]
+material = SubResource("brass")
+radius = 0.08
+height = 0.16
+radial_segments = 12
+rings = 6
+
+[sub_resource type="BoxMesh" id="plate_base"]
+material = SubResource("stone")
+size = Vector3(1.27, 0.30, 1.22)
+
+[sub_resource type="BoxShape3D" id="plate_base_shape"]
+size = Vector3(1.27, 0.30, 1.22)
+
+[sub_resource type="BoxMesh" id="plate_mesh"]
+size = Vector3(1.03, 0.03, 0.98)
+
+[sub_resource type="BoxShape3D" id="plate_sensor"]
+size = Vector3(1.12, 0.94, 1.08)
+
+[node name="LakeSluice" type="Node3D"]
+script = ExtResource("circuit")
+circuit_id = "workshop_lake_sluice"
+allow_reset = true
+reset_rope_paths = Array[NodePath]([NodePath("Rope")])
+reset_pickup_ids = PackedStringArray("workshop_lake_sluice_crate")
+links = Array[Dictionary]([
+{"from": "inside", "to": "secured", "port": 0},
+{"from": "outside", "to": "temporary", "port": 0},
+{"from": "cargo", "to": "temporary", "port": 1},
+{"from": "temporary", "to": "either", "port": 0},
+{"from": "secured", "to": "either", "port": 1},
+{"from": "either", "to": "door", "port": 0},
+{"from": "door", "to": "not_open", "port": 0},
+{"from": "outside", "to": "show_gate", "port": 0},
+{"from": "not_open", "to": "show_gate", "port": 1},
+{"from": "show_gate", "to": "gate_camera", "port": 0},
+{"from": "outside", "to": "passage_started", "port": 0},
+{"from": "door", "to": "passage_started", "port": 1},
+{"from": "passage_started", "to": "passage_elapsed", "port": 0},
+{"from": "passage_elapsed", "to": "passage_not_elapsed", "port": 0},
+{"from": "passage_started", "to": "show_passage", "port": 0},
+{"from": "passage_not_elapsed", "to": "show_passage", "port": 1},
+{"from": "show_passage", "to": "passage_camera", "port": 0}
+])
+
+[node name="WestWing" type="StaticBody3D" parent="."]
+position = Vector3(-1.52, 0.58, 0)
+collision_mask = 0
+[node name="Stone" type="MeshInstance3D" parent="WestWing"]
+mesh = SubResource("wall_mesh")
+[node name="Cap" type="MeshInstance3D" parent="WestWing"]
+position = Vector3(0, 0.79, 0)
+mesh = SubResource("wall_cap")
+[node name="Shape" type="CollisionShape3D" parent="WestWing"]
+shape = SubResource("wall_shape")
+
+[node name="EastWing" type="StaticBody3D" parent="."]
+position = Vector3(1.52, 0.43, 0)
+collision_mask = 0
+[node name="Stone" type="MeshInstance3D" parent="EastWing"]
+mesh = SubResource("wall_mesh")
+[node name="Cap" type="MeshInstance3D" parent="EastWing"]
+position = Vector3(0, 0.79, 0)
+mesh = SubResource("wall_cap")
+[node name="Shape" type="CollisionShape3D" parent="EastWing"]
+shape = SubResource("wall_shape")
+
+[node name="Frame" type="Node3D" parent="."]
+[node name="WestPost" type="MeshInstance3D" parent="Frame"]
+position = Vector3(-0.91, 1.72, 0)
+mesh = SubResource("post")
+[node name="EastPost" type="MeshInstance3D" parent="Frame"]
+position = Vector3(0.91, 1.72, 0)
+mesh = SubResource("post")
+[node name="Lintel" type="MeshInstance3D" parent="Frame"]
+position = Vector3(0, 3.52, 0)
+mesh = SubResource("beam")
+
+[node name="Gate" type="AnimatableBody3D" parent="."]
+position = Vector3(0, 0.73, 0)
+collision_mask = 0
+[node name="Shape" type="CollisionShape3D" parent="Gate"]
+shape = SubResource("door_shape")
+[node name="Bar1" type="MeshInstance3D" parent="Gate"]
+position = Vector3(-0.67, 0, 0)
+mesh = SubResource("bar")
+[node name="Bar2" type="MeshInstance3D" parent="Gate"]
+position = Vector3(-0.34, 0, 0)
+mesh = SubResource("bar")
+[node name="Bar3" type="MeshInstance3D" parent="Gate"]
+position = Vector3(0, 0, 0)
+mesh = SubResource("bar")
+[node name="Bar4" type="MeshInstance3D" parent="Gate"]
+position = Vector3(0.34, 0, 0)
+mesh = SubResource("bar")
+[node name="Bar5" type="MeshInstance3D" parent="Gate"]
+position = Vector3(0.67, 0, 0)
+mesh = SubResource("bar")
+[node name="UpperRail" type="MeshInstance3D" parent="Gate"]
+position = Vector3(0, 0.69, 0)
+mesh = SubResource("crossbar")
+[node name="LowerRail" type="MeshInstance3D" parent="Gate"]
+position = Vector3(0, -0.66, 0)
+mesh = SubResource("crossbar")
+
+[node name="Clearance" type="Area3D" parent="."]
+position = Vector3(0, 0.8, 0)
+collision_layer = 0
+collision_mask = 6
+[node name="Shape" type="CollisionShape3D" parent="Clearance"]
+shape = SubResource("clear_shape")
+
+[node name="OutsideLever" type="Node3D" parent="."]
+position = Vector3(-0.68, 0.20, 1.45)
+[node name="Pedestal" type="MeshInstance3D" parent="OutsideLever"]
+position = Vector3(-0.32, 0.26, 0)
+mesh = SubResource("pedestal")
+[node name="Visual" type="MeshInstance3D" parent="OutsideLever"]
+position = Vector3(-0.32, 0.68, 0)
+rotation = Vector3(0.42, 0, 0)
+mesh = SubResource("lever_mesh")
+[node name="Grip" type="MeshInstance3D" parent="OutsideLever/Visual"]
+position = Vector3(0, 0.22, 0)
+mesh = SubResource("grip")
+
+[node name="InsideLever" type="Node3D" parent="."]
+position = Vector3(0.62, -0.22, -1.55)
+[node name="Pedestal" type="MeshInstance3D" parent="InsideLever"]
+position = Vector3(0.32, 0.26, 0)
+mesh = SubResource("pedestal")
+[node name="Visual" type="MeshInstance3D" parent="InsideLever"]
+position = Vector3(0.32, 0.68, 0)
+rotation = Vector3(0.42, 0, 0)
+mesh = SubResource("lever_mesh")
+[node name="Grip" type="MeshInstance3D" parent="InsideLever/Visual"]
+position = Vector3(0, 0.22, 0)
+mesh = SubResource("grip")
+
+[node name="PlateBase" type="StaticBody3D" parent="."]
+position = Vector3(1.45, 0.23, 1.80)
+collision_mask = 0
+[node name="Stone" type="MeshInstance3D" parent="PlateBase"]
+mesh = SubResource("plate_base")
+[node name="Shape" type="CollisionShape3D" parent="PlateBase"]
+shape = SubResource("plate_base_shape")
+
+[node name="LoadPlate" type="Area3D" parent="."]
+position = Vector3(1.45, 0.395, 1.80)
+collision_layer = 0
+collision_mask = 4
+[node name="Visual" type="MeshInstance3D" parent="LoadPlate"]
+mesh = SubResource("plate_mesh")
+[node name="Shape" type="CollisionShape3D" parent="LoadPlate"]
+position = Vector3(0, 0.46, 0)
+shape = SubResource("plate_sensor")
+
+[node name="Crate" type="RigidBody3D" parent="."]
+position = Vector3(2.52, 1.60, 3.10)
+script = ExtResource("world_item")
+pickup_id = "workshop_lake_sluice_crate"
+item_id = "quest_crate"
+map_id = "ember_workshop_lake"
+carryable = true
+pushable = true
+item_mass = 3.0
+visual_size = 1.0
+return_radius = 24.0
+
+[node name="ItemVisual" parent="Crate" instance=ExtResource("crate")]
+
+[node name="Hoist" type="Node3D" parent="."]
+position = Vector3(3.31, 0.28, 3.10)
+
+[node name="Post" type="MeshInstance3D" parent="Hoist"]
+position = Vector3(0.10, 1.39, 0)
+mesh = SubResource("hoist_post")
+
+[node name="Beam" type="MeshInstance3D" parent="Hoist"]
+position = Vector3(-0.40, 2.83, 0)
+mesh = SubResource("hoist_beam")
+
+[node name="BeamContact" type="MeshInstance3D" parent="Hoist"]
+position = Vector3(-0.45, 2.96, 0)
+rotation_degrees = Vector3(0, 0, 90)
+mesh = SubResource("beam_roller")
+
+[node name="Anchor" type="Marker3D" parent="Hoist"]
+position = Vector3(-0.10, 0.34, 0)
+
+[node name="Pulley" type="MeshInstance3D" parent="Hoist"]
+position = Vector3(-0.10, 2.99, 0.16)
+mesh = SubResource("rope_knot")
+
+[node name="CutMarker" type="MeshInstance3D" parent="Hoist"]
+position = Vector3(-0.10, 0.84, 0)
+mesh = SubResource("rope_knot")
+
+[node name="CutHint" type="Label3D" parent="Hoist"]
+position = Vector3(0.18, 1.13, 0.10)
+billboard = 1
+pixel_size = 0.003
+font_size = 34
+text = "ЛКМ · перерезать"
+
+[node name="Recovery" type="Marker3D" parent="Hoist"]
+position = Vector3(-0.79, 0.17, 0)
+
+[node name="Guide" type="Label3D" parent="Hoist"]
+position = Vector3(-0.30, 3.13, 0)
+billboard = 1
+pixel_size = 0.0035
+font_size = 38
+text = "Подвес груза"
+
+[node name="PulleyExit" type="Marker3D" parent="Hoist"]
+position = Vector3(-0.79, 2.99, 0.16)
+
+[node name="Rope" type="Area3D" parent="."]
+script = ExtResource("rope")
+start_path = NodePath("../Hoist/Anchor")
+guide_paths = Array[NodePath]([NodePath("../Hoist/Pulley"), NodePath("../Hoist/PulleyExit")])
+cut_hint_path = NodePath("../Hoist/CutHint")
+end_path = NodePath("../Crate")
+recovery_path = NodePath("../Hoist/Recovery")
+cut_flag = "mechanism_workshop_lake_hoist_cut"
+cut_position = 0.188
+radius = 0.055
+end_offset = Vector3(0, 0.79, 0)
+rope_length = 5.0
+
+[node name="Title" type="Label3D" parent="."]
+position = Vector3(0, 3.72, 0)
+billboard = 1
+pixel_size = 0.0035
+font_size = 46
+text = "Береговая заслонка"
+
+[node name="GateCamera" type="Area3D" parent="."]
+position = Vector3(0, 1.6, 0)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+script = ExtResource("camera_zone")
+view_mode = 3
+view_priority = 30
+transition_seconds = 0.36
+return_seconds = 0.55
+shot_camera_path = NodePath("Shot")
+signal_only = true
+camera_label = "Открытие береговой заслонки"
+
+[node name="Shot" type="Camera3D" parent="GateCamera"]
+position = Vector3(2.1, 2.35, 4.95)
+rotation = Vector3(-0.36, 0.4012, 0)
+fov = 48.0
+near = 0.05
+
+
+[node name="PassageCamera" type="Area3D" parent="."]
+position = Vector3(0, 1.06, -0.65)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+script = ExtResource("camera_zone")
+view_mode = 3
+view_priority = 31
+transition_seconds = 0.62
+return_seconds = 0.75
+shot_camera_path = NodePath("Shot")
+signal_only = true
+camera_label = "Открытый проход"
+
+[node name="Shot" type="Camera3D" parent="PassageCamera"]
+position = Vector3(0.65, 1.0, 4.85)
+rotation = Vector3(-0.202, 0.1332, 0)
+fov = 43.0
+near = 0.05
+
+
+[node name="Outside" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "outside"
+label = "Кай, подержи рычаг"
+kind = "lever"
+target_path = NodePath("../OutsideLever")
+companion_hero_id = "protagonist"
+companion_completion_flag = "mechanism_latch_workshop_lake_sluice_secured"
+
+[node name="Inside" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "inside"
+label = "Зафиксировать заслонку"
+kind = "lever"
+target_path = NodePath("../InsideLever")
+
+[node name="Cargo" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "cargo"
+label = "Плита для груза"
+kind = "plate"
+target_path = NodePath("../LoadPlate")
+crate_path = NodePath("../Crate")
+required_weight = 2.0
+
+[node name="Secured" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "secured"
+label = "Фиксатор заслонки"
+kind = "latch"
+
+[node name="Temporary" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "temporary"
+label = "Рычаг или груз"
+kind = "any"
+
+[node name="Either" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "either"
+label = "Сигнал заслонки"
+kind = "any"
+
+[node name="Door" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "door"
+label = "Береговая заслонка"
+kind = "door"
+target_path = NodePath("../Gate")
+clearance_path = NodePath("../Clearance")
+open_offset = Vector3(0, 1.86, 0)
+start_closed = true
+move_seconds = 0.95
+ease_door_motion = true
+
+[node name="NotOpen" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "not_open"
+label = "Решётка ещё движется"
+kind = "not"
+metadata/graph_position = Vector2(720, 310)
+
+[node name="ShowGate" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "show_gate"
+label = "Рычаг и решётка открывается"
+kind = "all"
+metadata/graph_position = Vector2(1030, 310)
+
+[node name="GateCameraAction" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "gate_camera"
+label = "Показать открытие решётки"
+kind = "camera"
+target_path = NodePath("../GateCamera")
+metadata/graph_position = Vector2(1340, 310)
+
+[node name="PassageStarted" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "passage_started"
+label = "Рычаг и проход открыт"
+kind = "all"
+metadata/graph_position = Vector2(1030, 470)
+
+[node name="PassageElapsed" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "passage_elapsed"
+label = "Выдержка кадра прохода"
+kind = "delay"
+hold_seconds = 1.65
+metadata/graph_position = Vector2(1340, 610)
+
+[node name="PassageNotElapsed" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "passage_not_elapsed"
+label = "Выдержка ещё идёт"
+kind = "not"
+metadata/graph_position = Vector2(1650, 610)
+
+[node name="ShowPassage" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "show_passage"
+label = "Показать открытый проход"
+kind = "all"
+metadata/graph_position = Vector2(1960, 470)
+
+[node name="PassageCameraAction" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "passage_camera"
+label = "Камера открытого прохода"
+kind = "camera"
+target_path = NodePath("../PassageCamera")
+metadata/graph_position = Vector2(2270, 470)

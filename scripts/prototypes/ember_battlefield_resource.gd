@@ -329,12 +329,12 @@ func edited_cells_snapshot(cells: Array[Vector2i], tool: int, requested_group :=
 	if cells.is_empty() or not validation_errors().is_empty():
 		return {}
 	var snapshot := authoring_snapshot()
-	var changed := false
+	var has_changed := false
 	for cell in cells:
 		if not contains(cell):
 			continue
-		changed = _edit_snapshot_cell(snapshot, cell, tool, requested_group) or changed
-	return snapshot if changed else {}
+		has_changed = _edit_snapshot_cell(snapshot, cell, tool, requested_group) or has_changed
+	return snapshot if has_changed else {}
 
 
 func rectangle_cells(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
@@ -506,7 +506,7 @@ func _resized_authoring_snapshot(new_width: int, new_height: int, offset: Vector
 
 func _resize_offset(new_width: int, new_height: int, anchor: int) -> Vector2i:
 	var column := clampi(anchor % 3, 0, 2)
-	var row := clampi(anchor / 3, 0, 2)
+	var row := clampi(int(float(anchor) / 3), 0, 2)
 	var dx := 0 if column == 0 else (new_width - width if column == 2 else floori(float(new_width - width) * 0.5))
 	var dy := 0 if row == 0 else (new_height - height if row == 2 else floori(float(new_height - height) * 0.5))
 	return Vector2i(dx, dy)

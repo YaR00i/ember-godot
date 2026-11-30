@@ -85,6 +85,10 @@ func _test_creation_and_runtime(errors: Array[String]) -> void:
 	editor.setup("", SHOP_ID)
 	(editor.find_child("ShopName", true, false) as LineEdit).text = "Тестовая лавка"
 	for listing in Fixture.document(SHOP_ID).listings: editor.call("_add_listing", listing, true)
+	var rows := editor._listings
+	var conditional := rows.get_child(rows.get_child_count() - 1)
+	var condition := conditional.find_child("ShopRequiredFlag", true, false) as LineEdit
+	condition.text = " fixture_market_open "
 	var created: Dictionary = {}
 	editor.save_requested.connect(func(document: Dictionary) -> void: created.merge(document, true))
 	(editor.find_child("SaveShop", true, false) as Button).pressed.emit()
@@ -92,6 +96,8 @@ func _test_creation_and_runtime(errors: Array[String]) -> void:
 		errors.append("editor action rejected a new native shop")
 	else:
 		_assert_runtime(errors, "Тестовая лавка", 6)
+		if Store.document(SHOP_ID).listings.back().get("requiredFlagId") != "fixture_market_open":
+			errors.append("editor did not normalize and save the listing condition")
 		_test_native_editor_bridge(errors)
 		var edited := Store.document(SHOP_ID)
 		edited["nameRu"] = "Правки тестовой лавки"
@@ -113,6 +119,11 @@ func _test_creation_and_runtime(errors: Array[String]) -> void:
 				_assert_runtime(errors, "Тестовая лавка", 6)
 				history.redo()
 				_assert_runtime(errors, "Правки тестовой лавки", 17)
+				editor.setup(SHOP_ID, SHOP_ID)
+				var last := editor._listings.get_child(editor._listings.get_child_count() - 1)
+				var reopened := last.find_child("ShopRequiredFlag", true, false) as LineEdit
+				if reopened.text != "fixture_market_open":
+					errors.append("listing condition was lost after undo, redo and reopening")
 	editor.free()
 	history.clear_history(false)
 	history.free()

@@ -4,6 +4,7 @@ extends "res://scripts/ember_explore_scene.gd"
 const STORAGE_ROOT := "user://ember-world-canvas-v1"
 const StartupDiagnostics=preload("res://scripts/ember_startup_diagnostics.gd")
 @export var sandbox_storage_root := STORAGE_ROOT
+@export var preserve_active_party := false
 @export var hoshi_test_character := false
 
 var _startup_complete := false
@@ -22,7 +23,9 @@ func _ready() -> void:
 		var diagnostics:=StartupDiagnostics.new()
 		diagnostics.name="StartupDiagnostics"
 		add_child(diagnostics)
+	StartupDiagnostics.stage("world_ready_enter")
 	_begin_startup_screen()
+	_prepare_planting_mound_rendering.call_deferred()
 	for child in get_children():
 		if child.has_method("startup_preparation_status"):
 			_startup_participants.append(child)
@@ -38,8 +41,10 @@ func _ready() -> void:
 			progress.combat_party_locked = false
 			progress.set_world_context(map_id, null, 16.0)
 			progress.reset_new_game()
-			progress.load_latest_available()
-		progress.set_active_hero_ids(["protagonist", "mira"], false)
+			if not progress.load_latest_available():
+				progress.set_active_hero_ids(["protagonist", "mira"], false)
+		if not preserve_active_party:
+			progress.set_active_hero_ids(["protagonist", "mira"], false)
 		if mira_trial:
 			progress.set_exploration_leader("mira")
 	# Bounded preparation needs a focus before the normal controller creates
@@ -55,38 +60,74 @@ func _ready() -> void:
 	if not is_inside_tree(): return
 	# Let newly attached physics shapes reach the physics server before spawning.
 	await get_tree().physics_frame
+	if not is_inside_tree(): return
+	var actors_begin:=Time.get_ticks_usec()
+	StartupDiagnostics.stage("actors_begin")
 	super._ready()
+	StartupDiagnostics.span("actors_super_ready",actors_begin)
 	if not is_instance_valid(_player): return
 	if mira_trial:
 		_install_mira_trial_visual()
 	if hoshi_test_character:
+		var visual_begin:=Time.get_ticks_usec()
 		_player.install_hoshi_test_visual()
+		StartupDiagnostics.span("hoshi_visual",visual_begin)
 	var held: Array[Dictionary] = []
 	for node in [_player, _party_followers, _interaction_ui, _inventory_ui, _quest_journal_ui, _pause_ui]:
 		if is_instance_valid(node):
 			held.append({"node": node, "mode": node.process_mode})
 			node.process_mode = Node.PROCESS_MODE_DISABLED
+	StartupDiagnostics.stage("camera_begin")
 	_set_startup_text("Настраиваем камеру")
+	var camera_begin:=Time.get_ticks_usec()
 	for participant in _startup_participants:
 		if is_instance_valid(participant) and participant.has_method("initialize_startup_camera"):
 			participant.initialize_startup_camera()
+	StartupDiagnostics.span("camera_participants",camera_begin)
+	var rig_begin:=Time.get_ticks_usec()
 	_player.camera_rig._process(0.0)
+	StartupDiagnostics.span("camera_rig_update",rig_begin)
 	# Saved/transition entry can differ. Hold actors until its real support is ready.
 	if is_instance_valid(projection) and projection.has_method("set_runtime_start_anchor"):
+		var second_begin:=Time.get_ticks_usec()
 		projection.set_runtime_start_anchor(_player.global_position)
+		StartupDiagnostics.span("second_anchor",second_begin)
+		var wait_begin:=Time.get_ticks_usec()
 		while is_inside_tree():
 			var status := _startup_status()
 			if status.ready:break
 			_set_startup_text(status.text)
 			await get_tree().process_frame
 		if not is_inside_tree():return
+		StartupDiagnostics.span("second_ready_wait",wait_begin)
+		if DisplayServer.get_name()!="headless":
+			_set_startup_text("Подготавливаем графику")
+			var draw_begin:=Time.get_ticks_usec()
+			var pipelines_before:=int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW))
+			await RenderingServer.frame_post_draw
+			if not is_inside_tree():return
+			StartupDiagnostics.span("first_camera_draw",draw_begin,{"draw_pipelines_before":pipelines_before,"draw_pipelines_after":int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW))})
+		var physics_begin:=Time.get_ticks_usec()
 		await get_tree().physics_frame
+		if not is_inside_tree(): return
+		StartupDiagnostics.span("second_physics_frame",physics_begin)
+		StartupDiagnostics.span("second_support_wait",second_begin)
 	if _map.world_look in [-1, 0] and get_tree().has_group(&"ember_solid_surface"):
 		_set_startup_text("Подготавливаем материалы скал")
+		var rock_begin:=Time.get_ticks_usec()
 		preload("res://scripts/ember_solid_material_layers.gd").prepare_runtime_depth_programs()
-	# Keep the cover while camera/reflection transforms reach a rendered frame.
-	# process_frame works in native play and headless fixtures alike.
-	for frame in 2: await get_tree().process_frame
+		StartupDiagnostics.span("rock_programs",rock_begin)
+	StartupDiagnostics.stage("final_render_frames")
+	# Keep the cover through a real draw of final camera/reflection/material state.
+	# A process turn alone is not evidence that the renderer completed that view.
+	if DisplayServer.get_name()=="headless":
+		for frame in 2:
+			await get_tree().process_frame
+			if not is_inside_tree(): return
+	else:
+		await get_tree().process_frame
+		if not is_inside_tree(): return
+		await RenderingServer.frame_post_draw
 	if not is_inside_tree(): return
 	for entry in held:
 		if is_instance_valid(entry.node): entry.node.process_mode = entry.mode
@@ -102,12 +143,29 @@ func is_world_preparation_complete()->bool:
 	return _startup_complete
 
 
+func _prepare_planting_mound_rendering() -> void:
+	if not is_inside_tree() or DisplayServer.get_name() == "headless":
+		return
+	if RenderingServer.get_current_rendering_method() != "forward_plus":
+		return
+	for patch in get_tree().get_nodes_in_group(&"ember_grass_patches"):
+		if _map.is_ancestor_of(patch) and patch.uses_planting_mound():
+			var begin := Time.get_ticks_usec()
+			preload("res://scripts/ember_foliage_volume.gd").prepare_mound_rendering(self)
+			StartupDiagnostics.span("planting_mound_rendering", begin)
+			return
+
+
 func _startup_status() -> Dictionary:
+	if _map.native_terrain!=null:
+		var bridge:Node=_map._native_terrain_bridge
+		if bridge==null or _map._native_terrain_loading:return {"ready":false,"text":"Подключаем детальную поверхность Terrain3D"}
+		if _map.world_look>0 and not bridge.ensure_looks():return {"ready":false,"text":bridge.presentation.state}
 	var projection = _map._visual_surface_projection
 	if is_instance_valid(projection):
 		var pending: int = projection.pending_tile_count() if projection.has_method("pending_tile_count") else projection.pending_chunk_count()
 		if pending > 0 or projection.pending_physics_chunk_count() > 0:
-			return {"ready": false, "text": "Подготавливаем землю"}
+			return {"ready": false, "text": "Подготавливаем воду" if projection is EmberTerrainPilotProjection and projection.uses_native_ground() else "Подготавливаем землю"}
 		if projection.has_method("pending_runtime_lod_count") and projection.pending_runtime_lod_count() > 0:
 			return {"ready": false, "text": "Подготавливаем дальний вид земли и воды"}
 		if projection is EmberTerrainPilotProjection and not projection._look_pending.is_empty():
@@ -117,6 +175,7 @@ func _startup_status() -> Dictionary:
 	for patch in get_tree().get_nodes_in_group(&"ember_grass_patches"):
 		if _map.is_ancestor_of(patch) and patch.detail_preparation_pending():
 			return {"ready": false, "text": "Подготавливаем растительность"}
+	if _map.required_object_detail_pending(): return {"ready":false,"text":"Подготавливаем объекты"}
 	var anomaly := _map.get_node_or_null("WorldAnomaly")
 	if anomaly != null and anomaly.enabled and _map.world_look == 0 and _map.compact_ground_style == 1 and not anomaly._prepared:
 		return {"ready": false, "text": "Подготавливаем аномалию: " + anomaly.preparation_state}

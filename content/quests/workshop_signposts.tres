@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1_ms7r3"]
+
+[resource]
+script = ExtResource("1_ms7r3")
+quest_id = "workshop_signposts"
+definition = {
+"editorLayout": {},
+"id": "workshop_signposts",
+"objectives": [{
+"counterEventId": "",
+"directionRu": "",
+"flagId": "workshop_quarry_sign_read",
+"handoverItemId": "",
+"id": "read_quarry",
+"optional": false,
+"progressMode": "flag",
+"purchaseItemId": "",
+"purchaseShopId": "",
+"requiredCount": 1,
+"requiresObjectiveIds": Array[String]([]),
+"textRu": "Прочитать указатель в карьере",
+"worldAction": "",
+"worldTargetId": ""
+}, {
+"counterEventId": "",
+"directionRu": "",
+"flagId": "workshop_lake_sign_read",
+"handoverItemId": "",
+"id": "read_lake",
+"optional": false,
+"progressMode": "flag",
+"purchaseItemId": "",
+"purchaseShopId": "",
+"requiredCount": 1,
+"requiresObjectiveIds": Array[String](["read_quarry"]),
+"textRu": "Сверить указатель на берегу",
+"worldAction": "",
+"worldTargetId": ""
+}],
+"showWhenAvailable": false,
+"statusFlagId": "workshop_signposts_status",
+"summaryRu": "Прочитай указатель в карьере, затем проверь отметку у озера.",
+"titleRu": "Сверить указатели"
+}

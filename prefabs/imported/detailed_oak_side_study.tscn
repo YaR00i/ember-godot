@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/detailed_oak_side_study/source.res" id="detail"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/detailed_oak_side_study/lod.res" id="far"]
+
+[sub_resource type="CapsuleShape3D" id="trunk"]
+radius = 0.29
+height = 2.38
+
+[node name="DetailedOakSideStudy" type="StaticBody3D" groups=["ember_camera_occluder"]]
+collision_mask = 0
+metadata/ember_import_source = "res://prefabs/voxels/vox_painted_oak.tscn"
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="."]
+position = Vector3(-0.019, 0.0508, 0.098)
+scale = Vector3(0.77, 0.803, 0.77)
+mesh = ExtResource("detail")
+visibility_range_end = 52.0
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="."]
+position = Vector3(-0.019, 0.0508, 0.098)
+scale = Vector3(0.77, 0.803, 0.77)
+mesh = ExtResource("far")
+visibility_range_begin = 52.0
+
+[node name="TrunkCollision" type="CollisionShape3D" parent="."]
+position = Vector3(0, 1.19, 0)
+shape = SubResource("trunk")

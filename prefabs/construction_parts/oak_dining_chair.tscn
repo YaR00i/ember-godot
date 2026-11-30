@@ -1,0 +1,79 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://content/building_materials/cartoon_timber.svg" id="1_7qkmd"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_aksvh"]
+albedo_color = Color(0.45882353, 0.3137255, 0.22352941, 1)
+albedo_texture = ExtResource("1_7qkmd")
+roughness = 0.85
+uv1_scale = Vector3(1.1111112, 1.1111112, 1.1111112)
+uv1_triplanar = true
+uv1_triplanar_sharpness = 8.0
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_cvj6h"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.054999992, 0.405, 0.055000007)
+
+[sub_resource type="BoxMesh" id="BoxMesh_2qi8f"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.054999992, 0.89, 0.055000007)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ly2q1"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.054999992, 0.405, 0.055000007)
+
+[sub_resource type="BoxMesh" id="BoxMesh_exxi2"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.054999992, 0.89, 0.055000007)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3vjbm"]
+albedo_color = Color(0.6862745, 0.5176471, 0.36862746, 1)
+albedo_texture = ExtResource("1_7qkmd")
+roughness = 0.85
+uv1_scale = Vector3(1.1111112, 1.1111112, 1.1111112)
+uv1_triplanar = true
+uv1_triplanar_sharpness = 8.0
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_y30p7"]
+material = SubResource("StandardMaterial3D_3vjbm")
+size = Vector3(0.47, 0.044999987, 0.44099998)
+
+[sub_resource type="BoxMesh" id="BoxMesh_muyys"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.434, 0.10500002, 0.046000004)
+
+[sub_resource type="BoxMesh" id="BoxMesh_1p857"]
+material = SubResource("StandardMaterial3D_aksvh")
+size = Vector3(0.4, 0.055000007, 0.046000004)
+
+[node name="OakDiningChair" type="Node3D" unique_id=1600231947]
+
+[node name="Post" type="MeshInstance3D" parent="." unique_id=1286513057]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.195, 0.2025, 0.17)
+mesh = SubResource("BoxMesh_cvj6h")
+
+[node name="@MeshInstance3D@2" type="MeshInstance3D" parent="." unique_id=888854134]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.195, 0.445, -0.17)
+mesh = SubResource("BoxMesh_2qi8f")
+
+[node name="@MeshInstance3D@3" type="MeshInstance3D" parent="." unique_id=1965167149]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.195, 0.2025, 0.17)
+mesh = SubResource("BoxMesh_ly2q1")
+
+[node name="@MeshInstance3D@4" type="MeshInstance3D" parent="." unique_id=1741141302]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.195, 0.445, -0.17)
+mesh = SubResource("BoxMesh_exxi2")
+
+[node name="Seat" type="MeshInstance3D" parent="." unique_id=1300028775]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4275, -0.000500001)
+mesh = SubResource("BoxMesh_y30p7")
+
+[node name="Back" type="MeshInstance3D" parent="." unique_id=121793841]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8075, -0.177)
+mesh = SubResource("BoxMesh_muyys")
+
+[node name="BackRail" type="MeshInstance3D" parent="." unique_id=497360563]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.59749997, -0.177)
+mesh = SubResource("BoxMesh_1p857")

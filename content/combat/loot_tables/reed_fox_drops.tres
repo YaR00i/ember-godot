@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="EmberCombatLootTableResource" format=3 uid="uid://cvx6n5va48g0f"]
+
+[ext_resource type="Script" uid="uid://bjves2a50edma" path="res://scripts/prototypes/ember_combat_loot_entry_resource.gd" id="1_dhdn2"]
+[ext_resource type="Script" uid="uid://dfgmnwf4081e6" path="res://scripts/prototypes/ember_combat_loot_table_resource.gd" id="2_kmbsv"]
+
+[sub_resource type="Resource" id="Resource_47dbp"]
+script = ExtResource("1_dhdn2")
+item_id = "herb"
+
+[sub_resource type="Resource" id="Resource_hreps"]
+script = ExtResource("1_dhdn2")
+item_id = "coin"
+maximum_count = 3
+
+[resource]
+script = ExtResource("2_kmbsv")
+table_id = "reed_fox_drops"
+display_name = "Находки камышовой лисы"
+entries = Array[ExtResource("1_dhdn2")]([SubResource("Resource_47dbp"), SubResource("Resource_hreps")])

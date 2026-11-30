@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://world_look/meadow/reactive_plant.gdshader" id="1_plant"]
+
+[resource]
+resource_name = "Клевер · цвет листьев"
+shader = ExtResource("1_plant")
+shader_parameter/plant_tint = Color(0.401, 0.645, 0.256, 1)
+shader_parameter/leaf_palette = true
+shader_parameter/plant_height = 0.18

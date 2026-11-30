@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/oak_flower_box.tscn" id="1_dspmm"]
+
+[node name="oak_flower_box" type="Node3D" unique_id=56753943]
+metadata/ember_import_source = "res://prefabs/construction_parts/oak_flower_box.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=2080277074 instance=ExtResource("1_dspmm")]
+
+[node name="Front" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.2275)
+
+[node name="Back" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.0175)
+
+[node name="End" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3025, 0, 0.1225)
+
+[node name="End2" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3025, 0, 0.1225)
+
+[node name="Floor" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0575, 0.1225)
+
+[node name="Rim" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.072, 0.228)
+
+[node name="Rim2" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.072, 0.02)
+
+[node name="Edge" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.308, 0.072, 0.123)
+
+[node name="Edge2" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.308, 0.072, 0.123)
+
+[node name="Soil" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.048, 0.123)
+
+[node name="Hook" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.22, -0.08, 0.018)
+
+[node name="Hook2" parent="Source" index="11"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.22, -0.08, 0.018)
+
+[node name="Support" parent="Source" index="12"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.22, -0.092, 0.115)
+
+[node name="Support2" parent="Source" index="13"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.22, -0.092, 0.115)
+
+[editable path="Source"]

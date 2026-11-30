@@ -118,8 +118,8 @@ func legacy_coast_height(point_cells: Vector2, height_limit: int) -> int:
 
 func height_m(point_m: Vector2) -> float:
 	if parameters.get("land_shape","island")=="mainland":
-		var form: float = _plains_height(point_m) if parameters.profile=="plains" else float(parameters.relief_m)*_landform(point_m/float(parameters.feature_m))
-		return float(parameters.sea_m)+float(parameters.land_m)+form
+		var local_form: float = _plains_height(point_m) if parameters.profile=="plains" else float(parameters.relief_m)*_landform(point_m/float(parameters.feature_m))
+		return float(parameters.sea_m)+float(parameters.land_m)+local_form
 	var feature := float(parameters.feature_m)
 	var radius := area_m.size * (0.5 * float(parameters.land_fraction))
 	var relative := (point_m - area_m.get_center()) / radius

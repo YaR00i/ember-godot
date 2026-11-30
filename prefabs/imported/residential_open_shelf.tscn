@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_open_shelf/source.glb" id="1_ses6u"]
+
+[node name="residential_open_shelf" type="Node3D" unique_id=1205243940]
+metadata/ember_import_source = "res://content/mesh_models/residential_open_shelf/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "storage",
+"title": "Открытый стеллаж"
+}
+
+[node name="Source" parent="." unique_id=415226903 instance=ExtResource("1_ses6u")]
+
+[editable path="Source"]

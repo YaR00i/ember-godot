@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/earthen_ledge/prepared/936c2f4680738c62/detailed.res" id="detailed"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/earthen_ledge/prepared/936c2f4680738c62/low_poly.res" id="low_poly"]
+[ext_resource type="Shape3D" path="res://content/mesh_models/earthen_ledge/prepared/936c2f4680738c62/collision.res" id="collision"]
+[ext_resource type="Material" path="res://pieces/materials/earthen_ledge.tres" id="material"]
+
+[node name="EarthenLedge" type="StaticBody3D"]
+collision_mask = 0
+metadata/ember_import_source = "res://content/mesh_models/earthen_ledge/source.glb"
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="."]
+position = Vector3(-2.5, 0, -1.5)
+mesh = ExtResource("detailed")
+material_override = ExtResource("material")
+visibility_range_end = 52.0
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="."]
+position = Vector3(-2.5, 0, -1.5)
+mesh = ExtResource("low_poly")
+material_override = ExtResource("material")
+visibility_range_begin = 52.0
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+position = Vector3(-2.5, 0, -1.5)
+shape = ExtResource("collision")

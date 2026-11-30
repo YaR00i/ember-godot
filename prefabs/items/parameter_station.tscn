@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="metal"]
+albedo_color = Color(0.33, 0.36, 0.40, 1)
+metallic = 0.4
+
+[sub_resource type="CylinderMesh" id="base"]
+material = SubResource("metal")
+top_radius = 0.32
+bottom_radius = 0.42
+height = 0.64
+radial_segments = 12
+
+[sub_resource type="TorusMesh" id="rim"]
+material = SubResource("metal")
+inner_radius = 0.18
+outer_radius = 0.31
+rings = 12
+ring_segments = 8
+
+[node name="СтанцияШара" type="Marker3D"]
+
+[node name="Подставка" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.34, 0)
+mesh = SubResource("base")
+
+[node name="Обод" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.02, 0)
+mesh = SubResource("rim")

@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3 uid="uid://cf7sqkpcevnau"]
+
+[ext_resource type="Script" uid="uid://dbdkvdng707gj" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1_fmpx4"]
+
+[resource]
+script = ExtResource("1_fmpx4")
+action_id = "reed_fox_jet"
+display_name = "Водяная струя"
+hint = "Дальний удар водой по одной цели."
+requirements_text = "Цель в пределах четырёх клеток и в линии обзора."
+menu_group = 2
+element = 1
+power = 5
+mp_cost = 2
+accuracy_modifier = 6
+scaling = 2
+delay = 101
+range_cells = 4
+actor_required_status_ids = PackedStringArray()
+actor_forbidden_status_ids = PackedStringArray()
+target_required_status_ids = PackedStringArray()
+target_forbidden_status_ids = PackedStringArray()

@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "chapter1_fair_cargo_reward"
+document = {
+  "id": "chapter1_fair_cargo_reward",
+  "nameRu": "Груз торговца · награда",
+  "steps": [
+    {
+      "type": "talk",
+      "dialogueId": "chapter1_fair_cargo_reward_talk"
+    },
+    {
+      "type": "exchange_items",
+      "costs": {},
+      "rewards": {
+        "coin": 5
+      }
+    },
+    {
+      "type": "set_flag",
+      "flag": "chapter1_fair_cargo_stock",
+      "value": true
+    },
+    {
+      "type": "open_shop",
+      "shopId": "chapter1_fair_merchant"
+    }
+  ]
+}

@@ -236,8 +236,12 @@ func _run() -> void:
 	assert(await _test_object_roles())
 	assert(await _test_generated_roles())
 	assert(await _test_hold_gate())
+	assert(await _test_gadget_logic())
+	assert(await _test_pending_bindings())
+	assert(await _test_motion_action())
 	assert(await _test_latch_gate())
 	assert(await _test_mechanism_inspector())
+	assert(await _test_motion_action())
 	print("PASS mechanism circuits: AND/OR/NOT, physical plates, lever save/load, Graph wiring/add/undo/redo/reject, metadata-only move, source reopen/discard and legacy conversion; ordinary object role assignment")
 	quit()
 
@@ -504,7 +508,8 @@ func _test_mechanism_inspector() -> bool:
 	wires.use_port({"id": source, "output": true, "port": 0})
 	var before_add: Dictionary = circuit.snapshot()
 	assert(wires.open_logic_menu(camera, Vector2(300,180)))
-	assert(wires._logic_popup.item_count == 5)
+	assert(wires._logic_popup.item_count == Model.LOGIC_KINDS.size())
+	assert(wires._logic_popup.get_item_metadata(5) == "delay" and wires._logic_popup.get_item_metadata(6) == "counter")
 	wires._logic_popup.hide(); await process_frame
 	assert(circuit.snapshot() == before_add and wires._draft.is_empty())
 	wires.use_port({"id": source, "output": true, "port": 0})
@@ -712,4 +717,230 @@ func _test_generated_roles() -> bool:
 	assert(loaded.get_node("Decoration/OrdinaryDoor").position == original.origin)
 	loaded.free(); history.clear_history(); history.free(); scene.free()
 	print("PASS automatic plate/door: helpers, undo/redo/removal, original collision restore, actor pressure, occupied passage, physical ray and source reopen")
+	return true
+
+
+func _test_gadget_logic() -> bool:
+	var scene := Node3D.new()
+	scene.name = "GadgetFixture"
+	root.add_child(scene)
+	var history := UndoRedo.new()
+	var actions := Actions.new()
+	actions.configure(history)
+	var marker := Marker3D.new()
+	marker.name = "Detector"
+	scene.add_child(marker)
+	marker.owner = scene
+	var assigned := actions.assign_mechanism_role(scene, marker, "presence")
+	assert(assigned.ok)
+	var circuit: Node3D = assigned.circuit
+	var source := str(assigned.id)
+	assert(circuit.document_errors(circuit.snapshot()).is_empty())
+	assert(marker.get_child_count() == 1)
+	history.undo()
+	assert(marker.get_child_count() == 0)
+	history.redo()
+	assert(marker.get_child_count() == 1)
+	var zone: Area3D = circuit.component(source).binding(circuit.component(source).target_path)
+	var workshop := Workshop.new()
+	root.add_child(workshop)
+	workshop.setup(scene, actions)
+	workshop.focus_component(circuit, source)
+	assert(workshop._presence_tag.visible)
+	workshop._presence_tag.text = "puzzle_cargo"
+	workshop._apply_fields()
+	assert(circuit.component(source).presence_tag == "puzzle_cargo")
+	workshop._presence_tag.text = "draft"
+	workshop.discard_form()
+	assert(workshop._presence_tag.text == "puzzle_cargo")
+	var delay := workshop.add_logic("delay", source)
+	assert(not delay.is_empty())
+	workshop.focus_component(circuit, delay)
+	workshop._hold.value = 0.25
+	workshop._apply_fields()
+	var counter := workshop.add_logic("counter", delay)
+	assert(not counter.is_empty())
+	workshop.focus_component(circuit, counter)
+	workshop._pulses.value = 2
+	workshop._apply_fields()
+	assert(circuit.component(counter).pulse_count == 2)
+	history.undo()
+	assert(circuit.component(counter).pulse_count == 3)
+	history.redo()
+	assert(circuit.component(counter).pulse_count == 2)
+	var document: Dictionary = circuit.snapshot()
+	assert(circuit.document_errors(document).is_empty())
+	var invalid := document.duplicate(true)
+	for row in invalid.nodes:
+		if row.kind == "counter": row.pulse_count = 2.5
+	assert(not Model.errors(invalid).is_empty())
+
+	var cargo := RigidBody3D.new()
+	cargo.collision_layer = 4
+	cargo.gravity_scale = 0
+	var shape := CollisionShape3D.new()
+	shape.shape = SphereShape3D.new()
+	cargo.add_child(shape)
+	cargo.position = zone.position
+	scene.add_child(cargo)
+	await frames(7)
+	assert(not circuit.values.get(source, false))
+	cargo.add_to_group("puzzle_cargo")
+	await frames(8)
+	assert(circuit.values[source] and not circuit.values[delay])
+	await frames(12)
+	assert(circuit.values[delay] and not circuit.values[counter])
+	assert(circuit.counter_progress[counter].x == 1)
+	await frames(25)
+	assert(circuit.counter_progress[counter].x == 1)
+	scene.remove_child(cargo)
+	await frames(6)
+	assert(not circuit.values[source] and not circuit.values[delay])
+	cargo.position = zone.position
+	scene.add_child(cargo)
+	await frames(22)
+	assert(circuit.values[counter])
+
+	var packed := PackedScene.new()
+	assert(packed.pack(scene) == OK and ResourceSaver.save(packed, "user://gadgets.tscn") == OK)
+	var reopened := (ResourceLoader.load("user://gadgets.tscn", "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
+	var saved := reopened.get_node(NodePath(str(circuit.name)))
+	assert(saved.snapshot() == document and saved.counter_progress.is_empty())
+	assert(saved.document_errors(saved.snapshot()).is_empty())
+	reopened.free()
+	workshop.free()
+	history.clear_history()
+	history.free()
+	scene.free()
+	print("PASS gadget logic: role and filters, authoring fields and discard, on-delay, edge counter, Undo/Redo and scene roundtrip")
+	return true
+
+
+func _test_pending_bindings() -> bool:
+	var scene := Node3D.new()
+	scene.name = "BindingFixture"
+	root.add_child(scene)
+	var history := UndoRedo.new()
+	var actions := Actions.new()
+	actions.configure(history)
+	var circuit := actions.create_empty_mechanism(scene)
+	assert(circuit != null)
+	var lever := Node3D.new()
+	lever.name = "Handle"
+	scene.add_child(lever)
+	lever.owner = scene
+	var first := Node3D.new()
+	first.name = "SensorHost"
+	scene.add_child(first)
+	first.owner = scene
+	var second := Node3D.new()
+	second.name = "OtherSensorHost"
+	scene.add_child(second)
+	second.owner = scene
+	var workspace := Workshop.new()
+	root.add_child(workspace)
+	workspace.setup(scene, actions)
+	workspace.focus_component(circuit, "")
+	var input := workspace.add_pending_block("lever")
+	var effect := workspace.add_pending_block("lamp")
+	var sensor := workspace.add_pending_block("presence")
+	assert(not input.is_empty() and not effect.is_empty() and not sensor.is_empty())
+	workspace.connect_wire(input, 0, effect, 0)
+	assert(circuit.links.size() == 1 and circuit.document_errors(circuit.snapshot()).is_empty())
+	var lamp_result := actions.place_mechanism_object(scene, Vector3.ZERO, 1.0, circuit, "lamp", effect)
+	var light := lamp_result.target as OmniLight3D
+	await frames(6)
+	assert(not light.visible and circuit.diagnostics.is_empty())
+	assert(actions.assign_mechanism_role(scene, lever, "lever", circuit, "", input).ok)
+	circuit.toggle_lever(input)
+	await frames(6)
+	assert(light.visible)
+	assert(actions.assign_mechanism_role(scene, first, "presence", circuit, "", sensor).ok)
+	assert(actions.assign_mechanism_role(scene, second, "presence", circuit, "", sensor).ok)
+	assert(first.get_child_count() == 0 and second.get_child_count() == 1)
+	history.undo()
+	assert(first.get_child_count() == 1 and second.get_child_count() == 0)
+	history.redo()
+	assert(first.get_child_count() == 0 and second.get_child_count() == 1)
+	assert(not actions.assign_mechanism_role(scene, lever, "presence", circuit, "", sensor).ok)
+	assert(circuit.links.size() == 1)
+	var target_id := workspace.add_pending_block("shot_target")
+	assert(not target_id.is_empty())
+	var document: Dictionary = circuit.snapshot()
+	var packed := PackedScene.new()
+	assert(packed.pack(scene) == OK and ResourceSaver.save(packed, "user://bindings.tscn") == OK)
+	var copy := (ResourceLoader.load("user://bindings.tscn", "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
+	var saved := copy.get_node(NodePath(str(circuit.name)))
+	assert(saved.snapshot() == document)
+	assert(saved.component(target_id).has_meta("pending_binding"))
+	copy.free()
+	workspace.free()
+	history.clear_history()
+	history.free()
+	scene.free()
+	print("PASS pending bindings: wire, spawn, runtime inactive until bound, replace with Undo/Redo, reject occupied host and reopen")
+	return true
+
+
+func _test_motion_action() -> bool:
+	var scene := Node3D.new()
+	root.add_child(scene)
+	var history := UndoRedo.new()
+	var actions := Actions.new()
+	actions.configure(history)
+	var circuit := actions.create_empty_mechanism(scene)
+	var state := EmberExploreState.new()
+	state.persistence_enabled = false
+	state.restore_enabled = false
+	root.add_child(state)
+	circuit.progress_state = state
+	for name in ["Lever", "Short", "Long"]:
+		var object := Node3D.new()
+		object.name = name
+		scene.add_child(object)
+		object.owner = scene
+	for point in [["Corner", Vector3(-2, 0, 0)], ["Down", Vector3(-2, -1, 0)], ["Across", Vector3(0, 0, 1)]]:
+		var marker := Marker3D.new()
+		marker.name = point[0]
+		marker.position = point[1]
+		scene.add_child(marker)
+		marker.owner = scene
+	var document := {
+		"nodes": [
+			{"id": "trigger", "kind": "lever", "label": "Trigger", "target": "../Lever"},
+			{"id": "short", "kind": "drive", "label": "Short", "target": "../Short", "stop": "../Across", "seconds": 0.2},
+			{"id": "long", "kind": "drive", "label": "Long", "target": "../Long", "stop": "../Down", "seconds": 0.6,
+				"waypoints": PackedStringArray(["../Corner"]), "return_on_off": false},
+			{"id": "both", "kind": "all", "label": "Both"},
+		],
+		"links": [
+			{"from": "trigger", "to": "short", "port": 0}, {"from": "trigger", "to": "long", "port": 0},
+			{"from": "short", "to": "both", "port": 0}, {"from": "long", "to": "both", "port": 1},
+		],
+	}
+	assert(actions.apply_mechanism_document(circuit, document).ok)
+	var long := scene.get_node("Long") as Node3D
+	var short := scene.get_node("Short") as Node3D
+	await frames(6)
+	assert(long.position == Vector3.ZERO and short.position == Vector3.ZERO)
+	circuit.toggle_lever("trigger")
+	await frames(15)
+	assert(circuit.values.short and not circuit.values.long and not circuit.values.both)
+	assert(long.position.x < -1.0 and is_zero_approx(long.position.y))
+	await frames(29)
+	assert(circuit.values.both and long.position.is_equal_approx(Vector3(-2, -1, 0)))
+	circuit.toggle_lever("trigger")
+	await frames(16)
+	assert(short.position.is_zero_approx() and long.position.is_equal_approx(Vector3(-2, -1, 0)))
+	assert(circuit.values.long and not circuit.values.both)
+	var packed := PackedScene.new()
+	assert(packed.pack(scene) == OK and ResourceSaver.save(packed, "user://motion_action.tscn") == OK)
+	var copy := (ResourceLoader.load("user://motion_action.tscn", "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
+	assert(copy.get_node(NodePath(str(circuit.name))).snapshot() == circuit.snapshot())
+	copy.free()
+	history.clear_history()
+	history.free()
+	scene.free()
+	state.free()
+	print("PASS move actions: shared trigger, ordered positions, wait for both, return on off, one-shot hold and roundtrip")
 	return true

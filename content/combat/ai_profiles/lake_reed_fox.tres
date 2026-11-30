@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="EmberCombatAiProfileResource" format=3 uid="uid://cye2bunkog71c"]
+
+[ext_resource type="Script" uid="uid://csdik5ab4718y" path="res://scripts/prototypes/ember_combat_ai_profile_resource.gd" id="1_yu2wu"]
+
+[resource]
+script = ExtResource("1_yu2wu")
+profile_id = "lake_reed_fox"
+display_name = "Камышовая охотница"
+description = "Ищет дистанцию и выбирает раненую цель. Сначала пытается намочить врага."
+positioning_behavior = 2

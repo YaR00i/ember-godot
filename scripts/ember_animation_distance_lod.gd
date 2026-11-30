@@ -7,13 +7,19 @@ const HYSTERESIS := 0.1
 const INTERVALS := [0.0, 1.0 / 30.0, 1.0 / 15.0]
 const OFFSCREEN_INTERVAL := 0.2
 const HIDDEN_INTERVAL := 0.5
+const CROWD_NEAR_METRES := 8.0
+const CROWD_HEIGHTS := [168.0, 84.0]
+const CROWD_INTERVALS := [0.0, 1.0 / 30.0, 1.0 / 20.0]
 
 var _distance_tier := 0
+var _crowd_tier := 0
 var _interval := 0.0
 var _remaining := 0.0
 var _pending_wall := 0.0
 var _pending_scaled := 0.0
 var _phase := 0.0
+var _sample_next_frame := false
+var diagnostic_evaluations:=0
 var _skeleton: Skeleton3D
 var _skeleton_mode := Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
 var _manual_skeleton := false
@@ -65,8 +71,13 @@ static func is_party_visual(subject: Node) -> bool:
 	return false
 
 
+func sample_next_frame() -> void:
+	_sample_next_frame = true
+
+
 func advance(player: AnimationPlayer, delta: float, camera: Camera3D, center: Vector3,
-		radius: float, units_per_metre: float, full_rate: bool, shown: bool) -> float:
+		radius: float, units_per_metre: float, full_rate: bool, shown: bool,
+		crowd_pixels := INF) -> float:
 	for simulator in _physical_simulators:
 		if is_instance_valid(simulator) and simulator.is_simulating_physics():
 			full_rate = true
@@ -77,12 +88,13 @@ func advance(player: AnimationPlayer, delta: float, camera: Camera3D, center: Ve
 	_pending_wall += maxf(delta, 0.0)
 	# Integrate each frame's playback speed even when no pose is evaluated.
 	_pending_scaled += maxf(delta, 0.0) * player.speed_scale
-	var interval := _sample_interval(camera, center, radius, units_per_metre, full_rate, shown)
-	if interval < _interval or interval == 0.0:
+	var interval := _sample_interval(camera, center, radius, units_per_metre, full_rate, shown, crowd_pixels)
+	if _sample_next_frame or interval < _interval or interval == 0.0:
 		_remaining = 0.0
 	elif interval != _interval:
 		_remaining = interval * _phase
 	_interval = interval
+	_sample_next_frame = false
 	_remaining -= maxf(delta, 0.0)
 	if _remaining > 0.000001:
 		return -1.0
@@ -95,6 +107,7 @@ func flush(player: AnimationPlayer) -> float:
 	# Flush BEFORE switching clips, so elapsed time belongs to the old clip.
 	var elapsed := _pending_wall
 	if elapsed > 0.0:
+		diagnostic_evaluations+=1
 		var speed := player.speed_scale
 		player.speed_scale = 1.0
 		player.advance(_pending_scaled)
@@ -117,10 +130,15 @@ func flush(player: AnimationPlayer) -> float:
 	return elapsed
 
 
+func distance_tier() -> int:
+	return _distance_tier
+
+
 func _sample_interval(camera: Camera3D, center: Vector3, radius: float,
-		units_per_metre: float, full_rate: bool, shown: bool) -> float:
+		units_per_metre: float, full_rate: bool, shown: bool, crowd_pixels: float) -> float:
 	if full_rate or not is_instance_valid(camera) or not camera.is_inside_tree():
 		_distance_tier = 0
+		_crowd_tier = 0
 		return 0.0
 	var metres := camera.global_position.distance_to(center) / maxf(units_per_metre, 0.001)
 	while _distance_tier < 2:
@@ -136,9 +154,22 @@ func _sample_interval(camera: Camera3D, center: Vector3, radius: float,
 	if not shown:
 		return HIDDEN_INTERVAL
 	# Nearby offscreen characters can still cast a visible shadow into the view.
-	if _distance_tier==0:return 0.0
+	var ordinary_interval := _crowd_interval(metres, crowd_pixels)
+	if _distance_tier == 0:
+		return ordinary_interval
 	# A sphere keeps heads/limbs at the frame edge from being classified by feet.
 	for plane: Plane in camera.get_frustum():
 		if plane.distance_to(center) > radius:
 			return OFFSCREEN_INTERVAL
-	return INTERVALS[_distance_tier]
+	return maxf(INTERVALS[_distance_tier], ordinary_interval)
+
+
+func _crowd_interval(metres: float, pixels: float) -> float:
+	if not is_finite(pixels) or metres < CROWD_NEAR_METRES:
+		_crowd_tier = 0
+		return 0.0
+	while _crowd_tier < CROWD_HEIGHTS.size() and pixels < CROWD_HEIGHTS[_crowd_tier] * (1.0 - HYSTERESIS):
+		_crowd_tier += 1
+	while _crowd_tier > 0 and pixels > CROWD_HEIGHTS[_crowd_tier - 1] * (1.0 + HYSTERESIS):
+		_crowd_tier -= 1
+	return CROWD_INTERVALS[_crowd_tier]

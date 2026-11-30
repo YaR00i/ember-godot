@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/break_reed_barricade.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "break_barrier"
+display_name = "Сломать преграду"
+hint = "Разбивает разрушаемый заслон и освобождает клетку."
+requirements_text = "Разрушаемый заслон на соседней доступной клетке."
+menu_group = 1
+target = 4
+effect = 11
+scaling = 0
+range_cells = 1
+effect_steps = Array[Resource]([ExtResource("2")])

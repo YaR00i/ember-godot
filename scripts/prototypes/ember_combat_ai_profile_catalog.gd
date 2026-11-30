@@ -50,10 +50,9 @@ static func _ensure_cache() -> void:
 
 
 static func _reload() -> void:
-	var dir := DirAccess.open(ROOT)
-	if dir == null:
-		return
-	for filename in dir.get_files():
+	var files := ResourceLoader.list_directory(ROOT)
+	files.sort()
+	for filename in files:
 		if filename.get_extension().to_lower() != "tres":
 			continue
 		var profile := ResourceLoader.load(

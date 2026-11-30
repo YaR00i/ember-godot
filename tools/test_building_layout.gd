@@ -32,7 +32,8 @@ func window_sample(source: EmberVoxelModelResource, recipe: Resource, across: fl
 	var opening: Dictionary = recipe.structure.windows[0]
 	var center := (Layout.point(opening, p.width_m, p.depth_m, p) + Layout.model_offset(p)) * 16.0
 	center += Vector2(grid.x, grid.z) * 0.5
-	var y := 4.0 + float(p.floor_height_m) * 16.0 * 0.38
+	center = center.round()
+	var y := roundf(4.0 + float(p.floor_height_m) * 16.0 * 0.38)
 	var cell := Vector3i(Vector3(center.x + across, y + up, center.y - outward).floor())
 	return source.voxels[cell.x + grid.x * (cell.z + grid.z * cell.y)]
 
@@ -43,6 +44,7 @@ func entry_sample(source: EmberVoxelModelResource, recipe: Resource, across: flo
 	var grid := source.grid_size()
 	var center := (Layout.point(door, p.width_m, p.depth_m, p) + Layout.model_offset(p)) * 16.0
 	center += Vector2(grid.x, grid.z) * 0.5
+	center = center.round()
 	var normal: Vector3 = Layout.edge(door.side, p).normal
 	var point := Vector3(center.x, y, center.y) + normal * outward + normal.cross(Vector3.UP) * across
 	var cell := Vector3i(point.floor())
@@ -139,7 +141,7 @@ func run():
 	check(Generator.validation_errors(cramped).is_empty(), "door fits the courtyard before adding a canopy")
 	cramped.parameters.entry_style = 2
 	var courtyard: EmberVoxelModelResource = Generator.build(cramped, Color.WHITE, {}, "Courtyard", "courtyard").geometry
-	check(entry_sample(courtyard, cramped, 0.5, 34.5, 1.5) == 4, "stone arch follows the door on an annex wall")
+	check(entry_sample(courtyard, cramped, 0.5, 34.5, -2.5) == 4, "recessed stone arch follows the door on an annex wall")
 	cramped.parameters.entry_canopy = true
 	check(not Generator.validation_errors(cramped).is_empty(), "canopy cannot hit the other wing's roof")
 	var full = Creation.load_recipe("vox_coastal_house_wing")
@@ -149,7 +151,7 @@ func run():
 	full.parameters.entry_style = 2
 	var full_source: EmberVoxelModelResource = Generator.build(full, Color.WHITE, {}, "Wing entry", "wing_entry").geometry
 	check(full_source.merge_parts.size() == 32, "entry arch fits the full wing recipe part budget")
-	check(entry_sample(full_source, full, 7.5, 15.5, 1.5) == 4, "portal fits the side door on the published house")
+	check(entry_sample(full_source, full, 7.5, 15.5, -2.5) == 4, "recessed frame fits the side door on the published house")
 	var roof_recipe: Resource = full.duplicate(true)
 	roof_recipe.parameters.roof_shape = Layout.ROOF_FLAT
 	var flat: EmberVoxelModelResource = Generator.build(roof_recipe, Color.WHITE, {}, "Flat roof", "flat_roof").geometry
@@ -292,8 +294,10 @@ func run():
 	style.select(1)
 	style.item_selected.emit(1)
 	var stone_source: EmberVoxelModelResource = Generator.build(panel.recipe, Color.WHITE, {}, "Stone", "window_styles").geometry
-	check(window_sample(stone_source, panel.recipe, 5.0, 8.0) == 4, "stone window uses the masonry slot")
-	check(window_sample(stone_source, panel.recipe, 5.0, 8.0, 2.5) == 0, "stone frame chamfer trims the front corner")
+	check(window_sample(stone_source, panel.recipe, 5.0, 8.0, -2.5) == 4, "stone frame is recessed into the masonry")
+	check(window_sample(stone_source, panel.recipe, 5.5, 15.5, -2.5) == 1, "chamfer leaves wall at the corner")
+	check(window_sample(stone_source, panel.recipe, 0.0, 8.0, -2.5) == 0
+		and window_sample(stone_source, panel.recipe, 0.0, 8.0, -4.5) == 5, "glass sits behind the recessed frame")
 	style.select(2)
 	style.item_selected.emit(2)
 	panel.undo_parameters()
@@ -306,8 +310,8 @@ func run():
 	var portal_recipe: Resource = panel.recipe.duplicate(true)
 	portal_recipe.parameters.entry_canopy = false
 	var portal: EmberVoxelModelResource = Generator.build(portal_recipe, Color.WHITE, {}, "Portal", "entry_styles").geometry
-	check(entry_sample(portal, portal_recipe, 7.5, 33.5, 1.5) == 4, "straight portal keeps the upper stone corner")
-	check(entry_sample(portal, portal_recipe, 7.5, 33.5, 2.5) == 0, "straight portal bevels the front stone edge")
+	check(entry_sample(portal, portal_recipe, 7.5, 32.5, -2.5) == 4, "portal keeps the stone beside the chamfer")
+	check(entry_sample(portal, portal_recipe, 7.5, 34.5, -2.5) == 1, "portal chamfer leaves the wall at the upper corner")
 	entry_style.select(2)
 	entry_style.item_selected.emit(2)
 	panel.undo_parameters()
@@ -324,6 +328,29 @@ func run():
 		check(arched_gate.fence_floor == default_fence.fence_floor and arched_gate.gate_floor == default_fence.gate_floor, "arched gate keeps the same footing and fence gap")
 		check(arched_gate.gate.size() < default_fence.gate.size() and arched_gate.gate_clear, "arched crown changes the gate without blocking the center")
 		var preview := panel.creation.packed.instantiate() as EmberVoxelProp
+		var mesh := (preview.get_node("Mesh") as MeshInstance3D).mesh
+		var arrays := mesh.surface_get_arrays(0)
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var curved_crown := false
+		var roof_plane := false
+		for index in normals.size():
+			var normal := normals[index].abs()
+			var slot := roundi(colors[index].a * 255.0)
+			var oblique := normal.y > 0.05 and maxf(normal.x, normal.z) > 0.05
+			curved_crown = curved_crown or (slot == 4 and positions[index].y > 1.6 and positions[index].y < 2.3 and oblique)
+			roof_plane = roof_plane or (slot == 2 and oblique)
+		check(curved_crown and roof_plane, "arch and roof project their sloped planes rather than stepped voxel faces")
+		var detailed := preload("res://scripts/ember_voxel_solid_surface.gd").detailed_volume_from_boundary(mesh)
+		var detailed_normals: PackedVector3Array = detailed.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+		var planar_shading := detailed_normals.size() == normals.size()
+		if planar_shading:
+			for index in normals.size():
+				if detailed_normals[index].dot(normals[index]) < 0.999:
+					planar_shading = false
+					break
+		check(planar_shading, "detailed facades keep plane normals at the edges of the recess")
 		preview.position.x = 30.0
 		scene.add_child(preview)
 		preview.configure_voxel_scale(16, 1.0)
@@ -350,11 +377,11 @@ func run():
 		preview.queue_free()
 		check(facade_part_at(arch, panel.recipe, moved.facade_details[0], 1.5) == "Фасад · колонна", "preview contains a column on the chosen wall")
 		check(facade_part_at(arch, panel.recipe, moved.facade_details[1], 2.75) == "Фасад · балка", "preview contains the beam span")
-		check(entry_sample(arch, panel.recipe, 5.5, 33.5, 1.5) == 0, "arch cuts the upper stone corner")
-		check(entry_sample(arch, panel.recipe, 0.5, 34.5, 1.5) == 4, "arch keeps the stone crown")
-		check(entry_sample(arch, panel.recipe, 0.5, 28.5, 3.5) == 3, "wooden door fills the arch on the same side as the canopy")
-		check(window_sample(original_source, panel.recipe, 5.0, 15.0) == 3 and window_sample(arch, panel.recipe, 5.0, 15.0) == 0, "arch removes the square upper corner")
-		check(window_sample(arch, panel.recipe, 0.0, 15.0) == 3, "arch keeps the high center")
+		check(entry_sample(arch, panel.recipe, 5.5, 33.5, -2.5) == 1, "arch leaves wall at its upper corner")
+		check(entry_sample(arch, panel.recipe, 0.5, 34.5, -2.5) == 4, "arch keeps the recessed stone crown")
+		check(entry_sample(arch, panel.recipe, 0.5, 28.5, -4.5) == 3, "wooden door fills the recessed arch on the canopy side")
+		check(window_sample(original_source, panel.recipe, 5.0, 15.0, -2.5) == 3 and window_sample(arch, panel.recipe, 5.0, 15.0, -2.5) == 1, "arch leaves the wall at the square upper corner")
+		check(window_sample(arch, panel.recipe, 0.0, 15.0, -2.5) == 3, "arch keeps the high center")
 		check(arch.merge_parts.size() == original_source.merge_parts.size() and arch.solid_surface.building_entry == original_source.solid_surface.building_entry, "window styles keep part count and entrance frame")
 		var broken=panel.creation.source.duplicate_model();broken.solid_surface.building_entry.point=Vector3(NAN,0,0)
 		check(not broken.validation_errors().is_empty(),"invalid baked entrance rejected")

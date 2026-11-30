@@ -240,6 +240,14 @@ func _build_payload(panel: PanelContainer, step: Dictionary) -> void:
 				counts.name = "StepItems_"+entry[0]
 				counts.setup(step.get(entry[0],{}),entry[1])
 				payload.add_child(counts)
+		"set_active_party":
+			var raw_ids: Variant = step.get("heroIds", [])
+			for hero_id in EmberPartyState.HERO_IDS:
+				var box := CheckBox.new()
+				box.name = "PartyHero_" + hero_id
+				box.text = {"protagonist": "Кай", "mira": "Мира", "orik": "Орик", "sena": "Сена"}[hero_id]
+				box.button_pressed = raw_ids is Array and hero_id in raw_ids
+				payload.add_child(box)
 		"set_flag":
 			var quest_event := Button.new()
 			quest_event.name = "ChooseQuestEvent"
@@ -821,6 +829,13 @@ func _step_value(panel: PanelContainer) -> Dictionary:
 			var target := _option_value(panel, "handoverTarget").split("/", false)
 			return {"type": step_type, "questId": target[0] if target.size() > 0 else "", "objectiveId": target[1] if target.size() > 1 else "", "rewards": panel.find_child("StepItems_rewards", true, false).value()}
 		"exchange_items": return {"type":step_type,"costs":panel.find_child("StepItems_costs",true,false).value(),"rewards":panel.find_child("StepItems_rewards",true,false).value()}
+		"set_active_party":
+			var hero_ids: Array[String] = []
+			for hero_id in EmberPartyState.HERO_IDS:
+				var box := panel.find_child("PartyHero_" + hero_id, true, false) as CheckBox
+				if box != null and box.button_pressed:
+					hero_ids.append(hero_id)
+			return {"type": step_type, "heroIds": hero_ids}
 		"set_flag": return {"type": step_type, "flag": _text_value(panel, "flag"), "value": _flag_value(panel)}
 		"wait": return {"type": step_type, "sec": _number_value(panel, "sec")}
 		"play_cutscene": return {"type": step_type, "presentationId": _option_value(panel, "presentationId")}
@@ -883,6 +898,7 @@ func _type_title(step_type: String) -> String:
 		"exchange_items": return "Передать / обменять предметы"
 		"set_flag": return "Изменить флаг"
 		"wait": return "Пауза (авто)"
+		"set_active_party": return "Изменить активный отряд"
 		"play_cutscene": return "Показать сценку"
 		"open_shop": return "Открыть магазин"
 		"change_map": return "Сменить карту (финал)"

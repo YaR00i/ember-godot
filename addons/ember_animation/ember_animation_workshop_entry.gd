@@ -7,11 +7,11 @@ const BUILD_SCRIPT := "res://tools/build_mira_animation_workshop.gd"
 
 var _opening := false
 
-func open(host: Node, selection_path: String, show_3d := true) -> bool:
+func open(host: Node, selection_path: String, show_3d := true, scene := SCENE) -> bool:
 	if _opening:
 		return false
 	_opening = true
-	if not FileAccess.file_exists(SCENE) or not FileAccess.file_exists(LIBRARY):
+	if scene == SCENE and (not FileAccess.file_exists(scene) or not FileAccess.file_exists(LIBRARY)):
 		print("Ember: подготавливаем мастерскую анимаций Миры…")
 		var log := ProjectSettings.globalize_path("user://mira-animation-workshop-build.log")
 		var pid := OS.create_process(OS.get_executable_path(), PackedStringArray([
@@ -31,13 +31,16 @@ func open(host: Node, selection_path: String, show_3d := true) -> bool:
 			_opening = false
 			push_error("Ember: мастерская Миры не подготовилась. Журнал: " + log)
 			return false
-	EditorInterface.open_scene_from_path(SCENE)
+	if not ResourceLoader.exists(scene):
+		_opening = false
+		return false
+	EditorInterface.open_scene_from_path(scene)
 	if show_3d:
 		EditorInterface.set_main_screen_editor("3D")
 	for frame in 8:
 		await host.get_tree().process_frame
 		var root := EditorInterface.get_edited_scene_root()
-		if root == null or root.scene_file_path != SCENE:
+		if root == null or root.scene_file_path != scene:
 			continue
 		var node := root if selection_path.is_empty() else root.get_node_or_null(root.get(selection_path) as NodePath)
 		if node == null:

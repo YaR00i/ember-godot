@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><path id="leaf" d="M 0 25 C -12 15 -16 -3 -7 -16 Q -3 -23 0 -27 Q 5 -21 9 -15 C 16 -1 12 17 0 25 Z"/>
+<g id="fan" fill="white">
+<ellipse cx="63" cy="67" rx="17" ry="31"/>
+<use href="#leaf" transform="translate(63 23) rotate(-2) scale(0.708 0.62)"/>
+<use href="#leaf" transform="translate(43 33) rotate(-36) scale(0.732 0.66)"/>
+<use href="#leaf" transform="translate(82 34) rotate(32) scale(0.720 0.68)"/>
+<use href="#leaf" transform="translate(28 49) rotate(-56) scale(0.732 0.69)"/>
+<use href="#leaf" transform="translate(58 49) rotate(-12) scale(0.732 0.71)"/>
+<use href="#leaf" transform="translate(94 50) rotate(51) scale(0.732 0.71)"/>
+<use href="#leaf" transform="translate(18 69) rotate(-71) scale(0.696 0.68)"/>
+<use href="#leaf" transform="translate(40 67) rotate(-39) scale(0.744 0.7)"/>
+<use href="#leaf" transform="translate(68 67) rotate(9) scale(0.744 0.71)"/>
+<use href="#leaf" transform="translate(106 69) rotate(67) scale(0.684 0.69)"/>
+<use href="#leaf" transform="translate(24 89) rotate(-71) scale(0.696 0.68)"/>
+<use href="#leaf" transform="translate(48 88) rotate(-25) scale(0.756 0.7)"/>
+<use href="#leaf" transform="translate(79 87) rotate(24) scale(0.744 0.7)"/>
+<use href="#leaf" transform="translate(99 90) rotate(61) scale(0.696 0.69)"/>
+<use href="#leaf" transform="translate(43 105) rotate(-48) scale(0.672 0.58)"/>
+<use href="#leaf" transform="translate(65 106) rotate(4) scale(0.684 0.59)"/>
+<use href="#leaf" transform="translate(84 106) rotate(45) scale(0.672 0.58)"/>
+</g></defs>
+<use href="#fan"/>
+<use href="#fan" transform="translate(128 0) translate(64 64) rotate(9) scale(.95 .94) translate(-64 -64)"/>
+<use href="#fan" transform="translate(0 128) translate(64 64) rotate(-12) scale(.95 .96) translate(-64 -64)"/>
+<use href="#fan" transform="translate(128 128) translate(64 64) rotate(3) scale(.96 .97) translate(-64 -64)"/>
+</svg>

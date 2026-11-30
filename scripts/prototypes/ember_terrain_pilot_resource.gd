@@ -62,6 +62,20 @@ func column_value(channel: String, index: int) -> int:
 	return Sections.read(self, channel, index)
 
 
+## Read-only water input. Native snapshots override these without quantizing
+## the detailed floor or changing the saved integer authoring schema.
+func water_floor_values() -> Variant:
+	return heights
+
+
+func water_floor_value(index: int) -> float:
+	return column_value("heights", index)
+
+
+func water_floor_present(index: int) -> bool:
+	return index >= 0 and width > 0 and has_column(index % width, int(float(index) / width))
+
+
 func dense_window(bounds: Rect2i) -> EmberTerrainPilotResource:
 	return Sections.window(self, bounds) as EmberTerrainPilotResource
 
@@ -79,8 +93,8 @@ func has_flow() -> bool:
 
 func side_overrides(index: int) -> Dictionary:
 	if not is_sectioned():return column_material_overrides.get(index,{})
-	var point:=Vector2i(index%width,index/width)
-	var part=sections.get(point/Sections.CELLS)
+	var point:=Vector2i(index%width,int(float(index)/width))
+	var part=sections.get(Vector2i(Vector2(point) / float(Sections.CELLS)))
 	return part.column_material_overrides.get(point.x%Sections.CELLS+(point.y%Sections.CELLS)*part.width,{}) if part!=null else {}
 
 
@@ -91,7 +105,7 @@ func write_side_overrides(values: Dictionary) -> void:
 		var target=self
 		var local:=index
 		if is_sectioned():
-			var point:=Vector2i(index%width,index/width);var address:=point/Sections.CELLS
+			var point:=Vector2i(index%width,int(float(index)/width));var address:=Vector2i(Vector2(point) / float(Sections.CELLS))
 			if not sections.has(address):continue
 			if not changed_parts.has(address):changed_parts[address]=sections[address].working_copy()
 			target=changed_parts[address];local=point.x%Sections.CELLS+(point.y%Sections.CELLS)*target.width
@@ -274,12 +288,12 @@ func working_copy() -> EmberTerrainPilotResource:
 func flow_at_cell(x: int, z: int) -> Vector2:
 	if is_sectioned():
 		if not has_column(x, z): return Vector2.ZERO
-		var part := sections[Vector2i(x / Sections.CELLS, z / Sections.CELLS)] as EmberTerrainPilotResource
+		var part := sections[Vector2i(int(float(x) / Sections.CELLS), int(float(z) / Sections.CELLS))] as EmberTerrainPilotResource
 		return part.flow_at_cell(x % Sections.CELLS, z % Sections.CELLS)
 	if water_flow.is_empty() or x < 0 or z < 0 or x >= width or z >= depth:
 		return Vector2.ZERO
 	var blocks_wide := ceili(float(width) / float(CELLS_PER_BLOCK))
-	return water_flow[x / CELLS_PER_BLOCK + (z / CELLS_PER_BLOCK) * blocks_wide]
+	return water_flow[int(float(x) / CELLS_PER_BLOCK) + (int(float(z) / CELLS_PER_BLOCK)) * blocks_wide]
 
 
 func surface_role_for_palette(index: int) -> String:

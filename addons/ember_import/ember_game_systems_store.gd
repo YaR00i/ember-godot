@@ -4,8 +4,10 @@ extends RefCounted
 const Catalog = preload("res://addons/ember_import/ember_game_systems_catalog.gd")
 const ItemStore = preload("res://addons/ember_import/ember_item_store.gd")
 const SPECS := {
+	"civilian": [EmberCivilianCard.ROOT, "civilian_id", preload("res://scripts/ember_civilian_card.gd")],
 	"start": ["res://content/game_start", "start_id", preload("res://scripts/ember_game_start_resource.gd")],
 	"item": ["res://content/items", "item_id", preload("res://scripts/ember_item_resource.gd")],
+	"parameter": [Catalog.ItemParameters.ROOT, "parameter_id", Catalog.ItemParameters.Definition],
 	"status": ["res://content/combat/statuses", "status_id", preload("res://scripts/prototypes/ember_combat_status_resource.gd")],
 	"effect": ["res://content/combat/effects", "effect_id", preload("res://scripts/prototypes/ember_combat_effect_resource.gd")],
 	"action": ["res://content/combat/actions", "action_id", preload("res://scripts/prototypes/ember_combat_action_resource.gd")],
@@ -82,6 +84,11 @@ static func write(module: String, resource: Resource, path: String) -> int:
 	var error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	if error != OK and error != ERR_ALREADY_EXISTS: return error
 	var before := snapshot(path)
+	if module == "parameter" and before.exists:
+		var previous := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as Catalog.ItemParameters.Definition
+		if previous == null or previous.kind != resource.kind: return ERR_INVALID_DATA
+		for row in previous.values:
+			if resource.value_entry(str(row.id)).is_empty(): return ERR_INVALID_DATA
 	var uid := ResourceLoader.get_resource_uid(path) if before.exists else ResourceUID.INVALID_ID
 	# ItemStore owns item normalization/write; combat uses the established native saver.
 	error = ItemStore.write_document(resource.get("definition")) if kind(module) == "item" else ResourceSaver.save(resource, path)
@@ -109,6 +116,7 @@ static func restore(value: Dictionary) -> int:
 
 static func remove_with_backup(path: String) -> int:
 	if path == SPECS.start[2].DEFAULT_PATH: return ERR_UNAUTHORIZED
+	if path.get_base_dir() == Catalog.ItemParameters.ROOT: return ERR_UNAUTHORIZED
 	if not _allowed_path(path) or not FileAccess.file_exists(path): return ERR_INVALID_PARAMETER
 	var backup_dir := "user://ember-editor-resource-backups"
 	var error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(backup_dir))
@@ -129,6 +137,16 @@ static func _allowed_path(path: String) -> bool:
 	return false
 
 static func _sync(path: String) -> void:
-	if FileAccess.file_exists(path): ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
+	if FileAccess.file_exists(path):
+		var live := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
+		if live is EmberCombatActionResource:
+			# A .tres omits default-valued exports. Reloading into a cached card
+			# can leave those exports at their previous non-default values.
+			var saved := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+			if saved is EmberCombatActionResource:
+				for property in saved.get_property_list():
+					if int(property.usage) & PROPERTY_USAGE_STORAGE and str(property.name) != "script":
+						live.set(property.name, saved.get(property.name))
+				live.emit_changed()
 	Catalog.refresh()
 	preload("res://addons/ember_import/ember_editor_filesystem.gd").request_file(path)

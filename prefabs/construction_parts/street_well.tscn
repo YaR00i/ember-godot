@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/street_well/source.glb" id="1_6qrta"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_tedx5"]
+size = Vector3(1.3244001, 1.6353612, 1.0331411)
+
+[node name="StreetWell" type="Node3D" unique_id=1288018122]
+
+[node name="Model" type="Node3D" parent="." unique_id=606461814 instance=ExtResource("1_6qrta")]
+transform = Transform3D(0.8764331, 0, 0, 0, 0.8764331, 0, 0, 0, 0.8764331, 0.009859837, 0, 0)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=842683304]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=157466575]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8176806, 0)
+shape = SubResource("BoxShape3D_tedx5")

@@ -6,7 +6,7 @@ extends Resource
 
 const Combat := preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const UnitCatalog := preload("res://scripts/prototypes/ember_combat_unit_catalog.gd")
-const EmberPartyState := preload("res://scripts/ember_party_state.gd")
+const PartyState := preload("res://scripts/ember_party_state.gd")
 
 enum VictoryRule { ALL_ENEMIES_DEFEATED }
 enum DefeatRule { ALL_HEROES_DEFEATED }
@@ -24,6 +24,18 @@ enum DefeatRule { ALL_HEROES_DEFEATED }
 @export_group("Участники прототипа")
 @export var party_unit_ids: PackedStringArray = PackedStringArray(["mira", "orik", "sena", "protagonist"])
 @export var enemy_unit_ids: PackedStringArray = PackedStringArray(["wisp", "raider", "warden"])
+@export_group("Объявляемый рывок")
+## Enemy template and physical strike used for an announced straight-line charge.
+@export var charge_unit_id := ""
+@export var charge_action: EmberCombatActionResource
+
+@export_group("Перестройка проходов")
+@export var passage_unit_id := ""
+@export var passage_open_cell := Vector2i(-1, -1)
+@export var passage_closed_cell := Vector2i(-1, -1)
+@export var passage_action: EmberCombatActionResource
+## Optional candidates for tactical selection; the field supplies their initial state.
+@export var passage_candidates: Array[Vector2i] = []
 
 @export_group("После боя")
 @export var victory_rule := VictoryRule.ALL_ENEMIES_DEFEATED
@@ -61,6 +73,14 @@ func validation_errors() -> Array[String]:
 		errors.append_array(arena_validation_errors(arena_scene))
 	_validate_roster("Герои", party_unit_ids, "hero", errors)
 	_validate_roster("Враги", enemy_unit_ids, "enemy", errors)
+	if not charge_unit_id.is_empty() or charge_action != null:
+		if charge_unit_id.is_empty() or charge_unit_id not in enemy_unit_ids:
+			errors.append("Рывок: выберите шаблон врага из состава встречи.")
+		if not supports_charge_action(charge_action):
+			errors.append("Рывок: нужен физический удар по врагу с дальностью от двух клеток, без стоимости и дополнительных условий. Из эффектов поддерживается толчок.")
+	if not passage_unit_id.is_empty() or passage_action != null \
+		or passage_open_cell != Vector2i(-1, -1) or passage_closed_cell != Vector2i(-1, -1) or not passage_candidates.is_empty():
+		errors.append_array(_passage_errors())
 	for unit_id in party_unit_ids:
 		if unit_id in enemy_unit_ids:
 			errors.append("Боец %s назначен обеим сторонам." % unit_id)
@@ -120,7 +140,7 @@ static func _arena_structure(state: SceneState) -> Dictionary:
 
 func active_party_errors(active_ids: Array[String]) -> Array[String]:
 	var errors: Array[String] = []
-	if not EmberPartyState.valid_active_hero_ids(active_ids):
+	if not PartyState.valid_active_hero_ids(active_ids):
 		errors.append("Активная группа должна содержать от 1 до 4 разных героев каталога.")
 		return errors
 	for hero_id in active_ids:
@@ -164,13 +184,26 @@ func initial_state(party_snapshot: Dictionary = {}, rng_seed: int = 0, active_id
 		if enemy_unit_ids.count(template_id) > 1: unit["name"] = "№%d · %s" % [entry.ordinal, str(unit.get("name", template_id))]
 		unit["cell"] = battlefield.enemy_deployment_cells[index]
 		units[entry.id] = unit
+	if charge_action != null and charge_unit_id in enemy_unit_ids:
+		state["chargeRule"] = {"templateId": charge_unit_id, "action": charge_action.to_definition()}
+	if passage_action != null and passage_unit_id in enemy_unit_ids:
+		var passage := passage_action.to_definition()
+		var effects := {}
+		for step: Dictionary in passage.effects:
+			effects[step.blockMode] = step
+		state["passageRule"] = {
+			"templateId": passage_unit_id, "closeCell": passage_open_cell, "openCell": passage_closed_cell,
+			"candidates": passage_candidates.duplicate(),
+			"name": passage.name, "delay": passage.delay, "range": passage.range,
+			"closeEffect": effects.get("block", {}), "openEffect": effects.get("open", {}),
+		}
 	state["encounterId"] = encounter_id
 	state["encounterName"] = display_name
 	state["units"] = units
 	state["grid"] = battlefield.to_grid_dictionary()
 	state["log"] = [intro_text if not intro_text.strip_edges().is_empty() else display_name]
 	if not party_snapshot.is_empty():
-		state = EmberPartyState.apply_to_combat_state(
+		state = PartyState.apply_to_combat_state(
 			state,
 			party_snapshot,
 			EmberInteractionContent.item_definitions(),
@@ -218,12 +251,90 @@ func can_start(progress: EmberExploreState) -> bool:
 	)
 
 
+static func supports_charge_action(action: EmberCombatActionResource) -> bool:
+	if (
+		action == null or action.range_cells < 2 or action.power <= 0
+		or action.element != EmberCombatActionResource.Element.PHYSICAL
+		or action.effect != EmberCombatActionResource.Effect.DAMAGE
+		or action.target != EmberCombatActionResource.Target.ENEMY or action.mp_cost != 0
+		or preload("res://scripts/prototypes/ember_combat_action_conditions.gd").has_conditions(action.application_conditions())
+	):
+		return false
+	for step: Resource in action.effect_steps:
+		if not step is EmberCombatEffectResource or step.operation != EmberCombatEffectResource.Operation.PUSH:
+			return false
+	return action.validation_errors().is_empty()
+
+
+static func supports_passage_action(action: EmberCombatActionResource) -> bool:
+	if (
+		action == null or action.target != EmberCombatActionResource.Target.CELL
+		or action.effect != EmberCombatActionResource.Effect.EFFECT_CHAIN or action.mp_cost != 0
+		or action.range_cells < 1 or not action.validation_errors().is_empty()
+		or preload("res://scripts/prototypes/ember_combat_action_conditions.gd").has_conditions(action.application_conditions())
+	):
+		return false
+	var modes: Array[int] = []
+	for step: Resource in action.effect_steps:
+		if step is EmberCombatEffectResource and step.operation == EmberCombatEffectResource.Operation.CELL_PATCH \
+			and step.target_required_status_ids.is_empty() and step.target_forbidden_status_ids.is_empty() \
+			and step.elevation_delta == 0:
+			modes.append(step.block_mode)
+	return action.effect_steps.size() == 2 and (
+		EmberCombatEffectResource.BlockMode.OPEN in modes and EmberCombatEffectResource.BlockMode.BLOCK in modes
+	)
+
+
+func supports_passage_cell(cell: Vector2i, initially_closed: bool) -> bool:
+	if battlefield == null or not battlefield.contains(cell):
+		return false
+	if initially_closed:
+		return battlefield.cell_definition(cell).get("blocked", false) and (battlefield.focus_id.is_empty() or cell != battlefield.focus_cell)
+	return (
+		not battlefield.cell_definition(cell).get("blocked", true)
+		and cell not in battlefield.party_deployment_cells and cell not in battlefield.enemy_deployment_cells
+		and (battlefield.focus_id.is_empty() or cell != battlefield.focus_cell)
+	)
+
+
+func _passage_errors() -> Array[String]:
+	var errors: Array[String] = []
+	if passage_unit_id.is_empty() or passage_unit_id not in enemy_unit_ids or passage_unit_id == charge_unit_id:
+		errors.append("Перестройка: выберите врага из состава встречи без назначенного рывка.")
+	if battlefield != null:
+		if passage_candidates.is_empty():
+			if not supports_passage_cell(passage_open_cell, false) or not supports_passage_cell(passage_closed_cell, true):
+				errors.append("Перестройка: задайте две разные клетки, открытую без бойца и уже закрытую.")
+		else:
+			var open_count := 0
+			var closed_count := 0
+			var seen := {}
+			for cell: Vector2i in passage_candidates:
+				if seen.has(cell):
+					errors.append("Перестройка: клетка %s указана дважды." % EmberBattlefieldResource.cell_label(cell))
+					continue
+				seen[cell] = true
+				if supports_passage_cell(cell, false):
+					open_count += 1
+				elif supports_passage_cell(cell, true):
+					closed_count += 1
+				else:
+					errors.append("Перестройка: клетка %s недоступна для выбора." % EmberBattlefieldResource.cell_label(cell))
+			if open_count == 0 or closed_count == 0:
+				errors.append("Перестройка: отметьте хотя бы один открытый и один закрытый проход.")
+	if not supports_passage_action(passage_action):
+		errors.append("Перестройка: нужен приём по клеткам без стоимости и условий с двумя эффектами, закрыть и открыть.")
+	return errors
+
+
 func content_signature() -> String:
 	return "|".join([
 		encounter_id, display_name,
 		battlefield.content_signature() if battlefield != null else "missing_field",
 		",".join(party_unit_ids), ",".join(enemy_unit_ids),
-		_roster_signature(),
+		_roster_signature(), charge_unit_id, charge_action.content_signature() if charge_action != null else "",
+		passage_unit_id, str(passage_open_cell), str(passage_closed_cell), str(passage_candidates),
+		passage_action.content_signature() if passage_action != null else "",
 		victory_flag_id, defeat_flag_id,
 		victory_action_script_id, defeat_action_script_id,
 		str(victory_xp),

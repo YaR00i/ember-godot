@@ -26,6 +26,20 @@ func is_valid() -> bool:
 static func align_grip(hand_world: Transform3D, hand_contact: Transform3D, object_contact: Transform3D, grip_basis: Basis) -> Transform3D:
 	return hand_world * hand_contact * Transform3D(grip_basis, Vector3.ZERO) * object_contact.affine_inverse()
 
+## Called with the final skeleton pose. The IK target has already been copied
+## out of the prop so moving the prop cannot pull the wrist on the next solve.
+func hold_in_right_palm(staff: Node3D, hand_world: Transform3D, weight: float) -> void:
+	if weight <= 0.0: return
+	var wrist := staff.get_node("RightGrip/Wrist") as Marker3D
+	var contact := staff.get_node("RightGrip/Contact") as Marker3D
+	contact.position.z = wrist.position.z
+	var from_staff := staff.global_transform.affine_inverse()
+	var object_contact := from_staff * contact.global_transform
+	var grip_basis := (from_staff * wrist.global_transform).basis.inverse()
+	var mounted := align_grip(hand_world, Transform3D(Basis.IDENTITY, right_palm_contact), object_contact, grip_basis)
+	staff.global_transform = mounted if weight >= 1.0 else staff.global_transform.interpolate_with(mounted, weight)
+
+
 func chest_motion(avatar: Node3D, skeleton: Skeleton3D, chest: int) -> Transform3D:
 	var skeleton_frame := avatar.global_transform.affine_inverse() * skeleton.global_transform
 	var rest := skeleton_frame * skeleton.get_bone_global_rest(chest)

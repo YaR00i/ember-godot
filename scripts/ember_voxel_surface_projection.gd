@@ -148,7 +148,13 @@ func _apply_editor_materials(visual: MeshInstance3D) -> void:
 		_hidden_water_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for index in visual.mesh.get_surface_count():
 		var surface_name: StringName = (visual.mesh as ArrayMesh).surface_get_name(index)
-		visual.set_surface_override_material(index, _hidden_water_material if editor_hide_water and surface_name in ["water", "water_foam"] else _style_rim_material if surface_name not in ["water", "water_foam"] else null)
+		var surface_material: Material = null
+		var is_water := surface_name in ["water", "water_foam"]
+		if is_water and editor_hide_water:
+			surface_material = _hidden_water_material
+		elif not is_water:
+			surface_material = _style_rim_material
+		visual.set_surface_override_material(index, surface_material)
 
 func refresh_style_rim_materials() -> void:
 	_style_rim_material=null
@@ -177,15 +183,15 @@ func refresh_indices(indices: PackedInt32Array) -> void:
 	for index in indices:
 		if index < 0 or index >= _surface.voxels.size():
 			continue
-		columns[Vector2i(index % size.x, (index / size.x) % size.z)] = true
+		columns[Vector2i(index % size.x, (int(float(index) / size.x)) % size.z)] = true
 	var dirty := {}
 	var physics_dirty := {}
 	for cell in columns:
 		for offset in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN]:
 			var next: Vector2i = cell + offset
 			if next.x >= 0 and next.y >= 0 and next.x < size.x and next.y < size.z:
-				dirty[Vector2i(next.x / chunk_size, next.y / chunk_size)] = true
-				physics_dirty[Vector2i(next.x / PHYSICS_CHUNK_SIZE, next.y / PHYSICS_CHUNK_SIZE)] = true
+				dirty[Vector2i(int(float(next.x) / chunk_size), int(float(next.y) / chunk_size))] = true
+				physics_dirty[Vector2i(int(float(next.x) / PHYSICS_CHUNK_SIZE), int(float(next.y) / PHYSICS_CHUNK_SIZE))] = true
 	for chunk in dirty:
 		if chunk not in _pending:
 			_pending.append(chunk)
@@ -571,16 +577,16 @@ func _drain_object_preview()->void:
 		_object_visual.set_world_look(_object_owner._world_look)
 	if _object_job!=null and WorkerThreadPool.is_task_completed(_object_job.task_id):
 		WorkerThreadPool.wait_for_task_completion(_object_job.task_id)
-		var ready:=_object_job;_object_job=null
-		if ready.revision==_object_revision:
-			if ready.result.is_empty():
+		var completed_job:=_object_job;_object_job=null
+		if completed_job.revision==_object_revision:
+			if completed_job.result.is_empty():
 				# Unowned additions use the same ordinary voxel fallback as publication.
 				_restore_object_physics()
 				if is_instance_valid(_object_visual):_object_visual.free();_object_visual=null
 				_object_supported=false;_object_pending=false;_begin_rebuild(true);return
-			var meshes:=Solid.look_meshes(ready.model,ready.result)
+			var meshes:=Solid.look_meshes(completed_job.model,completed_job.result)
 			if object_frame.is_valid():global_transform=object_frame.call()
-			var next:=EmberVoxelPrefab.preview_from_looks(ready.source,meshes,_object_owner.block_world_size,ready.shadow)
+			var next:=EmberVoxelPrefab.preview_from_looks(completed_job.source,meshes,_object_owner.block_world_size,completed_job.shadow)
 			var original:=_object_owner.get_node_or_null("Mesh") as MeshInstance3D
 			if original!=null:
 				next.get_node("Mesh").layers=original.layers;next.get_node("Mesh").cast_shadow=original.cast_shadow

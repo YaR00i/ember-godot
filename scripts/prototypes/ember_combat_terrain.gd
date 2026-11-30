@@ -34,9 +34,9 @@ static func cell_definition(state: Dictionary, cell: Vector2i) -> Dictionary:
 	var definition := (((state.get("grid", {}) as Dictionary).get("cells", {}) as Dictionary).get(
 		cell_key(cell), {}
 	) as Dictionary).duplicate(true)
-	var gate: Dictionary = state.get("pressureGate", {})
-	if not definition.is_empty() and gate.get("gateCell") == cell:
-		definition["blocked"] = not preload("res://scripts/ember_combat_world_items.gd").pressure_gate_open(state)
+	var passages: Dictionary = state.get("mechanismPassages", {})
+	if not definition.is_empty() and passages.has(cell):
+		definition["blocked"] = not passages[cell]
 	if state.get("fieldGeometry", {}).get("blocked", {}).has(cell):
 		definition["blocked"] = true
 	var levels: Dictionary = state.get("fieldGeometry", {}).get("levels", {})
@@ -67,6 +67,41 @@ static func can_force_move(state: Dictionary, from_cell: Vector2i, to_cell: Vect
 	## Pushes and throws can cross a ledge downward, but never shove a target up a
 	## vertical wall. Occupancy and map bounds stay with the grid owner.
 	return not world_edge_blocked(state, from_cell, to_cell) and elevation(state, to_cell) <= elevation(state, from_cell)
+
+
+static func is_ice(state: Dictionary, cell: Vector2i) -> bool:
+	return "frozen" in state.get("grid", {}).get("cells", {}).get(cell_key(cell), {}).get("tags", [])
+
+
+static func ice_run(
+	state: Dictionary, entry: Vector2i, direction: Vector2i, available: Callable,
+) -> Array[Vector2i]:
+	var path: Array[Vector2i] = [entry]
+	var grid: Dictionary = state.get("grid", {})
+	var bounds := Rect2i(0, 0, int(grid.get("width", 0)), int(grid.get("height", 0)))
+	var cell := entry
+	while is_ice(state, cell):
+		var next := cell + direction
+		if not bounds.has_point(next) or not available.call(next) \
+				or cell_definition(state, next).get("blocked", true) or not can_force_move(state, cell, next):
+			break
+		path.append(next)
+		cell = next
+	return path
+
+
+static func is_ice_slide_step(state: Dictionary, path: Array, index: int) -> bool:
+	if index < 2:
+		return false
+	var from: Vector2i = path[index - 1]
+	return is_ice(state, from) and path[index] - from == from - path[index - 2]
+
+
+static func path_slides(state: Dictionary, path: Array) -> bool:
+	for index in range(2, path.size()):
+		if is_ice_slide_step(state, path, index):
+			return true
+	return false
 
 
 static func fall_height(state: Dictionary, from_cell: Vector2i, to_cell: Vector2i) -> int:
@@ -154,11 +189,19 @@ static func tags_after(
 
 
 static func apply_cell_changes(state: Dictionary, raw_changes: Variant) -> Dictionary:
-	var result := state.duplicate(true)
-	if typeof(raw_changes) != TYPE_DICTIONARY or not result.has("grid"):
+	return _with_cell_changes(state.duplicate(true), raw_changes)
+
+
+# Shared unmodified data in this planning view is read-only.
+static func project_cell_changes(state: Dictionary, raw_changes: Dictionary) -> Dictionary:
+	return _with_cell_changes(state.duplicate(), raw_changes)
+
+
+static func _with_cell_changes(result: Dictionary, raw_changes: Variant) -> Dictionary:
+	if not raw_changes is Dictionary or not result.has("grid"):
 		return result
-	var grid: Dictionary = result.get("grid", {}).duplicate(true)
-	var cells: Dictionary = grid.get("cells", {}).duplicate(true)
+	var grid: Dictionary = result.get("grid", {}).duplicate()
+	var cells: Dictionary = grid.get("cells", {}).duplicate()
 	for raw_key in raw_changes:
 		var key := str(raw_key)
 		var patch: Dictionary = (raw_changes as Dictionary).get(raw_key, {})

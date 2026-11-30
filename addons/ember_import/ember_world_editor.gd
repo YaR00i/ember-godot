@@ -11,7 +11,6 @@ const Actions = preload("res://addons/ember_import/ember_voxel_sculpt_actions.gd
 const Sessions = preload("res://addons/ember_import/ember_world_edit_sessions.gd")
 const Fragment = preload("res://addons/ember_import/ember_voxel_fragment.gd")
 const WorldEditTrace = preload("res://addons/ember_import/ember_world_edit_trace.gd")
-const LandscapeV2Experiment = preload("res://addons/ember_import/ember_landscape_v2_experiment.gd")
 const CompactBrush = preload("res://addons/ember_import/ember_compact_terrain_brush.gd")
 const CompactBrushMath = preload("res://scripts/prototypes/ember_terrain_pilot_brush_math.gd")
 const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
@@ -24,6 +23,9 @@ const TerrainGenerationPanel = preload("res://addons/ember_import/ember_compact_
 const TerrainPlan = preload("res://scripts/ember_terrain_plan_resource.gd")
 const TerrainPlanPanel = preload("res://addons/ember_import/ember_terrain_plan_dialog.gd")
 const Plot = preload("res://addons/ember_import/ember_plot_construction.gd")
+const ObjectCreation = preload("res://addons/ember_import/ember_voxel_tree_object_creation.gd")
+const BuildingLayout = preload("res://addons/ember_import/ember_building_layout.gd")
+const BuildingGenerator = preload("res://addons/ember_import/ember_voxel_building_generator.gd")
 const TerrainComposition = preload("res://addons/ember_import/ember_terrain_plan_composition.gd")
 const GrovePlanner = preload("res://addons/ember_import/ember_grove_planner.gd")
 const GrovePreview = preload("res://addons/ember_import/ember_grove_preview.gd")
@@ -33,9 +35,11 @@ const MaterialPatternDialog = preload("res://addons/ember_import/ember_compact_m
 const WorldLookPanel = preload("res://addons/ember_import/ember_world_look_panel.gd")
 const TerrainPattern = preload("res://scripts/ember_compact_terrain_pattern.gd")
 const HoverGridShader = preload("res://shaders/ember_terrain_hover_grid.gdshader")
+const PlanSurface = preload("res://addons/ember_import/ember_terrain_plan_surface.gd")
+var _plan_surface_overlay: Node
+var _plan_surface_paths := {}
+var _plan_surface_suspended := false
 const SETTINGS := "user://ember_world_editor.cfg"
-const EXPERIMENT_SCENE := "res://scenes/landscape_v2_experimental.tscn"
-const EXPERIMENT_SURFACE := "res://content/world_surfaces/landscape_v2_experimental_surface.tres"
 const BRUSH_STEP_BUDGET_USEC := 4000
 const BRUSH_BACKLOG_STEP_BUDGET_USEC := 6000
 const TOOL_ICONS := {
@@ -63,6 +67,19 @@ var map: EmberMapLoader
 var toolbar: HBoxContainer
 var sidebar: PanelContainer
 var inspector_panel: PanelContainer
+var _inspector_view: Control
+var _inspector_content: VBoxContainer
+var _inspector_layout_queued := false
+var _world_scope: Label
+var _look_toggle: Button
+var _creation_toggle: Button
+var _creation_controls: VBoxContainer
+var _world_save_button: Button
+var _sidebar_body: VBoxContainer
+var _sidebar_scroll: ScrollContainer
+var _brush_settings: VBoxContainer
+var _compact_navigation_toggle: Button
+var _category_grid: GridContainer
 var inspector_title: Label
 var inspector_hint: Label
 var inspector_icon: TextureRect
@@ -115,6 +132,10 @@ var shore_direction: OptionButton
 var palette: OptionButton
 var palette_swatch: ColorRect
 var palette_row: HBoxContainer
+var paint_picker: TabContainer
+var paint_library: OptionButton
+var paint_palette_toggle: Button
+var _brush_settings_heading: Label
 var open_canvas_button: Button
 var create_ground_button: Button
 var sand_palette: OptionButton
@@ -170,14 +191,13 @@ var _compact_trace := TerrainDiagnostics.new()
 var _trace_button: Button
 var _terrain_diagnostics_button: Button
 var _terrain_diagnostics_summary: Label
+var _world_diagnostic_choice:OptionButton
+var _world_diagnostic_session:Node
+var _world_diagnostic_summary:Label
+var _world_diagnostic_viewport:Viewport
+var _world_diagnostic_previous_draw:=Viewport.DEBUG_DRAW_DISABLED
+var _world_diagnostic_refresh:=0.
 var _job_queued_usec := 0
-var _experiment_toggle: CheckBox
-var _experiment: RefCounted
-var _experiment_stroke := false
-var _experiment_baking := false
-var _experiment_waiting_exact := false
-var _experiment_settle_frames := 0
-var _experiment_dirty_indices := {}
 var _compact_brush := CompactBrush.new()
 var _compact_grid_view_key := ""
 var _compact_grid_material: ShaderMaterial
@@ -216,6 +236,13 @@ var _surface_bridge_offer := {}
 var _road_join := {}
 var _branch_edit := {}
 var _plot_house_id := ""
+var _plot_house_packed: PackedScene
+var _plot_house_settings := {}
+var _plot_house_layout := {}
+var _plot_house_envelope := AABB()
+var _plot_house_floors := 0
+var _plot_house_front_turn := 0.0
+var _plot_house_door := Vector2.INF
 var _plot_wall_opening := Plot.WALL_SOLID
 var _plot_opening_options: Dictionary = {}
 var _plot_entry_portico := false
@@ -268,6 +295,7 @@ var _object_brush_workspace: VBoxContainer
 var _detail_brush_workspace: VBoxContainer
 var _object_brush_body: VBoxContainer
 var _object_brush_title: Label
+var _object_brush_help: Label
 var _object_brush_scroll: ScrollContainer
 var _object_brush_stop: Button
 var _object_brush_mode: bool:
@@ -339,7 +367,9 @@ func configure_panel_host() -> void:
 			object_parameters.visible = category.selected == 3})
 	_panel_host.register_panel("details",_detail_brush_workspace,{
 		"viewport_tools": true, "cancel": plugin._stop_scene_object_brush,
-		"closed": func(): if is_instance_valid(plugin._detail_brush): plugin._detail_brush.deactivate()})
+		"closed": func():
+			plugin._restore_detail_workspace()
+			if is_instance_valid(plugin._detail_brush): plugin._detail_brush.deactivate()})
 
 
 func can_leave_panel() -> bool:
@@ -361,9 +391,11 @@ func _parameter_toolbars() -> Array:
 
 func _present_parameter_panel(route: Dictionary) -> void:
 	_tools_workspace.hide(); _terrain_workspace.hide(); _workspace_tabs.hide(); sidebar.hide()
+	_queue_inspector_layout()
 	route.page.show(); inspector_panel.show()
 	if plugin != null:
-		plugin._set_world_editor_dock_active(active); plugin._world_editor_dock.make_visible()
+		plugin._set_world_editor_dock_active(active)
+		if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 		if route.has("preview"):
 			route.button.show(); plugin.make_bottom_panel_item_visible(route.preview)
 
@@ -422,9 +454,13 @@ func _on_material_variant_opened(id: String, role: String) -> void:
 
 func _sync_object_brush_controls() -> void:
 	if plugin == null or not is_instance_valid(plugin._object_brush): return
+	var brush: Node = plugin._object_brush
+	var module: bool = brush.is_hedge_module()
 	for property in _object_brush_controls:
-		_object_brush_controls[property].set_value_no_signal(plugin._object_brush.get(property))
-	_object_brush_title.text = "Кисть объектов · %s" % plugin._object_brush.model_id
+		_object_brush_controls[property].set_value_no_signal(brush.get(property))
+	_object_brush_controls.spacing_blocks.get_parent().visible = not module
+	_object_brush_title.text = ("Изгородь · " if module else "Кисть объектов · ") + brush.model_id
+	_object_brush_help.text = "Подведите к свободному стыку. Жёлтая точка — привязка. R поворачивает деталь. ЛКМ ставит, Esc завершает." if module else "ЛКМ ставит объект, ведение ЛКМ рисует мазок. Ctrl+Z отменяет мазок. Esc выключает кисть."
 
 
 func show_object_brush_panel() -> void:
@@ -433,7 +469,7 @@ func show_object_brush_panel() -> void:
 	if active:
 		_show_workspace(false); _category_changed(3,false)
 	else: _panel_host.open("objects")
-	plugin._world_editor_dock.make_visible()
+	if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 
 func close_object_brush_panel() -> void:
 	_panel_host.close("objects")
@@ -449,6 +485,7 @@ func close_map_creation_panel() -> void:
 func _show_workspace(terrain: bool) -> void:
 	if not can_leave_panel(): return
 	if not is_instance_valid(_terrain_workspace): return
+	_queue_inspector_layout()
 	if is_instance_valid(sidebar): sidebar.visible = active and not terrain
 	_tools_workspace.visible = not terrain
 	_terrain_workspace.visible = terrain
@@ -463,7 +500,7 @@ func _show_workspace(terrain: bool) -> void:
 		clear_terrain_generation_preview()
 		if is_instance_valid(_generation_panel): _generation_panel.hide()
 	if plugin != null and is_instance_valid(plugin._world_editor_dock):
-		plugin._world_editor_dock.make_visible()
+		if plugin._world_editor_dock_added: plugin._world_editor_dock.make_visible()
 
 func _close_generation_panel() -> void:
 	clear_terrain_generation_preview()
@@ -764,7 +801,7 @@ func _terrain_plan_action(action: String, id: String, value: String) -> void:
 		_generation_panel.open_influence(Rect2i(), TerrainPlan.Influence.DEFAULTS, "plateau", false)
 		return
 	if index < 0: return
-	if plan.regions[index].get("kind") == "construction" and action in ["generate", "plot_house", "plot_apple_tree", "plot_fountain", "plot_fence", "plot_street_front", "plot_wall", "plot_arc_wall", "plot_round_corner", "plot_floor", "plot_column", "plot_entry", "plot_edge", "plot_cornice", "plot_pilaster", "plot_balcony", "plot_railing", "plot_roof", "plot_roof_select", "plot_roof_apply", "plot_window_pick", "plot_window_apply", "plot_finish_pick", "plot_finish_apply", "plot_finish_reset", "plot_level"]:
+	if plan.regions[index].get("kind") == "construction" and action in ["generate", "plot_house", "plot_house_editable", "plot_apple_tree", "plot_fountain", "plot_fence", "plot_street_front", "plot_wall", "plot_arc_wall", "plot_round_corner", "plot_floor", "plot_column", "plot_entry", "plot_edge", "plot_cornice", "plot_pilaster", "plot_balcony", "plot_railing", "plot_roof", "plot_roof_select", "plot_roof_apply", "plot_window_pick", "plot_window_apply", "plot_finish_pick", "plot_finish_apply", "plot_finish_reset", "plot_level"]:
 		if is_instance_valid(_generation_panel): _generation_panel.hide()
 		_generation_context = {}
 		_plan_panel.set_compact(false)
@@ -799,9 +836,40 @@ func _terrain_plan_action(action: String, id: String, value: String) -> void:
 					_update_overlay()
 					return
 			match action:
-				"plot_house":
+				"plot_house", "plot_house_editable":
 					_plot_house_id = value
-					_plan_panel.set_status("Щёлкните по земле внутри участка.")
+					var path := EmberVoxelPrefab.prefab_path(value)
+					_plot_house_packed = ResourceLoader.load(path) as PackedScene if ResourceLoader.exists(path) else null
+					if _plot_house_packed == null:
+						_reset_plot_tool()
+						_plan_panel.set_status("Готовый шаблон дома не найден.")
+						return
+					_plot_house_envelope = Plot.house_envelope(_plot_house_packed)
+					var recipe := ObjectCreation.load_recipe(value)
+					if recipe != null and recipe.generator_id == "building":
+						var settings := BuildingGenerator.normalize(recipe.parameters)
+						_plot_house_floors = settings.floors
+						var layout := BuildingLayout.data(recipe.structure, int(settings.floors), settings.width_m)
+						_plot_house_settings = settings
+						_plot_house_layout = layout
+						var door: Dictionary = layout.door
+						var normal: Vector3 = BuildingLayout.edge(door.side, settings).normal
+						_plot_house_front_turn = Vector2(normal.x, normal.z).angle_to(Vector2.UP)
+						_plot_house_door = BuildingLayout.point(door, settings.width_m, settings.depth_m, settings) + BuildingLayout.model_offset(settings)
+					if action == "plot_house_editable":
+						if _plot_house_settings.is_empty() or _plot_house_floors not in range(1, Plot.LEVEL_COUNT + 1) or BuildingLayout.has_wing(_plot_house_settings) or _plot_house_settings.fence:
+							_reset_plot_tool()
+							_plan_panel.set_status("Редактируемая сборка поддерживает прямоугольный дом до %d этажей без пристроек и ограды." % Plot.LEVEL_COUNT)
+							return
+						var exterior: Dictionary = _plot_house_settings.get("editable_finish", {})
+						_plot_house_settings.wall_finish = exterior.get("wall_finish", 0)
+						_plot_house_settings.wall_color = exterior.get("wall_tint", _plot_house_settings.wall_color)
+						_plot_house_settings.roof_height_m = clampf(exterior.get("roof_rise", _plot_house_settings.roof_height_m), 0.25, 6.0)
+						if _plan_panel._buttons.house_wall_override.button_pressed:
+							_plot_house_settings.wall_color = _plan_panel._buttons.wall_color.color
+							_plot_house_settings.wall_finish = _plan_panel._buttons.wall_finish.get_selected_id()
+						_plot_house_envelope = Plot.editable_house_envelope(_plot_house_settings)
+					_plan_panel.set_status("Наведите дом на участок. Щелчок ставит дом · Esc отменяет примерку.")
 				"plot_apple_tree":
 					_plan_panel.set_status("Щёлкните по земле, чтобы посадить яблоню.")
 				"plot_fountain":
@@ -814,7 +882,7 @@ func _terrain_plan_action(action: String, id: String, value: String) -> void:
 				"plot_wall":
 					_plot_wall_opening = int(value)
 					_plot_wall_color = _plan_panel._buttons.wall_color.color
-					_plot_wall_finish = _plan_panel._buttons.wall_finish.selected
+					_plot_wall_finish = _plan_panel._buttons.wall_finish.get_selected_id()
 					_plot_opening_options = _plan_panel.opening_options(_plot_wall_opening)
 					if not Plot.opening_fits(_plot_opening_options):
 						var error := _plot_opening_error(_plot_opening_options)
@@ -842,7 +910,7 @@ func _terrain_plan_action(action: String, id: String, value: String) -> void:
 						elif value == "fortress":
 							_plot_tower_height = _plan_panel._buttons.plot_tower_height.value
 							_plot_wall_color = _plan_panel._buttons.wall_color.color
-							_plot_wall_finish = _plan_panel._buttons.wall_finish.selected
+							_plot_wall_finish = _plan_panel._buttons.wall_finish.get_selected_id()
 							_plan_panel.set_status("Башня %.2f м. Отметьте два угла основания." % _plot_tower_height)
 						else:
 							_plan_panel.set_status("Этаж %d. Отметьте два угла площадки башни." % (_plot_level + 1))
@@ -850,7 +918,7 @@ func _terrain_plan_action(action: String, id: String, value: String) -> void:
 						_plan_panel.set_status("Этаж %d. Отметьте два противоположных угла перекрытия." % (_plot_level + 1))
 				"plot_arc_wall":
 					_plot_wall_color = _plan_panel._buttons.wall_color.color
-					_plot_wall_finish = _plan_panel._buttons.wall_finish.selected
+					_plot_wall_finish = _plan_panel._buttons.wall_finish.get_selected_id()
 					_plot_arc_walk = _plan_panel._buttons.plot_arc_walk.button_pressed
 					_plot_docking = _plot_arc_walk and _plan_panel._buttons.plot_arc_dock.button_pressed
 					if _plot_arc_walk and not _plot_docking and _plot_level >= 2:
@@ -1285,6 +1353,13 @@ func _reset_plot_tool() -> void:
 	_street_bridge.clear()
 	_plot_tool = ""
 	_plot_house_id = ""
+	_plot_house_packed = null
+	_plot_house_settings = {}
+	_plot_house_layout = {}
+	_plot_house_envelope = AABB()
+	_plot_house_floors = 0
+	_plot_house_front_turn = 0.0
+	_plot_house_door = Vector2.INF
 	_plot_wall_opening = Plot.WALL_SOLID
 	_plot_opening_options = {}
 	_plot_entry_portico = false
@@ -1705,16 +1780,31 @@ func _plot_click(point: Vector2) -> String:
 		return "Здесь нужна сухая земля."
 	var node: Node3D
 	var label := "Поставить дом на участке"
+	if _plot_tool == "plot_house_editable":
+		var placement := _plot_house_placement(region, point)
+		if not placement.fits:
+			return "Дом со свесами должен целиком поместиться на участке."
+		var pose := Transform2D(-float(placement.yaw), point)
+		var pieces := Plot.make_editable_house(_plot_house_settings, _plot_house_layout, pose,
+			_plot_ground.bind(props), ground.y, map.imported_tile_size)
+		if pieces.is_empty():
+			return "Нужна ровная сухая площадка и свободные места для проёмов."
+		for piece in pieces:
+			piece.set_meta(Plot.META, _plan_selected_id)
+		_commit_plot_nodes(props, pieces, "Собрать редактируемый дом", [])
+		_reset_plot_tool()
+		return "Дом собран из редактируемых деталей · Ctrl+Z отменяет."
 	if _plot_tool == "plot_house":
-		var path := EmberVoxelPrefab.prefab_path(_plot_house_id)
-		var packed := ResourceLoader.load(path) as PackedScene if ResourceLoader.exists(path) else null
-		if packed == null or not EmberVoxelPrefab.validate_packed(_plot_house_id, packed).get("ok", false):
+		var placement := _plot_house_placement(region, point)
+		if not placement.fits:
+			return "Дом со свесами должен целиком поместиться на участке."
+		if _plot_house_packed == null or not EmberVoxelPrefab.validate_packed(_plot_house_id, _plot_house_packed).get("ok", false):
 			return "Готовый шаблон дома не найден."
-		var prop := EmberSceneAuthoring.make_model_instance(scene, packed, _plot_house_id, ground)
+		var prop := EmberSceneAuthoring.make_model_instance(scene, _plot_house_packed, _plot_house_id, ground)
 		if prop == null:
 			return "Не удалось открыть шаблон дома."
 		prop.configure_voxel_scale(prop.voxels_per_block, map.imported_tile_size)
-		prop.rotation.y -= frame.get_rotation()
+		prop.rotation.y = placement.yaw
 		node = prop
 	elif _plot_tool == "plot_apple_tree":
 		node = Plot.make_apple_tree(ground)
@@ -2260,21 +2350,38 @@ func _edit_plot_roof(name: String, apply: bool) -> String:
 	var inverse := TerrainPlan.Influence.plot_frame(region).affine_inverse()
 	var replacement: Node3D
 	if before.has("round"):
-		if before.height == after.height and before.color == after.color:
+		if before.height == after.height and before.color == after.color and bool(before.get("solid_tiles", false)) == after.solid_tiles:
 			return "Параметры крыши уже совпадают."
 		if not _plot_outline_fits(bounds, origin, Plot.contour_roof_outline(before.round), inverse):
 			return "Крыша со свесом должна поместиться на участке."
 		replacement = Plot.make_contour_roof(before.round, after.height, after.color, map.imported_tile_size)
 	else:
-		if before == after.merged({"size": before.size}):
+		var overhang := float(before.get("overhang", Plot.ROOF_OVERHANG))
+		var gable: Dictionary = before.get("gable", {})
+		if not gable.is_empty():
+			var fields: Dictionary = _plan_panel._buttons
+			overhang = fields.roof_overhang.value
+			gable = gable.merged({"trim": fields.roof_trim.button_pressed, "timber": fields.roof_timber.color,
+				"trim_width": fields.roof_trim_width.value, "thickness": fields.roof_thickness.value,
+				"chimney": fields.roof_chimney.button_pressed, "braces": fields.roof_braces.button_pressed,
+				"dormer": fields.roof_dormer.selected}, true)
+			if gable.dormer != 0 and after.shape == BuildingLayout.ROOF_GABLE and after.bay.is_empty() and after.height < 1.0:
+				return "Для слухового окна нужна высота крыши от 1 м."
+			after.gable = gable
+			if before.has("overhang") or not is_equal_approx(overhang, Plot.ROOF_OVERHANG):
+				after.overhang = overhang
+		if before == before.merged(after, true):
 			return "Параметры крыши уже совпадают."
-		var footprint := Plot.roof_outline(before.size, after.bay)
-		footprint.position += inverse * origin
-		if not bounds.encloses(footprint):
-			return "Крыша со свесом должна поместиться на участке."
-		replacement = Plot.make_roof(before.size, after.shape, after.height, after.color, map.imported_tile_size, after.bay)
+		var footprint := Plot.roof_outline(before.size, after.bay, overhang)
+		var pose := Transform2D(-original.rotation.y, origin)
+		for corner in TerrainPlan.Influence.rectangle_points(footprint, pose):
+			if not bounds.grow(0.001).has_point(inverse * corner):
+				return "Крыша со свесом должна поместиться на участке."
+		replacement = Plot.make_roof(before.size, after.shape, after.height, after.color, map.imported_tile_size,
+			after.bay, gable, overhang)
 	if replacement == null:
 		return "Для выступа нужен скат, высота от 0,75 м и запас 1 м с каждой стороны."
+	replacement.get_meta(Plot.ROOF_META).solid_tiles = after.solid_tiles
 	Plot.copy_piece_finish(original, replacement, Plot.FINISH_SURFACE)
 	Plot.copy_piece_finish(original, replacement, Plot.FINISH_FRAME)
 	replacement.name = original.name
@@ -2307,7 +2414,7 @@ func _refresh_plot_window() -> void:
 func _plot_opening_error(options: Dictionary) -> String:
 	if options.get("double_leaf", false) and float(options.width) < Plot.DOUBLE_DOOR_MIN_WIDTH:
 		return "Для двух створок нужна ширина проёма от 1,5 м."
-	return "Верх проёма должен быть не выше 2,875 м."
+	return "Верх проёма — до 2,875 м; зазор ставней — 0,015–0,25 м; параметры стекла — от 0 до 1."
 
 
 func _apply_plot_window() -> String:
@@ -2332,9 +2439,10 @@ func _apply_plot_window() -> String:
 			if absf(local.y) < 0.01 and is_equal_approx(absf(local.z), tile * Plot.WALL_DEPTH_M * 0.5):
 				if absf(center - local.x) < half + tile * Plot.PILASTER_HALF_WIDTH:
 					return "Проём пересекает пилястру."
-	var next := Plot.remake_opening_wall(wall, options, _plan_panel._buttons.wall_color.color, _plan_panel._buttons.wall_finish.selected, tile)
+	var next := Plot.remake_opening_wall(wall, options, _plan_panel._buttons.wall_color.color,
+		_plan_panel._buttons.wall_finish.get_selected_id(), tile)
 	if next == null:
-		return "Оставьте по 0,25 м стены по краям проёма."
+		return "Проём и открытые ставни должны помещаться между краями стены."
 	_commit_plot_node(props, next, "Изменить проём и стену", wall)
 	return "Проём обновлён · Ctrl+Z отменяет · Ctrl+S сохраняет."
 
@@ -2355,7 +2463,16 @@ func _refresh_plot_finish() -> void:
 		_plan_panel.show_piece_finish("", {})
 		return
 	var title := Plot.finish_title(piece, _plot_finish_group)
-	_plan_panel.show_piece_finish("%s · %s" % [title, piece.name], Plot.piece_finish(piece, map.imported_tile_size, _plot_finish_group))
+	var role := ""
+	if _plot_finish_group in [Plot.FINISH_DOOR, Plot.FINISH_SHUTTERS, Plot.FINISH_FRAME, Plot.FINISH_PLANTER]:
+		role = "opening"
+	elif _plot_finish_group == Plot.FINISH_SURFACE:
+		if piece.has_node("Wall"):
+			role = "wall"
+		elif piece.has_node("Roof"):
+			role = "roof"
+	_plan_panel.show_piece_finish("%s · %s" % [title, piece.name],
+		Plot.piece_finish(piece, map.imported_tile_size, _plot_finish_group), role)
 
 
 func _apply_plot_finish(reset: bool) -> String:
@@ -2364,12 +2481,16 @@ func _apply_plot_finish(reset: bool) -> String:
 		return "Выберите деталь для отделки."
 	var material: StandardMaterial3D
 	var tile := map.imported_tile_size
+	var buttons: Dictionary = _plan_panel._buttons
+	var replacement: Node3D
 	if not reset:
-		var buttons: Dictionary = _plan_panel._buttons
 		material = Plot.wall_finish(buttons.finish_color.color, buttons.finish_texture.selected, tile)
 		if material.albedo_texture != null:
 			material.uv1_scale *= buttons.finish_scale.value
-	var replacement := piece.duplicate() as Node3D
+		if piece.has_meta(Plot.TRIM_WIDTH_META) and not is_equal_approx(piece.get_meta(Plot.TRIM_WIDTH_META), buttons.finish_trim_width.value):
+			replacement = Plot.resize_trim(piece, buttons.finish_trim_width.value, tile)
+	if replacement == null:
+		replacement = piece.duplicate() as Node3D
 	Plot.set_piece_finish(replacement, material, _plot_finish_group)
 	_commit_plot_node(piece.get_parent() as Node3D, replacement, "Изменить отделку", piece)
 	return "Исходная отделка восстановлена." if reset else "Отделка обновлена · Ctrl+Z отменяет · Ctrl+S сохраняет."
@@ -2512,12 +2633,7 @@ func _preview_road_branch(plan: Resource, branch: Dictionary, original: Resource
 
 
 func _branch_direction_error(host: Dictionary, fraction: float, points: PackedVector2Array) -> String:
-	var axis := TerrainPlan.Influence.path_curve(host.points_m)
-	var station := axis.get_baked_length() * fraction
-	var tangent := axis.sample_baked(station - 0.25).direction_to(axis.sample_baked(station + 0.25))
-	if absf(tangent.dot(points[0].direction_to(points[1]))) > 0.75 or points[-1].distance_to(axis.get_closest_point(points[-1])) <= float(host.parameters.width_m) * 0.5 + 0.5:
-		return "Выведите ответвление в сторону от главной дороги."
-	return ""
+	return TerrainPlan.Influence.road_branch_error(host, fraction, points)
 
 
 func _stage_branch_points(points: PackedVector2Array) -> String:
@@ -2678,27 +2794,27 @@ func _compact_active() -> bool:
 	return not entry.is_empty() and entry.get("compact", false)
 
 func _set_busy(value: bool) -> void:
-	for control in [surface_plane_mode,target_choice,category,tools,palette,sand_palette,surface_role_choice,material_variant_choice,material_slot_button,material_pattern_button,clip,shore_direction,compact_direction,compact_detail_pattern,compact_shape_action,compact_shape_radius,compact_level_from_point,terrain_edit_scale,terrain_height_step,brush_shape]:
+	for control in [surface_plane_mode,target_choice,category,tools,palette,sand_palette,paint_library,surface_role_choice,material_variant_choice,material_slot_button,material_pattern_button,clip,shore_direction,compact_direction,compact_detail_pattern,compact_shape_action,compact_shape_radius,compact_level_from_point,terrain_edit_scale,terrain_height_step,brush_shape]:
 		if is_instance_valid(control): control.disabled = value
 	for control in [surface_plane_offset,radius,depth,coarse_depth,plane_height,water_height,shore_width,softness,compact_feature_scale,compact_detail,compact_seed]:
 		if is_instance_valid(control): control.editable = not value
 	for button in _target_buttons:
 		if is_instance_valid(button): button.disabled = value
 	for i in _tool_buttons.size():
-		_tool_buttons[i].disabled=value or tools.is_item_disabled(i)
+		if is_instance_valid(_tool_buttons[i]) and is_instance_valid(tools):
+			_tool_buttons[i].disabled=value or tools.is_item_disabled(i)
 	for button in category_buttons:
 		if is_instance_valid(button): button.disabled = value
 	if is_instance_valid(compact_shape_strength):compact_shape_strength.editable=not value
 	for slider in parameter_sliders:
 		if is_instance_valid(slider): slider.editable = not value
-	if is_instance_valid(_experiment_toggle): _experiment_toggle.disabled = value
 
 func _set_working_water(hidden: bool) -> void:
 	sessions.set_water_hidden(hidden)
 	if scene == null: return
 	var nodes: Array[Node] = [scene]
 	while not nodes.is_empty():
-		var node := nodes.pop_back()
+		var node: Node = nodes.pop_back()
 		for child in node.get_children(): nodes.append(child)
 		if node is MeshInstance3D and node.mesh != null:
 			for surface_index in node.mesh.get_surface_count():
@@ -2712,7 +2828,6 @@ func configure(owner_plugin: EditorPlugin, history: Object) -> void:
 	plugin = owner_plugin
 	sessions.configure(history,_save_native_scene)
 	actions.configure(history)
-	actions.source_changed.connect(_on_experiment_source_changed)
 	sessions.changed.connect(_refresh_dirty_status)
 	sessions.changed.connect(func(): _recovery_due = Time.get_ticks_msec()+10000)
 	var config := ConfigFile.new()
@@ -3305,9 +3420,11 @@ func build_toolbar() -> Control:
 	enabled.toggled.connect(_toggle)
 	toolbar.add_child(enabled)
 	var save_button := Button.new()
+	_world_save_button = save_button
+	save_button.theme_type_variation = &"WorkshopPrimaryButton"
 	save_button.text = "Сохранить мир"
 	save_button.icon = _editor_icon(&"Save")
-	save_button.tooltip_text = "Сохранить сцену и все черновики мира · Ctrl+S"
+	save_button.tooltip_text = "Сохранить сцену и все черновики мира · Ctrl+S. Предпросмотр генерации применяется отдельно кнопкой «Применить рельеф»."
 	save_button.pressed.connect(save_all)
 	save_button.hide()
 	toolbar.add_child(save_button)
@@ -3542,6 +3659,8 @@ func _editor_icon(name: StringName) -> Texture2D:
 func _button(parent: Node, text: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
+	button.clip_text = true
+	button.tooltip_text = text
 	if parent == object_parameters:
 		button.clip_text = true
 		button.tooltip_text = text
@@ -3550,8 +3669,100 @@ func _button(parent: Node, text: String, callback: Callable) -> Button:
 	if parent != object_parameters and parent != favorites_box and "Сохранить" not in text: _target_buttons.append(button)
 	return button
 
+func _build_paint_picker(settings: VBoxContainer) -> void:
+	paint_picker = TabContainer.new()
+	paint_picker.use_hidden_tabs_for_min_size = false
+	settings.add_child(paint_picker)
+	var materials := VBoxContainer.new()
+	materials.name = "Материалы"
+	paint_picker.add_child(materials)
+	paint_library = _choice(materials, [])
+	paint_library.fit_to_longest_item = false
+	paint_library.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	paint_library.tooltip_text = "Материал для новых мазков. Если его ещё нет в палитре карты, добавляется отдельная запись."
+	paint_library.item_selected.connect(_use_paint_material)
+	paint_palette_toggle = _button(materials, "Палитра карты ▸", func():
+		paint_palette_toggle.text = "Палитра карты ▾" if paint_palette_toggle.button_pressed else "Палитра карты ▸"
+		_tool_changed())
+	paint_palette_toggle.toggle_mode = true
+	var covers := VBoxContainer.new()
+	covers.name = "Покрытия"
+	paint_picker.add_child(covers)
+	var choices := preload("res://addons/ember_import/ember_detail_brush.gd").BASE_CHOICES
+	for index: int in [4, 3, 5, 6, 11, 7, 9, 10, 8, 0, 1, 2]:
+		var kind := index
+		var label: String = choices[index]
+		if index == 0: label = "Объёмная трава"
+		if index == 4: label = "Мох · слой"
+		_button(covers, label, func():
+			if plugin != null: plugin._activate_detail_brush(kind))
+	paint_picker.tab_changed.connect(func(_tab): cancel_stroke(); _tool_changed())
+	_refresh_paint_library()
+
+
+func _refresh_paint_library() -> void:
+	if not is_instance_valid(paint_library): return
+	paint_library.clear()
+	var flowers: Array[String] = []
+	for role in EmberTerrainPilotResource.SURFACE_ROLE_IDS:
+		var variants := EmberVoxelSurfaceMaterials.variants_for_role(role)
+		paint_library.add_separator(EmberTerrainPilotResource.surface_role_name(role))
+		for id in variants:
+			if id.begins_with("meadow_") and id.ends_with("_cover"):
+				flowers.append(id)
+			else:
+				_add_paint_library_item(id)
+	if not flowers.is_empty():
+		paint_library.add_separator("Цветы и злаки · фактуры")
+		for id in flowers: _add_paint_library_item(id)
+	paint_library.select(-1)
+
+
+func _add_paint_library_item(id: String) -> void:
+	paint_library.add_item(_paint_material_name(id))
+	paint_library.set_item_metadata(paint_library.item_count - 1, id)
+
+
+func _paint_material_name(id: String) -> String:
+	const NAMES := {
+		"soil": "Грунт · базовый", "cartoon_soil": "Грунт · рисованный", "soil_grain": "Грунт · зернистый",
+		"soil_relief": "Грунт · рельефный", "soil_surface": "Грунт · фактурный", "moss": "Мох · материал земли",
+		"grass": "Трава · базовая", "cartoon_grass": "Трава · стилизованная", "grass_autumn": "Трава · осенняя",
+		"grass_impasto": "Трава · густые мазки", "grass_painted": "Трава · рисованная", "grass_relief": "Трава · рельефная",
+		"grass_surface": "Трава · фактурная", "painted_light_grass": "Трава · светлая",
+		"sand": "Песок · базовый", "cartoon_sand": "Песок · рисованный", "sand_relief": "Песок · рельефный",
+		"stone": "Камень · базовый", "cartoon_stone": "Камень · рисованный", "cartoon_relief_stone": "Камень · рисованный рельеф",
+		"stone_relief": "Камень · рельефный", "painted_light_stone": "Камень · светлый", "paving": "Брусчатка",
+		"meadow_buttercup_cover": "Лютики", "meadow_cornflower_cover": "Васильки", "meadow_daisy_cover": "Ромашки",
+		"meadow_lilac_cover": "Сиреневые цветы", "meadow_poppy_cover": "Маки", "meadow_wheat_cover": "Колосья",
+	}
+	if NAMES.has(id): return NAMES[id]
+	if id.is_empty(): return "Цвет без фактуры"
+	var pattern := EmberVoxelSurfaceMaterials.load_compact_terrain_variant(id)
+	return pattern.resource_name if pattern != null and not pattern.resource_name.is_empty() else id.replace("_", " ").capitalize()
+
+
+func _use_paint_material(item: int) -> void:
+	if not _compact_active(): return
+	cancel_stroke()
+	var id := str(paint_library.get_item_metadata(item))
+	var terrain: EmberTerrainPilotResource = entry.resource
+	var current := int(palette.get_selected_metadata()) if palette.selected >= 0 else -1
+	if current > 0 and terrain.material_id_for_palette(current) == id: return
+	for index in range(1, terrain.palette.size()):
+		if terrain.material_id_for_palette(index) == id:
+			palette.select(index - 1)
+			_refresh_palette_swatch()
+			return
+	_add_compact_material_slot(id)
+	_refresh_palette_swatch()
+
+
 func _choice(parent: Node, items: Array[String]) -> OptionButton:
 	var choice := OptionButton.new()
+	choice.clip_text = true
+	choice.fit_to_longest_item = false
+	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for item in items: choice.add_item(item)
 	parent.add_child(choice)
 	return choice
@@ -3629,20 +3840,37 @@ func build_sidebar() -> Control:
 	sidebar.add_theme_stylebox_override("panel",WorkshopTheme._box(WorkshopTheme.SURFACE_LOW,WorkshopTheme.BORDER,5))
 	inspector_panel.add_theme_stylebox_override("panel",WorkshopTheme._box(WorkshopTheme.SURFACE_LOW,WorkshopTheme.BORDER,5))
 	var scroll := ScrollContainer.new()
+	_sidebar_scroll = scroll
+	sidebar.visibility_changed.connect(_queue_inspector_layout)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sidebar.add_child(scroll)
 	var box := VBoxContainer.new()
+	_sidebar_body = box
 	box.custom_minimum_size.x = 220
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
+	var native_button:=_button(box,"Рельеф · Terrain3D",_open_native_terrain)
+	native_button.tooltip_text="Открыть штатные кисти Terrain3D. При первом открытии сохранённая компактная карта импортируется; исходный Resource остаётся снимком."
 	var inspector_layout := VBoxContainer.new()
+	_inspector_view = Control.new()
+	inspector_panel.add_child(_inspector_view)
 	var workspace := VBoxContainer.new()
-	inspector_panel.add_child(workspace)
+	_inspector_content = workspace
+	_inspector_view.add_child(workspace)
+	workspace.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_inspector_view.resized.connect(_queue_inspector_layout)
+	inspector_panel.visibility_changed.connect(_queue_inspector_layout)
+	if is_inside_tree(): get_viewport().size_changed.connect(_queue_inspector_layout)
+	_world_scope = Label.new(); _world_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_world_scope.add_theme_color_override("font_color", WorkshopTheme.MUTED)
+	workspace.add_child(_world_scope)
 	var workspace_tabs := HBoxContainer.new(); _workspace_tabs = workspace_tabs; workspace.add_child(workspace_tabs)
-	_workspace_tools_button = Button.new(); _workspace_tools_button.text = "Инструменты"
-	_workspace_terrain_button = Button.new(); _workspace_terrain_button.text = "Рельеф"
+	_workspace_tools_button = Button.new(); _workspace_tools_button.text = "Кисть"
+	_workspace_tools_button.tooltip_text = "Текущая цель, инструмент и параметры кисти."
+	_workspace_terrain_button = Button.new(); _workspace_terrain_button.text = "План"
+	_workspace_terrain_button.tooltip_text = "План областей: рельеф, дороги, рощи и строительство."
 	for tab in [_workspace_tools_button, _workspace_terrain_button]:
-		tab.toggle_mode = true; tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL; workspace_tabs.add_child(tab)
+		tab.theme_type_variation = &"WorkshopSegmentButton"; tab.toggle_mode = true; tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL; workspace_tabs.add_child(tab)
 	_workspace_tools_button.button_pressed = true
 	_workspace_tools_button.pressed.connect(func(): _show_workspace(false))
 	_workspace_terrain_button.pressed.connect(_open_terrain_plan)
@@ -3650,7 +3878,11 @@ func build_sidebar() -> Control:
 	_tools_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.add_child(inspector_layout)
 	_terrain_workspace = VBoxContainer.new(); _terrain_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	workspace.add_child(_terrain_workspace); _terrain_workspace.hide()
+	var terrain_scroll := ScrollContainer.new(); terrain_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	terrain_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; workspace.add_child(terrain_scroll)
+	_terrain_workspace.size_flags_horizontal = Control.SIZE_EXPAND_FILL; terrain_scroll.add_child(_terrain_workspace)
+	_terrain_workspace.visibility_changed.connect(func(): terrain_scroll.visible = _terrain_workspace.visible)
+	_terrain_workspace.hide(); terrain_scroll.hide()
 	_map_creation_workspace = VBoxContainer.new(); _map_creation_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	workspace.add_child(_map_creation_workspace); _map_creation_workspace.hide()
 	_material_workspace = VBoxContainer.new(); _material_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3669,9 +3901,10 @@ func build_sidebar() -> Control:
 	_detail_brush_workspace = VBoxContainer.new(); _detail_brush_workspace.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var detail_scroll := ScrollContainer.new(); detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; _detail_brush_workspace.add_child(detail_scroll)
-	detail_scroll.add_child(plugin._detail_brush.build_panel())
-	_button(plugin._detail_brush.panel,"Рисовать в 3D",func(): plugin._activate_detail_brush())
-	_button(plugin._detail_brush.panel,"Закрыть кисть",func(): _panel_host.cancel_active())
+	if plugin != null:
+		detail_scroll.add_child(plugin._detail_brush.build_panel())
+		_button(plugin._detail_brush.panel,"Рисовать в 3D",func(): plugin._activate_detail_brush())
+		_button(plugin._detail_brush.panel,"Закрыть кисть",func(): _panel_host.cancel_active())
 	workspace.add_child(_detail_brush_workspace); _detail_brush_workspace.hide()
 	workspace.add_child(_object_brush_workspace); _object_brush_workspace.hide()
 	_object_brush_scroll = ScrollContainer.new()
@@ -3682,9 +3915,9 @@ func build_sidebar() -> Control:
 	_object_brush_scroll.add_child(_object_brush_body)
 	_object_brush_title = Label.new(); _object_brush_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_object_brush_body.add_child(_object_brush_title)
-	var object_brush_help := Label.new(); object_brush_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	object_brush_help.text = "ЛКМ — объект; протянуть ЛКМ — мазок. Ctrl+Z отменяет весь мазок. Esc в 3D выключает кисть.\nПКМ / СКМ / Alt — камера. До 256 объектов за мазок, только на физической поверхности."
-	_object_brush_body.add_child(object_brush_help)
+	_object_brush_help = Label.new()
+	_object_brush_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_object_brush_body.add_child(_object_brush_help)
 	_object_brush_stop = Button.new(); _object_brush_stop.text = "Выключить кисть"
 	_object_brush_stop.pressed.connect(func(): if plugin != null: plugin._stop_scene_object_brush())
 	_object_brush_workspace.add_child(_object_brush_stop)
@@ -3693,9 +3926,12 @@ func build_sidebar() -> Control:
 	inspector_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	inspector_layout.add_child(inspector_scroll)
 	var settings := VBoxContainer.new()
-	settings.custom_minimum_size.x = 286
+	_brush_settings = settings
+	settings.custom_minimum_size.x = 0
 	settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector_scroll.add_child(settings)
+	_compact_navigation_toggle = _disclosure(settings, "Инструмент и цель", _sidebar_body, false)
+	_compact_navigation_toggle.hide()
 	var inspector_header := HBoxContainer.new()
 	settings.add_child(inspector_header)
 	inspector_icon = TextureRect.new()
@@ -3711,15 +3947,19 @@ func build_sidebar() -> Control:
 	inspector_hint.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	settings.add_child(inspector_hint)
 	var look_toggle := Button.new()
-	look_toggle.text = "Вид мира ▾"
+	_look_toggle = look_toggle
+	look_toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	look_toggle.text = "Вид карты ▸"
+	look_toggle.tooltip_text = "Свет, атмосфера, вода и материалы."
 	look_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	look_toggle.toggle_mode = true
-	look_toggle.button_pressed = true
+	look_toggle.button_pressed = false
 	settings.add_child(look_toggle)
 	look_panel = WorldLookPanel.new()
 	settings.add_child(look_panel)
+	look_panel.hide()
 	look_panel.terrain_materials_requested.connect(_open_material_pattern)
-	look_toggle.toggled.connect(func(open: bool): look_panel.visible = open; look_toggle.text = "Вид мира ▾" if open else "Вид мира ▸")
+	look_toggle.toggled.connect(func(open: bool): look_panel.visible = open; look_toggle.text = "Вид карты ▾" if open else "Вид карты ▸")
 	var title := Label.new()
 	title.text = "EMBER · МИР"
 	box.add_child(title)
@@ -3729,7 +3969,7 @@ func build_sidebar() -> Control:
 	target_choice.item_selected.connect(_target_changed)
 	var target_caption:=Label.new();target_caption.text="ЦЕЛЬ РЕДАКТИРОВАНИЯ";box.add_child(target_caption)
 	box.move_child(target_caption,target_choice.get_index())
-	pick_target_button = _button(box,"Выбрать цель · Alt+Q",func():picking_object=not picking_object;_refresh_context_label())
+	pick_target_button = _button(box,"Выбрать цель",func():picking_object=not picking_object;_refresh_context_label())
 	pick_target_button.toggle_mode=true
 	pick_target_button.icon = _editor_icon(&"ToolSelect")
 	pick_target_button.tooltip_text="Выберите землю или объект следующим щелчком. Alt+Q сразу выбирает цель под курсором; черновики сохраняются."
@@ -3762,6 +4002,7 @@ func build_sidebar() -> Control:
 	section_title.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	box.add_child(section_title)
 	var category_grid := GridContainer.new()
+	_category_grid = category_grid
 	category_grid.columns = 2
 	box.add_child(category_grid)
 	for i in 4:
@@ -3783,6 +4024,13 @@ func build_sidebar() -> Control:
 	tools.item_selected.connect(func(_index): cancel_stroke(); _tool_changed())
 	tool_list = VBoxContainer.new()
 	box.add_child(tool_list)
+	# Creation/Canvas are navigation; the daily brush remains above these actions.
+	box.move_child(_plan_button, tool_list.get_index()+1)
+	_creation_controls = VBoxContainer.new(); box.add_child(_creation_controls)
+	_creation_toggle = _disclosure(box, "Создание и Canvas", _creation_controls, false)
+	box.move_child(_creation_toggle, _creation_controls.get_index())
+	for control in [open_canvas_button, create_ground_button, _generation_button]: control.reparent(_creation_controls)
+	_build_paint_picker(settings)
 	material_title = Label.new()
 	material_title.text = "ЦВЕТ ПОВЕРХНОСТИ"
 	material_title.add_theme_color_override("font_color",WorkshopTheme.MUTED)
@@ -3796,25 +4044,25 @@ func build_sidebar() -> Control:
 	palette_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	palette_row.add_child(palette_swatch)
 	surface_role_title = Label.new()
-	surface_role_title.text = "РОЛЬ ЦВЕТА · ВСЯ КАРТА"
+	surface_role_title.text = "Роль выбранного материала"
 	surface_role_title.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	settings.add_child(surface_role_title)
 	surface_role_choice = _choice(settings,[])
-	surface_role_choice.tooltip_text = "Смысл материала выбранного слота карты."
+	surface_role_choice.tooltip_text = "Роль материала для генераторов и правил земли. Изменение относится ко всем участкам с этой записью палитры."
 	surface_role_choice.add_item("Без роли")
 	surface_role_choice.set_item_metadata(0, "")
 	for role in EmberTerrainPilotResource.SURFACE_ROLE_IDS:
 		surface_role_choice.add_item(EmberTerrainPilotResource.surface_role_name(role))
 		surface_role_choice.set_item_metadata(surface_role_choice.item_count - 1, role)
 	material_variant_choice = _choice(settings,[])
-	material_variant_choice.tooltip_text = "Именованный паттерн выбранного слота. Один вариант можно использовать на многих картах."
+	material_variant_choice.tooltip_text = "Заменяет фактуру во всех местах карты, где использована выбранная запись палитры."
 	material_slot_button = Button.new()
-	material_slot_button.text = "Добавить материал карты"
+	material_slot_button.text = "Дублировать запись палитры"
 	material_slot_button.tooltip_text = "Копирует выбранный слот; новый паттерн можно назначить и покрасить им соседние участки."
 	settings.add_child(material_slot_button)
 	material_slot_button.pressed.connect(_add_compact_material_slot)
 	material_pattern_button = Button.new()
-	material_pattern_button.text = "Рисовать паттерн…"
+	material_pattern_button.text = "Редактировать фактуру…"
 	material_pattern_button.tooltip_text = "Рисование через сетку паттернов Surface Canvas. Вариант хранится отдельно от карты."
 	settings.add_child(material_pattern_button)
 	material_pattern_button.pressed.connect(_open_material_pattern)
@@ -3877,14 +4125,15 @@ func build_sidebar() -> Control:
 		parameter.value_changed.connect(func(_value): cancel_stroke())
 	shore_direction.item_selected.connect(func(_index): cancel_stroke())
 	var view_toggle := Button.new()
-	view_toggle.text = "Область и вид ▸"
+	view_toggle.text = "Рабочая область и вид ▸"
+	view_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	view_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	view_toggle.toggle_mode = true
 	settings.add_child(view_toggle)
 	var view_settings := VBoxContainer.new()
 	settings.add_child(view_settings)
 	view_settings.hide()
-	view_toggle.toggled.connect(func(open: bool): view_settings.visible = open; view_toggle.text = "Область и вид ▾" if open else "Область и вид ▸")
+	view_toggle.toggled.connect(func(open: bool): view_settings.visible = open; view_toggle.text = "Рабочая область и вид ▾" if open else "Рабочая область и вид ▸")
 	scope_label = Label.new()
 	scope_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	view_settings.add_child(scope_label)
@@ -3895,19 +4144,13 @@ func build_sidebar() -> Control:
 	clip.button_pressed = true
 	view_settings.add_child(clip)
 	clip.toggled.connect(func(_value): cancel_stroke())
-	_experiment_toggle = CheckBox.new()
-	_experiment_toggle.text = "Landscape V2 Experimental · копия карты"
-	_experiment_toggle.tooltip_text = "Только отдельная сцена-копия. Во время мазка — высоты и GPU-preview; точные воксели после отпускания."
-	_experiment_toggle.visible = false
-	view_settings.add_child(_experiment_toggle)
-	_experiment_toggle.toggled.connect(_toggle_experiment)
 	hide_water = CheckBox.new()
 	hide_water.text = "Рабочий вид · скрыть воду"
 	view_settings.add_child(hide_water)
 	hide_water.toggled.connect(_set_working_water)
 	object_parameters = VBoxContainer.new()
 	settings.add_child(object_parameters)
-	_button(settings,"Кисть деталей · трава / камушки…",func(): if plugin != null: plugin._activate_detail_brush())
+	_button(settings,"Кисть покрытий и деталей…",func(): if plugin != null: plugin._activate_detail_brush())
 	for spec in [["Шаг · блоки","spacing_blocks",0.05,64,1,0.05],["Поворот Y · °","yaw_degrees",-180,180,0,1],["Масштаб","scale_factor",0.05,10,1,0.05],["Заглубление · vox","bury_vox",-64,64,0,0.5]]:
 		var group := VBoxContainer.new(); object_parameters.add_child(group)
 		var label := Label.new(); label.text = spec[0]; group.add_child(label)
@@ -3932,31 +4175,33 @@ func build_sidebar() -> Control:
 	_object_parameters_parent = settings; _object_parameters_index = object_parameters.get_index()
 	object_shelf_toggle = Button.new()
 	object_shelf_toggle.text = "Избранное / последние ▾"
+	object_shelf_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	object_shelf_toggle.toggle_mode = true
 	object_shelf_toggle.button_pressed = true
 	settings.add_child(object_shelf_toggle)
 	favorites_box = VBoxContainer.new()
 	settings.add_child(favorites_box)
-	object_shelf_toggle.toggled.connect(func(value): favorites_box.visible = value)
+	object_shelf_toggle.toggled.connect(func(value): favorites_box.visible = value; object_shelf_toggle.text = "Избранное / последние ▾" if value else "Избранное / последние ▸")
 	if plugin != null and is_instance_valid(plugin._object_library):
 		library_favorites_panel = VBoxContainer.new()
 		plugin._object_library.add_child(library_favorites_panel)
 		plugin._object_library.move_child(library_favorites_panel,1)
-		var fold := _button(library_favorites_panel,"Мир · избранное и последние ▾",func(): library_favorites.visible = not library_favorites.visible)
-		fold.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		library_favorites = HFlowContainer.new()
 		library_favorites_panel.add_child(library_favorites)
+		var fold := _disclosure(library_favorites_panel,"Мир · избранное и последние",library_favorites,true)
+		library_favorites_panel.move_child(fold,0)
 		library_favorites_panel.hide()
 	_refresh_favorites()
 	var extra := VBoxContainer.new()
 	settings.add_child(extra)
 	var extra_toggle := Button.new()
-	extra_toggle.text = "Дополнительно ▸"
+	extra_toggle.text = "Сервис и диагностика ▸"
+	extra_toggle.theme_type_variation = &"WorkshopDisclosureButton"
 	extra_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	extra_toggle.toggle_mode = true
 	settings.add_child(extra_toggle)
 	settings.move_child(extra_toggle,extra.get_index())
-	extra_toggle.toggled.connect(func(open: bool): extra.visible = open; extra_toggle.text = "Дополнительно ▾" if open else "Дополнительно ▸")
+	extra_toggle.toggled.connect(func(open: bool): extra.visible = open; extra_toggle.text = "Сервис и диагностика ▾" if open else "Сервис и диагностика ▸")
 	extra.hide()
 	_button(extra,"Восстановить аварийные черновики",func():
 		if scene != null: _status("Восстановлено: %d. %s" % [sessions.restore_recovery(scene),sessions.error])
@@ -3965,6 +4210,17 @@ func build_sidebar() -> Control:
 	_trace_button.tooltip_text = "Записывает наведение без нажатия, мазки и кадры основной 3D-вкладки. JSON сохраняется в user://."
 	_terrain_diagnostics_button = _button(extra,"Измерить производительность карты",_capture_terrain_diagnostics)
 	_terrain_diagnostics_button.tooltip_text = "90 кадров в 3D и накопленные этапы сборки земли. Отчёт только в user://; карта не меняется."
+	_world_diagnostic_choice=OptionButton.new()
+	for diagnostic_title in ["Диагностика: обычный вид","Цвета фактического LOD","Загрузка и очереди","Стоимость и ошибки"]:_world_diagnostic_choice.add_item(diagnostic_title)
+	_world_diagnostic_choice.tooltip_text="Общий просмотр всех объектов. Цвет LOD выбирает renderer; красный каркас означает проблему. Исходные материалы и карта не сохраняют диагностику."
+	extra.add_child(_world_diagnostic_choice)
+	_world_diagnostic_choice.item_selected.connect(_set_world_diagnostic_view)
+	_button(extra,"Открыть журналы диагностики",func():
+		var directory=ProjectSettings.globalize_path("user://ember-diagnostics")
+		DirAccess.make_dir_recursive_absolute(directory);OS.shell_open(directory)
+	)
+	_world_diagnostic_summary=Label.new();_world_diagnostic_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	extra.add_child(_world_diagnostic_summary)
 	_button(extra,"Открыть папку записей",_open_trace_folder)
 	_terrain_diagnostics_summary = Label.new()
 	_terrain_diagnostics_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -3972,13 +4228,14 @@ func build_sidebar() -> Control:
 	extra.add_child(_terrain_diagnostics_summary)
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size.x = 286
+	status.custom_minimum_size.x = 0
 	inspector_layout.add_child(status)
 	var parameters := VBoxContainer.new()
 	settings.add_child(parameters)
 	_clear_shared_mask=_button(parameters,"Снять маску Canvas",func():sessions.clear_brush_mask(entry);_tool_changed())
 	settings.move_child(parameters,2)
 	var brush_title := Label.new()
+	_brush_settings_heading = brush_title
 	brush_title.text = "КИСТЬ"
 	brush_title.add_theme_color_override("font_color",WorkshopTheme.MUTED)
 	settings.add_child(brush_title)
@@ -4000,6 +4257,11 @@ func build_sidebar() -> Control:
 	settings.move_child(compact_detail_pattern,2)
 	settings.move_child(compact_shape_action,2)
 	settings.move_child(_shape_settings,3)
+	# Pick what to paint before the brush dimensions and world-wide controls.
+	var paint_order: Array[Control] = [paint_picker, material_pattern_button, material_title,
+		palette_row, surface_role_title, surface_role_choice, material_variant_choice, material_slot_button]
+	for index in paint_order.size():
+		settings.move_child(paint_order[index], index + 2)
 	_brush_parameter_controls = {
 		"surface_plane_mode":surface_plane_mode,"surface_plane_offset":surface_plane_offset.get_parent(),
 		"edit_scale":terrain_edit_scale, "height_step":terrain_height_step, "shape":brush_shape,
@@ -4024,73 +4286,83 @@ func build_sidebar() -> Control:
 	close_dialog.canceled.connect(func(): enabled.set_pressed_no_signal(true))
 	add_child(close_dialog)
 	_category_changed(0)
+	# Keep map-wide look controls after all parameters of the active brush.
+	settings.move_child(look_toggle, settings.get_child_count()-1)
+	settings.move_child(look_panel, settings.get_child_count()-1)
+	_object_parameters_index = object_parameters.get_index()
+	_queue_inspector_layout()
 	sidebar.hide()
 	inspector_panel.hide()
 	return sidebar
 
+func _disclosure(parent: Node, title: String, body: Control, opened: bool) -> Button:
+	var toggle := Button.new(); toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT; toggle.clip_text = true
+	toggle.toggle_mode = true; toggle.button_pressed = opened; body.visible = opened
+	toggle.text = title + (" ▾" if opened else " ▸"); toggle.tooltip_text = title
+	toggle.toggled.connect(func(value): body.visible = value; toggle.text = title + (" ▾" if value else " ▸"))
+	parent.add_child(toggle); return toggle
+
+func _queue_inspector_layout() -> void:
+	if _inspector_layout_queued: return
+	_inspector_layout_queued = true; _fit_inspector_layout.call_deferred()
+
+func _constrain_dock_controls(node: Node, width: float) -> void:
+	if node is OptionButton: node.fit_to_longest_item = false
+	if node is Control and node.get_parent() is GridContainer:
+		node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if node is Control and node.custom_minimum_size.x > width:
+		node.custom_minimum_size.x = width
+	if node is Button:
+		node.clip_text = true
+		if node.get_parent() is HBoxContainer and not node.text.is_empty() and not (node.size_flags_horizontal & Control.SIZE_EXPAND):
+			var text_width: float = node.get_theme_font("font").get_string_size(node.text, HORIZONTAL_ALIGNMENT_LEFT, -1, node.get_theme_font_size("font_size")).x
+			node.custom_minimum_size.x = minf(width * 0.4, text_width + 24)
+		if node.tooltip_text.is_empty(): node.tooltip_text = node.text
+	elif node is Label:
+		if node.get_parent() is HBoxContainer:
+			node.clip_text = true; node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			if node.tooltip_text.is_empty(): node.tooltip_text = node.text
+		else: node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if node is Viewport: return
+	for child in node.get_children(): _constrain_dock_controls(child, width)
+
+func _uses_compact_workspace() -> bool:
+	return is_instance_valid(sidebar) and sidebar.is_inside_tree() and sidebar.get_viewport_rect().size.x < 1800
+
+func _fit_inspector_layout() -> void:
+	_inspector_layout_queued = false
+	if not is_instance_valid(_inspector_view) or not is_instance_valid(sidebar) or not sidebar.is_inside_tree(): return
+	# Keep the complete workspace beside the viewport in a small editor window.
+	# Godot's native dock may lie beyond the visible rect when its menu is wider.
+	var compact_window := _uses_compact_workspace()
+	var workspace_host: Control = sidebar if compact_window else inspector_panel
+	if _inspector_view.get_parent() != workspace_host: _inspector_view.reparent(workspace_host)
+	_sidebar_scroll.visible = not compact_window
+	if plugin != null:
+		plugin._set_world_editor_dock_active(inspector_panel.visible)
+	if compact_window and _sidebar_body.get_parent() != _brush_settings:
+		_sidebar_body.reparent(_brush_settings)
+		_brush_settings.move_child(_sidebar_body, 1)
+	elif not compact_window and _sidebar_body.get_parent() != _sidebar_scroll:
+		_sidebar_body.reparent(_sidebar_scroll)
+	_sidebar_body.visible = _compact_navigation_toggle.button_pressed if compact_window else true
+	_compact_navigation_toggle.visible = compact_window
+	sidebar.visible = inspector_panel.visible if compact_window else active and _tools_workspace.visible
+	sidebar.custom_minimum_size.x = 320 if compact_window else 232
+	_sidebar_body.custom_minimum_size.x = 0 if compact_window else 220
+	_category_grid.columns = 2
+	for control in category_buttons: control.custom_minimum_size.x = 0 if compact_window else 106
+	if object_parameters.get_parent() == _object_parameters_parent: _object_parameters_index = object_parameters.get_index()
+	if not _inspector_view.is_inside_tree(): return
+	var width := maxf(0, minf(_inspector_view.size.x, _inspector_view.get_viewport_rect().end.x - _inspector_view.global_position.x))
+	if width < 80: return
+	_constrain_dock_controls(_inspector_content, width)
+	_inspector_content.size = Vector2(width, _inspector_view.size.y)
+	if is_instance_valid(_plan_panel): _plan_panel.set_compact(width < 420)
+
 func _status(message: String) -> void:
 	if is_instance_valid(status): status.text = message
-
-func _experimental_allowed() -> bool:
-	return is_instance_valid(scene) and scene.scene_file_path == EXPERIMENT_SCENE and not entry.is_empty() and entry.get("object_session") == null and str(entry.get("path", "")) == EXPERIMENT_SURFACE and entry.resource.normalized_density() == 16
-
-func _experimental_enabled() -> bool:
-	return is_instance_valid(_experiment_toggle) and _experiment_toggle.button_pressed and _experimental_allowed()
-
-func _refresh_experiment_gate() -> void:
-	if not is_instance_valid(_experiment_toggle): return
-	var allowed := _experimental_allowed()
-	_experiment_toggle.visible = allowed
-	if not allowed and _experiment_toggle.button_pressed:
-		_experiment_toggle.set_pressed_no_signal(false)
-		_clear_experiment()
-
-func _toggle_experiment(enabled_now: bool) -> void:
-	if _experiment_waiting_exact:
-		_experiment_toggle.set_pressed_no_signal(true)
-		_status("Дождитесь точной Surface перед переключением Legacy / Landscape V2.")
-		return
-	cancel_stroke()
-	if _trace.recording: _stop_trace()
-	if _compact_trace.recording: _stop_compact_trace()
-	if enabled_now and not _experimental_allowed():
-		_experiment_toggle.set_pressed_no_signal(false)
-		_status("Landscape V2 доступен только в отдельной экспериментальной копии карты.")
-		return
-	if enabled_now:
-		_prepare_experiment()
-	else:
-		_clear_experiment()
-		_status("Legacy: обычная кисть Surface. Для сравнения используйте те же радиус и глубину.")
-
-func _prepare_experiment() -> void:
-	_clear_experiment()
-	if not _experimental_enabled(): return
-	for group in entry.resource.voxel_groups:
-		if bool(group.get("locked", false)):
-			_experiment_toggle.set_pressed_no_signal(false)
-			_status("Эксперимент выключен: на копии есть заблокированные воксели, для них нужен отдельный контракт.")
-			return
-	_experiment = LandscapeV2Experiment.new()
-	_experiment.begin_prepare(entry.resource,map,sessions.frame(entry))
-	_status("Landscape V2: подготавливаю временную карту высот…")
-
-func _clear_experiment() -> void:
-	if _experiment != null: _experiment.clear()
-	_experiment = null
-	_experiment_stroke = false
-	_experiment_baking = false
-	_experiment_waiting_exact = false
-	_experiment_settle_frames = 0
-	_experiment_dirty_indices.clear()
-
-func _on_experiment_source_changed(_indices: PackedInt32Array) -> void:
-	if _experimental_enabled() and not dragging and not _experiment_waiting_exact:
-		call_deferred("_restart_experiment_after_history")
-
-func _restart_experiment_after_history() -> void:
-	if _experimental_enabled() and not dragging and not _experiment_waiting_exact:
-		_prepare_experiment()
 
 func _trace_projection() -> Node:
 	if entry.is_empty(): return null
@@ -4115,7 +4387,7 @@ func _toggle_trace() -> void:
 		return
 	_trace.start()
 	var projection := _trace_projection()
-	_trace.metadata = {"fps_limit":Engine.max_fps,"vsync_mode":DisplayServer.window_get_vsync_mode(),"command_line":OS.get_cmdline_args(),"renderer":ProjectSettings.get_setting("rendering/renderer/rendering_method","not_measured"),"editor_viewport":"Godot main 3D tab via EditorPlugin._forward_3d_gui_input","target":"map" if entry.get("object_session") == null else "object","comparison_mode":"landscape_v2_experimental" if _experimental_enabled() else "legacy","viewport_instance_id":camera.get_viewport().get_instance_id() if is_instance_valid(camera) else -1,"preexisting_visual_pending":projection.pending_chunk_count() if is_instance_valid(projection) else -1,"preexisting_physics_pending":projection.pending_physics_chunk_count() if is_instance_valid(projection) else -1}
+	_trace.metadata = {"fps_limit":Engine.max_fps,"vsync_mode":DisplayServer.window_get_vsync_mode(),"command_line":OS.get_cmdline_args(),"renderer":ProjectSettings.get_setting("rendering/renderer/rendering_method","not_measured"),"editor_viewport":"Godot main 3D tab via EditorPlugin._forward_3d_gui_input","target":"map" if entry.get("object_session") == null else "object","comparison_mode":"legacy","viewport_instance_id":camera.get_viewport().get_instance_id() if is_instance_valid(camera) else -1,"preexisting_visual_pending":projection.pending_chunk_count() if is_instance_valid(projection) else -1,"preexisting_physics_pending":projection.pending_physics_chunk_count() if is_instance_valid(projection) else -1}
 	_attach_trace_projection()
 	if is_instance_valid(_trace_button): _trace_button.text = "Остановить и сохранить запись"
 	_status("Запись мазков включена. Работайте кистью в основной 3D-вкладке; после обновления нажмите остановку.")
@@ -4194,6 +4466,33 @@ func _stop_trace() -> void:
 	file.store_string(JSON.stringify(report,"  "))
 	file.close()
 	_status("Запись %d мазков сохранена: %s%s" % [report.strokes.size(),ProjectSettings.globalize_path(path)," · отображение ещё в очереди" if not report.pending_visual_at_stop.is_empty() or not report.pending_physics_at_stop.is_empty() else ""])
+
+func _set_world_diagnostic_view(index:int)->void:
+	_close_world_diagnostic_view()
+	if index==0:return
+	if not is_instance_valid(map):
+		if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		_status("Сначала откройте карту.");return
+	var viewport:Viewport=EditorInterface.get_editor_viewport_3d(0) if Engine.is_editor_hint() else get_viewport()
+	if viewport==null or viewport.get_camera_3d()==null:
+		if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		_status("3D-камера недоступна.");return
+	_world_diagnostic_viewport=viewport;_world_diagnostic_previous_draw=viewport.debug_draw
+	viewport.debug_draw=Viewport.DEBUG_DRAW_DISABLED
+	_world_diagnostic_session=preload("res://scripts/ember_world_diagnostic_view.gd").new()
+	_world_diagnostic_session.mode=index+2
+	_world_diagnostic_session.camera_override=viewport.get_camera_3d()
+	_world_diagnostic_session.viewport_override=viewport
+	map.add_child(_world_diagnostic_session)
+	_world_diagnostic_session.start(map)
+	_status("Диагностика включена. Цвета готовит отдельный observer; FPS этого вида не игровой.")
+
+func _close_world_diagnostic_view()->void:
+	if is_instance_valid(_world_diagnostic_session):_world_diagnostic_session.close();_world_diagnostic_session.queue_free()
+	_world_diagnostic_session=null
+	if is_instance_valid(_world_diagnostic_viewport):_world_diagnostic_viewport.debug_draw=_world_diagnostic_previous_draw
+	_world_diagnostic_viewport=null
+	if is_instance_valid(_world_diagnostic_summary):_world_diagnostic_summary.text=""
 
 func _capture_terrain_diagnostics() -> void:
 	if _compact_trace.recording:
@@ -4282,8 +4581,6 @@ func _deactivate() -> void:
 	if is_instance_valid(_generation_panel): _generation_panel.hide()
 	if _trace.recording: _stop_trace()
 	if _compact_trace.recording: _stop_compact_trace()
-	_clear_experiment()
-	if is_instance_valid(_experiment_toggle): _experiment_toggle.set_pressed_no_signal(false)
 	_set_working_water(false)
 	active = false
 	active_changed.emit(false)
@@ -4297,7 +4594,7 @@ func _deactivate() -> void:
 	hover.clear()
 	if plugin != null:
 		plugin._stop_scene_object_brush()
-		plugin._voxel_object_toolbar.show()
+		plugin._refresh_location_toolbar(scene)
 		plugin._world_surface_selector.refresh_context()
 		plugin._battlefield_painter.refresh_context()
 	for current in sessions.entries.values():
@@ -4329,8 +4626,6 @@ func scene_changed(root: Node) -> void:
 		if is_instance_valid(node): RenderingServer.instance_set_visible(node.get_instance(),node.is_visible_in_tree())
 	_background_water.clear()
 	cancel_stroke()
-	_clear_experiment()
-	if is_instance_valid(_experiment_toggle): _experiment_toggle.set_pressed_no_signal(false)
 	sessions.write_recovery()
 	scene = root as Node3D
 	map = root as EmberMapLoader if root is EmberMapLoader else root.find_child("Map",true,false) as EmberMapLoader if root != null else null
@@ -4341,8 +4636,11 @@ func scene_changed(root: Node) -> void:
 		brush_shape.select(0)
 	entry = {}
 	edit_region = Rect2i()
-	if active: _target_changed(target_choice.selected)
-	_refresh_experiment_gate()
+	if active:
+		if is_instance_valid(map) and is_instance_valid(map.authored_terrain3d):
+			_deactivate()
+		else:
+			_target_changed(target_choice.selected)
 	if _material_mode: _show_material_workspace()
 
 func _target_changed(index: int) -> void:
@@ -4359,7 +4657,7 @@ func _context_busy()->bool:
 	if dragging or job!=null or not queue.is_empty() or not grab.is_empty() or _compact_brush.active() or not _plan_drag.is_empty() or _generation_job!=null:return true
 	if plugin!=null:
 		if plugin._object_brush._dragging:return true
-		var workspace:=EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		var workspace:=EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		if workspace!=null and workspace.is_visible_in_tree() and not workspace.can_switch_world_context():return true
 	return false
 
@@ -4376,7 +4674,7 @@ func activate_context(target:Node,sync_selection:=true)->bool:
 	if next.is_empty():_status(sessions.error);return false
 	var preferred:=_mode();var brush_radius:=radius.value;var group:=category.selected
 	if plugin!=null:
-		var workspace:=EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		var workspace:=EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		if workspace!=null and workspace.is_visible_in_tree() and not workspace._world_entry.is_empty():
 			preferred=BrushProfiles.world_mode_for_tool(workspace._selected_tool_id())
 			brush_radius=float(workspace._radius.get_selected_metadata())/workspace._resource.normalized_density()
@@ -4411,7 +4709,6 @@ func activate_context(target:Node,sync_selection:=true)->bool:
 	_refresh_target_actions()
 	if hide_water.button_pressed: _set_working_water(true)
 	_refresh_scope()
-	_refresh_experiment_gate()
 	if _material_mode: _show_material_workspace()
 	if sync_selection:_sync_context_selection(target)
 	_update_overlay()
@@ -4430,6 +4727,9 @@ func _refresh_context_label()->void:
 	target_choice.select(1 if object is EmberVoxelProp else 0)
 	target_choice.tooltip_text="Цель: "+str(scene.get_path_to(object)) if is_instance_valid(object) and is_instance_valid(scene) else "Выберите землю или объект"
 	if is_instance_valid(pick_target_button):pick_target_button.set_pressed_no_signal(picking_object)
+	if is_instance_valid(_world_scope):
+		_world_scope.text = "Цель: " + (str(object.name) if is_instance_valid(object) else "выберите землю или объект")
+		_world_scope.tooltip_text = target_choice.tooltip_text
 
 func _sync_context_selection(target:Node)->void:
 	if not Engine.is_editor_hint() or not is_instance_valid(target) or not target.is_inside_tree():return
@@ -4442,7 +4742,7 @@ func context_selection_changed(selected:Array)->void:
 	if not active or _changing_context or selected.size()!=1:return
 	var target:=_context_target(selected[0])
 	if target==null or (not entry.is_empty() and entry.target.get_ref()==target):return
-	var workspace:=EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace if plugin!=null else null
+	var workspace:=EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace if plugin!=null else null
 	var in_canvas:=workspace!=null and workspace.is_visible_in_tree() and not workspace._world_entry.is_empty()
 	if activate_context(target,false):
 		if in_canvas:_open_canvas_entry(entry)
@@ -4524,7 +4824,8 @@ func _tool_changed() -> void:
 	var coarse_profile := _compact_active() and terrain_edit_scale.selected != 2
 	var active_parameters := BrushParameters.active_for(_mode(),_compact_active(),coarse_profile,compact_level_from_point.button_pressed,compact_detail_pattern.selected==1,_volume_smooth_target(),_surface_plane_active())
 	if _mode()=="level" and _volume_smooth_target():active_parameters.append("surface_plane_mode")
-	if is_instance_valid(inspector_title): inspector_title.text = ("Земля · высоты" if _compact_active() else "Объект · объём" if target_choice.selected==1 else "Земля · объём")+" · "+tools.get_item_text(tools.selected) if tools.selected>=0 else "Параметры кисти"
+	if is_instance_valid(inspector_title): inspector_title.text = tools.get_item_text(tools.selected) if tools.selected>=0 else "Параметры кисти"
+	if is_instance_valid(inspector_title): inspector_title.tooltip_text = inspector_title.text
 	if is_instance_valid(inspector_hint): inspector_hint.text = "Ступени по %s блока. Ячейки %s выравниваются." % ["¼" if terrain_height_step.selected == 0 else "½", "8×8 вокселей" if terrain_edit_scale.selected == 0 else "2×2 вокселя"] if coarse_profile and category.selected == 0 else TOOL_HINTS.get(_mode(),"")
 	if _compact_active() and _mode()=="generator" and compact_detail_pattern.selected==1:
 		inspector_hint.text="Выступы камня, гребни песка и неровности грунта. Сохраняет выбранные покрытия."
@@ -4554,12 +4855,25 @@ func _tool_changed() -> void:
 		inspector_hint.text="Правило гладкого облика; общие высоты и покраска сохраняются. Один мазок — одно Undo; обновление после отпускания мыши. Первое применение: карта до32×32м."
 	material_title.visible = "palette" in active_parameters
 	material_title.text = "ЦВЕТ ВОДЫ" if category.selected == 2 else "МАТЕРИАЛ ПОВЕРХНОСТИ" if _compact_active() else "ЦВЕТ ПОВЕРХНОСТИ"
-	var show_surface_role := _compact_active() and category.selected == 1 and "palette" in active_parameters
+	var show_picker := _compact_active() and category.selected == 1 and "palette" in active_parameters
+	paint_picker.visible = show_picker
+	var materials_tab := show_picker and paint_picker.current_tab == 0
+	var choosing_cover := show_picker and not materials_tab
+	_brush_settings_heading.visible = not choosing_cover
+	if choosing_cover:
+		inspector_hint.text = "Выбери покрытие, чтобы открыть его кисть."
+		for control in _brush_parameter_controls.values(): control.hide()
+	paint_palette_toggle.visible = materials_tab
+	var show_surface_role := materials_tab and paint_palette_toggle.button_pressed
+	if show_picker:
+		palette_row.visible = show_surface_role
+		material_title.visible = show_surface_role
+		material_title.text = "Материал в палитре карты"
 	surface_role_title.visible = show_surface_role
 	surface_role_choice.visible = show_surface_role
 	material_variant_choice.visible = show_surface_role
 	material_slot_button.visible = show_surface_role
-	material_pattern_button.visible = show_surface_role
+	material_pattern_button.visible = materials_tab
 	if is_instance_valid(tool_settings_title):
 		var headings := {"level":"ПЛОЩАДКА","shore":"БЕРЕГ И ДНО","generator":"НЕРОВНОСТИ","grab":"ПЕРЕМЕЩЕНИЕ","water":"ВОДА"}
 		tool_settings_title.text = headings.get(_mode(),"ДОПОЛНИТЕЛЬНО")
@@ -4569,7 +4883,7 @@ func _tool_changed() -> void:
 	_clear_shared_mask.text="Обновить защиту Canvas" if protection.get("invalid",false) else "Снять маску Canvas"
 	if protection.get("enabled",false):inspector_hint.text+="\nМаска Canvas: "+("точные ячейки." if protection.kind=="voxels" else "отпечаток грани." if protection.kind=="columns" else "инструмент недоступен, пока маска включена.")
 	if protection.get("region",Rect2i()).has_area() or protection.get("height",-1)>=0:inspector_hint.text+="\nРабочая область/срез Canvas сохраняют защиту; изменить их можно в Canvas."
-	if not _context_tool_available():
+	if not _context_tool_available() and not choosing_cover:
 		inspector_hint.text="Кисть не поддерживает активную маску Canvas. Снимите маску перед действием." if protection.get("enabled",false) and _brush_mask_kind()==BrushProfiles.MASK_NONE else "Эта кисть недоступна для выбранной цели. Выберите доступный инструмент; прежняя кисть сохранена."
 		hover.clear();_update_overlay()
 
@@ -4580,6 +4894,7 @@ func _brush_mask_kind()->String:
 
 func _context_tool_available()->bool:
 	if entry.is_empty() or _mode() not in BrushProfiles.world_modes(category.selected,_compact_active()):return false
+	if _compact_active() and _mode() == "paint" and is_instance_valid(paint_picker) and paint_picker.current_tab == 1: return false
 	if category.selected==3:return true
 	var state:Dictionary=entry.get("canvas_guard",{})
 	return not (state.get("selection",{}).get("mask_enabled",false) and _brush_mask_kind()==BrushProfiles.MASK_NONE)
@@ -4597,7 +4912,7 @@ func _refresh_palette() -> void:
 		for index in range(1,entry.resource.palette.size()):
 			var color: Color = entry.resource.palette[index]
 			var role: String = entry.resource.surface_role_for_palette(index) if _compact_active() else ""
-			var label := "%s · %s · слот %d" % [EmberTerrainPilotResource.surface_role_name(role), entry.resource.material_id_for_palette(index), index] if not role.is_empty() else "Цвет %d · #%s" % [index,color.to_html(false)]
+			var label := "%s · запись %d" % [_paint_material_name(entry.resource.material_id_for_palette(index)), index] if not role.is_empty() else "Цвет %d · #%s" % [index,color.to_html(false)]
 			choice.add_item(label)
 			choice.set_item_metadata(choice.item_count-1,index)
 		if selected_index >= 1 and selected_index < entry.resource.palette.size():
@@ -4630,13 +4945,20 @@ func _refresh_palette_swatch() -> void:
 		if not role.is_empty():
 			var ids := EmberVoxelSurfaceMaterials.variants_for_role(role)
 			for id in ids:
-				material_variant_choice.add_item(id)
+				material_variant_choice.add_item(_paint_material_name(id))
 				material_variant_choice.set_item_metadata(material_variant_choice.item_count - 1, id)
 				if id == entry.resource.material_id_for_palette(index): material_variant_choice.select(material_variant_choice.item_count - 1)
 		for item in surface_role_choice.item_count:
 			if str(surface_role_choice.get_item_metadata(item)) == role:
 				surface_role_choice.select(item)
 				break
+		if is_instance_valid(paint_library):
+			var current: String = entry.resource.material_id_for_palette(index)
+			paint_library.select(-1)
+			for item in paint_library.item_count:
+				if paint_library.get_item_metadata(item) == current:
+					paint_library.select(item)
+					break
 
 
 func _open_material_pattern() -> void:
@@ -4697,11 +5019,14 @@ func _on_material_scale_previewed(pattern: TerrainPattern, id: String) -> void:
 
 
 func _on_material_pattern_created(id: String, role: String) -> void:
+	_refresh_paint_library()
 	var assigned := false
 	if _compact_active() and _material_bound_map != null and _material_bound_map.get_ref() == map and _material_bound_index > 0:
 		if entry.resource.surface_role_for_palette(_material_bound_index) == role and entry.resource.material_id_for_palette(_material_bound_index) == _material_bound_id:
 			assigned = set_compact_surface_material(_material_bound_index, role, id)
-	_status("Создан вариант %s. Он назначен исходному материалу карты." % id if assigned else "Создан вариант %s. Выберите его в материалах нужной карты." % id)
+	_refresh_palette_swatch()
+	var label := _paint_material_name(id)
+	_status("Создан вариант «%s». Он назначен исходному материалу карты." % label if assigned else "Создан вариант «%s». Выберите его в материалах нужной карты." % label)
 
 func set_compact_surface_role(palette_index: int, role: String) -> bool:
 	return set_compact_surface_material(palette_index, role, role)
@@ -4740,21 +5065,23 @@ func set_compact_surface_material(palette_index: int, role: String, id: String) 
 		return false
 	return true
 
-func _add_compact_material_slot() -> void:
+func _add_compact_material_slot(variant := "") -> void:
 	if not _compact_active() or palette.selected < 0: return
 	var terrain: EmberTerrainPilotResource = entry.resource
 	if terrain.palette.size() >= 256:
 		_status("Достигнут предел 255 материалов карты.")
 		return
 	var selected := int(palette.get_selected_metadata())
+	var pattern := EmberVoxelSurfaceMaterials.load_compact_terrain_variant(variant) if not variant.is_empty() else null
+	if not variant.is_empty() and (pattern == null or not pattern.validation_errors().is_empty()): return
 	var next_palette := terrain.palette.duplicate()
-	next_palette.append(terrain.palette[selected])
+	next_palette.append(pattern.base_color if pattern != null else terrain.palette[selected])
 	var next_roles := terrain.palette_surface_roles.duplicate()
 	if next_roles.is_empty(): next_roles.resize(terrain.palette.size())
-	next_roles.append(terrain.surface_role_for_palette(selected))
+	next_roles.append(pattern.role_id if pattern != null else terrain.surface_role_for_palette(selected))
 	var next_ids := terrain.palette_material_ids.duplicate()
 	if next_ids.is_empty(): next_ids.resize(terrain.palette.size())
-	next_ids.append(terrain.material_id_for_palette(selected))
+	next_ids.append(variant if pattern != null else terrain.material_id_for_palette(selected))
 	var history := sessions.undo
 	if history is EditorUndoRedoManager:
 		(history as EditorUndoRedoManager).create_action("Добавить материал карты", UndoRedo.MERGE_DISABLE, scene)
@@ -4769,7 +5096,7 @@ func _add_compact_material_slot() -> void:
 	else: return
 	palette.select(terrain.palette.size() - 2)
 	_refresh_palette_swatch()
-	_status("Новый слот добавлен. Создайте или выберите вариант и рисуйте им по карте.")
+	_status("Кисть: %s" % _paint_material_name(variant) if pattern != null else "Новая запись добавлена. Выберите для неё фактуру.")
 
 
 func _apply_compact_surface_material(draft: Dictionary, terrain: EmberTerrainPilotResource, colors: PackedColorArray, roles: PackedStringArray, ids: PackedStringArray) -> void:
@@ -4839,7 +5166,7 @@ func open_canvas() -> void:
 
 func _open_canvas_entry(next:Dictionary)->bool:
 	if plugin==null:return false
-	var workspace := EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace := EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if workspace==null:_status("Surface Canvas отключён.");return false
 	if not workspace.world_context_return_requested.is_connected(_return_from_canvas):workspace.world_context_return_requested.connect(_return_from_canvas)
 	workspace.configure_forms(sessions,save_all)
@@ -4866,7 +5193,7 @@ func _adopt_canvas_brush_settings(workspace:EmberVoxelSculptWorkspace)->void:
 	surface_plane_mode.select(config.mode);surface_plane_offset.set_value_no_signal(config.offset);depth.max_value=32.0;depth.set_value_no_signal(config.depth)
 
 func _return_from_canvas(target:Node3D)->void:
-	var workspace:=EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+	var workspace:=EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 	if workspace==null or not activate_context(target):return
 	_adopt_canvas_brush_settings(workspace)
 	var mode:=BrushProfiles.world_mode_for_tool(workspace._selected_tool_id())
@@ -4877,16 +5204,40 @@ func _return_from_canvas(target:Node3D)->void:
 	_restore_context_radius(float(workspace._radius.get_selected_metadata())/workspace._resource.normalized_density())
 	EditorInterface.set_main_screen_editor("3D")
 
+func _open_native_terrain()->void:
+	if not is_instance_valid(map) or (map.compact_terrain==null and map.native_terrain_node()==null):
+		_status("Откройте карту с компактной землёй.");return
+	if dragging or job!=null or sessions.dirty_count(scene)>0:
+		_status("Сначала завершите мазок и сохраните изменения карты.");return
+	if scene.scene_file_path.is_empty():_status("Сначала сохраните сцену карты.");return
+	var node:Node3D=map.native_terrain_node()
+	if map.native_terrain!=null and node==null:
+		_status("Подключаю Terrain3D…")
+		await map._ensure_native_terrain()
+		while is_instance_valid(map) and map._native_terrain_loading:await get_tree().process_frame
+		if not is_instance_valid(map):return
+		node=map.native_terrain_node()
+	if node==null:
+		var id:="%s-%s"%[scene.scene_file_path.sha256_text().substr(0,12),str(scene.get_path_to(map)).sha256_text().substr(0,8)]
+		var directory:="res://content/world_terrains/native/"+id
+		_status("Подготовка карты для Terrain3D…")
+		if not await map.convert_to_native_terrain(directory,scene,func(stage:String):_status("Terrain3D · "+stage)):
+			_status("Terrain3D: "+map.native_terrain_error);return
+		node=map.native_terrain_node()
+		EditorInterface.mark_scene_as_unsaved()
+	_deactivate()
+	plugin._stop_scene_object_brush()
+	if is_instance_valid(plugin._detail_brush):plugin._detail_brush.deactivate()
+	EditorInterface.get_selection().clear();EditorInterface.get_selection().add_node(node)
+	EditorInterface.edit_node(node);EditorInterface.set_main_screen_editor("3D")
+
 func _save_native_scene() -> int:
 	return EditorInterface.save_scene() if Engine.is_editor_hint() else OK
 
 func save_all(defer_scene_save := false) -> bool:
-	if _experiment_waiting_exact or _experiment_baking:
-		_status("Дождитесь точного отображения экспериментального мазка перед сохранением.")
-		return false
 	var workspace: EmberVoxelSculptWorkspace
 	if Engine.is_editor_hint() and plugin != null:
-		workspace = EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		workspace = EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		if workspace != null and not workspace._world_entry.is_empty() and (workspace._stroke_active or (workspace._grab_interaction != null and workspace._grab_interaction.active)):
 			var message := "Завершите мазок Canvas или отмените его Esc перед общим сохранением."
 			_status(message)
@@ -4902,6 +5253,9 @@ func save_all(defer_scene_save := false) -> bool:
 		_status("Завершите мазок или отмените его Esc перед сохранением.")
 		return false
 	if scene == null: return false
+	for target:Node in scene.find_children("*","Node3D",true,false):
+		if target is EmberMapLoader and not target.save_native_terrain():
+			_status("Terrain3D: "+target.native_terrain_error);return false
 	# A west/north candidate compensates Map/group transforms only for display.
 	# Restore those before sessions takes its scene snapshot, even when the
 	# native editor's _apply_changes hook has not run yet (toolbar Save).
@@ -4909,11 +5263,13 @@ func save_all(defer_scene_save := false) -> bool:
 	clear_terrain_generation_preview()
 	if is_instance_valid(_generation_panel) and _generation_panel.visible:
 		_generation_panel.set_pending("Предпросмотр закрыт перед сохранением. Обновите его для применения.")
+	prepare_plan_surface_save()
 	var saved := sessions.save_all(scene,defer_scene_save)
 	_status("Завершаю штатное сохранение сцены…" if saved and defer_scene_save else "Карта и изменённые объекты сохранены." if saved else "Сохранение остановлено: " + sessions.error)
 	if saved and defer_scene_save: saved = _finish_native_scene_save()
 	if workspace != null and not workspace._world_entry.is_empty(): workspace._set_status("Карта и изменённые объекты сохранены." if saved else sessions.error,not saved)
 	if not saved and Engine.is_editor_hint(): EditorInterface.mark_scene_as_unsaved()
+	if saved and plugin != null: plugin._prepare_saved_map(scene.scene_file_path)
 	return saved
 
 func _finish_native_scene_save() -> bool:
@@ -4946,7 +5302,7 @@ func _input(event: InputEvent) -> void:
 		save_all()
 		get_viewport().set_input_as_handled()
 	elif Engine.is_editor_hint() and plugin != null and event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() and event.keycode == KEY_S and is_instance_valid(scene):
-		var workspace := EditorInterface.get_editor_main_screen().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
+		var workspace := EditorInterface.get_base_control().find_child(plugin.SURFACE_WORKSPACE_NODE,true,false) as EmberVoxelSculptWorkspace
 		if workspace != null and workspace.visible and not workspace._world_entry.is_empty():
 			save_all()
 			get_viewport().set_input_as_handled()
@@ -4961,11 +5317,69 @@ func unsaved_status(for_scene: String) -> String:
 func _update_overlay() -> void:
 	var grid_started := Time.get_ticks_usec() if _compact_trace.recording else 0
 	_sync_compact_grid()
+	_sync_plan_surface()
 	if grid_started > 0:
 		var grid_elapsed := Time.get_ticks_usec() - grid_started
 		if _compact_brush.active(): _compact_trace.stage("grid_preview", grid_elapsed)
 		else: _compact_hover_grid_stats["sync_usec"] = grid_elapsed
 	if plugin != null: plugin.update_overlays()
+
+func _sync_plan_surface() -> void:
+	if _plan_surface_suspended or not active or not _compact_active() or _section_mode or not is_instance_valid(map) or not is_instance_valid(map._visual_surface_projection):
+		if is_instance_valid(_plan_surface_overlay): _plan_surface_overlay.clear()
+		_plan_surface_paths.clear()
+		return
+	var projection := map._visual_surface_projection as Node3D
+	var plan: Resource = TerrainPlan.read(map)
+	var regions: Array = []
+	var supports := {}
+	_plan_surface_paths.clear()
+	if plan != null:
+		for saved: Dictionary in plan.regions:
+			if saved.id == _plan_selected_id and _plan_selection == "extend_road_branch": continue
+			var region: Dictionary = _plan_drag.ghost if saved.id == _plan_selected_id and not _plan_drag.is_empty() else _branch_edit.get("region", saved) if saved.id == _plan_selected_id else saved
+			if region.get("kind") == "construction" and region.id == _plan_selected_id:
+				region = region.duplicate()
+				region["_editor_grid"] = is_instance_valid(_plan_panel) and _plan_panel._buttons.plot_grid.button_pressed and _plan_panel._buttons.plot_level.selected == 0
+			regions.append(region)
+			if TerrainPlan.Influence.plan_is_path(region):
+				_plan_surface_paths[region.id] = true
+				var support := _plan_path_support(region)
+				if is_instance_valid(support): supports[support.placement_id] = support
+	if _plan_selection in ["add_river", "add_road", "add_surface_road", "add_road_branch", "extend_road_branch", "add_coast", "path_line"] and _surface_road_preview.is_empty():
+		var points := _path_points.duplicate()
+		if _path_hover.x >= 0 and (points.is_empty() or _path_hover.distance_to(points[-1]) >= 1): points.append(_path_hover)
+		if points.size() > 1:
+			var draft := {"id": "draft", "kind": _plan_path_kind(), "points_m": points, "_editor_colour": Color(.3, .9, 1, .95)}
+			if not _surface_road_support.is_empty():
+				var support := _surface_road_prop(map, _surface_road_support)
+				if is_instance_valid(support): draft.support_placement_id = support.placement_id; supports[support.placement_id] = support
+			regions.append(draft); _plan_surface_paths["draft"] = true
+	var extra := PackedVector2Array()
+	var rect := region_preview if selecting and region_preview.has_area() else edit_region
+	if rect.has_area() and (selecting or (not _plan_map_active() and not _plan_parameters_active())):
+		for point in [rect.position, Vector2i(rect.end.x, rect.position.y), rect.end, Vector2i(rect.position.x, rect.end.y)]:
+			var world := _region_frame() * Vector3(point.x, _region_height(), point.y)
+			var local := projection.to_local(world) / 16.0
+			extra.append(Vector2(local.x, local.z))
+	if regions.is_empty() and extra.is_empty():
+		if is_instance_valid(_plan_surface_overlay): _plan_surface_overlay.clear()
+		return
+	if not is_instance_valid(_plan_surface_overlay):
+		_plan_surface_overlay = PlanSurface.new(); _plan_surface_overlay.name = "PlanSurfaceGuides"
+		add_child(_plan_surface_overlay, false, Node.INTERNAL_MODE_BACK)
+	_plan_surface_overlay.configure(projection, regions, _plan_selected_id, extra, supports)
+	_plan_surface_overlay.set_cursor(_plot_cursor, _plot_cursor.is_finite() and _plot_tool in ["plot_wall", "plot_arc_wall", "plot_floor", "plot_column", "plot_railing"])
+
+func prepare_plan_surface_save() -> void:
+	# Supports may contain authored Mesh children. Never serialize their temporary pass.
+	_plan_surface_suspended = true
+	if is_instance_valid(_plan_surface_overlay): _plan_surface_overlay.clear()
+	_resume_plan_surface.call_deferred()
+
+func _resume_plan_surface() -> void:
+	_plan_surface_suspended = false
+	_sync_plan_surface()
 
 func _pick_compact(position: Vector2) -> Dictionary:
 	if not _compact_active() or camera == null or map == null: return {}
@@ -4981,7 +5395,7 @@ func _pick(position: Vector2) -> Dictionary:
 	var inverse := frame.affine_inverse()
 	var origin: Vector3 = inverse * camera.project_ray_origin(position)
 	var direction: Vector3 = inverse.basis * camera.project_ray_normal(position)
-	var result: Dictionary = _experiment.pick(origin,direction) if _experiment_stroke and _experiment != null else Model.pick(entry.resource,origin,direction)
+	var result: Dictionary = Model.pick(entry.resource,origin,direction)
 	if result.is_empty():
 		var local_height: float = (plane_height.value-entry.origin.y) / (map.imported_tile_size if entry.target.get_ref() is EmberMapLoader else maxf(frame.basis.y.length(),0.001))
 		var point = Plane(Vector3.UP,local_height).intersects_ray(origin,direction)
@@ -5030,6 +5444,12 @@ func forward_input(next_camera: Camera3D, event: InputEvent) -> int:
 	if _panel_host.blocks_viewport_tools():
 		return _panel_host.forward_input(event,get_viewport().gui_get_focus_owner())
 	if not active: return EditorPlugin.AFTER_GUI_INPUT_PASS
+	if is_instance_valid(map) and map.native_terrain!=null and _compact_active():
+		if event is InputEventKey and event.pressed and event.is_command_or_control_pressed() and event.keycode==KEY_S:
+			save_all();return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			_status("Эта карта редактируется штатными кистями. Нажмите «Рельеф · Terrain3D».");return EditorPlugin.AFTER_GUI_INPUT_STOP
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	var received_usec := Time.get_ticks_usec() if _trace.recording and event is InputEventMouse else 0
 	var scheduled_usec := int(event.get_meta("ember_scheduled_usec",0)) if received_usec > 0 else 0
 	camera = next_camera
@@ -5087,9 +5507,6 @@ func forward_input(next_camera: Camera3D, event: InputEvent) -> int:
 			_focus_cursor()
 			return EditorPlugin.AFTER_GUI_INPUT_PASS
 		if event.is_command_or_control_pressed() and event.keycode in [KEY_Z,KEY_Y]:
-			if _experiment_waiting_exact:
-				_status("Сначала дождитесь перехода на точную землю, затем Undo/Redo.")
-				return EditorPlugin.AFTER_GUI_INPUT_STOP
 			cancel_stroke()
 	if event is InputEventMouse and (event.alt_pressed or event.button_mask & (MOUSE_BUTTON_MASK_RIGHT|MOUSE_BUTTON_MASK_MIDDLE)):
 		if not released or not grab.is_empty(): cancel_stroke()
@@ -5144,9 +5561,6 @@ func forward_input(next_camera: Camera3D, event: InputEvent) -> int:
 				_queue_pick(final_pick)
 				if _trace.recording: _trace.stage("input_enqueue",Time.get_ticks_usec()-enqueue_started)
 		elif not dragging and grab.is_empty():
-			if _experimental_enabled() and (_experiment == null or not _experiment.prepared):
-				_status("Landscape V2: дождитесь подготовки временной поверхности.")
-				return EditorPlugin.AFTER_GUI_INPUT_STOP
 			var pick_started := Time.get_ticks_usec() if _trace.recording else 0
 			hover = _pick(event.position)
 			if _mode() == "grab": _begin_grab(event.position)
@@ -5341,9 +5755,6 @@ func _begin_stroke(pick: Dictionary, inverse := false, input_usec := 0, input_po
 	stroke_mode = _mode()
 	if inverse:
 		stroke_mode = {"raise":"lower","lower":"raise","add":"remove","remove":"add","water":"dry","dry":"water"}.get(stroke_mode,stroke_mode)
-	if _experimental_enabled() and stroke_mode not in ["level","raise","lower"]:
-		_status("Landscape V2 Experimental: для ручного gate доступны Площадка, Поднять и Опустить. Переключите Legacy для других инструментов.")
-		return
 	var center := _center(pick,stroke_mode)
 	if center == Model.INVALID_CELL: return
 	if stroke_mode in ["water","dry"] and entry.object_session != null:
@@ -5382,15 +5793,10 @@ func _begin_stroke(pick: Dictionary, inverse := false, input_usec := 0, input_po
 	stroke_options["empty_floor"] = roundi((plane_height.value-entry.origin.y)*density/map.imported_tile_size)-1 if entry.target.get_ref() is EmberMapLoader else -1
 	stroke_started = Time.get_ticks_usec()
 	if _trace.recording:
-		_trace.begin_stroke({"tool":stroke_mode,"mode":"landscape_v2_experimental" if _experimental_enabled() else "legacy","radius_blocks":radius.value,"radius_voxels":stroke_radius,"depth_voxels":stroke_depth,"palette":stroke_palette,"input_source":"main_3d_forward_input" if input_usec > 0 else "direct_call_not_real_input","resource_grid":[entry.resource.grid_size().x,entry.resource.grid_size().y,entry.resource.grid_size().z]},input_usec if input_usec > 0 else stroke_started,input_position,center,scheduled_usec)
+		_trace.begin_stroke({"tool":stroke_mode,"mode":"legacy","radius_blocks":radius.value,"radius_voxels":stroke_radius,"depth_voxels":stroke_depth,"palette":stroke_palette,"input_source":"main_3d_forward_input" if input_usec > 0 else "direct_call_not_real_input","resource_grid":[entry.resource.grid_size().x,entry.resource.grid_size().y,entry.resource.grid_size().z]},input_usec if input_usec > 0 else stroke_started,input_position,center,scheduled_usec)
 		_trace.stage("input_pick",pick_usec)
 		_trace.stage("baseline_snapshot",baseline_usec)
 	last_cell = Model.INVALID_CELL
-	_experiment_stroke = _experimental_enabled()
-	if _experiment_stroke:
-		var scope := Rect2i(edit_region.position*density,edit_region.size*density) if clip.button_pressed and edit_region.has_area() else Rect2i()
-		_experiment.begin_stroke(baseline,stroke_mode,stroke_radius,stroke_depth,int(stroke_options.level),stroke_palette,scope,_trace_projection(),int(stroke_options.empty_floor))
-		if _trace.recording: _trace.milestone("experimental_preview_shown")
 	var enqueue_started := Time.get_ticks_usec() if _trace.recording else 0
 	_queue_pick(pick)
 	if _trace.recording: _trace.stage("input_enqueue",Time.get_ticks_usec()-enqueue_started)
@@ -5543,6 +5949,15 @@ func _apply_batch(changes: Dictionary, notify_projection := true, inherited:Dict
 		if _trace.recording: _trace.stage("notify_and_queue_projection",Time.get_ticks_usec()-notify_started)
 
 func _process(_elapsed: float) -> void:
+	if is_instance_valid(_world_diagnostic_session):
+		if _world_diagnostic_session.map!=map:
+			_close_world_diagnostic_view()
+			if is_instance_valid(_world_diagnostic_choice):_world_diagnostic_choice.select(0)
+		else:
+			_world_diagnostic_refresh-=_elapsed
+			if _world_diagnostic_refresh<=0 and is_instance_valid(_world_diagnostic_summary):
+				_world_diagnostic_refresh=.5;_world_diagnostic_summary.text=_world_diagnostic_session.summary()
+	_sync_plan_surface()
 	for retired in _smooth_retired.duplicate():
 		if WorkerThreadPool.is_task_completed(retired.task_id):
 			WorkerThreadPool.wait_for_task_completion(retired.task_id);_smooth_retired.erase(retired)
@@ -5561,33 +5976,11 @@ func _process(_elapsed: float) -> void:
 	if _compact_active():
 		if compact_process_started > 0: _compact_trace.record_editor_process(Time.get_ticks_usec() - compact_process_started)
 		return
-	if _experimental_enabled() and _experiment != null:
-		if not _experiment.prepared and not dragging:
-			if _experiment.prepare_step():
-				_status("Landscape V2 готов. Площадка / Поднять / Опустить; переключатель сравнивает с Legacy.")
-			elif Engine.get_process_frames() % 30 == 0:
-				_status("Landscape V2: подготавливаю %s…" % _experiment.preparation_progress())
-		if _experiment_waiting_exact and not dragging:
-			_experiment.ensure_ground_hidden()
-			var exact_projection := _trace_projection()
-			if is_instance_valid(exact_projection) and exact_projection.is_projection_complete():
-				_experiment_settle_frames += 1
-				if _experiment_settle_frames >= 2:
-					_experiment.end_visual()
-					if _trace.recording: _trace.milestone("experimental_preview_swap")
-					_experiment_waiting_exact = false
-					_set_busy(false)
-					_status("Точная Surface готова · Ctrl+Z / Ctrl+Y проверяют Undo/Redo. Запишите ощущения от перехода.")
-			else:
-				_experiment_settle_frames = 0
 	if not grab.is_empty(): _process_grab(); return
 	if not dragging: return
 	if not is_instance_valid(entry.target.get_ref()): cancel_stroke(); _status("Цель удалена; мазок отменён."); return
-	if _experiment_stroke:
-		_process_experiment_stroke()
-		return
 	if job == null and not queue.is_empty():
-		var sample := queue.pop_front()
+		var sample: Dictionary = queue.pop_front()
 		_job_queued_usec = int(sample.get("queued_usec",0))
 		if _trace.recording: _trace.job_wait(Time.get_ticks_usec()-int(sample.get("queued_usec",Time.get_ticks_usec())))
 		var setup_started := Time.get_ticks_usec() if _trace.recording else 0
@@ -5610,56 +6003,6 @@ func _process(_elapsed: float) -> void:
 		if job.done: job = null; _job_queued_usec = 0
 	if released and job == null and queue.is_empty():
 		_finish_stroke()
-
-func _process_experiment_stroke() -> void:
-	if _experiment == null:
-		cancel_stroke()
-		return
-	_experiment.ensure_ground_hidden()
-	if not _experiment_baking:
-		var input_started := Time.get_ticks_usec()
-		while not queue.is_empty() and Time.get_ticks_usec() - input_started < BRUSH_STEP_BUDGET_USEC:
-			var sample := queue.pop_front()
-			if _trace.recording:
-				_trace.job_wait(Time.get_ticks_usec()-int(sample.get("queued_usec",Time.get_ticks_usec())))
-				_trace.job_step()
-			var result: Dictionary = _experiment.apply_sample(sample.from,sample.to)
-			if _trace.recording:
-				_trace.stage("experimental_height_eval",int(result.height_cpu_usec))
-				_trace.stage("experimental_gpu_preview_upload",int(result.upload_cpu_usec))
-		if released and queue.is_empty():
-			_experiment.begin_bake()
-			_experiment_baking = true
-			if _trace.recording: _trace.milestone("experimental_bake_started")
-	if not _experiment_baking: return
-	var bake_started := Time.get_ticks_usec()
-	var changes: Dictionary = _experiment.bake_step(baseline,BRUSH_STEP_BUDGET_USEC)
-	if _trace.recording:
-		_trace.stage("experimental_dirty_bake",maxi(0,Time.get_ticks_usec()-bake_started-_experiment.last_bake_preview_sync_usec))
-		if _experiment.last_bake_preview_sync_usec > 0:
-			_trace.stage("experimental_post_bake_preview_sync",_experiment.last_bake_preview_sync_usec)
-	if not changes.is_empty():
-		_apply_batch(changes,false)
-		for index in changes: _experiment_dirty_indices[index] = true
-	if not _experiment.bake_done(): return
-	_experiment_baking = false
-	if _trace.recording: _trace.milestone("experimental_bake_finished")
-	if not _experiment_dirty_indices.is_empty():
-		var notify_started := Time.get_ticks_usec() if _trace.recording else 0
-		entry.resource.notify_geometry_changed(PackedInt32Array(_experiment_dirty_indices.keys()))
-		if _trace.recording: _trace.stage("notify_and_queue_projection",Time.get_ticks_usec()-notify_started)
-		_experiment_waiting_exact = true
-		_experiment_settle_frames = 0
-	elif not _experiment_waiting_exact:
-		_experiment.end_visual()
-	_finish_stroke()
-	_experiment_stroke = false
-	if _experiment_waiting_exact:
-		_set_busy(true)
-		_status("Landscape V2: можно рисовать следующий мазок; точная Surface и физика догоняют preview.")
-	else:
-		_status("Landscape V2: мазок ничего не изменил.")
-	_experiment_dirty_indices.clear()
 
 func _finish_stroke() -> void:
 	var prepare_started := Time.get_ticks_usec() if _trace.recording else 0
@@ -5707,17 +6050,13 @@ func cancel_stroke() -> void:
 		sessions.changed.emit()
 		_update_overlay()
 		return
-	var had_experiment := _experiment_stroke or _experiment_waiting_exact
-	var keep_exact_preview := _experiment_waiting_exact or (dragging and _experiment_stroke and not _experiment_dirty_indices.is_empty())
 	if dragging and _trace.recording: _trace.cancel()
-	if keep_exact_preview: _experiment_waiting_exact = true
 	_set_busy(false)
 	if not grab.is_empty():
 		for field in Sessions.FIELDS: entry.resource.set(field,EmberVoxelModelResource.copy_authoring_value(grab.baseline.get(field)))
 		entry.resource.notify_geometry_changed(PackedInt32Array())
 		grab.clear()
 	if dragging and not entry.is_empty() and baseline != null:
-		if _experiment_stroke and _experiment != null: _experiment.cancel_stroke()
 		var channels := delta.duplicate(true)
 		channels.erase("__sizes")
 		if not channels.is_empty(): actions._apply_delta(entry.resource,delta,false,PackedInt32Array(delta.get("voxels",delta.get("surface_fill_levels",{})).keys()))
@@ -5730,18 +6069,6 @@ func cancel_stroke() -> void:
 	released = false
 	baseline = null
 	delta.clear()
-	if had_experiment:
-		_experiment_stroke = false
-		_experiment_baking = false
-		_experiment_dirty_indices.clear()
-		if keep_exact_preview:
-			_experiment_settle_frames = 0
-			_set_busy(true)
-			_status("Мазок отменён; можно продолжать рисовать, точная Surface догоняет preview.")
-		else:
-			if _experiment != null: _experiment.end_visual()
-			_experiment_waiting_exact = false
-			call_deferred("_restart_experiment_after_history")
 
 func _begin_grab(position: Vector2) -> void:
 	if entry.is_empty() or entry.object_session == null:
@@ -5879,14 +6206,7 @@ func _road_branch_anchor(point: Vector2) -> Dictionary:
 	if index < 0 or point.x < 0.0:
 		return {}
 	var host: Dictionary = plan.regions[index]
-	var axis := TerrainPlan.Influence.path_curve(host.points_m)
-	var station := axis.get_closest_offset(point)
-	var anchor := axis.sample_baked(station)
-	var length := axis.get_baked_length()
-	var margin := maxf(1.0, float(host.parameters.width_m) * 0.5)
-	if anchor.distance_to(point) > margin + 0.3 or station < margin or station > length - margin:
-		return {}
-	return {"point": anchor, "host": host.id, "fraction": station / length}
+	return TerrainPlan.Influence.road_branch_anchor(host, point)
 
 
 func _forward_plan_path(event: InputEvent) -> int:
@@ -5964,21 +6284,25 @@ func _draw_plan_path(overlay: Control, points: PackedVector2Array, color: Color,
 	if cached.get("points") != points:
 		cached = {"points":points.duplicate(),"samples":TerrainPlan.Influence.path_curve(points).get_baked_points()}; _path_draw_cache[cache_key] = cached
 	var pixels := PackedVector2Array()
-	for point: Vector2 in cached.samples:
+	var surface_guide: bool = is_instance_valid(_plan_surface_overlay) and _plan_surface_paths.has(cache_key)
+	var samples: PackedVector2Array = cached.samples
+	if surface_guide: samples = samples.slice(maxi(0, samples.size() - 4)) if direction else PackedVector2Array()
+	for point: Vector2 in samples:
 		var cell := Vector2i(point*16.0)
 		if not entry.resource.has_column(cell.x,cell.y): continue
 		var index: int = entry.resource.column_index(cell.x,cell.y)
 		var height: int = maxi(entry.resource.column_value("heights",index),entry.resource.column_value("water_levels",index))+entry.resource.origin_y
-		var world := _path_surface_world(point, support) if is_instance_valid(support) else map._visual_surface_projection.to_global(Vector3(point.x*16.0,height+0.15,point.y*16.0))
+		var world := _path_surface_world(point, support)
 		if not world.is_finite(): continue
 		if camera.is_position_behind(world): pixels.clear(); break
 		pixels.append(camera.unproject_position(world))
 	if pixels.size() >= 2:
-		overlay.draw_polyline(pixels,color,3,true)
+		if not surface_guide: overlay.draw_polyline(pixels,color,3,true)
 		if direction:
 			var last := pixels[-1]; var dir := (last-pixels[maxi(0,pixels.size()-4)]).normalized()
 			overlay.draw_line(last,last-dir.rotated(0.55)*12,color,2,true); overlay.draw_line(last,last-dir.rotated(-0.55)*12,color,2,true)
 	for point in points:
+		if surface_guide: break
 		var cell := Vector2i(point*16.0)
 		if not entry.resource.has_column(cell.x,cell.y): continue
 		var index: int = entry.resource.column_index(cell.x,cell.y)
@@ -6179,8 +6503,8 @@ func _find_plot_finish_piece(pixel: Vector2) -> Dictionary:
 	for piece in props.get_children():
 		if piece is not Node3D or piece.get_meta(Plot.META, "") != _plan_selected_id or int(piece.get_meta(Plot.LEVEL_META, 0)) != _plot_level:
 			continue
-		for group in [Plot.FINISH_SURFACE, Plot.FINISH_FRAME, Plot.FINISH_DOOR]:
-			for part in Plot.finish_parts(piece, group):
+		for group in [Plot.FINISH_SURFACE, Plot.FINISH_FRAME, Plot.FINISH_DOOR, Plot.FINISH_SHUTTERS, Plot.FINISH_PLANTER]:
+			for part in Plot.finish_pick_parts(piece, group):
 				var inverse := part.global_transform.affine_inverse()
 				var local_origin := inverse * origin
 				var local_ray := inverse.basis * ray
@@ -6287,6 +6611,61 @@ func _plot_point_pixel(point: Vector2) -> Vector2:
 	return Vector2.INF if camera.is_position_behind(world) else camera.unproject_position(world)
 
 
+func _plot_house_placement(region: Dictionary, point: Vector2) -> Dictionary:
+	var turn := _plot_house_front_turn if region.has("plot_frame") else 0.0
+	return Plot.house_placement(_plot_house_envelope, region, point, turn)
+
+
+func _draw_plot_house(overlay: Control, region: Dictionary) -> void:
+	if not _plot_cursor.is_finite() or not _plot_house_envelope.has_volume():
+		return
+	var props := map.get_node_or_null("Props") as Node3D
+	var projection := map._visual_surface_projection as EmberTerrainPilotProjection
+	if props == null or not is_instance_valid(projection):
+		return
+	var ground := _plot_ground(_plot_cursor, props)
+	if not ground.is_finite():
+		return
+	var placement := _plot_house_placement(region, _plot_cursor)
+	if _plot_tool == "plot_house_editable":
+		var support := Plot.house_ground_y(_plot_house_settings,Transform2D(-float(placement.yaw),_plot_cursor),
+			_plot_ground.bind(props),ground.y,map.imported_tile_size)
+		if is_finite(support): ground.y = support
+		else: placement.fits = false
+	var color := Color("88e5ca") if placement.fits else Color("ff927f")
+	var bottom := PackedVector2Array()
+	var top := PackedVector2Array()
+	var tile := map.imported_tile_size
+	for corner: Vector2 in placement.corners:
+		var base := _plot_grid_world(projection, props, corner, ground.y + _plot_house_envelope.position.y * tile)
+		var roof := base + props.global_basis.y * _plot_house_envelope.size.y * tile
+		if camera.is_position_behind(base) or camera.is_position_behind(roof):
+			return
+		bottom.append(camera.unproject_position(base))
+		top.append(camera.unproject_position(roof))
+	for index in 4:
+		var next := (index + 1) % 4
+		overlay.draw_line(bottom[index], bottom[next], color, 2.0, true)
+		overlay.draw_line(top[index], top[next], color, 2.0, true)
+		overlay.draw_line(bottom[index], top[index], color, 2.0, true)
+	if placement.fits and region.has("plot_frame") and _plot_house_door.is_finite():
+		var frame := TerrainPlan.Influence.plot_frame(region)
+		var door := frame.affine_inverse() * _plot_cursor + _plot_house_door.rotated(_plot_house_front_turn)
+		var frontage := Vector2(door.x, TerrainPlan.Influence.plot_rect(region).position.y)
+		var start := _plot_point_pixel(frame * door)
+		var finish := _plot_point_pixel(frame * frontage)
+		if start.is_finite() and finish.is_finite():
+			overlay.draw_dashed_line(start, finish, color, 2.0, 7.0)
+			overlay.draw_circle(start, 4.0, color)
+	var size := _plot_house_envelope.size
+	var caption := "%.2f × %.2f × %.2f м" % [size.x, size.z, size.y]
+	if _plot_house_floors > 0:
+		caption += " · Этажей %d" % _plot_house_floors
+	if not placement.fits:
+		caption += " · Вне участка"
+	overlay.draw_string(ThemeDB.fallback_font, top[0] + Vector2(4, -8), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
+
+
 func _draw_plot_grid(overlay: Control, region: Dictionary) -> void:
 	if not is_instance_valid(_plan_panel) or not _plan_panel.visible or not _plan_panel._buttons.plot_grid.button_pressed:
 		return
@@ -6295,6 +6674,8 @@ func _draw_plot_grid(overlay: Control, region: Dictionary) -> void:
 	if props == null or not is_instance_valid(projection) or not is_instance_valid(camera):
 		return
 	var level: int = _plan_panel._buttons.plot_level.selected
+	if level == 0 and is_instance_valid(_plan_surface_overlay):
+		return # The ground grid, including near-cursor quarter metres, is a surface pass.
 	var bounds := TerrainPlan.Influence.plot_rect(region)
 	var frame := TerrainPlan.Influence.plot_frame(region)
 	var origin := Plot.level_origin(props, _plan_selected_id, map.imported_tile_size)
@@ -6606,6 +6987,8 @@ func _draw_terrain_plan(overlay: Control) -> bool:
 			plot_outline = true
 			if _plan_drag.is_empty() and _plan_selection.is_empty():
 				_draw_plot_grid(overlay, region)
+				if _plot_tool in ["plot_house", "plot_house_editable"]:
+					_draw_plot_house(overlay, region)
 				if _plot_tool == "plot_round_corner":
 					_draw_plot_corner(overlay, region)
 				if _plot_follow_floor:
@@ -6622,7 +7005,8 @@ func _draw_terrain_plan(overlay: Control) -> bool:
 				if not pixel.is_finite():pixels.clear();break
 				pixels.append(pixel)
 			if pixels.size()==4:
-				pixels.append(pixels[0]);overlay.draw_polyline(pixels,color,2.5 if selected else 1.5,true)
+				if not is_instance_valid(_plan_surface_overlay):
+					var outline := pixels.duplicate(); outline.append(outline[0]); overlay.draw_polyline(outline,color,2.5 if selected else 1.5,true)
 				overlay.draw_string(ThemeDB.fallback_font,pixels[0]+Vector2(4,-7),region.name,HORIZONTAL_ALIGNMENT_LEFT,-1,14,color)
 		if not selected or not _plan_selection.is_empty():continue
 		if _plan_point_mode=="translate":
@@ -6656,6 +7040,7 @@ func _draw_terrain_plan(overlay: Control) -> bool:
 	return plot_outline
 
 func draw_overlay(overlay: Control) -> void:
+	_sync_plan_surface()
 	if not active or not is_instance_valid(camera): return
 	if _section_mode:
 		_draw_section_selection(overlay)
@@ -6663,7 +7048,7 @@ func draw_overlay(overlay: Control) -> void:
 	if _compact_active():
 		var plot_outline := _draw_terrain_plan(overlay)
 		var selected_rect := region_preview if selecting and region_preview.has_area() else edit_region
-		if selected_rect.has_area() and (selecting or not plot_outline or not _plan_map_active()):
+		if not is_instance_valid(_plan_surface_overlay) and selected_rect.has_area() and (selecting or not plot_outline or not _plan_map_active()):
 			var outline := PackedVector2Array()
 			for corner in [selected_rect.position,Vector2i(selected_rect.end.x,selected_rect.position.y),selected_rect.end,Vector2i(selected_rect.position.x,selected_rect.end.y),selected_rect.position]:
 				var frame_point := _region_frame()*Vector3(corner.x,_region_height(),corner.y)
@@ -6740,7 +7125,7 @@ func draw_overlay(overlay: Control) -> void:
 			var z := floori(local.z*density)
 			var size: Vector3i = entry.resource.grid_size()
 			if x >= 0 and z >= 0 and x < size.x and z < size.z:
-				var top := int(_experiment.field.heights[x+z*size.x])-1 if _experiment_stroke and _experiment != null else Model._top_filled_y(entry.resource.voxels,size,x,z)
+				var top := Model._top_filled_y(entry.resource.voxels,size,x,z)
 				if top >= 0: local.y = float(top+1)/density+0.02
 		var world := frame*local
 		if camera.is_position_behind(world): return
@@ -6848,6 +7233,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: cancel_stroke()
 
 func _exit_tree() -> void:
+	_close_world_diagnostic_view()
+	if is_instance_valid(_plan_surface_overlay): _plan_surface_overlay.clear()
 	_panel_host.release()
 	clear_terrain_generation_preview()
 	if is_instance_valid(_plan_panel): _plan_panel.queue_free()
@@ -6858,14 +7245,13 @@ func _exit_tree() -> void:
 	if is_instance_valid(library_favorites_panel): library_favorites_panel.queue_free()
 	_set_working_water(false)
 	cancel_stroke()
-	_clear_experiment()
 	if is_instance_valid(material_pattern_dialog) and material_pattern_dialog.get_parent() == null: material_pattern_dialog.free()
 	for retired in _smooth_retired:WorkerThreadPool.wait_for_task_completion(retired.task_id)
 	_smooth_retired.clear()
 	sessions.release()
 
 
-# Coast uses the existing plan command/history and 2D overlay. Drag only moves
+# Coast uses the existing plan command/history and surface guides. Drag only moves
 # the editor's temporary line; validation and a single Undo happen on release.
 func _plan_map_active()->bool:
 	return _plan_selection.is_empty() and is_instance_valid(_plan_panel) and _plan_panel.visible and is_instance_valid(_terrain_workspace) and _terrain_workspace.visible and _plan_target!=null and _plan_target.get_ref()==map
@@ -6913,13 +7299,15 @@ func _sync_plan_context()->void:
 	_generation_panel.set_pending("Контур изменён. Обнови предпросмотр.")
 
 func _plan_handle_world(point:Vector2)->Vector3:
-	if entry.is_empty() or not is_instance_valid(map):return Vector3.INF
-	var source:EmberTerrainPilotResource=entry.resource
-	var cell:=Vector2i(clampi(floori(point.x*16),0,source.width-1),clampi(floori(point.y*16),0,source.depth-1))
-	if not source.has_column(cell.x,cell.y):return Vector3.INF
-	var index:=source.column_index(cell.x,cell.y)
-	var height:=maxi(source.column_value("heights",index),source.column_value("water_levels",index))+source.origin_y
-	return map._visual_surface_projection.to_global(Vector3(point.x*16.0,height+2,point.y*16.0))
+	var world := _path_surface_world(point)
+	if world.is_finite(): return world
+	if entry.is_empty() or not is_instance_valid(map): return Vector3.INF
+	var source: EmberTerrainPilotResource = entry.resource
+	var near_edge := point.clamp(Vector2.ONE * .0001, Vector2(source.width, source.depth) / 16.0 - Vector2.ONE * .0001)
+	world = _path_surface_world(near_edge)
+	if not world.is_finite(): return world
+	var local: Vector3 = map._visual_surface_projection.to_local(world)
+	return map._visual_surface_projection.to_global(Vector3(point.x * 16.0, local.y, point.y * 16.0))
 
 func _plan_point_pixel(point:Vector2)->Vector2:
 	if not is_instance_valid(camera):return Vector2.INF
@@ -7008,6 +7396,7 @@ func commit_plan_shape(target:EmberMapLoader,id:String,shape:Dictionary)->String
 		if next.regions[index].has("plot_frame"):
 			next.regions[index].plot_frame = shape.plot_frame
 			next.regions[index].plot_size_m = shape.plot_size_m
+			if shape.has("plot_outline_m"): next.regions[index].plot_outline_m = shape.plot_outline_m
 	return commit_terrain_plan(target,next)
 
 func commit_plan_points(target:EmberMapLoader,id:String,points:PackedVector2Array)->String:

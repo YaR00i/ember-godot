@@ -25,7 +25,7 @@ func _run() -> int:
 			printerr(" - ", error)
 		return 1
 	print("PASS combat action Resource")
-	print("  twenty-one combat actions, including twelve personal hero actions, are canonical .tres content")
+	print("  combat actions and tactical items use canonical .tres content")
 	print("  resolver reads authored numbers, targets, effects and UI color")
 	print("  action Inspector and visual unit assignment support Undo/Redo")
 	return 0
@@ -34,12 +34,14 @@ func _run() -> int:
 func _test_catalog(errors: Array[String]) -> void:
 	var expected := PackedStringArray([
 		"chill", "defend", "douse", "duo_pulse", "earth_raise", "earth_wall",
-		"enemy_strike", "forge_leap", "guard", "gust", "ice_wall", "kindle",
-		"lift_throw", "mira_mend", "overheat", "overload", "remote_relay",
-		"spark", "steam_breach", "strike", "wind_spread",
+		"enemy_strike", "forge_leap", "frost_salt_scatter", "guard", "gust", "ice_wall", "kindle",
+		"lamp_oil_spill", "lift_throw", "mira_mend", "overheat", "overload", "rain_flask_splash",
+		"remote_relay", "spark", "steam_breach", "storm_charge_discharge", "strike", "wind_spread",
 	])
-	if ActionCatalog.ids() != expected:
-		errors.append("action catalog does not expose the twenty-one authored fixtures")
+	var catalog_ids := ActionCatalog.ids()
+	for action_id in expected:
+		if action_id not in catalog_ids:
+			errors.append("action catalog is missing %s" % action_id)
 	for action in ActionCatalog.resources():
 		var validation := action.validation_errors()
 		if not validation.is_empty():

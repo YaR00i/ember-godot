@@ -1,0 +1,20 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Лоток, лёд и мост"
+document = {
+"nodes": [
+{"id": "water", "kind": "lever", "label": "Рычаг воды", "position": Vector2(40, 40)},
+{"id": "cold", "kind": "lever", "label": "Рычаг холода", "position": Vector2(40, 240)},
+{"id": "tray", "kind": "elemental_tray", "label": "Лоток", "position": Vector2(350, 120)},
+{"id": "bridge", "kind": "drive", "label": "Мост", "position": Vector2(710, 120), "seconds": 0.8, "template_requirements": {"stop": 1}}
+],
+"links": [
+{"from": "water", "to": "tray", "port": 0},
+{"from": "cold", "to": "tray", "port": 1},
+{"from": "tray", "to": "bridge", "port": 0}
+]
+}

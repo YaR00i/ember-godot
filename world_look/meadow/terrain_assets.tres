@@ -1,0 +1,337 @@
+[gd_resource type="Terrain3DAssets" format=3 uid="uid://fxnefoa0xtq3"]
+
+[ext_resource type="Shader" uid="uid://dk0jn05cx30eq" path="res://world_look/meadow/island_grass.gdshader" id="1_h8v6f"]
+[ext_resource type="PackedScene" path="res://world_look/brush_grass.tscn" id="2_ev1i4"]
+[ext_resource type="PackedScene" path="res://world_look/flowers.tscn" id="3_po2y6"]
+[ext_resource type="PackedScene" path="res://world_look/narrow_leaves.tscn" id="4_lwyfm"]
+[ext_resource type="PackedScene" path="res://world_look/quarry_tall_grass.tscn" id="5_scnrd"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/meadow_per_tuft.tscn" id="6_76yl3"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/daisies.tscn" id="7_sa2hy"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/buttercups.tscn" id="8_lxcx2"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/lilac.tscn" id="9_dw21a"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/wheat.tscn" id="10_30sr7"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/rising_blades.tscn" id="11_5ta88"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/clover.tscn" id="12_fc1w0"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/ripe_wheat.tscn" id="13_cfgyk"]
+[ext_resource type="Texture2D" path="res://world_look/quarry_meadow_albedo.res" id="14_d3ex6"]
+[ext_resource type="Texture2D" path="res://world_look/neutral_ground_normal.res" id="15_syfsh"]
+[ext_resource type="Texture2D" uid="uid://b17xkpmetbr7n" path="res://ember_assets/sand-albedo-height.png" id="16_gtev3"]
+[ext_resource type="Terrain3DTextureAsset" uid="uid://bolg5frq51rkf" path="res://world_look/terrain_rock.tres" id="17_ht01w"]
+[ext_resource type="Terrain3DTextureAsset" uid="uid://c5p83bftlqfku" path="res://world_look/terrain_soil.tres" id="18_12162"]
+[ext_resource type="Texture2D" uid="uid://g03sie665rod" path="res://ember_assets/grass-albedo-height.png" id="19_pydj3"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/warm_soil_albedo.res" id="24_35af3"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/warm_soil_normal.res" id="25_rdypg"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/grass_calm_drawn_albedo.res" id="26_177ei"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/wheat_calm_drawn_albedo.res" id="27_oq044"]
+[ext_resource type="Shader" uid="uid://ds8olwamvqbb4" path="res://world_look/meadow/grass_zones.gdshader" id="28_meadow_zones"]
+[ext_resource type="Material" path="res://world_look/meadow/clover_material.tres" id="29_clover_color"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_b4x0v"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Луговая трава"
+render_priority = 0
+shader = ExtResource("1_h8v6f")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.2, 1.75)
+shader_parameter/tuft_height = 0.27
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.0
+shader_parameter/grass_sun_sheen = 0.0
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_6v8tt"]
+name = "Луговая трава"
+scene_file = ExtResource("2_ev1i4")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_b4x0v")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_20we2"]
+name = "Луговые цветы"
+id = 1
+scene_file = ExtResource("3_po2y6")
+density = 10.0
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_53yha"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Узкая трава"
+render_priority = 0
+shader = ExtResource("1_h8v6f")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1, 1)
+shader_parameter/tuft_height = 0.27
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.0
+shader_parameter/grass_sun_sheen = 0.0
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_narrow"]
+name = "Узкая трава"
+id = 2
+scene_file = ExtResource("4_lwyfm")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_53yha")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_dpbgr"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Высокая трава"
+render_priority = 0
+shader = ExtResource("1_h8v6f")
+shader_parameter/grass_tint = Color(0.462, 0.606, 0.257, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1, 1.28)
+shader_parameter/tuft_height = 0.6439
+shader_parameter/grass_style = 2
+shader_parameter/grass_detail = 0.23
+shader_parameter/grass_sun_sheen = 0.7
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_quarry_tall"]
+name = "Высокая трава"
+id = 3
+scene_file = ExtResource("5_scnrd")
+density = 6.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_dpbgr")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_hwriu"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Низкий сплошной луг"
+render_priority = 0
+shader = ExtResource("28_meadow_zones")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.2, 1.75)
+shader_parameter/tuft_height = 0.238
+shader_parameter/grass_style = 2
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_blade_detail = 0.32
+shader_parameter/meadow_thinning_range = Vector2(36, 126)
+shader_parameter/meadow_shared_lod_light = true
+shader_parameter/meadow_tuft_transition = Vector2(39, 69)
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_ok7mu"]
+name = "Низкий сплошной луг"
+id = 4
+scene_file = ExtResource("6_76yl3")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_hwriu")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 154.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_b56sl"]
+name = "Ромашки · широкие лепестки"
+id = 5
+scene_file = ExtResource("7_sa2hy")
+density = 1.35
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_4rfwp"]
+name = "Лютики · золотые чашечки"
+id = 6
+scene_file = ExtResource("8_lxcx2")
+density = 1.4
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_nqkfy"]
+name = "Сиреневые соцветия"
+id = 7
+scene_file = ExtResource("9_dw21a")
+density = 1.1
+cast_shadows = 0
+last_lod = 1
+last_shadow_lod = 0
+lod0_range = 43.0
+lod1_range = 67.0
+fade_margin = 6.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_vag2m"]
+name = "Колосья · золотистые"
+id = 8
+scene_file = ExtResource("10_30sr7")
+density = 1.25
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jxn8d"]
+resource_local_to_scene = true
+resource_name = "Луговой ветер · Трава · средняя"
+render_priority = 0
+shader = ExtResource("28_meadow_zones")
+shader_parameter/grass_tint = Color(0.3898, 0.5515, 0.251, 1)
+shader_parameter/tuft_width = 1.0
+shader_parameter/tuft_spread = Vector2(1.05, 1.44)
+shader_parameter/tuft_height = 0.4
+shader_parameter/grass_style = 2
+shader_parameter/_terrain_colors_bound = false
+shader_parameter/_terrain_region_map = PackedInt32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/_terrain_region_size = 256.0
+shader_parameter/_terrain_vertex_spacing = 1.0
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_blade_detail = 0.0
+shader_parameter/meadow_thinning_range = Vector2(0, 0)
+shader_parameter/meadow_shared_lod_light = false
+shader_parameter/meadow_tuft_transition = Vector2(0, 0)
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_1wq4m"]
+name = "Трава · средняя"
+id = 9
+scene_file = ExtResource("11_5ta88")
+density = 6.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_jxn8d")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 55.0
+fade_margin = 6.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_85gl4"]
+name = "Клевер · низкий"
+id = 10
+scene_file = ExtResource("12_fc1w0")
+density = 2.4
+cast_shadows = 0
+material_override = ExtResource("29_clover_color")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 55.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_qtcab"]
+name = "Пшеница · спелое поле"
+id = 11
+scene_file = ExtResource("13_cfgyk")
+density = 5.4
+cast_shadows = 0
+last_lod = 1
+last_shadow_lod = 0
+lod0_range = 44.0
+lod1_range = 70.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_enmev"]
+name = "Луг · гладкий"
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("14_d3ex6")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_b0fls"]
+name = "Ember shore"
+id = 1
+albedo_texture = ExtResource("16_gtev3")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 1.1111112
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_quarry_textured"]
+name = "Луг · фактурный"
+id = 4
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("19_pydj3")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_px6db"]
+name = "Луг · свежий"
+id = 5
+albedo_color = Color(0.98, 0.92, 1.05, 1)
+albedo_texture = ExtResource("19_pydj3")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_uvqxs"]
+name = "Луг · сухой"
+id = 6
+albedo_color = Color(1.1, 0.95, 1.04, 1)
+albedo_texture = ExtResource("19_pydj3")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_shvkj"]
+name = "Пашня · тёплая"
+id = 7
+albedo_texture = ExtResource("24_35af3")
+normal_texture = ExtResource("25_rdypg")
+normal_depth = 0.95
+uv_scale = 0.36
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_oyc5y"]
+name = "Луг · рисованные травинки"
+id = 8
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("26_177ei")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_6tmy6"]
+name = "Пашня · рисованные колосья"
+id = 9
+albedo_texture = ExtResource("27_oq044")
+normal_texture = ExtResource("15_syfsh")
+uv_scale = 0.32
+
+[resource]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_6v8tt"), SubResource("Terrain3DMeshAsset_20we2"), SubResource("Terrain3DMeshAsset_narrow"), SubResource("Terrain3DMeshAsset_quarry_tall"), SubResource("Terrain3DMeshAsset_ok7mu"), SubResource("Terrain3DMeshAsset_b56sl"), SubResource("Terrain3DMeshAsset_4rfwp"), SubResource("Terrain3DMeshAsset_nqkfy"), SubResource("Terrain3DMeshAsset_vag2m"), SubResource("Terrain3DMeshAsset_1wq4m"), SubResource("Terrain3DMeshAsset_85gl4"), SubResource("Terrain3DMeshAsset_qtcab")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_enmev"), SubResource("Terrain3DTextureAsset_b0fls"), ExtResource("17_ht01w"), ExtResource("18_12162"), SubResource("Terrain3DTextureAsset_quarry_textured"), SubResource("Terrain3DTextureAsset_px6db"), SubResource("Terrain3DTextureAsset_uvqxs"), SubResource("Terrain3DTextureAsset_shvkj"), SubResource("Terrain3DTextureAsset_oyc5y"), SubResource("Terrain3DTextureAsset_6tmy6")])
+resource_local_to_scene = true
+resource_name = "Остров · рисованный луг и пашня"

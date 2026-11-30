@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/detailed_berry_bush_study/source.res" id="detail"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/detailed_berry_bush_study/lod.res" id="far"]
+
+[node name="DetailedBerryBushStudy" type="Node3D"]
+metadata/ember_import_source = "res://prefabs/voxels/vox_forest_berry_bush.tscn"
+
+[node name="MeshLOD0" type="MeshInstance3D" parent="."]
+position = Vector3(0.086, 0.011, -0.006)
+scale = Vector3(0.733, 0.733, 0.733)
+mesh = ExtResource("detail")
+visibility_range_end = 52.0
+
+[node name="MeshLOD1" type="MeshInstance3D" parent="."]
+position = Vector3(0.086, 0.011, -0.006)
+scale = Vector3(0.733, 0.733, 0.733)
+mesh = ExtResource("far")
+visibility_range_begin = 52.0

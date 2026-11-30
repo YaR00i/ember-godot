@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_day2_anomaly"
+document = {
+  "id": "chapter1_day2_anomaly",
+  "nameRu": "Первый сбой",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Кай",
+      "textRu": "У тебя тоже на миг всё стало угловатым?",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "Да. Кристаллы и стена, будто на миг стали из кубиков. Кай, пойдём домой, пока не поднялась вода.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

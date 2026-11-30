@@ -6,6 +6,7 @@ const SOCKET_PATH := "res://scenes/props/mira_back_weapon_socket.tscn"
 const LIBRARY_PATH := "res://assets/local_characters/hoshi/mira_motion_editable.tres"
 const StaffPoses = preload("res://scripts/ember_mira_staff_poses.gd")
 const MotionControls = preload("res://scripts/ember_mira_motion_controls.gd")
+const STAFF_SCENE := preload("res://scenes/props/ember_mira_trial_staff.tscn")
 # Staff geometry center in weapon-local coordinates. The saved socket still uses
 # the weapon origin expected by the runtime and the grip animations.
 const STAFF_PIVOT := Vector3(-0.067, -0.018, 0.39)
@@ -34,6 +35,34 @@ var _cable_preview: MeshInstance3D
 var _cable_preview_wrist: Transform3D
 var _cable_preview_active := false
 var _cable_preview_knees := {}
+var _preview_grip_target: Marker3D
+var _preview_grip_staff: Node3D
+var _preview_grip_skeleton: Skeleton3D
+var _preview_grip_hand := -1
+var _preview_grip_weight := 0.0
+
+static func build_preview(host: Node3D, model: Node3D, skeleton: Skeleton3D, motion: AnimationPlayer) -> void:
+	var workshop := new()
+	host.add_child(workshop)
+	workshop.add_child(model)
+	var staff := STAFF_SCENE.instantiate() as Node3D
+	model.add_child(staff)
+	MotionControls.install_grip_rig(model, skeleton, staff)
+	var socket := Marker3D.new()
+	workshop.add_child(socket)
+	workshop.player_path = workshop.get_path_to(motion)
+	workshop.skeleton_path = workshop.get_path_to(skeleton)
+	workshop.socket_path = workshop.get_path_to(socket)
+	workshop.staff_path = workshop.get_path_to(staff)
+	workshop.chest_bone = int(model.get_meta("hoshi_bones").chest)
+	workshop._install_preview_grip(skeleton, staff)
+	workshop.reload_socket()
+	workshop.reload_staff_poses()
+
+	var controls := MotionControls.new()
+	controls.name = String(MotionControls.CHANNELS)
+	motion.get_node(motion.root_node).add_child(controls)
+	motion.mixer_applied.connect(workshop._sync_stowed_staff)
 
 func _ready() -> void:
 	process_priority = 50
@@ -59,6 +88,34 @@ func _ready() -> void:
 func _process(_dt: float) -> void:
 	_sync_stowed_staff()
 
+func _install_preview_grip(skeleton: Skeleton3D, staff: Node3D) -> void:
+	if is_instance_valid(_preview_grip_target): return
+	_preview_grip_skeleton = skeleton
+	_preview_grip_staff = staff
+	var avatar := staff.get_parent() as Node3D
+	_preview_grip_hand = int(avatar.get_meta("hoshi_bones").rightHand)
+	_preview_grip_target = Marker3D.new()
+	_preview_grip_target.name = "PreviewRightGripTarget"
+	avatar.add_child(_preview_grip_target)
+	skeleton.skeleton_updated.connect(_sync_preview_grip)
+
+
+func _stage_preview_grip(wrist: Marker3D, weight: float) -> void:
+	_preview_grip_weight = weight if staff_poses != null else 0.0
+	if _preview_grip_weight > 0.0:
+		_preview_grip_target.global_transform = wrist.global_transform
+		MotionControls.set_right_grip_target(_preview_grip_skeleton, _preview_grip_target)
+	else:
+		MotionControls.set_right_grip_target(_preview_grip_skeleton, wrist)
+
+
+func _sync_preview_grip() -> void:
+	if _preview_grip_weight <= 0.0 or staff_poses == null: return
+	var skeleton := _preview_grip_skeleton
+	var hand := skeleton.global_transform * skeleton.get_bone_global_pose(_preview_grip_hand)
+	staff_poses.hold_in_right_palm(_preview_grip_staff, hand, _preview_grip_weight)
+
+
 func _sync_stowed_staff() -> void:
 	var motion := get_node_or_null(player_path) as AnimationPlayer
 	var skeleton := get_node_or_null(skeleton_path) as Skeleton3D
@@ -66,6 +123,9 @@ func _sync_stowed_staff() -> void:
 	var staff := get_node_or_null(staff_path) as Node3D
 	if motion == null or skeleton == null or socket == null or staff == null or chest_bone < 0:
 		return
+	_install_preview_grip(skeleton, staff)
+	var clip := motion.get_animation(motion.assigned_animation) if motion.has_animation(motion.assigned_animation) else null
+	var clip_name: StringName = clip.get_meta(MotionControls.NATIVE_PREVIEW_CLIP, motion.assigned_animation) if clip != null else &""
 	var wrist := staff.get_node("RightGrip/Wrist") as Marker3D
 	var left_wrist := staff.get_node("LeftGripFrame/LeftGrip/Wrist") as Marker3D
 	if _door_preview_active:
@@ -81,7 +141,7 @@ func _sync_stowed_staff() -> void:
 		_cable_preview.hide()
 	if is_instance_valid(_crate_preview):
 		_crate_preview.hide()
-	if staff_pose_preview == 0 and motion.is_animation_active() and motion.assigned_animation == MotionControls.CABLE:
+	if staff_pose_preview == 0 and clip_name == MotionControls.CABLE:
 		var avatar := staff.get_parent() as Node3D
 		staff.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(chest_bone) * socket.transform.translated_local(-STAFF_PIVOT)
 		_door_preview_wrist = wrist.transform
@@ -97,7 +157,6 @@ func _sync_stowed_staff() -> void:
 		(avatar.get_node("LeftElbowHint") as Marker3D).position = Vector3(0.37, 1.09, -0.05)
 		for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
 			(skeleton.get_node(modifier_name) as SkeletonModifier3D).influence = 1.0
-		var clip := motion.get_animation(MotionControls.CABLE)
 		var tuck := MotionControls.weight(clip, &"hang_tuck", motion.current_animation_position / clip.length, 0.35)
 		var bones: Dictionary = avatar.get_meta("hoshi_bones")
 		for key in ["leftLowerLeg", "rightLowerLeg"]:
@@ -116,8 +175,9 @@ func _sync_stowed_staff() -> void:
 			_cable_preview.rotation.z = PI * 0.5
 			avatar.add_child(_cable_preview)
 		_cable_preview.show()
+		_stage_preview_grip(wrist, 0.0)
 		return
-	if staff_pose_preview == 0 and motion.is_animation_active() and motion.assigned_animation == MotionControls.DOOR:
+	if staff_pose_preview == 0 and clip_name == MotionControls.DOOR:
 		var avatar := staff.get_parent() as Node3D
 		staff.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(chest_bone) * socket.transform.translated_local(-STAFF_PIVOT)
 		_door_preview_wrist = wrist.transform
@@ -126,21 +186,22 @@ func _sync_stowed_staff() -> void:
 			Basis(Vector3.DOWN, Vector3.FORWARD, Vector3.RIGHT), Vector3(-0.16, 0.90, 0.30)
 		)
 		(avatar.get_node("RightElbowHint") as Marker3D).position = Vector3(-0.48, 0.81, 0.03)
-		var clip := motion.get_animation(MotionControls.DOOR)
 		var phase := motion.current_animation_position / clip.length
 		var grip := MotionControls.weight(clip, &"grip_weight", phase, phase)
 		for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
 			(skeleton.get_node(modifier_name) as SkeletonModifier3D).influence = grip if modifier_name.begins_with("Right") else 0.0
+		_stage_preview_grip(wrist, 0.0)
 		return
-	if staff_pose_preview == 0 and staff_poses != null and motion.is_animation_active() and motion.assigned_animation in MotionControls.ACTIONS.values():
-		_preview_crate_action(motion, skeleton, staff)
+	if staff_pose_preview == 0 and staff_poses != null and clip_name in MotionControls.ACTIONS.values():
+		_preview_crate_action(clip, clip_name, motion.current_animation_position, skeleton, staff)
+		_stage_preview_grip(wrist, 1.0)
 		return
-	if staff_pose_preview == 0 and staff_poses != null and motion.assigned_animation == StaffPoses.CAST:
-		staff_poses.apply_spell_pose(staff, skeleton, chest_bone, motion.get_animation(StaffPoses.CAST), motion.current_animation_position)
+	if staff_pose_preview == 0 and staff_poses != null and clip_name == StaffPoses.CAST:
+		staff_poses.apply_spell_pose(staff, skeleton, chest_bone, clip, motion.current_animation_position)
+		_stage_preview_grip(wrist, 1.0)
 		return
-	if staff_pose_preview == 0 and staff_poses != null and motion.is_animation_active() and motion.assigned_animation == MotionControls.DRAW:
+	if staff_pose_preview == 0 and staff_poses != null and clip_name == MotionControls.DRAW:
 		var avatar := staff.get_parent() as Node3D
-		var clip := motion.get_animation(MotionControls.DRAW)
 		var phase := motion.current_animation_position / clip.length
 		var chest := skeleton.global_transform * skeleton.get_bone_global_pose(chest_bone)
 		var holstered := avatar.global_transform.affine_inverse() * chest * socket.transform.translated_local(-STAFF_PIVOT)
@@ -152,6 +213,7 @@ func _sync_stowed_staff() -> void:
 		var grip := MotionControls.weight(clip, &"grip_weight", phase, phase)
 		for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
 			(skeleton.get_node(modifier_name) as SkeletonModifier3D).influence = grip if modifier_name.begins_with("Right") else 0.0
+		_stage_preview_grip(wrist, MotionControls.draw_lock_weight(clip, phase))
 		return
 	if staff_pose_preview != 0 and staff_poses != null and staff_poses.is_valid():
 		var avatar := staff.get_parent() as Node3D
@@ -161,18 +223,29 @@ func _sync_stowed_staff() -> void:
 		for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
 			var modifier := skeleton.get_node(modifier_name) as SkeletonModifier3D
 			modifier.influence = 1.0 if modifier_name.begins_with("Right") else 0.0
+		_stage_preview_grip(wrist, 1.0)
 		return
-	(staff.get_node("RightGrip/Wrist") as Marker3D).position.z = 0.0
-	if motion.assigned_animation.is_empty() or motion.assigned_animation.ends_with("_stowed"):
-		for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
-			(skeleton.get_node(modifier_name) as SkeletonModifier3D).influence = 0.0
-		staff.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(chest_bone) * socket.transform.translated_local(-STAFF_PIVOT)
+	wrist.position.z = 0.0
+	# Read legacy prop tracks from the source clip every time, including a paused
+	# frame. The last frame's mounted prop is never an IK target.
+	if clip != null and not clip.get_meta(&"ember_preview_staff_stowed", false):
+		var position := clip.find_track(^"MiraStaff", Animation.TYPE_POSITION_3D)
+		var rotation := clip.find_track(^"MiraStaff", Animation.TYPE_ROTATION_3D)
+		var grip_track := clip.find_track(^"Skeleton3D/RightGripIK:influence", Animation.TYPE_VALUE)
+		var time := motion.current_animation_position
+		var weight := float(clip.value_track_interpolate(grip_track, time)) if grip_track >= 0 else 0.0
+		if position >= 0 and rotation >= 0 and (weight > 0.0 or clip_name == &"staff_draw"):
+			staff.transform = Transform3D(Basis(clip.rotation_track_interpolate(rotation, time)), clip.position_track_interpolate(position, time))
+			_stage_preview_grip(wrist, weight)
+			return
+	for modifier_name in ["RightGripIK", "RightGripRotation", "LeftGripIK", "LeftGripRotation"]:
+		(skeleton.get_node(modifier_name) as SkeletonModifier3D).influence = 0.0
+	staff.global_transform = skeleton.global_transform * skeleton.get_bone_global_pose(chest_bone) * socket.transform.translated_local(-STAFF_PIVOT)
+	_stage_preview_grip(wrist, 0.0)
 
-func _preview_crate_action(motion: AnimationPlayer, skeleton: Skeleton3D, staff: Node3D) -> void:
+func _preview_crate_action(clip: Animation, name: StringName, seconds: float, skeleton: Skeleton3D, staff: Node3D) -> void:
 	var avatar := staff.get_parent() as Node3D
-	var name := motion.assigned_animation
-	var clip := motion.get_animation(name)
-	var phase := motion.current_animation_position / clip.length
+	var phase := seconds / clip.length
 	var travel := MotionControls.weight(clip, &"crate_travel", phase, phase)
 	var pose := staff_poses.staff_pose(staff_poses.chest_motion(avatar, skeleton, chest_bone), true)
 	if name == &"crate_throw":

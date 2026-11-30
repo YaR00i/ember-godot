@@ -29,6 +29,7 @@ func _run_and_quit() -> void:
 		progress.persistence_enabled = false
 		progress.restore_enabled = false
 		progress.reset_new_game()
+		progress.set_active_hero_ids(EmberPartyState.HERO_IDS, false)
 	var sandbox: Node3D = _setup.scene.instantiate()
 	root.add_child(sandbox)
 	await process_frame
@@ -62,9 +63,18 @@ func _run_and_quit() -> void:
 				var body := follower.get_node_or_null("Body") as MeshInstance3D
 				if body == null or not is_equal_approx((body.mesh as CapsuleMesh).height, HeroScale.height(hero_id, player.tile_size)):
 					errors.append("%s follower has wrong block scale" % hero_id)
-		var formation_targets := [followers.target_for(0), followers.target_for(1), followers.target_for(2)]
+		for frame in 24:
+			await physics_frame
+		# Exercise spacing on open ground, away from the compact fixture edges.
+		player.global_position = Vector3(32, 5, 32)
+		for frame in 12:
+			await physics_frame
+		followers.reset_to_leader()
+		var formation_targets: Array[Vector3] = []
+		for i in 3:
+			formation_targets.append(followers.target_for(i, formation_targets))
 		if formation_targets[0].distance_to(formation_targets[1]) < player.tile_size * 0.5:
-			errors.append("formation did not spread companions around the leader trail")
+			errors.append("formation did not spread companions around %s: %s" % [player.global_position, formation_targets])
 		var progress_signal_count := {"value": 0}
 		var count_progress_signal := func() -> void: progress_signal_count.value += 1
 		progress.progress_changed.connect(count_progress_signal)
@@ -88,7 +98,11 @@ func _run_and_quit() -> void:
 		tab_event.pressed = true
 		# This scene is mounted as a fixture rather than SceneTree.current_scene,
 		# so route the same event through its world-level input owner explicitly.
+		var from := player.global_position
+		var to: Vector3 = followers.get_node("PartyFollower_mira").global_position
 		sandbox.call("_input", tab_event)
+		if player.global_position != to or followers.get_node("PartyFollower_protagonist").global_position != from:
+			errors.append("Tab did not take over Mira at her position and leave Kai in place")
 		await process_frame
 		var protagonist_follower := followers.get_node_or_null("PartyFollower_protagonist") as Node3D
 		var mira_follower := followers.get_node_or_null("PartyFollower_mira") as Node3D
@@ -97,7 +111,7 @@ func _run_and_quit() -> void:
 		elif not is_equal_approx(player_shape.height, HeroScale.height("mira", player.tile_size)):
 			errors.append("Mira leader collision did not become 1.5 blocks high")
 		elif protagonist_follower == null or not protagonist_follower.visible or mira_follower == null or mira_follower.visible:
-			errors.append("Tab did not exchange the leader and follower models")
+			errors.append("Tab did not show the outgoing leader as a follower")
 		elif not str(player.call("_health_text")).begins_with("Мира"):
 			errors.append("live HUD did not change to the newly controlled hero")
 		var protagonist_hp := int(progress.party_member_view("protagonist").get("hp", 0))
@@ -129,7 +143,6 @@ func _run_and_quit() -> void:
 			errors.append("party mode toggle did not return to formation")
 		if player.party_followers != followers:
 			errors.append("existing player does not route the party mode shortcut")
-		var old_position := player.global_position
 		progress.set_active_hero_ids(["mira"], false)
 		if int(followers.view_state().get("count", -1)) != 0 or player.controlled_hero_id != "mira":
 			errors.append("solo Mira retained phantom followers or wrong leader")
@@ -144,8 +157,9 @@ func _run_and_quit() -> void:
 			inventory_ui.close()
 		progress.next_exploration_leader()
 		progress.set_active_hero_ids(["mira"], false)
-		if player.controlled_hero_id != "mira" or progress.next_exploration_leader() != "mira" or player.global_position != old_position:
-			errors.append("removed leader/solo Tab moved player or selected absent hero")
+		var solo_position := player.global_position
+		if player.controlled_hero_id != "mira" or progress.next_exploration_leader() != "mira" or player.global_position != solo_position:
+			errors.append("solo Tab moved player or selected absent hero")
 	sandbox.free()
 	Fixture.verify_sources(_setup, errors)
 	if not errors.is_empty():
@@ -155,7 +169,7 @@ func _run_and_quit() -> void:
 		quit(1)
 		return
 	print("PASS party followers")
-	print("  Tab swaps the live leader model/HUD while one CharacterBody remains")
+	print("  Tab takes over the selected hero in place and updates the live HUD")
 	print("  40 presentation-only mode toggles: %d us" % toggle_micros)
 	print("  40 live leader switches: %d us" % leader_switch_micros)
 	print("  formation lives around the safe trail; train replays ordered positions")

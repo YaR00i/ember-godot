@@ -69,7 +69,7 @@ static func height_preview(
 				empty_cells.append(cell)
 				continue
 			tops.sort()
-			var median := tops[(tops.size() - 1) / 2]
+			var median := tops[int(float((tops.size() - 1)) / 2)]
 			median_tops[index] = median
 			var low := tops[floori(float(tops.size() - 1) * 0.10)]
 			var high := tops[ceili(float(tops.size() - 1) * 0.90)]

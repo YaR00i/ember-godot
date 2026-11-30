@@ -1,0 +1,87 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Frame"]
+albedo_color = Color(0.329412, 0.423529, 0.513725, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Trim"]
+albedo_color = Color(0.203922, 0.278431, 0.352941, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Glass"]
+albedo_color = Color(0.388235, 0.54902, 0.603922, 1)
+roughness = 0.36
+
+[sub_resource type="StandardMaterial3D" id="Light"]
+albedo_color = Color(0.65098, 0.784314, 0.8, 1)
+roughness = 0.36
+
+[sub_resource type="StandardMaterial3D" id="Stone"]
+albedo_color = Color(0.552941, 0.592157, 0.619608, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="LintelFrame"]
+material = SubResource("Frame")
+size = Vector3(0.75, 0.1, 0.41)
+
+[sub_resource type="BoxMesh" id="JambFrame"]
+material = SubResource("Frame")
+size = Vector3(0.08, 0.82, 0.38)
+
+[sub_resource type="BoxMesh" id="SillStone"]
+material = SubResource("Stone")
+size = Vector3(0.75, 0.09, 0.43)
+
+[sub_resource type="BoxMesh" id="MainLightGlass"]
+material = SubResource("Glass")
+size = Vector3(0.59, 0.58, 0.05)
+
+[sub_resource type="BoxMesh" id="FanlightLight"]
+material = SubResource("Light")
+size = Vector3(0.59, 0.235, 0.05)
+
+[sub_resource type="BoxMesh" id="TransomTrim"]
+material = SubResource("Trim")
+size = Vector3(0.59, 0.053, 0.12)
+
+[sub_resource type="BoxMesh" id="MullionFrame"]
+material = SubResource("Frame")
+size = Vector3(0.036, 0.243, 0.12)
+
+[node name="BlueFanlightWindow" type="Node3D"]
+
+[node name="Lintel" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.95, 0)
+mesh = SubResource("LintelFrame")
+
+[node name="Jamb" type="MeshInstance3D" parent="."]
+position = Vector3(-0.335, 0.5, 0)
+mesh = SubResource("JambFrame")
+
+[node name="Jamb2" type="MeshInstance3D" parent="."]
+position = Vector3(0.335, 0.5, 0)
+mesh = SubResource("JambFrame")
+
+[node name="Sill" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.045, 0)
+mesh = SubResource("SillStone")
+
+[node name="MainLight" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.38, 0)
+mesh = SubResource("MainLightGlass")
+
+[node name="Fanlight" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.784, 0)
+mesh = SubResource("FanlightLight")
+
+[node name="Transom" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.669, 0)
+mesh = SubResource("TransomTrim")
+
+[node name="Mullion" type="MeshInstance3D" parent="."]
+position = Vector3(-0.12, 0.782, 0)
+mesh = SubResource("MullionFrame")
+
+[node name="Mullion2" type="MeshInstance3D" parent="."]
+position = Vector3(0.12, 0.782, 0)
+mesh = SubResource("MullionFrame")

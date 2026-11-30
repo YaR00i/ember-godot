@@ -69,7 +69,10 @@ func _rebuild() -> void:
 	var active_id := Combat.current_unit_id(_state)
 	var active := Combat.unit_definition(_state, active_id)
 	var active_cell: Vector2i = active.get("cell", Vector2i(-1, -1))
-	var reachable := Grid.reachable_cells(_state, active_id)
+	var reachable: Array = _preview.get("movementCells", [])
+	if not _preview.has("movementCells"):
+		reachable = Grid.reachable_cells(_state, active_id)
+	var ice_entries: Array = _preview.get("iceMoveCells", [])
 	var has_staged_move := (
 		not _prebattle_active
 		and _pending_cell != Vector2i(-1, -1)
@@ -87,6 +90,7 @@ func _rebuild() -> void:
 	for raw_cell in _preview.get("approachPath", []):
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
+	var danger := Combat.charge_cells(_state) if Combat.outcome(_state) == "active" else {}
 	for y in int(grid.get("height", Grid.HEIGHT)):
 		for x in int(grid.get("width", Grid.WIDTH)):
 			var cell := Vector2i(x, y)
@@ -142,6 +146,10 @@ func _rebuild() -> void:
 				border = COLOR_HERO
 			elif _move_mode and cell in reachable and actual_occupant.is_empty() and not Grid.is_focus_cell(_state, cell):
 				border = Color("82e6a3")
+			if danger.has(cell):
+				background = Color("98452e")
+				border = Color("ffc4a8")
+				button.tooltip_text += "\nОпасная полоса рывка"
 			button.add_theme_stylebox_override("normal", _style(background.darkened(0.26), border, 2))
 			button.add_theme_stylebox_override("hover", _style(background.darkened(0.05), Color.WHITE, 2))
 			button.add_theme_stylebox_override("pressed", _style(background.lightened(0.08), Color.WHITE, 3))
@@ -153,7 +161,7 @@ func _rebuild() -> void:
 				button.disabled = cell not in _deployment_allowed_cells
 			elif _move_mode:
 				button.disabled = (
-					cell not in reachable
+					(cell not in reachable and cell not in ice_entries)
 					or (not actual_occupant.is_empty() and actual_occupant != active_id)
 					or Grid.is_focus_cell(_state, cell)
 				)
@@ -348,6 +356,8 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 			border = Color("728fbf")
 		if at in preview.get("movementCells", []):
 			border = Color("82e6a3")
+		elif _move_mode and at in preview.get("iceMoveCells", []):
+			border = Color("78c6f5")
 		if at in preview.get("validTargetCells", []) or Grid.occupant_id(_state, at) in preview.get("validTargetIds", []):
 			border = Color("cfad55")
 		if at in preview.get("footprint", []):
@@ -358,7 +368,7 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 		if at == preview.get("approachDestination", Combat.INVALID_CELL):
 			var fallback := bool(preview.get("approachFallbackDefend", false))
 			border = Color("b5a5ff") if fallback else Color("79d8a3")
-			suffix = "\n◆ ЗАЩИТА · СТОП" if fallback else "\nДЕЙСТВИЕ · СТОП"
+			suffix = "\nСТОП" if _move_mode else ("\n◆ ЗАЩИТА · СТОП" if fallback else "\nДЕЙСТВИЕ · СТОП")
 		if at == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 			border = Color("f04455")
 		button.text = str(button.get_meta("base_text")) + suffix

@@ -3,7 +3,6 @@ extends Node3D
 ## Scene-owned single sphere. Prepared display instances are internal; authored
 ## props, terrain, collision and grass scatter keep their existing owners.
 const Correspondence = preload("res://scripts/ember_anomaly_correspondence.gd")
-const RuntimeShadowLod = preload("res://scripts/ember_runtime_shadow_lod.gd")
 @export var enabled := true
 @export_enum("Low poly:1", "Воксельный мир:2") var inner_look := 1:
 	set(value): inner_look = clampi(value, 1, 2)
@@ -25,6 +24,68 @@ var _preparation_revision := -1
 var _scatter_cache:Dictionary={}
 var _authoring := Engine.is_editor_hint()
 var _preview_requested := false
+var _native_checked_field:Array=[]
+var native_pending_source:=""
+var native_stale_source:=""
+var _held_props:Dictionary={}
+
+func _release_detail_sources()->void:
+	for reference:WeakRef in _held_props.values():
+		var prop:Node=reference.get_ref()
+		if is_instance_valid(prop):prop.hold_detail_source(null)
+	_held_props.clear()
+
+func _native_required(source:GeometryInstance3D,padding_m:=4.0)->bool:
+	if not is_instance_valid(_projection) or _projection.height_source==null:return true
+	var bounds:AABB=source.global_transform*source.get_aabb()
+	var reach:float=(radius_m+feather_m+padding_m)*_map.imported_tile_size
+	return global_position.distance_squared_to(global_position.clamp(bounds.position,bounds.end))<=reach*reach
+
+func _native_patch_required(patch:Node3D,padding_m:=4.0)->bool:
+	if _projection.height_source==null:return true
+	if not patch._detail_resident:return false
+	var area:Rect2=patch._world_area();var point:=Vector2(global_position.x,global_position.z)
+	return point.distance_to(point.clamp(area.position,area.end))<=(radius_m+feather_m+padding_m)*_map.imported_tile_size
+
+func _native_missing_sources()->bool:
+	var field:=[global_position,radius_m,feather_m]
+	if field==_native_checked_field and Engine.get_process_frames()%15!=0:return false
+	_native_checked_field=field
+	for id:int in _held_props.keys():
+		var prop:Node3D=_held_props[id].get_ref()
+		var source:GeometryInstance3D=prop.get_node_or_null("Mesh") if is_instance_valid(prop) else null
+		if source!=null and _native_required(source,12.0):continue
+		if is_instance_valid(prop):prop.hold_detail_source(null)
+		_held_props.erase(id)
+	# Keep a wider retention band than preparation; travel does not accumulate
+	# targets for every visited region, nor thrash along one boundary.
+	for i in range(_bindings.size()-1,-1,-1):
+		var binding:Dictionary=_bindings[i]
+		var parent:Node=binding.source.get_parent()
+		# Patch preparation uses the authored root area, not the current draw
+		# AABB (which may be collapsed/empty during native LOD publication).
+		# Retention must use that same metric or it repeatedly drops live roots.
+		var keep:bool=_native_patch_required(parent,12.0) if binding.source is MultiMeshInstance3D and parent.has_method("_world_area") else _native_required(binding.source,12.0)
+		if keep:continue
+		binding.source.layers=binding.layers;binding.visual.queue_free()
+		_completed_sources.erase(binding.source);_bindings.remove_at(i)
+	var tiles:Dictionary=_projection.presentation_tiles()
+	for key:Vector2i in tiles:
+		var tile:Node3D=tiles[key]
+		var ground:MeshInstance3D=tile.get_node("Ground")
+		if not _native_required(ground,12.0):
+			_projection.height_source.presentation.meshes[key].erase("anomaly")
+		if ground.mesh!=null and ground.mesh.get_surface_count()>0 and _native_required(ground,0.0) and not _bound(ground):native_pending_source=str(ground.get_path());return true
+	for prop:Node in _map.find_children("*","Node3D",true,false):
+		if not prop is EmberVoxelProp:continue
+		var source:MeshInstance3D=prop.get_node_or_null("Mesh")
+		if source==null or not source.mesh is ArrayMesh or source.mesh.get_surface_count()==0:continue
+		if not prop._external_active and source.mesh.surface_get_name(0) not in ["solid_surface","tree_bark"]:continue
+		if _native_required(source,0.0) and not _bound(source):native_pending_source=str(source.get_path());return true
+	for patch:Node in get_tree().get_nodes_in_group(&"ember_grass_patches"):
+		if _map.is_ancestor_of(patch) and _native_patch_required(patch,0.0) and patch._visual!=null and patch._visual.multimesh!=null and patch._visual.multimesh.instance_count>0 and not _bound(patch._visual):native_pending_source=str(patch.get_path());return true
+	native_pending_source=""
+	return false
 
 
 func set_authoring_active(active: bool) -> void:
@@ -71,14 +132,20 @@ func _process(_delta: float) -> void:
 		_display(false)
 		return
 	if not is_instance_valid(_projection): return
+	if _projection.height_source!=null:
+		var bridge:Node=_map._native_terrain_bridge
+		if bridge==null or not bridge.ensure_looks():
+			_display(false);preparation_state="Готовим производные детальной поверхности";return
+		if _prepared and _preparation_revision!=_projection.column_revision():_clear()
 	if _projection.pending_tile_count() > 0 or not _projection._look_pending.is_empty() or _projection._live_brush_active:
 		_display(false)
 		return
 	if _preparing: return
 	if _projection.pending_runtime_lod_count() > 0: return
 	for patch in get_tree().get_nodes_in_group(&"ember_grass_patches"):
-		if _map.is_ancestor_of(patch) and (patch._dirty or patch._rebuilding or patch._revision != _projection.column_revision()): return
+		if _map.is_ancestor_of(patch) and _native_patch_required(patch) and (patch._dirty or patch._rebuilding or patch._revision != _projection.column_revision()): return
 	_drop_stale_bindings()
+	if _prepared and _projection.height_source!=null and _native_missing_sources():_prepared=false
 	if not _prepared:
 		_preparing = true
 		_prepare.call_deferred()
@@ -89,8 +156,9 @@ func _process(_delta: float) -> void:
 	if next != _field:
 		_field = next
 		for binding in _bindings:
-			RuntimeShadowLod.forward_instance_parameter(binding.visual,"ember_anomaly_sphere", Vector4(global_position.x, global_position.y, global_position.z, radius_m*unit if enabled else 0.0))
-			RuntimeShadowLod.forward_instance_parameter(binding.visual,"ember_anomaly_band_look", Vector2(feather_m*unit, inner_look))
+			if not is_instance_valid(binding.visual): continue
+			binding.visual.set_instance_shader_parameter("ember_anomaly_sphere", Vector4(global_position.x, global_position.y, global_position.z, radius_m*unit if enabled else 0.0))
+			binding.visual.set_instance_shader_parameter("ember_anomaly_band_look", Vector2(feather_m*unit, inner_look))
 	for binding in _bindings:
 		if binding.overlay and binding.visual.material_overlay != binding.source.material_overlay:
 			binding.visual.material_overlay = binding.source.material_overlay
@@ -104,14 +172,18 @@ func _process(_delta: float) -> void:
 
 
 func _prepare() -> void:
+	if _projection.height_source!=null:_map._native_terrain_bridge._sync_visual_materials(true)
 	_scatter_cache.clear()
 	_drop_stale_bindings(true)
 	preparations += 1
 	_preparation_revision = _projection.column_revision()
 	preparation_state = "Подготовка обликов"
-	for key: Vector2i in _projection._look_meshes.keys():
+	var terrain_tiles:Dictionary=_projection.presentation_tiles()
+	for key: Vector2i in terrain_tiles:
 		if not is_inside_tree(): return
-		var source: MeshInstance3D = _projection._tiles[key].get_node("Ground")
+		var source: MeshInstance3D = terrain_tiles[key].get_node("Ground")
+		if source.mesh==null:continue
+		if not _native_required(source):continue
 		if source.mesh.get_surface_count() == 0: continue
 		if _bound(source): continue
 		var meshes: Dictionary = await _projection.prepared_anomaly_meshes(key,self)
@@ -127,9 +199,12 @@ func _prepare() -> void:
 		if not is_instance_valid(prop) or not prop is EmberVoxelProp: continue
 		var source := prop.get_node_or_null("Mesh") as MeshInstance3D
 		if source == null or not source.mesh is ArrayMesh: continue
+		if not _native_required(source):continue
 		if _bound(source): continue
 		var external: bool = prop._external_active
 		if source.mesh.get_surface_count() == 0 or (not external and source.mesh.surface_get_name(0) not in ["solid_surface","tree_bark"]): continue
+		if _projection.height_source!=null and not _held_props.has(prop.get_instance_id()):
+			prop.hold_detail_source(self);_held_props[prop.get_instance_id()]=weakref(prop)
 		# The existing owner prepares and caches both endpoints. This atomic
 		# sequence happens before publication, never on sphere input.
 		prop.set_world_look(1)
@@ -159,6 +234,7 @@ func _prepare() -> void:
 		if not anomaly_preparation_valid(): _cancel_preparation(); return
 	for patch in get_tree().get_nodes_in_group(&"ember_grass_patches"):
 		if not _map.is_ancestor_of(patch) or patch._visual == null: continue
+		if not _native_patch_required(patch):continue
 		if _bound(patch._visual): continue
 		if patch.detail_kind == 3:
 			# Textured flower cover keeps its cards and artwork in all regions.
@@ -218,6 +294,7 @@ func _drop_stale_bindings(include_incomplete := false) -> void:
 	for i in range(_bindings.size()-1,-1,-1):
 		var binding: Dictionary = _bindings[i]
 		if is_instance_valid(binding.source) and _mesh_of(binding.source) == binding.mesh and (not binding.source is MultiMeshInstance3D or binding.source.multimesh == binding.scatter) and (not include_incomplete or _completed_sources.has(binding.source)): continue
+		if is_instance_valid(binding.source):native_stale_source=str(binding.source.get_path())
 		_completed_sources.erase(binding.source)
 		if is_instance_valid(binding.source): binding.source.layers = binding.layers
 		if is_instance_valid(binding.visual): binding.visual.queue_free()
@@ -274,13 +351,17 @@ func _add(source: GeometryInstance3D, low: ArrayMesh, voxel: ArrayMesh, options:
 		var original: ShaderMaterial = material_sources[surface] if not material_sources.is_empty() else source.material_override if source.material_override != null else source.get_active_material(surface)
 		if original == null:
 			visual.free(); return
-		var material := original.duplicate() as ShaderMaterial
+		var native:bool=original.get_meta("native_surface_presentation",false)
+		var material:=ShaderMaterial.new() if native else original.duplicate() as ShaderMaterial
+		if native:
+			material.shader=original.shader;material.render_priority=original.render_priority;material.next_pass=original.next_pass
 		material.set_shader_parameter("ember_anomaly_prepared", true)
 		if needs_targets: material.set_shader_parameter("ember_anomaly_targets", targets[surface])
 		material.set_shader_parameter("ember_anomaly_shrink_cards", surface == shrink_surface)
 		material.set_shader_parameter("ember_anomaly_grow_cells", grow_cells)
 		material.set_shader_parameter("ember_anomaly_grass_roots", source is MultiMeshInstance3D)
 		material.set_shader_parameter("ember_anomaly_grass_form", grass_form)
+		if native:_map._native_terrain_bridge.bind_surface_material(material)
 		if visual is MeshInstance3D: visual.set_surface_override_material(surface, material)
 		else: visual.material_override = material
 		materials.append(material)
@@ -296,17 +377,20 @@ func refresh_material_bindings() -> void:
 			if original == null: continue
 			var material: ShaderMaterial = binding.materials[surface]
 			material.shader = original.shader
-			for property in original.get_property_list():
-				var property_name := str(property.name)
-				if not property_name.begins_with("shader_parameter/"): continue
-				var key := property_name.trim_prefix("shader_parameter/")
-				if key.begins_with("ember_anomaly_"): continue
-				material.set_shader_parameter(key,original.get_shader_parameter(key))
+			if not original.get_meta("native_surface_presentation",false):
+				for property in original.get_property_list():
+					var property_name := str(property.name)
+					if not property_name.begins_with("shader_parameter/"): continue
+					var key := property_name.trim_prefix("shader_parameter/")
+					if key.begins_with("ember_anomaly_"): continue
+					material.set_shader_parameter(key,original.get_shader_parameter(key))
 			if binding.source.get_parent() is EmberVoxelProp:binding.source.get_parent().bind_pattern_size(material)
 			var local_units := 1.0 if binding.source.get_parent() is EmberVoxelProp else _map.imported_tile_size
 			_map.bind_voxel_light(material, -1, local_units, true)
 			var depth_units: float = binding.source.get_parent().block_world_size / load("res://scripts/ember_voxel_solid_surface.gd").AUTHORED_BLOCK_M if binding.source.get_parent() is EmberVoxelProp else _map.imported_tile_size
 			_map.bind_material_depth_distance(material, depth_units)
+			if original.get_meta("native_surface_presentation",false) and is_instance_valid(_map._native_terrain_bridge):
+				_map._native_terrain_bridge.bind_surface_material(material)
 
 
 func _grass_scatter(original: MultiMesh, visual: MultiMeshInstance3D, mesh: ArrayMesh, indices := PackedInt32Array()) -> MultiMesh:
@@ -339,7 +423,8 @@ func _grass_scatter(original: MultiMesh, visual: MultiMeshInstance3D, mesh: Arra
 			if not fields.has(tile):fields[tile]=_projection._smooth_field(tile)
 
 		var job=load("res://scripts/prototypes/ember_terrain_look_bake.gd").AnomalyJob.new()
-		job.work=Correspondence.scatter_values.bind(input,stride,roots,local_roots,fixed,fields,_projection.document.working_copy(),_projection.global_transform)
+		var source=_projection.height_source.presentation.document if _projection.height_source!=null else _projection.document
+		job.work=Correspondence.scatter_values.bind(input,stride,roots,local_roots,fixed,fields,source.working_copy(),_projection.global_transform)
 		var tree:=get_tree();var task:=WorkerThreadPool.add_task(job.run,false,"Ember anomaly vegetation")
 		if task<0:return null
 		while not WorkerThreadPool.is_task_completed(task):
@@ -363,6 +448,8 @@ func _grass_scatter(original: MultiMesh, visual: MultiMeshInstance3D, mesh: Arra
 
 
 func _display(active: bool) -> void:
+	if not enabled or (_authoring and not _preview_requested) or is_instance_valid(_map) and _map.world_look!=0:_release_detail_sources()
+	if is_instance_valid(_map) and is_instance_valid(_map._native_terrain_bridge):_map._native_terrain_bridge.set_sphere_display(active and _prepared)
 	var intersecting: Dictionary = {}
 	var visible_parts: Dictionary = {}
 	if active:
@@ -387,6 +474,8 @@ func _display(active: bool) -> void:
 
 func _clear() -> void:
 	_scatter_cache.clear()
+	_release_detail_sources()
+	_native_checked_field.clear()
 	_display(false)
 	for binding in _bindings:
 		if is_instance_valid(binding.visual): binding.visual.queue_free()

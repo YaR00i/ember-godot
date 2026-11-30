@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "boar_charge"
+display_name = "Рывок кабана"
+menu_group = 1
+power = 6
+range_cells = 4
+hint = "Сначала отмечает полосу, на следующем ходу бежит до первого препятствия или бойца."
+requirements_text = "Нужен прямой путь. Подготовка срывается, если кабана сдвинуть или обездвижить."

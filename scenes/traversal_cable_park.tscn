@@ -1,11 +1,46 @@
 [gd_scene format=3]
 
+[ext_resource type="Script" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
 [ext_resource type="Script" path="res://scripts/world_canvas.gd" id="world"]
 [ext_resource type="Script" path="res://scripts/ember_map_loader.gd" id="map"]
 [ext_resource type="Script" path="res://scripts/ember_region.gd" id="region"]
 [ext_resource type="Script" path="res://scripts/ember_interact.gd" id="interact"]
-[ext_resource type="Resource" path="res://content/world_terrains/chapter1/chapter1_woodland.res" id="ground"]
 [ext_resource type="PackedScene" path="res://prefabs/items/chapter1_zipline.tscn" id="route"]
+
+[ext_resource type="Environment" path="res://content/world_presets/terrain_evening_environment.tres" id="shared_evening_environment"]
+[ext_resource type="PackedScene" path="res://content/world_presets/terrain_evening_sun.tscn" id="shared_evening_sun"]
+[ext_resource type="Sky" path="res://content/world_presets/sky_evening.tres" id="shared_evening_sky"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="chapter_native_terrain_rock"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="chapter_native_terrain_soil"]
+[ext_resource type="PackedScene" path="res://prefabs/items/chapter1_pipe_slide.tscn" id="pipe"]
+
+[ext_resource type="Script" path="res://scripts/ember_traversal_route.gd" id="course_route"]
+
+[ext_resource type="Script" path="res://scripts/ember_camera_zone.gd" id="camera_zone"]
+
+[ext_resource type="Script" path="res://scripts/ember_mechanism_circuit.gd" id="camera_circuit"]
+[ext_resource type="Script" path="res://scripts/ember_mechanism_component.gd" id="camera_component"]
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_l0k52"]
+_shader_parameters = {
+&"bias_distance": null,
+&"blend_sharpness": null,
+&"depth_blur": null,
+&"distant_normal_scale": null,
+&"flat_terrain_normals": null,
+&"general_uniforms": null,
+&"mipmap_bias": null,
+&"mipmaps": null,
+&"private": null
+}
+world_background = 0
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_ildyr"]
+texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("chapter_native_terrain_rock"), ExtResource("chapter_native_terrain_soil")])
+resource_name = "Chapter ground"
 
 [sub_resource type="Environment" id="ambient"]
 background_mode = 1
@@ -18,54 +53,123 @@ ambient_light_energy = 0.85
 size = Vector3(24, 32, 24)
 
 [sub_resource type="Curve3D" id="curve0"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 0, -20, 4, 0, 0, 0, 0, 125, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, -0.1667, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -1.3333, 19.8333, -1.5000, 1.3333, 56.0000, -4.0000, -1.0000, -21.5000, 1.8333, 0.8333, 21.5000, -1.8333, -0.8333, 119.0000, -9.0000, 8.0000, -21.0000, 2.5000, 2.8333, 21.0000, -2.5000, -2.8333, 185.0000, -15.0000, -6.0000, -10.0000, 1.5000, 0.5000, 0.0000, 0.0000, 0.0000, 245.0000, -24.0000, -9.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve1"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 4, -20, 4, 0, 0, 0, 0, 132, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.0000, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -0.6667, 19.8333, -1.5000, 0.6667, 56.0000, -4.0000, 0.0000, -21.5000, 1.8333, -0.0000, 21.5000, -1.8333, 0.0000, 119.0000, -9.0000, 4.0000, -22.6667, 2.5000, 0.6667, 22.6667, -2.5000, -0.6667, 185.0000, -15.0000, 0.0000, -11.6667, 1.5000, -0.0000, 0.0000, 0.0000, 0.0000, 255.0000, -24.0000, 0.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve2"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, -4, -20, 4, 0, 0, 0, 0, 139, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.1667, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, -0.0000, 19.8333, -1.5000, 0.0000, 56.0000, -4.0000, 1.0000, -21.5000, 1.8333, -0.8333, 21.5000, -1.8333, 0.8333, 119.0000, -9.0000, 0.0000, -24.3333, 2.5000, -1.5000, 24.3333, -2.5000, 1.5000, 185.0000, -15.0000, 6.0000, -13.3333, 1.5000, -0.5000, 0.0000, 0.0000, 0.0000, 265.0000, -24.0000, 9.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
 
 [sub_resource type="Curve3D" id="curve3"]
+resource_local_to_scene = true
 _data = {
-"points": PackedVector3Array(0, 0, 0, 18, -3, 0, 0, 0, 0, -17, 3, 0, 21, -3, 0, 60, -11, 0, -20, 4, 0, 0, 0, 0, 146, -24, 0),
-"tilts": PackedFloat32Array(0, 0, 0)
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 9.3333, -0.6667, 0.3333, 0.0000, 0.0000, 0.0000, -19.8333, 1.5000, 0.6667, 19.8333, -1.5000, -0.6667, 56.0000, -4.0000, 2.0000, -21.5000, 1.8333, -1.6667, 21.5000, -1.8333, 1.6667, 119.0000, -9.0000, -4.0000, -26.0000, 2.5000, -3.6667, 26.0000, -2.5000, 3.6667, 185.0000, -15.0000, 12.0000, -15.0000, 1.5000, -1.0000, 0.0000, 0.0000, 0.0000, 275.0000, -24.0000, 18.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
 }
-point_count = 3
+point_count = 5
+
+[sub_resource type="StandardMaterial3D" id="rope_beam_wood"]
+albedo_color = Color(0.42, 0.24, 0.11, 1)
+
+[sub_resource type="BoxMesh" id="rope_beam"]
+material = SubResource("rope_beam_wood")
+size = Vector3(8.2, 2.4, 2.4)
+
+[sub_resource type="BoxMesh" id="climb_ramp_mesh"]
+material = SubResource("rope_beam_wood")
+size = Vector3(100, 2, 18)
+
+[sub_resource type="BoxShape3D" id="climb_ramp_shape"]
+size = Vector3(100, 2, 18)
 
 [sub_resource type="Curve3D" id="rope_curve"]
 _data = {
-"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -7, 1, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, -24, 0),
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -7, 1, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, -64, 0),
 "tilts": PackedFloat32Array(0, 0, 0)
 }
 point_count = 3
+
+[sub_resource type="Curve3D" id="pipe_curve"]
+resource_local_to_scene = true
+_data = {
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 10.5000, -0.6667, 0.3333, 0.0000, 0.0000, 0.0000, -17.3333, 1.3333, -3.3333, 17.3333, -1.3333, 3.3333, 63.0000, -4.0000, 2.0000, -15.1667, 1.5000, -5.1667, 15.1667, -1.5000, 5.1667, 104.0000, -8.0000, 20.0000, -17.6667, 1.8333, 1.6667, 17.6667, -1.8333, -1.6667, 154.0000, -13.0000, 33.0000, -16.1667, 1.8333, 5.5000, 16.1667, -1.8333, -5.5000, 210.0000, -19.0000, 10.0000, -6.8333, 0.8333, 1.6667, 0.0000, 0.0000, 0.0000, 251.0000, -24.0000, 0.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0)
+}
+point_count = 6
+
+[sub_resource type="Curve3D" id="course_cable"]
+resource_local_to_scene = true
+_data = {
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 10.3333, -0.6667, 0.0000, 0.0000, 0.0000, 0.0000, -20.6667, 1.8333, -0.0000, 20.6667, -1.8333, 0.0000, 62.0000, -4.0000, 0.0000, -20.6667, 3.3333, -0.0000, 20.6667, -3.3333, 0.0000, 124.0000, -11.0000, 0.0000, -10.3333, 2.1667, -0.0000, 0.0000, 0.0000, 0.0000, 186.0000, -24.0000, 0.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[sub_resource type="Curve3D" id="course_vine"]
+resource_local_to_scene = true
+_data = {
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 8.1667, -0.5000, 0.0000, 0.0000, 0.0000, 0.0000, -18.3333, 1.1667, -0.3333, 18.3333, -1.1667, 0.3333, 49.0000, -3.0000, 0.0000, -22.1667, 1.0000, -1.8333, 22.1667, -1.0000, 1.8333, 110.0000, -7.0000, 2.0000, -12.0000, 0.3333, -1.5000, 0.0000, 0.0000, 0.0000, 182.0000, -9.0000, 11.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[sub_resource type="Curve3D" id="course_pipe"]
+resource_local_to_scene = true
+_data = {
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 5.1667, -0.6667, 0.6667, 0.0000, 0.0000, 0.0000, -10.6667, 1.1667, -1.3333, 10.6667, -1.1667, 1.3333, 31.0000, -4.0000, 4.0000, -11.1667, -0.0000, -0.5000, 11.1667, 0.0000, 0.5000, 64.0000, -7.0000, 8.0000, -10.6667, -1.5000, 0.6667, 10.6667, 1.5000, -0.6667, 98.0000, -4.0000, 7.0000, -8.8333, -2.6667, 0.5000, 8.8333, 2.6667, -0.5000, 128.0000, 2.0000, 4.0000, -3.8333, -1.6667, -0.0000, 0.0000, 0.0000, 0.0000, 151.0000, 12.0000, 4.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0)
+}
+point_count = 6
+
+[sub_resource type="Curve3D" id="course_ice"]
+resource_local_to_scene = true
+_data = {
+"points": PackedVector3Array(0.0000, 0.0000, 0.0000, 4.8333, -0.1667, 0.0000, 0.0000, 0.0000, 0.0000, -11.5000, 0.6667, 0.1667, 11.5000, -0.6667, -0.1667, 29.0000, -1.0000, 0.0000, -15.6667, 1.0000, 0.1667, 15.6667, -1.0000, -0.1667, 69.0000, -4.0000, -1.0000, -16.5000, 0.6667, 0.3333, 16.5000, -0.6667, -0.3333, 123.0000, -7.0000, -1.0000, -9.6667, 0.7167, 0.3333, 9.6667, -0.7167, -0.3333, 168.0000, -9.8000, -3.0000, -2.1667, 0.2500, 0.0000, 0.0000, 0.0000, 0.0000, 181.0000, -11.3000, -3.0000),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0)
+}
+point_count = 6
+
+[sub_resource type="BoxShape3D" id="course_cam_side_shape"]
+size = Vector3(141, 84, 74)
+
+[sub_resource type="BoxShape3D" id="course_cam_rear_shape"]
+size = Vector3(156, 74, 66)
+
+[sub_resource type="BoxShape3D" id="course_cam_iso_shape"]
+size = Vector3(214, 116, 112)
 
 [node name="traversal_cable_park" type="Node3D"]
 script = ExtResource("world")
 map_id = "traversal_cable_park"
+camera_test_keys = true
 sandbox_storage_root = "user://ember-chapter1-blockout"
 hoshi_test_character = true
 metadata/chapter1_blockout = true
 metadata/blockout_title = "Парк канатов"
 
-[node name="Map" type="Node3D" parent="."]
+[node name="Map" type="Node3D" parent="." node_paths=PackedStringArray("authored_terrain3d")]
 script = ExtResource("map")
 map_id = "traversal_cable_park"
-compact_terrain = ExtResource("ground")
+authored_terrain3d = NodePath("Terrain3D")
+authored_size_blocks = Vector2i(48, 32)
+sky_preset = ExtResource("shared_evening_sky")
 compact_material_light_mode = 1
-authored_size_blocks = Vector2i(40, 36)
 camera_distance = 145.0
 camera_polar = 0.81
 camera_yaw = 0.35
@@ -73,12 +177,21 @@ camera_far = 1600.0
 
 [node name="Look" type="Node3D" parent="Map"]
 [node name="WorldEnvironment" type="WorldEnvironment" parent="Map/Look"]
-environment = SubResource("ambient")
-[node name="Sun" type="DirectionalLight3D" parent="Map/Look"]
-rotation = Vector3(-0.85, -0.45, 0)
-light_energy = 1.2
-shadow_enabled = true
+environment = ExtResource("shared_evening_environment")
+[node name="Sun" parent="Map/Look" instance=ExtResource("shared_evening_sun")]
 [node name="Terrain" type="Node3D" parent="Map"]
+
+[node name="Terrain3D" type="Terrain3D" parent="Map" node_paths=PackedStringArray("light_target")]
+data_directory = "res://scenes/chapter1_ground/traversal_cable_park"
+material = SubResource("Terrain3DMaterial_l0k52")
+assets = SubResource("Terrain3DAssets_ildyr")
+light_target = NodePath("../Look/Sun")
+free_editor_textures = false
+save_16_bit = false
+collision_mode = 3
+top_level = true
+metadata/_edit_lock_ = true
+
 [node name="Props" type="Node3D" parent="Map"]
 
 [node name="Return" type="Area3D" parent="Map/Props"]
@@ -100,10 +213,10 @@ pixel_size = 0.105
 [node name="Lane0" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 170)
 route_mode = 0
-speed = 50
+speed = 72.0
 right_vine = NodePath("../Lane1")
-transfer_start = 0.24
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane0" index="4"]
 visible = false
@@ -117,11 +230,11 @@ curve = SubResource("curve0")
 [node name="Lane1" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 202)
 route_mode = 0
-speed = 56
+speed = 86.0
 left_vine = NodePath("../Lane0")
 right_vine = NodePath("../Lane2")
-transfer_start = 0.28
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane1" index="4"]
 visible = false
@@ -135,11 +248,11 @@ curve = SubResource("curve1")
 [node name="Lane2" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 234)
 route_mode = 0
-speed = 60
+speed = 98.0
 left_vine = NodePath("../Lane1")
 right_vine = NodePath("../Lane3")
-transfer_start = 0.33
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane2" index="4"]
 visible = false
@@ -153,10 +266,10 @@ curve = SubResource("curve2")
 [node name="Lane3" parent="Map/Props" instance=ExtResource("route")]
 position = Vector3(230, 32, 266)
 route_mode = 0
-speed = 54
+speed = 112.0
 left_vine = NodePath("../Lane2")
-transfer_start = 0.38
-transfer_end = 0.78
+transfer_start = 0.18
+transfer_end = 0.82
 
 [node name="LandingPost" parent="Map/Props/Lane3" index="4"]
 visible = false
@@ -168,19 +281,228 @@ text = "F · Ветка 4"
 curve = SubResource("curve3")
 
 [node name="ClimbRope" parent="Map/Props" instance=ExtResource("route")]
-position = Vector3(232, 32, 330)
+position = Vector3(232, 72, 330)
 route_mode = 3
-speed = 28.0
+speed = 20.0
 rope_flag = "traversal_cable_park_rope"
+climb_anchor_path = NodePath("RopeAnchor")
+
+[node name="Ramp" parent="Map/Props/ClimbRope" index="2"]
+position = Vector3(-55.2, -32.8, 0)
+rotation = Vector3(0, 0, 0.696)
+
+[node name="Shape" parent="Map/Props/ClimbRope/Ramp" index="0"]
+shape = SubResource("climb_ramp_shape")
+
+[node name="Visual" parent="Map/Props/ClimbRope/Ramp" index="1"]
+mesh = SubResource("climb_ramp_mesh")
 
 [node name="LandingPost" parent="Map/Props/ClimbRope" index="4"]
 visible = false
 
 [node name="Sign" parent="Map/Props/ClimbRope" index="5"]
-text = "Верёвка · короткий путь"
+text = "Верёвка · подъём и спуск"
+
+[node name="RopeBeam" type="MeshInstance3D" parent="Map/Props/ClimbRope"]
+position = Vector3(-2, 21.8, 0)
+mesh = SubResource("rope_beam")
+
+[node name="RopeAnchor" type="Marker3D" parent="Map/Props/ClimbRope"]
+position = Vector3(1, 20.6, 0)
 
 [node name="RoutePath" type="Path3D" parent="Map/Props/ClimbRope"]
 curve = SubResource("rope_curve")
+
+
+[node name="PipeRun" parent="Map/Props" instance=ExtResource("pipe")]
+position = Vector3(230, 32, 102)
+speed = 85.0
+radius = 24.0
+segment_count = 8
+steer_rate = 2.2
+
+[node name="RoutePath" type="Path3D" parent="Map/Props/PipeRun"]
+curve = SubResource("pipe_curve")
+
+
+[node name="CourseCable" parent="Map/Props" instance=ExtResource("route")]
+position = Vector3(190, 32, 354)
+speed = 88.0
+right_vine = NodePath("../CourseVine")
+transfer_start = 0.30
+transfer_end = 0.64
+carry_transfer_speed = true
+
+[node name="LandingPost" parent="Map/Props/CourseCable" index="4"]
+position = Vector3(188, -12, 0)
+
+[node name="Sign" parent="Map/Props/CourseCable" index="5"]
+text = "F · Большая трасса"
+
+[node name="RoutePath" type="Path3D" parent="Map/Props/CourseCable"]
+curve = SubResource("course_cable")
+
+[node name="CourseVine" type="Area3D" parent="Map/Props"]
+position = Vector3(230, 33, 376)
+script = ExtResource("course_route")
+kind = "custom"
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+route_mode = 1
+speed = 57.0
+next_route = NodePath("../CourseTube")
+
+[node name="RoutePath" type="Path3D" parent="Map/Props/CourseVine"]
+curve = SubResource("course_vine")
+
+[node name="CourseTube" type="Area3D" parent="Map/Props"]
+position = Vector3(412, 24, 387)
+script = ExtResource("course_route")
+kind = "custom"
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+route_mode = 2
+speed = 64.0
+radius = 13.0
+segment_count = 8
+launch_at_exit = true
+
+[node name="RoutePath" type="Path3D" parent="Map/Props/CourseTube"]
+curve = SubResource("course_pipe")
+
+[node name="CourseIce" type="Area3D" parent="Map/Props"]
+position = Vector3(554, 29, 391)
+script = ExtResource("course_route")
+kind = "custom"
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+route_mode = 4
+speed = 156.0
+ice_acceleration = 174.0
+ice_steering = 36.0
+ice_width = 40.0
+
+[node name="RoutePath" type="Path3D" parent="Map/Props/CourseIce"]
+curve = SubResource("course_ice")
+
+[node name="CourseDirections" type="Label3D" parent="Map/Props"]
+position = Vector3(130, 29, 290)
+text = "К большой трассе\nКанат → лиана → труба → лёд"
+billboard = 1
+pixel_size = 0.12
+outline_size = 8
+
+[node name="CourseJumpSign" type="Label3D" parent="Map/Props"]
+position = Vector3(277, 57, 376)
+text = "D · на лиану"
+billboard = 1
+modulate = Color(0.90, 1.0, 0.69, 1)
+pixel_size = 0.10
+
+[node name="CourseIceSign" type="Label3D" parent="Map/Props"]
+position = Vector3(658, 52, 404)
+text = "Лёд · рули на приземлении"
+billboard = 1
+pixel_size = 0.1
+
+[node name="CameraJumpSide" type="Area3D" parent="Map/Props"]
+position = Vector3(311.5, 38, 366)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("camera_zone")
+signal_only = true
+camera_label = "Прыжок на лиану"
+view_mode = 2
+view_priority = 10
+view_distance = 92.0
+transition_seconds = 0.55
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/CameraJumpSide"]
+shape = SubResource("course_cam_side_shape")
+
+[node name="CameraTubeRear" type="Area3D" parent="Map/Props"]
+position = Vector3(491, 34, 390)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("camera_zone")
+signal_only = true
+camera_label = "Внутри трубы"
+view_mode = 1
+view_priority = 20
+transition_seconds = 0.45
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/CameraTubeRear"]
+shape = SubResource("course_cam_rear_shape")
+
+[node name="CameraIceIso" type="Area3D" parent="Map/Props"]
+position = Vector3(664, 53, 392)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("camera_zone")
+signal_only = true
+camera_label = "Выход на лёд"
+view_mode = 0
+view_priority = 30
+transition_seconds = 0.65
+
+[node name="Shape" type="CollisionShape3D" parent="Map/Props/CameraIceIso"]
+shape = SubResource("course_cam_iso_shape")
+
+[node name="CourseCameraSignals" type="Node3D" parent="Map/Props"]
+script = ExtResource("camera_circuit")
+circuit_id = "course_camera"
+links = Array[Dictionary]([{"from": "jump", "port": 0, "to": "side"}, {"from": "tube", "port": 0, "to": "rear"}, {"from": "ice", "port": 0, "to": "iso"}])
+
+[node name="Jump" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "jump"
+label = "Вход на прыжок"
+kind = "presence"
+target_path = NodePath("../../CameraJumpSide")
+
+[node name="Tube" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "tube"
+label = "Вход в трубу"
+kind = "presence"
+target_path = NodePath("../../CameraTubeRear")
+
+[node name="Ice" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "ice"
+label = "Вход на лёд"
+kind = "presence"
+target_path = NodePath("../../CameraIceIso")
+
+[node name="Side" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "side"
+label = "Камера сбоку"
+kind = "camera"
+target_path = NodePath("../../CameraJumpSide")
+
+[node name="Rear" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "rear"
+label = "Камера сзади"
+kind = "camera"
+target_path = NodePath("../../CameraTubeRear")
+
+[node name="Iso" type="Node" parent="Map/Props/CourseCameraSignals"]
+script = ExtResource("camera_component")
+component_id = "iso"
+label = "Изометрия"
+kind = "camera"
+target_path = NodePath("../../CameraIceIso")
 
 [node name="Regions" type="Node3D" parent="Map"]
 [node name="entry" type="Area3D" parent="Map/Regions"]
@@ -197,9 +519,16 @@ shape = SubResource("entry_shape")
 [node name="BlockoutLegend" type="Label" parent="CanvasLayer"]
 offset_left = 16.0
 offset_top = 104.0
-text = "Парк канатов · F на площадке · A / D в зоне прыжка · спуск под канатом."
+text = "Большая трасса · поднимись к старту по указателю · F на канате, D у лианы."
+
+[node name="ConnectedWater" type="Node" parent="." node_paths=PackedStringArray("map")]
+script = ExtResource("ember_connected_world_water")
+map = NodePath("../Map")
+prepared_water_path = "res://scenes/chapter1_ground/traversal_cable_park/prepared_water.res"
+
 [editable path="Map/Props/Lane0"]
 [editable path="Map/Props/Lane1"]
 [editable path="Map/Props/Lane2"]
 [editable path="Map/Props/Lane3"]
 [editable path="Map/Props/ClimbRope"]
+[editable path="Map/Props/CourseCable"]

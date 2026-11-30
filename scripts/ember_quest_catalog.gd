@@ -62,10 +62,44 @@ static func ids() -> Array[String]:
 	return result
 
 
+static func matches_progress_condition(rule: Dictionary, flags: Dictionary) -> bool:
+	match rule.get("mode", ""):
+		"":
+			return true
+		"event":
+			var flag := str(rule.get("flag", ""))
+			var expected: Variant = rule.get("value", true)
+			return not flag.is_empty() and flags.has(flag) and flags[flag] == expected
+		"quest":
+			var entry_definition := definition(str(rule.get("quest", "")))
+			if entry_definition.is_empty():
+				return false
+			var projected := projection(entry_definition, flags)
+			var stage := str(rule.get("stage", ""))
+			match stage:
+				"started":
+					return projected.status in ["active", "done"]
+				"completed":
+					return projected.status == "done"
+				"objective":
+					for objective: Dictionary in projected.objectives:
+						if objective.id == rule.get("objective", ""):
+							return bool(objective.done)
+	return false
+
+
+static func objective_state(quest_id: String, objective_id: String, flags: Dictionary, inventory: Dictionary = {}) -> Dictionary:
+	if quest_id.is_empty() or objective_id.is_empty(): return {}
+	for objective: Dictionary in projection(definition(quest_id), flags, inventory).objectives:
+		if str(objective.id) == objective_id: return objective
+	return {}
+
+
 static func projection(definition_value: Dictionary, flags: Dictionary, inventory: Dictionary = {}) -> Dictionary:
 	var quest_id := str(definition_value.get("id", "")).strip_edges()
 	var status_flag_id := status_flag_id_for(definition_value)
 	var explicit_status := EmberQuestState.resolve_status("available", status_flag_id, flags)
+	var waiting_for_start := bool(definition_value.get("startExplicitly", false)) and explicit_status == "available"
 	var status := explicit_status
 	var objectives: Array[Dictionary] = []
 	var required_count := 0
@@ -89,6 +123,8 @@ static func projection(definition_value: Dictionary, flags: Dictionary, inventor
 				if counter_mode
 				else _completion_value(source_value)
 			)
+			if waiting_for_start:
+				done_by_id[source_id] = false
 			text_by_id[source_id] = str(source.get("textRu", source_id))
 	if typeof(raw_objectives) == TYPE_ARRAY:
 		for raw_objective in raw_objectives:
@@ -119,9 +155,9 @@ static func projection(definition_value: Dictionary, flags: Dictionary, inventor
 			objective["done"] = done
 			objective["missingPrerequisiteIds"] = missing_ids
 			objective["missingPrerequisiteTexts"] = missing_texts
-			objective["locked"] = not done and not missing_ids.is_empty()
+			objective["locked"] = not done and (waiting_for_start or not missing_ids.is_empty())
 			objective["available"] = (
-				not done and missing_ids.is_empty() and status != "done"
+				not waiting_for_start and not done and missing_ids.is_empty() and status != "done"
 			)
 			objectives.append(objective)
 			if done:
@@ -172,6 +208,9 @@ static func authored_flag_transition(
 			if str(objective.get("progressMode", "")) == "world_action":
 				return {"allowed": false, "quest": true, "reason": "requires_world_action", "message": "Эта цель учитывает реальные действия в мире"}
 			var projected := projection(quest, flags)
+			if bool(quest.get("startExplicitly", false)) and projected.explicitStatus == "available":
+				return {"allowed": false, "quest": true, "reason": "quest_not_started",
+					"message": "Сначала начни задание"}
 			for raw_projected in projected.get("objectives", []):
 				if typeof(raw_projected) != TYPE_DICTIONARY:
 					continue

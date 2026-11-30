@@ -13,6 +13,7 @@ const StoryAuthoring = preload("res://addons/ember_import/ember_story_authoring.
 const VoxelModelStore = preload("res://addons/ember_import/ember_voxel_model_store.gd")
 
 signal scene_binding_changed
+const MechanismWire := preload("res://addons/ember_import/ember_mechanism_wire_geometry.gd")
 signal voxel_model_changed(model_id: String)
 
 var _undo_redo: Object
@@ -217,6 +218,46 @@ func bind_quest_event(
 		if prop != null
 		else save_standalone_chain(interact, document, root, quest_document)
 	)
+
+
+func transfer_quest_conversation(root: Node, source: Node, target: Node, quest_id: String) -> bool:
+	if root == null or _undo_redo == null or not is_instance_valid(source) or not is_instance_valid(target):
+		return false
+	if EmberQuestCatalog.definition(quest_id).is_empty():
+		return false
+	var from := EmberObjectInspectorModel.quest_conversation_target(source)
+	var to := EmberObjectInspectorModel.quest_conversation_target(target)
+	if from == null or to == null or from == to or not root.is_ancestor_of(from) or not root.is_ancestor_of(to):
+		return false
+	if from.quest_id != quest_id or not to.quest_id.is_empty():
+		return false
+	var settings: Dictionary = from.quest_conversation_settings()
+	if from not in EmberObjectInspectorModel.quest_conversation_sources(root, quest_id, to):
+		return false
+	for key: String in ["available_script_id", "active_fallback_script_id", "completed_script_id", "fallback_script_id"]:
+		if not str(settings[key]).is_empty() and not EmberActionScript.queue_for(settings[key]).ok:
+			return false
+	for route: String in settings.objective_scripts.values():
+		if not EmberActionScript.queue_for(route).ok:
+			return false
+	_create_action("Перенести задание другому NPC", root)
+	for property: String in settings:
+		_add_undo_property(to, property, to.get(property))
+		_add_do_property(to, property, settings[property])
+	for property: String in ["quest_id", "objective_scripts", "available_script_id", "active_fallback_script_id", "completed_script_id",
+			"condition_flag_id", "condition_value", "fallback_script_id", "one_shot", "completion_flag_id"]:
+		_add_undo_property(from, property, settings[property])
+		var empty_value: Variant = ""
+		match property:
+			"objective_scripts": empty_value = {}
+			"condition_value": empty_value = null
+			"one_shot": empty_value = false
+		_add_do_property(from, property, empty_value)
+	for area in [from, to]:
+		_add_do_method("_refresh_quest_interact", [area])
+		_add_undo_method("_refresh_quest_interact", [area])
+	_commit_action()
+	return true
 
 
 func bind_quest_conversation(
@@ -479,36 +520,172 @@ func create_quest_reach_zone(root: Node, world_position: Vector3, objective_id: 
 	return zone
 
 
-func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit: Node3D = null) -> Dictionary:
+func create_empty_mechanism(scene: Node3D) -> Node3D:
+	if _undo_redo == null or not is_instance_valid(scene): return null
+	var circuit := preload("res://scripts/ember_mechanism_circuit.gd").new()
+	var serial := 1
+	while scene.has_node("Mechanism_%d" % serial): serial += 1
+	circuit.name = "Mechanism_%d" % serial
+	circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	_create_action("Создать пустой механизм", scene)
+	_add_do_method("_attach_quest_placement", [scene, circuit, Vector3.ZERO])
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_do_reference(circuit)
+	_add_undo_method("_detach_quest_npc", [circuit])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return circuit
+
+
+func connect_mechanism_objects(scene: Node3D, sources: Array[Dictionary], target: Dictionary,
+		condition: String, count: int, destination: Vector3) -> Dictionary:
+	if _undo_redo == null: return {"error": "История редактора недоступна."}
+	var planner := preload("res://addons/ember_import/ember_mechanism_link_plan.gd")
+	var plan := planner.prepare(scene, sources, target, condition, count, destination)
+	if plan.has("error"): return plan
+	var circuit: Node3D = plan.circuit
+	var created := circuit == null
+	if created:
+		circuit = planner.Circuit.new()
+		circuit.name = "Механизм_" + str(sources[0].object.name)
+		circuit.name = str(circuit.name).validate_node_name()
+		circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	var before: Array[Node] = circuit.components()
+	var after := before.duplicate()
+	var old_links: Array = circuit.links.duplicate(true)
+	var old_layout := _mechanism_layout(circuit.snapshot())
+	var helpers: Array[Node] = []
+	for row in plan.document.nodes.slice(before.size()):
+		var child := planner.Circuit.make_component(row)
+		if row.kind in ["plate", "door"]:
+			for role in plan.new_roles:
+				if role.id != row.id: continue
+				var helper := planner.Geometry.build(role.object, role.kind, role.id)
+				child.authored_helper = helper
+				child.authored_parent = role.object
+				helpers.append(helper)
+		after.append(child)
+	var marker: Marker3D
+	if plan.has("marker"):
+		marker = Marker3D.new()
+		marker.name = plan.marker
+	_create_action("Связать объекты механизма", scene)
+	if marker != null:
+		_add_do_method("_attach_quest_placement", [scene, marker, plan.destination])
+		_add_do_reference(marker)
+	_add_do_method("_assign_generated_role", [scene, circuit, created, after, plan.document.links, str(circuit.circuit_id)])
+	_add_do_method("_apply_mechanism_layout", [circuit, _mechanism_layout(plan.document)])
+	for child in after.slice(before.size()): _add_do_reference(child)
+	for helper in helpers: _add_do_reference(helper)
+	if created: _add_do_reference(circuit)
+	_add_undo_method("_apply_mechanism_layout", [circuit, old_layout])
+	_add_undo_method("_unassign_generated_role", [circuit, created, before, old_links, str(circuit.circuit_id)])
+	if marker != null: _add_undo_method("_detach_quest_npc", [marker])
+	_commit_action()
+	return {"circuit": circuit, "target": plan.target, "document": circuit.snapshot()}
+
+
+func insert_mechanism_template(scene: Node3D, template: Resource) -> Node3D:
+	if _undo_redo == null or not is_instance_valid(scene) or template == null: return null
+	var document: Dictionary = template.instantiate_document()
+	if document.is_empty(): return null
+	var script := preload("res://scripts/ember_mechanism_circuit.gd")
+	var circuit := script.new()
+	var base := str(template.title).strip_edges().validate_node_name()
+	if base.is_empty(): base = "Механизм"
+	circuit.name = base
+	var serial := 2
+	while scene.has_node(NodePath(str(circuit.name))):
+		circuit.name = "%s %d" % [base, serial]
+		serial += 1
+	circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	circuit.allow_reset = template.allow_reset
+	circuit.links.assign(document.links)
+	_set_mechanism_layout(circuit, _mechanism_layout(document))
+	circuit.set_meta("mechanism_template_instance", true)
+	for row in document.nodes:
+		circuit.add_child(script.make_component(row))
+	_create_action("Вставить заготовку механизма", scene)
+	_add_do_method("_attach_quest_placement", [scene, circuit, Vector3.ZERO])
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_do_reference(circuit)
+	_add_undo_method("_detach_quest_npc", [circuit])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return circuit
+
+func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit: Node3D = null, socket_item := "", component_id := "", wall_outline := PackedVector2Array(), wall_bake := {}) -> Dictionary:
 	var failure := {"ok": false, "error": "Выдели один объект открытой сцены.", "circuit": null, "id": ""}
 	if _undo_redo == null or not is_instance_valid(scene) or not is_instance_valid(target) or target == scene or not scene.is_ancestor_of(target): return failure
-	if kind not in ["lever", "lamp", "door", "plate"]: return failure
+	var model := preload("res://scripts/ember_mechanism_graph.gd")
+	if not model.needs_object(kind): return failure
+	var existing: Node = circuit.component(component_id) if circuit != null and not component_id.is_empty() else null
+	if not component_id.is_empty() and (existing == null or existing.kind != kind):
+		failure.error = "Карточка больше недоступна."; return failure
 	var geometry := preload("res://scripts/ember_mechanism_role_geometry.gd")
-	if kind in ["door", "plate"]:
-		if target.owner == null:
-			failure.error = "Выбери исходный сохраняемый объект сцены, а не автоматически построенную часть."; return failure
-		var ancestor := target.get_parent()
-		while ancestor != null and ancestor != scene:
-			if ancestor is PhysicsBody3D or ancestor.has_meta("mechanism_role_id"):
-				failure.error = "Выбери исходный объект целиком, вне чужого физического тела или служебной зоны."; return failure
-			ancestor = ancestor.get_parent()
-		var box: AABB = geometry.bounds(target)
-		if box.size.x < 0.1 or box.size.y < 0.1 or box.size.z < 0.1:
-			failure.error = "У объекта нет объёмной mesh-геометрии для расчёта зон."; return failure
-		var bodies: Array[Node] = [target]; bodies.append_array(target.find_children("*", "PhysicsBody3D", true, false))
-		for body in bodies:
-			if body is RigidBody3D or body is CharacterBody3D or body is AnimatableBody3D:
-				failure.error = "Выбери обычный неподвижный объект; подвижным телом уже управляет другая физика."; return failure
+	if existing != null and geometry.object_for(existing.binding(existing.target_path)) == target and kind != "socket" and wall_outline.is_empty():
+		return {"ok": true, "error": "", "circuit": circuit, "id": component_id}
+	var allow_direct := circuit != null and circuit.has_meta("mechanism_template_instance") and existing != null
+	var direct_role: bool = allow_direct and ((kind == "door" and target is AnimatableBody3D)
+		or (kind == "plate" and target is Area3D) or (kind == "shot_target" and target.get_script() == geometry.ShotTarget))
+	if kind in ["door", "plate"] and not direct_role:
+		failure.error = geometry.generated_body_error(scene, target)
+		if not failure.error.is_empty(): return failure
+	if kind == "socket":
+		if not target is Marker3D or target.owner != scene or target.get_parent() == scene:
+			failure.error = "Выбери сохраняемый Marker3D, вложенный в объект с отверстием."; return failure
+		if not preload("res://scripts/ember_mechanism_socket.gd").item_scene(socket_item) is PackedScene:
+			failure.error = "Выбери ключевой предмет с моделью."; return failure
+	if kind == "presence":
+		if target.owner == null or target is EmberInteract:
+			failure.error = "Выбери сохраняемый объект или отдельную зону Area3D."; return failure
+		if target is Area3D and not geometry.presence_zone_is_valid(target):
+			failure.error = "Включи Monitoring, задай форму и маску тел для Area3D."; return failure
+	if kind == "shot_target" and not direct_role:
+		var size: Vector3 = geometry.bounds(target).size
+		if target.owner == null or size.length_squared() < 0.01:
+			failure.error = "Для мишени выбери сохраняемый объект с видимой геометрией."; return failure
+	var is_wall_opening := kind == "destroyed" and not wall_outline.is_empty()
+	if is_wall_opening:
+		if geometry.wall_box(target).is_empty():
+			failure.error = "Для выделения нужна цельная стена с согласованной коллизией."; return failure
+		var outlines := geometry.wall_openings(target, component_id)
+		if geometry.opening_overlaps(wall_outline, outlines):
+			failure.error = "Участки проломов должны быть раздельными."; return failure
+		outlines[component_id] = wall_outline
+		var plugs: Dictionary = wall_bake.get("plugs", {})
+		if component_id.is_empty() or outlines.size() != plugs.size() or not outlines.keys().all(func(id): return plugs.has(id)):
+			failure.error = "Состав участков изменился. Примени выделение ещё раз."; return failure
+	var generate_breakable := kind == "destroyed" and not geometry.valid_destruction_target(kind, target)
+	if generate_breakable and not is_wall_opening and not geometry.can_author_breakable_section(target):
+		failure.error = "Выбери отдельную неподвижную секцию стены с геометрией и коллизией."; return failure
+	if kind == "camera" and target.get_script() != preload("res://scripts/ember_camera_zone.gd"):
+		failure.error = "Выбери зону камеры."; return failure
+	if kind == "release_rope" and not geometry.valid_destruction_target(kind, target):
+		failure.error = "Выбери физическую верёвку с заданным флагом сохранения."; return failure
+	if kind == "attract" and not target is RigidBody3D:
+		failure.error = "Для притяжения выбери RigidBody3D."; return failure
+	if kind == "impact" and not target is PhysicsBody3D:
+		failure.error = "Для контакта выбери физическое тело."; return failure
+	if kind in ["drive", "stop"] and not geometry.can_move_target(target):
+		failure.error = "Выбери декорацию без коллизии или AnimatableBody3D с выключенным Sync to Physics."; return failure
 	if kind == "lamp" and not (target is MeshInstance3D or target is Light3D):
 		failure.error = "Для лампы выдели MeshInstance3D или источник света."; return failure
+	var binding_error := model.Catalog.special_binding_error(kind, target)
+	if not binding_error.is_empty():
+		failure.error = binding_error; return failure
 	if target.has_method("toggle_lever"):
 		failure.error = "Выбери сам предмет, а не корень механизма."; return failure
 	if circuit != null and (not scene.is_ancestor_of(circuit) or circuit.binding_scene() != scene): return failure
 	for other in scene.find_children("*", "Node3D", true, false):
 		if not other.has_method("toggle_lever") or not other.has_method("snapshot"): continue
 		for row in other.snapshot().nodes:
-			if str(row.get("target", "")).is_empty(): continue
-			if geometry.object_for(other.get_node_or_null(NodePath(str(row.target))) as Node3D) == target:
+			if kind == "stop" or row.get("kind") == "stop" or str(row.get("target", "")).is_empty() or (other == circuit and str(row.id) == component_id): continue
+			var bound := other.get_node_or_null(NodePath(str(row.target))) as Node3D
+			if geometry.object_for(bound) == target:
+				if target.get_script() == preload("res://scripts/ember_camera_zone.gd") and (kind == "presence" or row.get("kind") == "presence"):
+					continue
+				if is_wall_opening and other == circuit and geometry.is_wall_breach(bound): continue
 				if other != circuit:
 					failure.error = "Объект уже назначен другому механизму. Выбери его в списке."; return failure
 				failure.error = "У объекта уже есть роль. Изменить или снять её можно в свойствах компонента."; return failure
@@ -522,33 +699,98 @@ func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit:
 		circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
 		# A new controller references the existing sibling; it never adopts the object.
 	var path := "../" + str(scene.get_path_to(target)) if created else str(circuit.get_path_to(target))
-	var id := "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	var id := component_id if not component_id.is_empty() else "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
 	var document: Dictionary = circuit.snapshot()
-	var row := {"id": id, "kind": kind, "label": str(target.name), "target": path, "crate": "", "clearance": "", "position": Vector2(40 + document.nodes.size() * 310, 40), "offset": Vector3(0, 40, 0), "seconds": 0.6, "settle": 0.35}
-	document.nodes.append(row)
-	if kind in ["door", "plate"]:
+	var row := {"id": id, "kind": kind, "label": str(target.name), "position": Vector2(40 + document.nodes.size() * 310, 40)}
+	var index: int = document.nodes.find_custom(func(candidate): return str(candidate.id) == id)
+	if index >= 0:
+		row = document.nodes[index].duplicate(true)
+	else:
+		index = document.nodes.size()
+		document.nodes.append({})
+	var from_template := row.has("template_requirements") or (circuit.has_meta("mechanism_template_instance") and existing != null)
+	var reuse_role := false
+	if from_template:
+		match kind:
+			"door": reuse_role = target is AnimatableBody3D
+			"plate": reuse_role = target is Area3D
+			"shot_target": reuse_role = target.get_script() == geometry.ShotTarget
+	var missing := preload("res://addons/ember_import/ember_mechanism_template.gd").missing_bindings(row, kind == "door" and not reuse_role)
+	if not missing.is_empty():
+		if created: circuit.free()
+		failure.error = "Сначала назначь и примени: " + ", ".join(missing)
+		return failure
+	row.erase("pending_binding")
+	row.target = path
+	if kind == "door" and not reuse_role: row.clearance = ""
+	if kind == "socket": row.socket_item = socket_item
+	document.nodes[index] = row
+	if not reuse_role and (generate_breakable or kind in ["door", "plate", "shot_target"] or (kind == "presence" and not target is Area3D)):
 		var parent := target.get_parent()
 		while parent != null and parent != scene:
 			if parent.has_method("toggle_lever") and parent != circuit:
 				if created: circuit.free()
 				failure.error = "Предмет находится внутри другого механизма."; return failure
 			parent = parent.get_parent()
-		if not created and not circuit.document_errors(circuit.snapshot()).is_empty():
-			failure.error = "Сначала исправь ошибки существующей схемы."; return failure
-		var helper: Node3D = geometry.build(target, kind, id)
-		if kind == "plate": row.target = path + "/" + str(helper.name) + "/PlateZone"
+		if not created:
+			var unrelated := circuit.snapshot() as Dictionary
+			unrelated.nodes = unrelated.nodes.filter(func(candidate): return str(candidate.id) != id)
+			unrelated.links = unrelated.links.filter(func(link): return str(link.from) != id and str(link.to) != id)
+			preload("res://scripts/ember_mechanism_groups.gd").remove_members(unrelated.get("groups", []), [StringName(id)])
+			preload("res://scripts/ember_mechanism_notes.gd").release_from_removed_groups(unrelated)
+			var problems: Array[String] = circuit.document_errors(unrelated)
+			if not problems.is_empty():
+				failure.error = problems[0]; return failure
+		var helper: Node3D
+		var partition: Node3D
+		if is_wall_opening:
+			helper = geometry.build_wall_opening(target, id, wall_outline)
+			partition = geometry.build_wall_partition(target, wall_bake)
+			if helper == null or partition == null:
+				if helper != null: helper.free()
+				if partition != null: partition.free()
+				if created: circuit.free()
+				failure.error = "Не удалось собрать геометрию и коллизию пролома."; return failure
+			var prefix := str(helper.name)
+			var serial := 1
+			while target.has_node(NodePath(str(helper.name))):
+				helper.name = "%s_%d" % [prefix, serial]
+				serial += 1
+		else:
+			helper = geometry.build(target, kind, id)
+		if generate_breakable: row.target = path + "/" + str(helper.name) + "/BreakableSection"
+		elif kind == "plate": row.target = path + "/" + str(helper.name) + "/PlateZone"
+		elif kind == "shot_target": row.target = path + "/" + str(helper.name) + "/ShotZone"
+		elif kind == "presence": row.target = path + "/" + str(helper.name) + "/PresenceZone"
 		else:
 			row.clearance = path + "/" + str(helper.name) + "/Clearance"
-			row.offset = Vector3(0, geometry.bounds(target).size.y + 4, 0)
-		document.nodes[document.nodes.size() - 1] = row
+			if not from_template and (existing == null or existing.has_meta("pending_binding")):
+				row.offset = Vector3(0, geometry.bounds(target).size.y + 4, 0)
+		document.nodes[index] = row
 		var child: Node = script.make_component(row)
 		child.authored_helper = helper; child.authored_parent = target
-		var before: Array = circuit.components(); var after := before.duplicate(); after.append(child)
-		_create_action("Назначить роль с автоматическими зонами", scene if created else circuit)
+		var before: Array = circuit.components()
+		var after := before.duplicate()
+		if existing != null:
+			after[after.find(existing)] = child
+			var old_helper: Node3D = geometry.helper_for(existing.binding(existing.target_path), id)
+			if old_helper != null: _preserve_mechanism_helper(existing, old_helper)
+		else:
+			after.append(child)
+		_create_action("Привязать объект к механизму", scene if created else circuit)
 		_add_do_method("_assign_generated_role", [scene, circuit, created, after, document.links, str(circuit.circuit_id)])
 		_add_do_reference(child); _add_do_reference(helper)
+		if existing != null:
+			_undo_redo.add_undo_reference(existing)
+			if is_instance_valid(existing.authored_helper): _undo_redo.add_undo_reference(existing.authored_helper)
 		if created: _add_do_reference(circuit)
 		_add_undo_method("_unassign_generated_role", [circuit, created, before, circuit.links.duplicate(true), str(circuit.circuit_id)])
+		if partition != null:
+			var previous := target.get_node_or_null("WallPartition") as Node3D
+			_add_do_method("_swap_wall_partition", [target, previous, partition, scene])
+			_add_undo_method("_swap_wall_partition", [target, partition, previous, scene])
+			_add_do_reference(partition)
+			if previous != null: _add_undo_reference(previous)
 		_commit_action()
 		return {"ok": true, "error": "", "circuit": circuit, "id": id}
 	if created:
@@ -569,6 +811,18 @@ func assign_mechanism_role(scene: Node3D, target: Node3D, kind: String, circuit:
 		if not answer.ok: failure.error = answer.error; return failure
 	return {"ok": true, "error": "", "circuit": circuit, "id": id}
 
+func _swap_wall_partition(target: Node3D, remove: Node3D, add: Node3D, scene: Node) -> void:
+	if is_instance_valid(remove) and remove.get_parent() == target:
+		target.remove_child(remove)
+	if is_instance_valid(add):
+		target.add_child(add)
+		add.owner = scene
+		for node in add.find_children("*", "Node", true, false): node.owner = scene
+
+func _preserve_mechanism_helper(component: Node, helper: Node3D) -> void:
+	component.authored_helper = helper
+	component.authored_parent = helper.get_parent()
+
 func _assign_generated_role(scene: Node3D, circuit: Node3D, created: bool, children: Array, links_value: Array, id: String) -> void:
 	if created: _attach_quest_placement(scene, circuit, Vector3.ZERO)
 	_replace_mechanism(circuit, circuit.get_script(), children, links_value, id, {})
@@ -577,12 +831,47 @@ func _unassign_generated_role(circuit: Node3D, created: bool, children: Array, l
 	_replace_mechanism(circuit, circuit.get_script(), children, links_value, id, {})
 	if created: _detach_quest_npc(circuit)
 
+func set_mechanism_wire_route(circuit: Node3D, link: Dictionary, route: Array) -> bool:
+	if _undo_redo == null or not is_instance_valid(circuit) or not MechanismWire.valid_route(route):
+		return false
+	var id := MechanismWire.key(link)
+	if not circuit.links.any(func(existing: Dictionary): return MechanismWire.key(existing) == id):
+		return false
+	var scene: Node = circuit.binding_scene()
+	for point in route:
+		var host := circuit.get_node_or_null(point.host) as Node3D
+		if host == null or (host != scene and not scene.is_ancestor_of(host)):
+			return false
+	var before: Dictionary = circuit.get_meta(MechanismWire.METADATA, {})
+	var after := before.duplicate(true)
+	if route.is_empty(): after.erase(id)
+	else: after[id] = route.duplicate(true)
+	if before == after: return true
+	_create_action("Проложить провод", circuit)
+	_add_do_method("_apply_mechanism_layout", [circuit, {"wire_routes": after}])
+	_add_undo_method("_apply_mechanism_layout", [circuit, {"wire_routes": before.duplicate(true)}])
+	_commit_action()
+	return true
+
+
 func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictionary:
 	var errors: Array[String] = circuit.document_errors(document)
 	if not errors.is_empty(): return {"ok": false, "error": errors[0]}
 	var old_document: Dictionary = circuit.snapshot()
 	var previous_logic := old_document.duplicate(true)
 	var next_logic := document.duplicate(true)
+	var old_layout := _mechanism_layout(previous_logic)
+	var next_layout := _mechanism_layout(next_logic)
+	var routes: Dictionary = circuit.get_meta(MechanismWire.METADATA, {})
+	if not routes.is_empty():
+		old_layout.wire_routes = routes.duplicate(true)
+		next_layout.wire_routes = {}
+		for link in next_logic.links:
+			var key := MechanismWire.key(link)
+			if routes.has(key): next_layout.wire_routes[key] = routes[key].duplicate(true)
+	for key in old_layout:
+		previous_logic.erase(key)
+		next_logic.erase(key)
 	var old_positions := {}; var next_positions := {}
 	var old_world := {}; var next_world := {}
 	for row in previous_logic.nodes:
@@ -593,10 +882,19 @@ func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictiona
 		next_positions[str(row.id)] = row.get("position", Vector2.ZERO)
 		row.erase("position")
 		if row.has("world_position"): next_world[str(row.id)] = row.world_position; row.erase("world_position")
+	if previous_logic == next_logic and old_layout.groups == next_layout.groups and old_layout.notes != next_layout.notes and old_positions == next_positions and old_world == next_world:
+		_create_action("Изменить заметки схемы", circuit)
+		_add_do_method("_apply_mechanism_layout", [circuit, next_layout])
+		_add_undo_method("_apply_mechanism_layout", [circuit, old_layout])
+		_commit_action()
+		return {"ok": true, "error": ""}
 	if previous_logic == next_logic and not circuit.has_method("_legacy_document"):
-		_create_action("Расположить карточки механизма", circuit)
-		_add_do_method("_set_mechanism_positions", [circuit, next_positions, next_world])
-		_add_undo_method("_set_mechanism_positions", [circuit, old_positions, old_world])
+		var action := "Расположить карточки механизма"
+		if old_layout.groups != next_layout.groups: action = "Изменить группу схемы"
+		if old_layout.notes != next_layout.notes: action = "Изменить заметки схемы"
+		_create_action(action, circuit)
+		_add_do_method("_set_mechanism_positions", [circuit, next_positions, next_world, next_layout])
+		_add_undo_method("_set_mechanism_positions", [circuit, old_positions, old_world, old_layout])
 		_commit_action()
 		return {"ok": true, "error": ""}
 	var script := preload("res://scripts/ember_mechanism_circuit.gd")
@@ -611,9 +909,9 @@ func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictiona
 	var circuit_id := str(circuit.circuit_id)
 	if circuit_id.is_empty(): circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
 	_create_action("Изменить схему механизма", circuit)
-	_add_do_method("_replace_mechanism", [circuit, script, after, document.links.duplicate(true), circuit_id, {}])
+	_add_do_method("_replace_mechanism", [circuit, script, after, document.links.duplicate(true), circuit_id, {}, next_layout])
 	for child in after: _add_do_reference(child)
-	_add_undo_method("_replace_mechanism", [circuit, old_script, before, old_links, str(circuit.circuit_id), legacy])
+	_add_undo_method("_replace_mechanism", [circuit, old_script, before, old_links, str(circuit.circuit_id), legacy, old_layout])
 	for child in before: _undo_redo.add_undo_reference(child)
 	for child in before:
 		var helper: Node3D = preload("res://scripts/ember_mechanism_role_geometry.gd").helper_for(child.binding(child.target_path), str(child.component_id))
@@ -621,15 +919,31 @@ func apply_mechanism_document(circuit: Node3D, document: Dictionary) -> Dictiona
 	_commit_action()
 	return {"ok": true, "error": ""}
 
-func _set_mechanism_positions(circuit: Node3D, positions: Dictionary, world_positions: Dictionary = {}) -> void:
+func _set_mechanism_positions(circuit: Node3D, positions: Dictionary, world_positions: Dictionary, layout: Dictionary) -> void:
 	for child in circuit.components():
 		child.set_meta("graph_position", positions.get(child.component_id, Vector2.ZERO))
 		if world_positions.has(child.component_id): child.set_meta("mechanism_world_position", world_positions[child.component_id])
 		elif child.has_meta("mechanism_world_position"): child.remove_meta("mechanism_world_position")
+	_apply_mechanism_layout(circuit, layout)
+
+func _apply_mechanism_layout(circuit: Node3D, layout: Dictionary) -> void:
+	_set_mechanism_layout(circuit, layout)
 	_notify_scene_binding_changed()
 
-func _replace_mechanism(circuit: Node3D, script: Script, children: Array, links_value: Array, id: String, legacy: Dictionary) -> void:
+func _mechanism_layout(document: Dictionary) -> Dictionary:
+	return {"groups": document.get("groups", []), "notes": document.get("notes", [])}
+
+func _set_mechanism_layout(circuit: Node3D, layout: Dictionary) -> void:
+	for key in layout:
+		var metadata := "mechanism_" + str(key)
+		if layout[key].is_empty():
+			circuit.remove_meta(metadata)
+		else:
+			circuit.set_meta(metadata, layout[key].duplicate(true))
+
+func _replace_mechanism(circuit: Node3D, script: Script, children: Array, links_value: Array, id: String, legacy: Dictionary, layout: Dictionary = {}) -> void:
 	var state: EmberExploreState = circuit.progress_state
+	var affected_walls := {}
 	for previous in circuit.components():
 		for next in children:
 			if next.component_id == previous.component_id and next.kind == previous.kind and next.target_path == previous.target_path:
@@ -643,12 +957,16 @@ func _replace_mechanism(circuit: Node3D, script: Script, children: Array, links_
 		for next in children:
 			if next.component_id == previous.component_id and next.kind == previous.kind and next.target_path == previous.target_path:
 				next.authored_helper = helper; next.authored_parent = helper.get_parent(); retained = true
-		if not retained: helper.get_parent().remove_child(helper)
+		if not retained:
+			var parent := helper.get_parent()
+			if helper.has_meta("wall_outline") or helper.has_meta("wall_opening"): affected_walls[parent] = true
+			parent.remove_child(helper)
 	for child in circuit.components(): circuit.remove_child(child)
 	if circuit.get_script() != script: circuit.set_script(script)
 	circuit.progress_state = state
 	circuit.circuit_id = id
 	circuit.links.assign(links_value)
+	if not layout.is_empty(): _set_mechanism_layout(circuit, layout)
 	for key in legacy: circuit.set(key, legacy[key])
 	var owner := circuit.owner if circuit.owner != null else circuit
 	for child in children:
@@ -656,16 +974,478 @@ func _replace_mechanism(circuit: Node3D, script: Script, children: Array, links_
 			child.authored_parent.add_child(child.authored_helper)
 			child.authored_helper.owner = owner
 			for node in child.authored_helper.find_children("*", "Node", true, false): node.owner = owner
+			if child.authored_helper.has_meta("wall_outline") or child.authored_helper.has_meta("wall_opening"):
+				affected_walls[child.authored_parent] = true
 		circuit.add_child(child)
 		child.owner = owner
-	if not Engine.is_editor_hint(): circuit.rebuild()
+	if not Engine.is_editor_hint():
+		for parent in affected_walls:
+			var wall: Node = parent.get_node_or_null("WallPartition")
+			if wall != null and wall.has_method("refresh_roles"): wall.refresh_roles()
+		circuit.rebuild()
 	_notify_scene_binding_changed()
+
+func place_mechanism_detail(scene: Node3D, at: Vector3, kind: String, item_id := "", height := 0.0) -> Node3D:
+	if _undo_redo == null or not is_instance_valid(scene) or not scene.is_inside_tree() or not at.is_finite():
+		return null
+	var map := scene.get_node_or_null("Map") as EmberMapLoader
+	var props := map.get_node_or_null("Props") as Node3D if map != null else null
+	if props == null or map.map_id.is_empty():
+		return null
+	var detail: Node3D
+	var title: String
+	match kind:
+		"chest":
+			var chest := preload("res://prefabs/items/treasure_chest.tscn").instantiate() as EmberRegion
+			chest.map_id = map.map_id
+			chest.region_id = "chest_" + Crypto.new().generate_random_bytes(12).hex_encode()
+			detail = chest
+			title = "Поставить сундук"
+		"interest":
+			var marker := preload("res://scripts/ember_party_interest.gd").new()
+			marker.name = "PartyInterest"
+			marker.gizmo_extents = 0.4
+			marker.add_to_group(EmberPartyFollowers.INTEREST_GROUP, true)
+			detail = marker
+			title = "Поставить точку интереса"
+		"fruit_tree":
+			var tree := preload("res://addons/ember_import/ember_plot_construction.gd").make_apple_tree(Vector3.ZERO)
+			tree.block_size = clampf(map.imported_tile_size, 1.0, 16.0)
+			detail = tree
+			title = "Поставить яблоню"
+		"camera_zone":
+			detail = _new_camera_zone(map.imported_tile_size)
+			title = "Поставить зону камеры"
+		"elemental_tray":
+			detail = preload("res://prefabs/items/elemental_tray.tscn").instantiate()
+			title = "Поставить лоток для воды"
+		"property_station":
+			detail = preload("res://prefabs/items/parameter_station.tscn").instantiate()
+			at += Vector3.UP * 0.66
+			title = "Поставить станцию шара"
+		"route_cable", "route_vine", "route_pipe", "route_ice":
+			detail = _new_traversal_route(map, at, kind)
+			title = "Поставить маршрут"
+		"item":
+			var item := EmberItemCatalog.definition(item_id)
+			var path := str(item.get("worldScene", ""))
+			var packed := load(path) as PackedScene if not path.is_empty() and ResourceLoader.exists(path, "PackedScene") else null
+			if packed == null or not is_finite(height):
+				return null
+			var body := preload("res://scripts/ember_world_item_3d.gd").new()
+			body.name = "Pickup_" + item_id.validate_node_name()
+			body.pickup_id = "mechanism_item_" + Crypto.new().generate_random_bytes(12).hex_encode()
+			body.item_id = item_id
+			body.map_id = map.map_id
+			body.visual_size = maxf(1.0, map.imported_tile_size)
+			body.carryable = bool(item.get("worldCarryable", false))
+			body.freeze = true
+			body.set_meta("mechanism_item_placement", true)
+			var visual := packed.instantiate() as Node3D
+			if visual == null:
+				body.free()
+				return null
+			visual.name = "ItemVisual"
+			visual.scale = Vector3.ONE * body.visual_size
+			body.add_child(visual)
+			detail = body
+			var lift := 0.18 * body.visual_size if height == 0.0 else height
+			at += Vector3.UP * lift
+			title = "Разместить предмет"
+		_:
+			return null
+	_create_action(title, scene)
+	_add_do_method("_attach_mechanism_detail", [scene, props, detail, at])
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_do_reference(detail)
+	_add_undo_method("_detach_quest_npc", [detail])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return detail
+
+
+func apply_camera_tuning(scene: Node3D, path: NodePath, values: Dictionary) -> bool:
+	const CameraZone = preload("res://scripts/ember_camera_zone.gd")
+	var zone := scene.get_node_or_null(path)
+	if _undo_redo == null or zone == null or zone.owner != scene or zone.get_script() != CameraZone or not CameraZone.valid_tuning(values):
+		return false
+	if values.keys().all(func(key): return zone.get(key) == values[key]):
+		return true
+	_create_action("Настроить камеру зоны", scene)
+	for key in values:
+		_add_undo_property(zone, key, zone.get(key))
+		_add_do_property(zone, key, values[key])
+	_commit_action()
+	return true
+
+
+
+func _new_camera_zone(unit: float) -> Area3D:
+	var zone := Area3D.new()
+	zone.name = "CameraZone"
+	zone.set_script(preload("res://scripts/ember_camera_zone.gd"))
+	zone.collision_layer = 0
+	zone.collision_mask = 2
+	zone.monitorable = false
+	var shape := CollisionShape3D.new()
+	shape.name = "Shape"
+	var box := BoxShape3D.new()
+	box.size = Vector3(5, 4, 5) * maxf(1.0, unit)
+	shape.shape = box
+	shape.position.y = box.size.y * 0.5
+	zone.add_child(shape)
+	return zone
+
+
+
+func place_traversal_path(scene: Node3D, kind: String, points: PackedVector3Array) -> Node3D:
+	var map := scene.get_node_or_null("Map") as EmberMapLoader
+	if _undo_redo == null or map == null or not map.has_node("Props") or points.size() < 2 or kind not in ["route_cable", "route_vine", "route_pipe", "route_ice"]:
+		return null
+	for index in points.size():
+		if not points[index].is_finite() or (index > 0 and points[index].distance_to(points[index - 1]) < 1.0):
+			return null
+	var route := _new_traversal_route(map, points[0], kind)
+	var path := route.get_node("RoutePath") as Path3D
+	path.curve = traversal_curve(points, points[0])
+	_create_action("Проложить трассу", scene)
+	_add_do_method("_attach_mechanism_detail", [scene, map.get_node("Props"), route, points[0]])
+	_add_do_reference(route)
+	_add_undo_method("_detach_quest_npc", [route])
+	_commit_action()
+	return route
+
+
+
+func replace_traversal_curve(scene: Node3D, path: Path3D, curve: Curve3D, widths := PackedFloat32Array()) -> bool:
+	if _undo_redo == null or not is_instance_valid(path) or not scene.is_ancestor_of(path) or curve.point_count < 2:
+		return false
+	var route := path.get_parent()
+	if not widths.is_empty():
+		if widths.size() != curve.point_count or route.get_script() != preload("res://scripts/ember_traversal_route.gd"): return false
+		for width in widths:
+			if not is_finite(width) or width < 0.0: return false
+	for index in curve.point_count:
+		var point := curve.get_point_position(index)
+		if not point.is_finite() or (index > 0 and point.distance_to(curve.get_point_position(index - 1)) < 1.0):
+			return false
+	_create_action("Изменить точки трассы", scene)
+	_add_do_property(path, &"curve", curve)
+	_add_undo_property(path, &"curve", path.curve)
+	if not widths.is_empty():
+		_add_do_property(route, &"point_widths", widths)
+		_add_undo_property(route, &"point_widths", route.point_widths)
+	_commit_action()
+	return true
+
+
+static func traversal_control_points(first: Vector3, last: Vector3) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	var length := first.distance_to(last)
+	if not length >= 1.0 or not is_finite(length): return result
+	var segments := mini(9, mini(floori(length), maxi(2, ceili(length / 4.0))))
+	for i in range(segments + 1):
+		result.append(first.lerp(last, float(i) / segments))
+	return result
+
+
+static func traversal_curve(points: PackedVector3Array, origin: Vector3) -> Curve3D:
+	var curve := Curve3D.new()
+	curve.resource_local_to_scene = true
+	for index in points.size():
+		var before := points[maxi(0, index - 1)]
+		var after := points[mini(points.size() - 1, index + 1)]
+		var handle := (after - before) / 6.0
+		curve.add_point(points[index] - origin,
+			-handle if index > 0 else Vector3.ZERO, handle if index + 1 < points.size() else Vector3.ZERO)
+	return curve
+
+
+
+func _new_traversal_route(map: EmberMapLoader, start: Vector3, kind: String) -> Node3D:
+	const Route = preload("res://scripts/ember_traversal_route.gd")
+	var route := Route.new()
+	route.kind = "custom"
+	route.collision_layer = 0
+	route.collision_mask = 0
+	route.monitoring = false
+	route.monitorable = false
+	match kind:
+		"route_cable":
+			route.name = "CableRoute"
+			route.route_mode = Route.Mode.CABLE
+		"route_vine":
+			route.name = "VineRoute"
+			route.route_mode = Route.Mode.VINE
+		"route_pipe":
+			route.name = "PipeRoute"
+			route.route_mode = Route.Mode.PIPE
+			route.speed = 64.0
+		"route_ice":
+			route.name = "IceDescent"
+			route.route_mode = Route.Mode.ICE
+			route.speed = 100.0
+	var length := maxf(12.0, map.imported_tile_size * 5.0)
+	var end := start + Vector3.RIGHT * length
+	var floor_sample := map.surface_floor_sample(end)
+	if floor_sample.get("solid", false):
+		end.y = floor_sample.position.y
+	var path := Path3D.new()
+	path.name = "RoutePath"
+	path.curve = Curve3D.new()
+	path.curve.resource_local_to_scene = true
+	path.curve.add_point(Vector3.ZERO)
+	path.curve.add_point(end - start)
+	route.add_child(path)
+	return route
+
+
+func _attach_mechanism_detail(scene: Node3D, props: Node3D, detail: Node3D, at: Vector3) -> void:
+	props.add_child(detail, true)
+	detail.owner = scene
+	var authored_child := detail.get_node_or_null("ItemVisual")
+	if authored_child == null:
+		authored_child = detail.get_node_or_null("RoutePath")
+	if authored_child == null and detail.get_script() == preload("res://scripts/ember_camera_zone.gd"):
+		authored_child = detail.get_node("Shape")
+	if authored_child != null:
+		authored_child.owner = scene
+	detail.global_transform = Transform3D(Basis.IDENTITY, at)
+
+
+func set_fruit_tree_offset(scene: Node3D, tree: Node3D, offset: Vector3) -> bool:
+	if _undo_redo == null or not is_instance_valid(tree) or tree.owner != scene:
+		return false
+	if tree.get_script() != preload("res://scripts/ember_fruit_tree.gd") or not offset.is_finite():
+		return false
+	if offset.is_equal_approx(tree.fruit_offset_blocks):
+		return true
+	_create_action("Изменить положение яблока", scene)
+	_add_do_property(tree, "fruit_offset_blocks", offset)
+	_add_undo_property(tree, "fruit_offset_blocks", tree.fruit_offset_blocks)
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return true
+
+
+func chest_settings(chest: EmberRegion) -> Dictionary:
+	if not chest.chest_gate_path.is_empty():
+		var door := chest.get_node_or_null(chest.chest_gate_path)
+		var circuit := door.get_parent() if door != null else null
+		if circuit != null and circuit.get_script() == EmberRegion.MechanismCircuit and door.get("kind") == "door":
+			return {"path": chest.get_path_to(circuit), "id": str(door.component_id)}
+		return {"path": chest.chest_gate_path, "id": ""}
+	return {"path": chest.chest_circuit_path, "id": chest.chest_component_id}
+
+
+func set_mechanism_chest(scene: Node3D, chest: EmberRegion, loot: Array[String], path: NodePath, id: String) -> String:
+	if _undo_redo == null or not is_instance_valid(scene) or not is_instance_valid(chest) or chest.owner != scene or chest.kind != "chest":
+		return "Выбери сундук этой карты."
+	for item in loot:
+		if EmberItemCatalog.definition(item).is_empty():
+			return "Предмет «%s» отсутствует в библиотеке." % item
+	if not path.is_empty() or not id.is_empty():
+		var circuit := chest.get_node_or_null(path) if not path.is_empty() else null
+		if circuit == null or circuit.get_script() != EmberRegion.MechanismCircuit or circuit.binding_scene() != scene:
+			return "Выбери схему этой карты."
+		if not circuit.can_read_output(id):
+			return "Выбранный блок удалён или ещё не настроен."
+		if not circuit.document_errors(circuit.snapshot()).is_empty():
+			return "Сначала исправь ошибки в выбранной схеме."
+	var before := chest_settings(chest)
+	if loot == chest.loot_ids and path == before.path and id == before.id:
+		return ""
+	_create_action("Настроить сундук", scene)
+	for field in [["loot_ids", chest.loot_ids.duplicate(), loot.duplicate()],
+			["chest_gate_path", chest.chest_gate_path, NodePath("")],
+			["chest_circuit_path", chest.chest_circuit_path, path],
+			["chest_component_id", chest.chest_component_id, id]]:
+		_add_do_property(chest, field[0], field[2])
+		_add_undo_property(chest, field[0], field[1])
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return ""
+
+
+func set_mechanism_condition(scene: Node3D, target: Node3D, path: NodePath, id: String, chest_path := NodePath("")) -> String:
+	if not is_instance_valid(target) or target.owner != scene or _undo_redo == null:
+		return "Выбери деталь этой карты."
+	var is_interest := target is Marker3D and target.is_in_group(EmberPartyFollowers.INTEREST_GROUP)
+	var is_item := target is RigidBody3D and target.has_meta("mechanism_item_placement")
+	if not is_interest and not is_item:
+		return "Выбери точку интереса или размещённый предмет."
+	if not path.is_empty() or not id.is_empty():
+		var circuit := target.get_node_or_null(path) if not path.is_empty() else null
+		if circuit == null or circuit.get_script() != EmberRegion.MechanismCircuit or circuit.binding_scene() != scene:
+			return "Выбери схему этой карты."
+		if not circuit.can_read_output(id) or not circuit.document_errors(circuit.snapshot()).is_empty():
+			return "Выбери настроенный блок в исправной схеме."
+	if not chest_path.is_empty():
+		var chest := target.get_node_or_null(chest_path) as EmberRegion
+		if not is_interest or chest == null or chest.owner != scene or chest.kind != "chest" or chest.region_id.is_empty():
+			return "Выбери сундук этой карты с заданным ID."
+
+	var original_script: Script = target.get_script()
+	var interest_script := preload("res://scripts/ember_party_interest.gd")
+	if is_interest and original_script != null and original_script != interest_script:
+		return "У этой точки уже есть собственный скрипт."
+	var needs_script := is_interest and original_script == null
+	var properties := {"circuit_path": path, "component_id": id, "chest_path": chest_path} if is_interest else {
+		"spawn_circuit_path": path, "spawn_component_id": id,
+	}
+	if not needs_script and properties.keys().all(func(key): return target.get(key) == properties[key]):
+		return ""
+	_create_action("Настроить точку интереса" if is_interest else "Настроить появление предмета", scene)
+	if needs_script:
+		_add_do_method("_set_detail_script", [target, interest_script])
+	for field in properties:
+		_add_do_property(target, field, properties[field])
+		if not needs_script:
+			_add_undo_property(target, field, target.get(field))
+	if needs_script:
+		_add_undo_method("_set_detail_script", [target, original_script])
+	_add_do_method("_notify_scene_binding_changed", [])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return ""
+
+
+func _set_detail_script(target: Node, script: Script) -> void:
+	target.set_script(script)
+
+
+func add_socket_marker(scene: Node3D, host: Node3D, unit: float) -> Marker3D:
+	if _undo_redo == null or not is_instance_valid(host) or host.owner != scene or host is Marker3D:
+		return null
+	var marker := Marker3D.new()
+	marker.name = "SocketSeat"
+	marker.gizmo_extents = unit * 0.18
+	var bounds := preload("res://scripts/ember_mechanism_role_geometry.gd").bounds(host)
+	marker.position = bounds.get_center()
+	marker.position.z = bounds.end.z
+	if bounds.size.is_zero_approx():
+		marker.position.y = unit
+	_create_action("Добавить точку гнезда", scene)
+	_add_do_method("_attach_socket_marker", [scene, host, marker])
+	_add_do_reference(marker)
+	_add_undo_method("_detach_quest_npc", [marker])
+	_commit_action()
+	return marker
+
+
+func _attach_socket_marker(scene: Node3D, host: Node3D, marker: Marker3D) -> void:
+	host.add_child(marker, true)
+	marker.owner = scene
+
+
+func place_shot_target(scene: Node3D, at: Vector3, unit: float, circuit: Node3D = null, component_id := "") -> Dictionary:
+	return place_mechanism_object(scene, at, unit, circuit, "shot_target", component_id)
+
+func place_mechanism_object(scene: Node3D, at: Vector3, unit: float, circuit: Node3D, kind: String, component_id := "") -> Dictionary:
+	if scene == null or not scene.is_inside_tree() or _undo_redo == null or not at.is_finite() or not is_finite(unit) or unit <= 0.0:
+		return {}
+	if circuit != null and (circuit.binding_scene() != scene or not circuit.document_errors(circuit.snapshot()).is_empty()):
+		return {}
+	var existing: Node = circuit.component(component_id) if circuit != null and not component_id.is_empty() else null
+	if not component_id.is_empty() and (existing == null or existing.kind != kind):
+		return {}
+	var geometry := preload("res://scripts/ember_mechanism_role_geometry.gd")
+	var target: Node3D
+	match kind:
+		"shot_target":
+			var prefab := load("res://prefabs/items/mechanism_shot_target.tscn") as PackedScene
+			if prefab == null: return {}
+			target = prefab.instantiate() as Node3D
+		"presence": target = geometry.make_presence_zone(Vector3(2, 2, 2) * unit, Vector3.UP * unit)
+		"lever":
+			var holder := Node3D.new()
+			var builder := preload("res://addons/ember_import/ember_pressure_gate_builder.gd")
+			target = builder.box(holder, "Lever", Vector3.ZERO, Vector3(0.45, 0.22, 0.45) * unit, Color("654b36"))
+			var visual := target.get_node("Visual") as MeshInstance3D
+			visual.position.y = unit * 0.11
+			builder.box(visual, "Handle", Vector3(0, 0.34, 0) * unit, Vector3(0.11, 0.56, 0.11) * unit, Color("caa26a"))
+			holder.remove_child(target)
+			holder.free()
+		"lamp":
+			var lamp := OmniLight3D.new()
+			lamp.omni_range = unit * 4.0
+			at.y += unit
+			target = lamp
+		_: return {}
+	var serial := 1
+	var prefix: String = {"shot_target": "ShotTarget", "presence": "PresenceZone", "lamp": "SignalLight", "lever": "Lever"}[kind]
+	while scene.has_node("%s_%d" % [prefix, serial]) or scene.has_node("TargetCircuit_%d" % serial):
+		serial += 1
+	target.name = "%s_%d" % [prefix, serial]
+	var circuit_script := preload("res://scripts/ember_mechanism_circuit.gd")
+	var created := circuit == null
+	if created:
+		circuit = circuit_script.new()
+		circuit.name = "TargetCircuit_%d" % serial
+		circuit.circuit_id = "circuit_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	var id := component_id if existing != null else "node_" + Crypto.new().generate_random_bytes(8).hex_encode()
+	var helper: Node3D
+	var base := ".." if created else str(circuit.get_path_to(scene))
+	var path := base.path_join(str(target.name))
+	if kind == "shot_target":
+		helper = geometry.build(target, kind, id)
+		target.add_child(helper)
+		path = path.path_join(str(helper.name)).path_join("ShotZone")
+	var model := preload("res://scripts/ember_mechanism_graph.gd")
+	var row := {"id": id, "kind": kind, "label": model.LABELS[kind], "position": Vector2(40 + circuit.components().size() * 310, 40)}
+	if existing != null:
+		for candidate in circuit.snapshot().nodes:
+			if str(candidate.id) == id: row = candidate; break
+	row.erase("pending_binding")
+	row.target = path
+	var component: Node = circuit_script.make_component(row)
+	component.authored_helper = helper
+	component.authored_parent = target
+	var before: Array = circuit.components()
+	var after := before.duplicate()
+	if existing != null: after[after.find(existing)] = component
+	else: after.append(component)
+	var links: Array = circuit.links.duplicate(true)
+	var circuit_id := str(circuit.circuit_id)
+	_create_action("Разместить объект механизма", scene)
+	_add_do_method("_attach_mechanism_object", [scene, target, helper, at, unit])
+	_add_do_method("_assign_generated_role", [scene, circuit, created, after, links, circuit_id])
+	_add_do_reference(target)
+	_add_do_reference(component)
+	if existing != null:
+		_undo_redo.add_undo_reference(existing)
+		var old_helper: Node3D = geometry.helper_for(existing.binding(existing.target_path), id)
+		if old_helper != null:
+			_preserve_mechanism_helper(existing, old_helper)
+			_undo_redo.add_undo_reference(old_helper)
+	if created: _add_do_reference(circuit)
+	_add_undo_method("_unassign_generated_role", [circuit, created, before, links, circuit_id])
+	_add_undo_method("_detach_quest_npc", [target])
+	_add_undo_method("_notify_scene_binding_changed", [])
+	_commit_action()
+	return {"target": target, "circuit": circuit, "id": id}
+
+
+func _attach_mechanism_object(scene: Node3D, target: Node3D, helper: Node3D, at: Vector3, unit: float) -> void:
+	var basis := Basis.from_scale(Vector3.ONE * unit) if helper != null else Basis.IDENTITY
+	target.transform = scene.global_transform.affine_inverse() * Transform3D(basis, at)
+	scene.add_child(target)
+	target.owner = scene
+	if helper != null:
+		if helper.get_parent() == null: target.add_child(helper)
+		helper.owner = scene
+		for node in helper.find_children("*", "Node", true, false): node.owner = scene
+	else:
+		for child in target.find_children("*", "Node", true, false): child.owner = scene
+
 
 func create_pressure_gate(root: Node3D, at: Vector3, workshop := false) -> Node3D:
 	if root == null or _undo_redo == null: return null
 	var map := root as EmberMapLoader if root is EmberMapLoader else root.find_child("Map", true, false) as EmberMapLoader
 	var builder := preload("res://addons/ember_import/ember_pressure_gate_builder.gd")
-	var map_id := map.map_id if map != null else "landscape_compact"
+	var map_id := map.map_id if map != null else EmberMapTransition.DEFAULT_MAP_ID
 	var kit := builder.build_workshop(map_id) if workshop else builder.build(map_id)
 	var serial := 1
 	while root.has_node("PressureGate_%d" % serial): serial += 1
@@ -709,7 +1489,7 @@ func create_quest_object_placement(root: Node, crate_at: Vector3, zone_at: Vecto
 	crate.set("return_radius", 320.0)
 	crate.set("start_quest_id", quest_id if first_goal else "")
 	var map := root as EmberMapLoader if root is EmberMapLoader else root.find_child("Map", true, false) as EmberMapLoader
-	crate.set("map_id", map.map_id if map != null else "landscape_compact")
+	crate.set("map_id", map.map_id if map != null else EmberMapTransition.DEFAULT_MAP_ID)
 	var visual := (load("res://prefabs/items/quest_crate.tscn") as PackedScene).instantiate() as Node3D
 	visual.name = "ItemVisual"
 	visual.scale = Vector3.ONE * 16.0
@@ -1611,11 +2391,12 @@ func _action_scene_reference_count(root: Node, script_id: String) -> int:
 	if root is EmberInteract and (root as EmberInteract).resolved_action_script_id() == script_id:
 		count += 1
 	if root is EmberInteract and EmberObjectInspectorModel.quest_conversation_target(root) != null:
-		for routed_id in (root.get("objective_scripts") as Dictionary).values():
+		var routes := (root.get("objective_scripts") as Dictionary).values()
+		for property in ["available_script_id", "active_fallback_script_id", "completed_script_id"]:
+			routes.append(root.get(property))
+		for routed_id in routes:
 			if str(routed_id) == script_id:
 				count += 1
-		if str(root.get("completed_script_id")) == script_id:
-			count += 1
 	for child in root.get_children():
 		count += _action_scene_reference_count(child, script_id)
 	return count

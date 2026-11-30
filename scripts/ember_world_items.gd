@@ -2,6 +2,7 @@ extends RefCounted
 ## Pure persistent pickup records. ExploreState owns these records and inventory.
 
 const MAX_RECORDS := 4096
+const Parameters := preload("res://scripts/ember_item_parameters.gd")
 
 static func normalize(raw: Variant) -> Dictionary:
 	var result := {}
@@ -20,8 +21,13 @@ static func normalize(raw: Variant) -> Dictionary:
 		var physical := normalized_physical(row.get("physical", {}))
 		if not physical.is_empty(): result[key]["physical"] = physical
 		var carrier: Variant = row.get("carrierHeroId", "")
-		if not physical.is_empty() and physical.carryable and carrier is String and not carrier.is_empty() and carrier.length() <= 64:
+		var socket: Variant = row.get("socketId", "")
+		if not physical.is_empty() and physical.carryable and socket is String and not socket.is_empty() and socket.length() <= 260:
+			result[key]["socketId"] = socket
+		elif not physical.is_empty() and physical.carryable and carrier is String and not carrier.is_empty() and carrier.length() <= 64:
 			result[key]["carrierHeroId"] = carrier
+		var properties := Parameters.normalize(row.get("properties", {}))
+		if not properties.is_empty(): result[key]["properties"] = properties
 	return result
 
 static func normalized_physical(raw: Variant) -> Dictionary:
@@ -35,7 +41,7 @@ static func normalized_physical(raw: Variant) -> Dictionary:
 		var value: Variant = raw.get(key)
 		if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)) or float(value) < bounds[key][0] or float(value) > bounds[key][1]: return {}
 		if key == "throwDamage" and float(value) != floor(float(value)): return {}
-		result[key] = int(value) if key == "throwDamage" else float(value)
+		result[key] = (int(value) as Variant) if key == "throwDamage" else float(value)
 	for key in ["availableFlagId", "startQuestId", "breakEffect"]:
 		if not raw.get(key, "") is String or str(raw.get(key, "")).length() > 256: return {}
 		result[key] = str(raw.get(key, ""))

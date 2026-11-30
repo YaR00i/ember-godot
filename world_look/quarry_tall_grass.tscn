@@ -1,0 +1,28 @@
+[gd_scene format=4]
+
+[ext_resource type="Shader" path="res://world_look/grass_mesh.gdshader" id="1_jry6r"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_xkrdr"]
+resource_name = "Общий цвет · широкая трава"
+render_priority = 0
+shader = ExtResource("1_jry6r")
+shader_parameter/grass_tint = Color(0.37177724, 0.5875, 0.15605468, 1)
+shader_parameter/tuft_width = 1.0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_hfkbf"]
+resource_name = "Высокие луговые пучки · 18 треугольников"
+_surfaces = [{
+"aabb": AABB(-0.15043947, 0, -0.19868344, 0.3041473, 0.6439, 0.35825095),
+"format": 34359742471,
+"index_count": 54,
+"index_data": PackedByteArray("AAABAAIAAAACAAMAAQAEAAIABQAGAAcABQAHAAgABgAJAAcACgALAAwACgAMAA0ACwAOAAwADwAQABEADwARABIAEAATABEAFAAVABYAFAAWABcAFQAYABYAGQAaABsAGQAbABwAGgAdABsA"),
+"material": SubResource("ShaderMaterial_xkrdr"),
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 30,
+"vertex_data": PackedByteArray("gObJPAAAAACxew+8leSBPfxvlT7cQ4i8oCFbPfxvlT7nRxs9aq+jPAAAAABcRIo8mvAbPjVeCj9Obkw9gMcLPQAAAACzqao8vJidPc5rPD6nE0s9ECwMPc5rPD6Y4a092RNmPAAAAABvVRk9lmUdPsh2rj6qZSM+1JYbOwAAAADdj109HJAoPIUGsj5S7Kw9CZEavYUGsj7kHpw9yXSlvAAAAACFxE09T69FvaHWJD+Iexw+FnuDvAAAAABEPqs8mKpAvRHlgz6EW0s9qOWLvRHlgz5TcVy7hGHVvAAAAACIdIO7zgwavuU/9D6Os6A9XtIHvQAAAAC4xK+89BqFvfM7nT4qFSC93sbjvPM7nT6ogJC973WAvAAAAABPehS9+ZS2vVKWET9Feg6+h/n3OwAAAABQuF69dTMWPN25MD6uDMy9HKaHPd25MD6LlZm9sdsMPQAAAABUSC+9uziKPZ2ioz6sc0u+AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/AID//wAA/78AgP//AAD/vwCA//8AAP+/")
+}]
+custom_aabb = AABB(-0.31043947, -0.16, -0.35868344, 0.6241473, 0.96389997, 0.6782509)
+
+[node name="TallGrassLOD0" type="MeshInstance3D" unique_id=442604435]
+mesh = SubResource("ArrayMesh_hfkbf")

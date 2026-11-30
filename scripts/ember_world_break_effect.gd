@@ -14,7 +14,7 @@ var _leaf_batches: Array[MultiMeshInstance3D] = []
 var _leaf_floor := PackedFloat32Array()
 var _elapsed := 0.0
 
-func play(pose: Transform3D, size: float, direction: Vector3) -> void:
+func play(pose: Transform3D, size: float, direction: Vector3, local_center := Vector3.INF) -> void:
 	var active := get_tree().get_nodes_in_group("ember_world_break_effects")
 	while active.size() >= MAX_EFFECTS:
 		var oldest: Node = active.pop_front()
@@ -26,13 +26,14 @@ func play(pose: Transform3D, size: float, direction: Vector3) -> void:
 		_play_leaves(size, direction)
 		return
 	var meshes := get_children()
+	var center_of_mass := global_transform * local_center if local_center.is_finite() else pose.origin + Vector3.UP * size * 0.5
 	for index in meshes.size():
 		var mesh := meshes[index] as MeshInstance3D
 		if mesh == null or mesh.mesh == null: continue
 		var center := mesh.global_transform * mesh.mesh.get_aabb().get_center()
 		var pivot := Node3D.new(); add_child(pivot); pivot.global_position = center
 		mesh.reparent(pivot, true)
-		var outward := (center - pose.origin - Vector3.UP * size * 0.5).normalized()
+		var outward := (center - center_of_mass).normalized()
 		_parts.append({"pivot": pivot, "velocity": (outward * 14.0 + direction * 10.0 + Vector3.UP * (18.0 + index % 3 * 3.0)) * launch_strength, "landed": false, "radius": size * ground_radius_ratio})
 
 func _physics_process(delta: float) -> void:
@@ -71,7 +72,7 @@ func _play_leaves(size: float, direction: Vector3) -> void:
 			_leaf_batches.append(child)
 	for index in leaf_transforms.size():
 		var pose := leaf_transforms[index]
-		_leaf_batches[index % 4].multimesh.set_instance_transform(index / 4, pose)
+		_leaf_batches[index % 4].multimesh.set_instance_transform(int(float(index) / 4), pose)
 		var outward := Vector3(pose.origin.x, 0, pose.origin.z).normalized()
 		var velocity := (outward * (12.0 + index % 5) + direction * 6.0 + Vector3.UP * (16.0 + index % 7)) * launch_strength / size
 		_leaf_parts.append({"pose": pose, "velocity": velocity, "landed": false})
@@ -95,7 +96,7 @@ func _update_leaves(delta: float) -> void:
 			part.pose = pose
 		# All cards retain full size until the final half second.
 		pose.basis = pose.basis.scaled(Vector3.ONE * fade)
-		_leaf_batches[index % 4].multimesh.set_instance_transform(index / 4, pose)
+		_leaf_batches[index % 4].multimesh.set_instance_transform(int(float(index) / 4), pose)
 
 func _floor_height(point: Vector3) -> float:
 	var grid := (Vector2(point.x, point.z) / 2.5 + Vector2.ONE).clamp(Vector2.ZERO, Vector2.ONE * 2.0)

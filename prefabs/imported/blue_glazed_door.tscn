@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/blue_glazed_door.tscn" id="1_8fq7c"]
+
+[node name="blue_glazed_door" type="Node3D" unique_id=697648466]
+metadata/ember_import_source = "res://prefabs/construction_parts/blue_glazed_door.tscn"
+metadata/ember_facade_slot = "door"
+
+[node name="Source" parent="." unique_id=1877195476 instance=ExtResource("1_8fq7c")]
+
+[node name="Stile" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.315, 0, 0)
+
+[node name="Stile2" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.315, 0, 0)
+
+[node name="Top" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8075, 0)
+
+[node name="LockRail" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.075, 0)
+
+[node name="Bottom" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.425, 0)
+
+[node name="Glass" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
+
+[node name="Mullion" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
+
+[node name="GlazingBar" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
+
+[node name="RaisedPanel" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.45, -0.037)
+
+[node name="InsetPanel" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.45, -0.054)
+
+[node name="Latch" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.291, 0.083, -0.066)
+
+[node name="RaisedPanel2" parent="Source" index="11"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.45, 0.037)
+
+[node name="InsetPanel2" parent="Source" index="12"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.45, 0.054)
+
+[node name="Latch2" parent="Source" index="13"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.291, 0.083, 0.066)
+
+[editable path="Source"]

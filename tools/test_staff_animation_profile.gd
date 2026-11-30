@@ -1,7 +1,7 @@
 extends SceneTree
 const Visual=preload("res://scripts/ember_hoshi_visual.gd")
 const Profile=preload("res://scripts/ember_staff_profile.gd")
-const Exchange=preload("res://addons/ember_animation/ember_blender_exchange.gd")
+const Exchange=preload("res://addons/animation_workshop/exchange.gd")
 const Action=preload("res://scripts/ember_animation_action.gd")
 var subject:Visual
 var control:Visual

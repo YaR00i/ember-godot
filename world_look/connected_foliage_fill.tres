@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://world_look/foliage_cards.gdshader" id="1_rfxgo"]
+[ext_resource type="Texture2D" path="res://content/material_studies/trees/leaf_cluster_atlas_v6_one_tone_clean.png" id="2_s38vm"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_rfxgo")
+shader_parameter/leaf_mask = ExtResource("2_s38vm")
+shader_parameter/leaf_tint = Color(0.37177724, 0.5875, 0.15605468, 1)
+shader_parameter/shadow_tint = Color(0.56, 0.72, 0.58, 1)
+shader_parameter/shadow_fill = 0.16
+shader_parameter/alpha_cutoff = 0.4

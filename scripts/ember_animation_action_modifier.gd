@@ -82,5 +82,5 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	var skeleton := get_skeleton()
 	for bone: int in _tracks:
-		var rotation := clip.rotation_track_interpolate(_tracks[bone], clampf(seconds, 0.0, clip.length))
-		skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone).slerp(rotation, current_weight))
+		var local_rotation := clip.rotation_track_interpolate(_tracks[bone], clampf(seconds, 0.0, clip.length))
+		skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone).slerp(local_rotation, current_weight))

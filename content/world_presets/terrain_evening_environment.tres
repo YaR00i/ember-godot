@@ -1,6 +1,6 @@
-[gd_resource type="Environment" format=3]
+[gd_resource type="Environment" format=3 uid="uid://d2hh7dhn0bloc"]
 
-[ext_resource type="Sky" path="res://content/world_presets/sky_evening.tres" id="1"]
+[ext_resource type="Sky" uid="uid://bqi6dx1fvyvfi" path="res://content/world_presets/sky_evening.tres" id="1"]
 
 [resource]
 resource_local_to_scene = true

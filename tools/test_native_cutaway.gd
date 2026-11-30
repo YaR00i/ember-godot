@@ -9,6 +9,11 @@ func _init() -> void:
 		return
 	_run.call_deferred()
 
+func _wait_for_roof(volume: EmberCutawayVolume, target: float) -> void:
+	var deadline := Time.get_ticks_msec() + 1000
+	while not is_equal_approx(volume.roof().transparency, target) and Time.get_ticks_msec() < deadline:
+		await process_frame
+
 func _run() -> void:
 	var errors: Array[String] = []
 	var saved := Fixture.saved_scene(_state, true)
@@ -42,10 +47,10 @@ func _run() -> void:
 		var player := scene.get("_player") as EmberPlayer
 		volumes[0].body_entered.emit(player)
 		if map.cutaway_active_count() != 1 or not volumes[0].is_revealed(): errors.append("player entry did not reveal native roof")
-		await create_timer(0.25).timeout
+		await _wait_for_roof(volumes[0], 1.0)
 		if not is_equal_approx(volumes[0].roof().transparency, 1.0): errors.append("native roof fade did not finish")
 		volumes[0].body_exited.emit(player)
-		await create_timer(0.25).timeout
+		await _wait_for_roof(volumes[0], 0.0)
 		if map.cutaway_active_count() != 0 or not is_zero_approx(volumes[0].roof().transparency): errors.append("player exit did not restore roof")
 		scene.free()
 	Fixture.verify(_state, saved, errors)

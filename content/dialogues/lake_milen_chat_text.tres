@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "lake_milen_chat_text"
+document = {
+  "id": "lake_milen_chat_text",
+  "nameRu": "Милен",
+  "startStepId": "line",
+  "steps": [
+    {
+      "id": "line",
+      "type": "dialogue",
+      "textRu": "Ива у стола, а когда заканчивает со снастями, идёт к свае. Я прохожу мимо и той, и другой.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

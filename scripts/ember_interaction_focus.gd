@@ -59,14 +59,15 @@ func _process(_dt: float) -> void:
 	var bounds := AABB(focused.global_position, Vector3.ZERO)
 	var has_mesh := false
 	for entry in _copies:
-		if not is_instance_valid(entry.source): continue
+		if not is_instance_valid(entry.source) or not entry.source.is_inside_tree(): continue
 		entry.copy.global_transform = entry.source.global_transform
 		entry.copy.visible = entry.source.is_visible_in_tree()
 		var box: AABB = entry.source.global_transform * entry.source.get_aabb()
 		bounds = bounds.merge(box) if has_mesh else box
 		has_mesh = true
 	var anchor := bounds.position + Vector3(bounds.size.x*0.5, bounds.size.y+3.0, bounds.size.z*0.5)
-	_label.text = "[F]  " + focused.prompt()
+	var caption: String = focused.prompt_for(player.controlled_hero_id) if focused is EmberInteract else focused.prompt()
+	_label.text = "[F]  " + caption
 	_label.visible = true
 	var camera := get_viewport().get_camera_3d()
 	_badge.visible = camera != null and not camera.is_position_behind(anchor)
@@ -86,7 +87,7 @@ func _build() -> void:
 	var candidates: Array[Node] = [root]
 	candidates.append_array(root.find_children("*", "MeshInstance3D", true, false))
 	for node in candidates:
-		if not node is MeshInstance3D or not node.is_visible_in_tree() or node.mesh == null: continue
+		if not node is MeshInstance3D or not node.is_inside_tree() or not node.is_visible_in_tree() or node.mesh == null: continue
 		var source := node as MeshInstance3D
 		for material in [_mask_material,_material]:
 			var copy := MeshInstance3D.new()

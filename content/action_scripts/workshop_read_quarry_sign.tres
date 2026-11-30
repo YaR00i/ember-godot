@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1_jfq1m"]
+
+[resource]
+script = ExtResource("1_jfq1m")
+action_id = "workshop_read_quarry_sign"
+document = {
+"id": "workshop_read_quarry_sign",
+"nameRu": "Прочитать указатель карьера",
+"steps": [{
+"flag": "workshop_quarry_sign_read",
+"type": "set_flag",
+"value": true
+}]
+}

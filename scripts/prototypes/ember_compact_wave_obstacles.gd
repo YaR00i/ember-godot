@@ -94,7 +94,7 @@ func build(document: EmberTerrainPilotResource, shapes: Array[Dictionary], phase
 				var cell := Vector2i(point)
 				if cell.x < 0 or cell.y < 0 or cell.x >= document.width or cell.y >= document.depth: continue
 				var column := document.column_index(cell.x, cell.y)
-				if document.column_value("water_materials", column) == 0 or document.column_value("water_levels", column) <= document.column_value("heights", column): continue
+				if document.column_value("water_materials", column) == 0 or document.column_value("water_levels", column) <= document.water_floor_value(column): continue
 				# A local field cannot couple different authored water levels.
 				if document.column_value("water_levels", column) != document.column_value("water_levels", document.column_index(clampi(center_cell.x, 0, document.width - 1), clampi(center_cell.y, 0, document.depth - 1))): continue
 				fluid[index] = 1
@@ -109,7 +109,7 @@ func build(document: EmberTerrainPilotResource, shapes: Array[Dictionary], phase
 					var channel := _bilinear(phase, point / 16.0 - Vector2.ONE * 0.5)
 					var radius: float = lerpf(0.30, 3.0, settings.opening)
 					spatial = (channel.r + (sqrt(channel.g * channel.g + radius * radius) - radius) * 1.35) * TAU / maxf(settings.spacing, 3.0)
-					var depth := float(document.column_value("water_levels", column) - document.column_value("heights", column)) + float(settings.get("offset",0.0))
+					var depth := float(document.column_value("water_levels", column) - document.water_floor_value(column)) + float(settings.get("offset",0.0))
 					var bank: float = sea.shore_distance(point) * 3.0 / 8.0 if sea != null and sea.has_method("shore_distance") else (shore.get_pixel(clampi(cell.x, 0, shore.get_width()-1), clampi(cell.y, 0, shore.get_height()-1)).r * 255.0 / 8.0 if shore != null else 20.0)
 					taper = smoothstep(0.0, 12.0, depth) * smoothstep(0.25, 3.0, bank)
 				for frame in FRAMES:
@@ -282,7 +282,7 @@ func prepare(budget_us := 3000) -> void:
 		_prepare_step += 1
 		# Four settling cycles, then record one seamless periodic cycle.
 		if _prepare_step > 4 * int(p.cycle_steps) and _prepare_step % int(p.substeps) == 0:
-			_store_frame(p, _prepare_patch, (_prepare_step / int(p.substeps)) % FRAMES)
+			_store_frame(p, _prepare_patch, (int(float(_prepare_step) / int(p.substeps))) % FRAMES)
 		if _prepare_step >= 5 * int(p.cycle_steps):
 			_prepare_patch += 1
 			_prepare_step = 0
@@ -352,7 +352,7 @@ func _step(p: Dictionary, seconds: float) -> void:
 
 
 func _store_frame(p: Dictionary, patch: int, frame: int) -> void:
-	var offset := Vector2i((frame % 8) * GRID, (frame / 8 + patch * 8) * GRID)
+	var offset := Vector2i((frame % 8) * GRID, (int(float(frame) / 8) + patch * 8) * GRID)
 	var h: PackedFloat32Array = p.h
 	var incident: PackedFloat32Array = p.incident
 	var fluid: PackedByteArray = p.fluid
@@ -368,9 +368,9 @@ func _baked(patch: int, point: Vector2, seconds: float) -> Color:
 	var phase: float = fposmod(seconds / p.period * FRAMES, FRAMES)
 	var first := floori(phase)
 	var local: Vector2 = (point - p.origin) / CELL
-	var offset_a := Vector2((first % 8) * GRID, (first / 8 + patch * 8) * GRID)
+	var offset_a := Vector2((first % 8) * GRID, (int(float(first) / 8) + patch * 8) * GRID)
 	var second := (first + 1) % FRAMES
-	var offset_b := Vector2((second % 8) * GRID, (second / 8 + patch * 8) * GRID)
+	var offset_b := Vector2((second % 8) * GRID, (int(float(second) / 8) + patch * 8) * GRID)
 	# Clamp within one frame so atlas bilinear filtering cannot cross frames.
 	local = local.clamp(Vector2.ZERO, Vector2.ONE * (GRID - 1))
 	return _bilinear(atlas, offset_a + local).lerp(_bilinear(atlas, offset_b + local), phase - first)

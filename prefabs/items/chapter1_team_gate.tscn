@@ -3,6 +3,8 @@
 [ext_resource type="Script" path="res://scripts/ember_mechanism_circuit.gd" id="circuit"]
 [ext_resource type="Script" path="res://scripts/ember_mechanism_component.gd" id="component"]
 
+[ext_resource type="Material" path="res://materials/ember_voxel_surface_water.tres" id="water"]
+
 [sub_resource type="StandardMaterial3D" id="stone"]
 albedo_color = Color(0.32, 0.39, 0.40, 1)
 
@@ -14,7 +16,7 @@ size = Vector3(208, 40, 12)
 size = Vector3(208, 40, 12)
 
 [sub_resource type="BoxMesh" id="door_mesh"]
-material = SubResource("stone")
+material = ExtResource("water")
 size = Vector3(32, 36, 9)
 
 [sub_resource type="BoxShape3D" id="door_shape"]
@@ -25,6 +27,9 @@ size = Vector3(32, 42, 22)
 
 [sub_resource type="BoxMesh" id="lever_mesh"]
 size = Vector3(6, 12, 6)
+
+[sub_resource type="BoxShape3D" id="recovery_shape"]
+size = Vector3(464, 172, 372)
 
 [node name="TideTeamGate" type="Node3D"]
 script = ExtResource("circuit")
@@ -69,7 +74,7 @@ position = Vector3(-5, 6, 0)
 mesh = SubResource("lever_mesh")
 [node name="Label" type="Label3D" parent="OutsideLever"]
 position = Vector3(0, 26, 0)
-text = "Попросить Миру удерживать рычаг · F"
+text = "Поток"
 billboard = 1
 pixel_size = 0.1
 
@@ -80,18 +85,34 @@ position = Vector3(5, 6, 0)
 mesh = SubResource("lever_mesh")
 [node name="Label" type="Label3D" parent="InsideLever"]
 position = Vector3(0, 26, 0)
-text = "Зафиксировать заслонку · F"
+text = "Закрепить заслонку"
 billboard = 1
 pixel_size = 0.1
+
+[node name="RecoveryZone" type="Area3D" parent="."]
+position = Vector3(0, 0, -175)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="RecoveryZone"]
+shape = SubResource("recovery_shape")
+
+[node name="SafeStart" type="Marker3D" parent="."]
+position = Vector3(0, 0, 44)
 
 [node name="Outside" type="Node" parent="."]
 script = ExtResource("component")
 component_id = "outside"
-label = "Мира, подержи рычаг"
+label = "Мира, удержи поток"
 kind = "lever"
 target_path = NodePath("../OutsideLever")
 companion_hero_id = "mira"
-companion_completion_flag = "mechanism_latch_tide_team_secured"
+companion_latch_id = "secured"
+companion_recovery_area_path = NodePath("../RecoveryZone")
+companion_recovery_start_path = NodePath("../SafeStart")
+metadata/graph_position = Vector2(0, 0)
 
 [node name="Inside" type="Node" parent="."]
 script = ExtResource("component")
@@ -99,23 +120,29 @@ component_id = "inside"
 label = "Зафиксировать заслонку"
 kind = "lever"
 target_path = NodePath("../InsideLever")
+metadata/graph_position = Vector2(0, 156)
 
 [node name="Secured" type="Node" parent="."]
 script = ExtResource("component")
 component_id = "secured"
-label = "Фиксатор"
+label = "Поток перекрыт"
 kind = "latch"
+metadata/graph_position = Vector2(248, 156)
 
 [node name="Either" type="Node" parent="."]
 script = ExtResource("component")
 component_id = "either"
-label = "Сигнал заслонки"
+label = "Путь открыт"
 kind = "any"
+metadata/graph_position = Vector2(496, 0)
 
 [node name="Door" type="Node" parent="."]
 script = ExtResource("component")
 component_id = "door"
-label = "Приливная заслонка"
+label = "Поток в проходе"
 kind = "door"
+start_closed = true
 target_path = NodePath("../Gate")
 clearance_path = NodePath("../Clearance")
+open_offset = Vector3(0, -40, 0)
+metadata/graph_position = Vector2(744, 0)

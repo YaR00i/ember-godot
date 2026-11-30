@@ -462,8 +462,9 @@ func _build(snapshot: Terrain, previous: Dictionary, requested_keys:Array=[], ke
 	for key: Vector2i in world.sections:
 		if cancelled(): return
 		var part: Terrain = world.sections[key]
-		fingerprints[key] = previous.fingerprints[key] if same_source and previous.get("fingerprints",{}).has(key) else DiskCache.digest([part.width, part.depth, part.origin_y,
-			part.heights, part.water_levels, part.water_materials, part.water_flow])
+		var content:Array=[part.width, part.depth, part.origin_y, part.water_floor_values(), part.water_levels, part.water_materials, part.water_flow]
+		if part.get("floor_present") is PackedByteArray:content.append(["native-water-float-v1",part.floor_present])
+		fingerprints[key] = previous.fingerprints[key] if same_source and previous.get("fingerprints",{}).has(key) else DiskCache.digest(content)
 	var key_us := Time.get_ticks_usec() - started
 	var components := {}
 	var cache_keys := PackedStringArray()
@@ -523,8 +524,8 @@ func _build(snapshot: Terrain, previous: Dictionary, requested_keys:Array=[], ke
 	for key:Vector2i in components:
 		if not found_level and components[key].has_water:
 			var part:Terrain=world.sections[key]
-			for i in part.heights.size():
-				if part.water_materials[i]>0 and part.water_levels[i]>part.heights[i]:
+			for i in part.water_floor_values().size():
+				if part.water_materials[i]>0 and part.water_levels[i]>part.water_floor_values()[i]:
 					base_water_height=world.origin_y+part.water_levels[i]+0.02
 					found_level=true
 					break
@@ -677,8 +678,8 @@ func _valid_components(saved: Dictionary, part: Terrain, offset: Vector2i) -> bo
 
 static func _dependencies(world: Terrain, bounds: Rect2i) -> Array:
 	var result: Array = []
-	for z in range(maxi(0, bounds.position.y / SIZE), ceili(float(bounds.end.y) / SIZE)):
-		for x in range(maxi(0, bounds.position.x / SIZE), ceili(float(bounds.end.x) / SIZE)):
+	for z in range(maxi(0, int(float(bounds.position.y) / SIZE)), ceili(float(bounds.end.y) / SIZE)):
+		for x in range(maxi(0, int(float(bounds.position.x) / SIZE)), ceili(float(bounds.end.x) / SIZE)):
 			var key := Vector2i(x, z)
 			var part: Terrain = world.sections.get(key)
 			result.append([key, part.get_instance_id() if part != null else 0])
@@ -687,27 +688,28 @@ static func _dependencies(world: Terrain, bounds: Rect2i) -> Array:
 
 static func _ocean_dependencies(ocean: Dictionary, bounds: Rect2i) -> Array:
 	var result: Array = []
-	for z in range(bounds.position.y / SIZE, ceili(float(bounds.end.y) / SIZE)):
-		for x in range(bounds.position.x / SIZE, ceili(float(bounds.end.x) / SIZE)):
+	for z in range(int(float(bounds.position.y) / SIZE), ceili(float(bounds.end.y) / SIZE)):
+		for x in range(int(float(bounds.position.x) / SIZE), ceili(float(bounds.end.x) / SIZE)):
 			result.append(ocean.get(Vector2i(x, z), PackedInt32Array()))
 	return result
 
 
 static func _mask_dependencies(components: Dictionary, bounds: Rect2i) -> Array:
 	var result: Array = []
-	for z in range(bounds.position.y / SIZE, ceili(float(bounds.end.y) / SIZE)):
-		for x in range(bounds.position.x / SIZE, ceili(float(bounds.end.x) / SIZE)):
+	for z in range(int(float(bounds.position.y) / SIZE), ceili(float(bounds.end.y) / SIZE)):
+		for x in range(int(float(bounds.position.x) / SIZE), ceili(float(bounds.end.x) / SIZE)):
 			result.append(components.get(Vector2i(x, z), {}).get("mask_key", "missing"))
 	return result
 
 
 static func _definitely_dry(part:Terrain)->bool:
-	return part.water_materials.count(0)==part.water_materials.size() or part.water_levels.count(0)==part.water_levels.size() or (part.heights.count(part.heights[0])==part.heights.size() and part.water_levels.count(part.water_levels[0])==part.water_levels.size() and part.water_levels[0]<=part.heights[0])
+	return part.water_materials.count(0)==part.water_materials.size() or part.water_levels.count(0)==part.water_levels.size() or (part.water_floor_values().count(part.water_floor_values()[0])==part.water_floor_values().size() and part.water_levels.count(part.water_levels[0])==part.water_levels.size() and part.water_levels[0]<=part.water_floor_values()[0])
 
 static func _has_water(part:Terrain)->bool:
 	if _definitely_dry(part):return false
-	for i in part.heights.size():
-		if part.water_materials[i]>0 and part.water_levels[i]>part.heights[i]:return true
+	var floors:Variant=part.water_floor_values()
+	for i in floors.size():
+		if part.water_materials[i]>0 and part.water_levels[i]>floors[i]:return true
 	return false
 
 static func _constant_components(part:Terrain,label:int,wet:bool)->Dictionary:
@@ -723,6 +725,7 @@ static func _window_has_water(components:Dictionary,bounds:Rect2i)->bool:
 	return false
 
 func _components(part: Terrain, offset: Vector2i, world: Terrain) -> Dictionary:
+	var floors:Variant=part.water_floor_values()
 	var labels := PackedInt32Array()
 	labels.resize(part.width * part.depth)
 	labels.fill(0)
@@ -733,11 +736,11 @@ func _components(part: Terrain, offset: Vector2i, world: Terrain) -> Dictionary:
 			if world.flow_at_cell(offset.x + x, offset.y + z).length_squared() < 0.0001: continue
 			for rz in range(maxi(0, z - 2), mini(part.depth, z + 18)):
 				for rx in range(maxi(0, x - 2), mini(part.width, x + 18)): guard[rx + rz * part.width] = 1
-	if guard.count(1)==0 and part.water_materials.count(0)==0 and (part.heights.count(part.heights[0])==part.heights.size() and part.water_levels.count(part.water_levels[0])==part.water_levels.size() and part.water_levels[0]>part.heights[0]):return _constant_components(part,1,true)
+	if guard.count(1)==0 and part.water_materials.count(0)==0 and (floors.count(floors[0])==floors.size() and part.water_levels.count(part.water_levels[0])==part.water_levels.size() and part.water_levels[0]>floors[0]):return _constant_components(part,1,true)
 	var groups := 0
 	for index in labels.size():
 		if index % 1024 == 0 and cancelled(): return {}
-		if labels[index] != 0 or guard[index] != 0 or part.water_materials[index] == 0 or part.water_levels[index] <= part.heights[index]: continue
+		if labels[index] != 0 or guard[index] != 0 or part.water_materials[index] == 0 or part.water_levels[index] <= floors[index]: continue
 		groups += 1
 		labels[index] = groups
 		var queue := PackedInt32Array([index])
@@ -746,12 +749,12 @@ func _components(part: Terrain, offset: Vector2i, world: Terrain) -> Dictionary:
 			if cursor % 1024 == 0 and cancelled(): return {}
 			var at := queue[cursor]
 			cursor += 1
-			var point := Vector2i(at % part.width, at / part.width)
+			var point := Vector2i(at % part.width, int(float(at) / part.width))
 			for direction: Vector2i in DIRECTIONS:
 				var neighbour := point + direction
 				if neighbour.x < 0 or neighbour.y < 0 or neighbour.x >= part.width or neighbour.y >= part.depth: continue
 				var n := neighbour.x + neighbour.y * part.width
-				if labels[n] != 0 or guard[n] != 0 or part.water_materials[n] == 0 or part.water_levels[n] <= part.heights[n]: continue
+				if labels[n] != 0 or guard[n] != 0 or part.water_materials[n] == 0 or part.water_levels[n] <= floors[n]: continue
 				labels[n] = groups
 				queue.append(n)
 	return {"labels": labels, "groups": groups, "width": part.width, "depth": part.depth,
@@ -807,13 +810,13 @@ func _masks(local: Terrain, offset: Vector2i, components: Dictionary, ocean: Dic
 		if cancelled(): return {}
 		for x in local.width:
 			var global := offset + Vector2i(x, z)
-			var key := Vector2i(global.x / SIZE, global.y / SIZE)
+			var key := Vector2i(int(float(global.x) / SIZE), int(float(global.y) / SIZE))
 			var c: Dictionary = components.get(key, {})
 			if c.is_empty(): continue
 			var p := global - key * SIZE
 			if p.x >= c.width or p.y >= c.depth: continue
 			var index := x + z * local.width
-			present[index] = 1
+			present[index] = 1 if local.water_floor_present(index) else 0
 			wet[index] = ocean[key][_component_label(c,p.x+p.y*c.width)]
 	return {"ocean": wet, "present": present}
 
@@ -828,7 +831,7 @@ func _shore(local: Terrain, present: PackedByteArray) -> Image:
 		if cancelled(): return null
 		for x in width:
 			var index := x + z * width
-			if present[index] != 0 and (local.water_materials[index] == 0 or local.water_levels[index] <= local.heights[index]): distances[index] = 0; continue
+			if present[index] != 0 and (local.water_materials[index] == 0 or local.water_levels[index] <= local.water_floor_value(index)): distances[index] = 0; continue
 			var nearest := 255
 			if x > 0: nearest = mini(nearest, int(distances[index - 1]) + 3)
 			if z > 0:
@@ -851,6 +854,10 @@ func _shore(local: Terrain, present: PackedByteArray) -> Image:
 
 
 func _height(local: Terrain) -> Image:
+	if local.get("floor_values") is PackedFloat32Array:
+		var values:PackedFloat32Array=local.water_floor_values().duplicate()
+		for i in values.size():values[i]+=local.origin_y
+		return Image.create_from_data(local.width,local.depth,false,Image.FORMAT_RF,values.to_byte_array())
 	var image := Image.create_empty(local.width, local.depth, false, Image.FORMAT_RF)
 	for z in local.depth:
 		if cancelled(): return null

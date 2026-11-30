@@ -1,5 +1,278 @@
 # Ember — актуальные проверки и migration gates
 
+## Сервис и диагностика — UI08.11, manual/large-headless OPEN
+
+Godot4.7.2, штатные disposable native/mixed fixtures:
+`test_content_migration_report_async.gd` PASS: sync/async parity, кадры продолжаются,
+CACHE_REPLACE не сбрасывает pending Inspector Resource, cancel не отдаёт partial,
+изменение уже прочитанного Source/prefab отклоняет snapshot, signal completion,
+frozen Source/poison JSON. Тест включён в `run_native_editor_tests.py`.
+`test_content_migration_report.gd`, `test_migration_workflow_layout.gd`,
+`test_content_migration_dashboard.gd`, `test_voxel_prefab_rebuild.gd` PASS по своим
+изменённым seams. Малый fixture не является нагрузочной приёмкой полного corpus.
+
+Representative Forward+ native1600×900/125%, RTX5070, одна и та же QA-библиотека:
+236entries/domains/totals совпали с исходным payload (generation time/duration исключены).
+Baseline sync=35900мс native /36035мс headless, весь UI-call блокирует frame loop.
+Финальный полный путь от команды до завершения, с двумя завершающими кадрами:
+32187мс,4581frame samples, gap p95=7.958мс,p99=9.621мс,max=50.300мс.
+Это process_frame intervals, не GPU timings и не приёмка120FPS игрового мира.
+Независимый idle того же editor: max485.671мс, filesystem_scanning=false.
+Не смешивать этот исходный editor hitch с длительным монолитным report call.
+До финала измеренный bulk document tail≈269мс устранён порционной обработкой;
+все fingerprint/reference/signature CPU-stage также вынесены из main thread.
+VN metadata26entries≈13мс остаётся в прежнем main owner, без загрузки изображений.
+
+Native API: visible progress/Stop; cancellation и Close сохраняют прошлый report;
+удаление Node с активной работой и обычный exit0 без AV. Cold Details открываются
+после готовности; cold Save+Cancel не пишет JSON. С прошлым snapshot Save/Details
+доступны во время повторной проверки; до первого snapshot блокируют дублирующие
+намерения. Закрытие editor при активном job проверено отдельным API-срезом: exit0,
+прежние4ObjectDB. Job weakref после полного прохода пуст; одного холодного delta
+static memory≈5.7MiB недостаточно для вывода о долгом тренде. Общий lifecycle
+остаётся на ручной пробе настоящего окна/ввода, API её не заменяет.
+
+Сервисные geometry/JSON gates сохранены: popup1120×680, filter/search, JSON user://,
+неизменные source hashes;1280×750/100% помещается. При125% обрезание штатной3D-строки
+остаётся OPEN. Старые2prefab UID warnings, outside-tree/scan-abort и4ObjectDB на exit
+не исправлялись. Рабочие авторские карты/Resources не сохранялись.
+
+Ограничение: полный текстурный corpus в async `--headless` probe оставляет105
+RefCounted cleanup warnings. На одном standalone threaded prefab тоже воспроизводятся
+дополнительные warnings; точная причина не установлена. Этот режим не принят;
+поддерживаемый CLI `Report.build()` остаётся синхронным, малые guarded async fixtures
+без новых ERROR/WARNING PASS. Native Forward+ остаётся с исходными4ObjectDB.
+Raw WorkerThreadPool resource loading и subthreads=true проверены ограниченным A/B:
+не дали полезного выигрыша/cleanup улучшения, не выбраны; штатный loader сохранён.
+
+Ручной gate: «Ember · Сервис → Проверить контент», взаимодействие с editor во время
+чтения, Stop на разных стадиях, прошлый report/JSON, resize/фокус/клавиши и настоящее
+закрытие окна. Редизайн в целом открыт; далее A09/оставшиеся вложенные формы.
+
+## Inspector и механизм — UI08.11, manual OPEN
+
+Изолированная копия, Godot4.7.2 Forward+, native1600×900 и2560×1400 при125%:
+механизм/объект в правом dock внутри окна,9summary rows вертикальны в narrow;
+wide toolbar и полные main-screen подписи восстановлены. Native Graph routing PASS;
+restore clip=false для всех трёх собственных вкладок PASS. Пять toolbar снимаются
+без новых remove_control errors. Контроль без всех пяти Ember3D-toolbar тоже оставляет Inspector за экраном
+(x1223 при1280); одной их компоновки для этого размера недостаточно.
+Прежние outside-tree/scan abort/4ObjectDB остаются.
+Для читаемых кадров native Animation bottom panel свёрнут только QA-командой;
+production его не скрывает. Настоящий live resize не проверялся.
+1280×750/125% проверен: обрезание справа остаётся (dock x1230,width260), gate OPEN.
+Переходы по именам «Анимации»/Surface Canvas ошибок select_by_name не дают.
+
+`--headless --path <copy> --script res://tools/test_mechanism_circuits.gd` PASS:
+условные поля, Apply/Undo/Redo, source reopen, логика/физика и3D gestures.
+`test_object_inspector_panel.gd` одинаково до/после FAIL только по устаревшему
+ожиданию8типов action-chain; это не PASS и не новый регресс UI.
+User scenes/Resources в рабочем checkout не сохранялись.
+
+A09/механизм: `test_mechanism_form_drafts.gd` зарегистрирован в mixed runner.
+Реальный baseline с plate/door терял ввод на selection/refresh (FAIL); теперь PASS:
+независимые drafts двух компонентов/двух circuits, raw SpinBox, Apply/Undo/Redo,
+rebase внешней правки, invalid target/number без мутации, сброс, blocked/failed Save.
+Итоговый headless fixture завершается без ERROR/WARNING; circuits regression PASS.
+Native Godot4.7.2 Forward+,1600×900/125%, disposable scene: pending count2/возврат,
+blocked Save без изменения файла, Apply, simulated failed save, настоящий Save и
+CACHE_IGNORE PackedScene reopen PASS. Сброс всех требует подтверждения; после
+удаления выбранного компонента общий сброс виден и очищает orphan draft. Exit0,
+прежние native outside-tree/scan abort/4ObjectDB остаются.
+Evidence: Obsidian UI audit → slice-mechanism-drafts (кадры/логи).
+
+Ручной gate: сворачивание карточек, выбор/исходник/Canvas/rebuild, ввод чисел,
+Tab/Enter/Esc/Ctrl+S/Z и смена selection. Apply и Save сцены остаются двумя действиями.
+Native scene lifecycle: guarded form test теперь проверяет bytes roundtrip без
+Object и восстановление двух circuits/невалидного raw ввода в новом Workspace; PASS
+без ERROR/WARNING. Regression native SpinBox.apply с invalid raw тоже PASS;
+native focus exit сохраняет и показывает тот же текст. Native4.7.2 Forward+,1600×900/125%: Save не применяет поля к
+PackedScene, пишет `mechanism_forms` в editstate; другая вкладка/возврат, новый
+процесс, editor close Save, последующий restart, Apply/сброс, отсутствие stale
+state после следующего restart PASS. Реальный native диалог close/Cancel сохраняет
+форму; close scene Save/reopen возвращает pending ввод. Итоговые native routes exit0,
+4ObjectDB остаются. API Save проверяет путь штатного сохранения; физический Ctrl+S
+и мышь не имитировались. Editor metadata локальна; удаление `.godot` теряет drafts.
+`Cannot open unknown dock Механизмы` воспроизведена на before-коде (exit0)
+и исправлена стабильной регистрацией transient dock (after без ERROR, exit0).
+`tools/editor_test_mechanism_dock_lifecycle.gd::run(editor_plugin)` — native
+regression в физической QA-копии: marker `.mechanism-editor-test-sandbox` +
+`EMBER_MECHANISM_EDITOR_TEST_ROOT` обязаны совпасть с res://; loader вызывает тест
+из EditorPlugin, не SceneTree/headless. Fixtures:
+`qa_audit/scenes/mechanism_lifecycle.tscn` (Node3D + pressure gate LifecycleGate),
+`qa_audit/scenes/lifecycle_other.tscn` (пустой Node3D). Другие карты не открывать.
+Три цикла off/on/selection, native Save/tab switch, освобождение старых Inspector/
+Workspace по WeakRef, pending close Save/reopen и неизменный scene snapshot PASS.
+Runner также проверяет отсутствие ERROR в полном engine log; итог exit0,
+прежние4ObjectDB. Visual enabled/disabled1600×900/125% — в том же Obsidian audit,
+`slice-mechanism-dock`. Ручные drag/dock placement/keys остаются OPEN.
+Ранние native integration/forced quit пробы
+выдали0xC0000005; итоговые штатные close routes exit0, общая shutdown stability
+не принята. В быстрой native close-последовательности на map встречался конфликт
+exclusive dialogs. Итоговый targeted маршрут использует synthetic механизм без
+map/grass preparation, только две synthetic вкладки, с полным plugin и native
+Save/close: exit0, без ERROR, прежние4ObjectDB. Evidence —
+`slice-mechanism-lifecycle` в том же Obsidian UI audit.
+Общий редизайн открыт; далее остальные вложенные формы и общий ручной маршрут.
+
+### Самостоятельная зона: форма размера — UI08.11
+
+`test_standalone_bounds_form.gd` в mixed runner, guarded fixtures/user://. Baseline
+FAIL: min-width>260, потеря числа до Enter, invalid Apply/потеря текста. После PASS:
+width≤260, raw+programmatic values, validation без signal/мутации, invalid текст
+после focus/двух кадров, reset без записи, один Undo/Redo и save/reopen.
+Связанный `test_standalone_trigger_authoring.gd` PASS: ownership/reimport/volume/
+chain/undo/save. Native4.7.2 Forward+,1600×900/125%, synthetic зона в копии:
+форма252×532/min195 в Inspector299×670; три оси, Apply48×10×32 до Enter, native
+scene Undo/Redo, настоящий Save/CACHE_IGNORE reopen, invalid `broken +` после
+входа в поле и Reset PASS. Итог без ERROR, exit0; прежние4ObjectDB остаются.
+Кадры normal/error проверены, содержимое прокручивается штатным Inspector.
+Scope: Apply меняет сцену, файл пишет native Save; схема/collision owners прежние.
+Сохранность формы: `editor_test_standalone_bounds_drafts.gd` — native EditorPlugin
+gate, не headless script (EditorInspectorPlugin создаётся только редактором).
+В физической QA-копии нужны тот же marker/env, отсутствие `.git` и две synthetic
+сцены из dock gate. Вызвать `run(host)`, перезапустить редактор в той же копии,
+затем `run_reopen(host)`; `run_scene_close(host)` отдельно проверяет close-tab.
+Native baseline пересоздания терял72 (FAIL), после PASS: две зоны, raw invalid,
+реальный refresh со сменой панели/освобождением старой, вкладки/inactive status,
+rebase внешней оси, Apply/Undo/Redo, simulated rejected Apply, reset без чужой
+потери, Save без auto-Apply, native quit Save и новый процесс. Close Cancel тоже
+PASS; close сцены с Save/reopen возвращает ввод, shape остаётся прежней.
+Headless form gate дополнен bytes roundtrip/new panel/native ready и свежей осью
+при Apply без refresh; PASS. Предыдущий standalone authoring regression PASS.
+Общий `_get_state/_set_state`: одновременно pending mechanism + bounds, обе
+записи/предупреждения сохраняются, scene не меняется, reset очищает оба — PASS.
+Все итоговые native прогоны exit0 без ERROR, прежние4ObjectDB остаются.
+Manual mouse/keys OPEN. Metadata локальна; удаление зоны удаляет её черновик.
+Evidence — Obsidian UI audit → `slice-zone-inspector` и `slice-zone-drafts`.
+
+## Выбранный AnimationPlayer — A07, manual OPEN
+
+`--headless --path <copy> --script res://tools/test_animation_selected_source.gd`.
+Тест отказывается писать без фактического `user://`, содержащего
+`ember-tests/ui-authoring-selected-`; ключ `application/config/custom_user_dir_name`.
+PASS: файловый и встроенный несохранённый Resource, точный выбранный клип,
+guard/Stay/Discard, форма/Undo/Redo, личный Save и fresh reopen, read-only source/hash,
+неподдерживаемый/пустой/потерянный/non-scene/несовместимый rig не теряют текущую
+форму. Refresh/смена библиотеки/Save не оставляют ложный dropdown source. Снимок
+можно сохранить без дополнительного редактирования; «Вернуть источник» возвращает
+baseline snapshot. Cancel и закрытие каталога освобождают prepared model.
+
+Повторены `test_animation_catalog_authoring.gd` и `test_animation_workshop.gd`
+с `--fixed-fps 60` — PASS. Намеренный Cannot save file в authoring gate ограничен
+EXPECTED_WRITE_FAILURE; не является новым дефектом. Runtime математика прежняя.
+
+Disposable native Forward+1600×900/125%: настоящий selection → menu id1, cold
+source, named/default library и clip, chooser/preselection, embedded source с
+несохранённой metadata, private Apply/Save/reopen, guard/Stay/Discard, raw player,
+исчезнувший picker target, несколько/ноль выбранных players, исходные hashes — PASS.
+Chooser проверен отдельно при фактических1280×750/125%: окно640×296, exit0.
+Это API, не мышь/клавиши. Финальная ограниченная A/B на той же паре Hoshi/Mana:
+file6077мс, Resource5915мс. Модель читается один раз; лишнее чтение при проверке
+устранено. Общие≈6с открытия модели остаются baseline, это не fast-load gate.
+
+Ограничение: поддерживается AnimationLibrary с profile metadata мастерской.
+Обычный raw AnimationPlayer получает объяснение и остаётся в штатном editor;
+данные и schema не превращаются автоматически в новый профиль. Ручной gate:
+выбор в дереве/окне, фокус, Esc/Enter, Save/Stay/Discard и настоящее закрытие
+editor. Нативная нижняя панель Animation может открываться от выбранного player;
+её можно свернуть вручную для большого preview. Прежние scan abort/4ObjectDB и
+ранний editor-exit риск остаются OPEN. Кадры/логи/повторяемый native probe —
+Obsidian-отчёт UI08.11, `slice-source`. Рабочий checkout в editor не запускался.
+
+## История и данные — UI A08.11, manual OPEN
+
+`tools/test_graph_context_ui.gd` через `--headless --path <copy> --script
+res://tools/test_graph_context_ui.gd` — исходный FAIL → PASS: все7видов, возвраты,
+graph tools/Save/status только в своём контексте, закрытие старого popup, bounded
+rect, combat/loot catalog/card и wide restore, выбранная запись/вкладка и refresh.
+Сам тест читает каталоги, не пишет Resource/сцену. `test_graph_lifecycle.gd` PASS:
+три mount/unmount, retired frames, focus и отсутствие роста orphan nodes.
+Зависимости: `test_game_systems_workspace.gd`, `test_combat_effect_library.gd` PASS.
+Нативный `editor_test_game_systems_previews.gd` с `EMBER_LIBRARY_PREVIEWS_QA=1`
+проверяет карточки в отдельной копии. Яблоко — иконка и модель, Мира —
+выбор клипа, эффект — отметка заморозки, изменение HP, перенос цели и пропуск
+при невыполненном условии. При смене раздела проверяет снятие старого Viewport
+и сохранение прежнего превью параметра. Ручная визуальная приёмка открыта.
+Общий `test_graph_workspace.gd` до/после одинаково FAIL только с
+`loot catalog did not show all three authored tables`: каталог уже содержит4.
+Фикстуры этого теста требуют disposable mixed/interaction markers и точный
+`EMBER_INTERACTION_TEST_ROOT`; не запускать writer gate на рабочем checkout.
+
+Forward+1600×900/125%,1280×750/125% (запрошенные720 ограничены Godot),2560×1400/100%:
+combat catalog/card, dialogue, secondary popup, systems; compact/wide exit0.
+Финальный loot layout —1280×750/2560×1400, поля количества/удаления видимы.
+Нативный API на синтетическом диалоге в копии с отдельным проверенным `user://`:
+guard→Stay сохраняет draft; draft Undo/Redo; Save кнопкой→fresh ResourceLoader
+CACHE_MODE_IGNORE→Undo/Redo native сохранения→новая правка→Discard→Reopen PASS.
+Схема, stores и история не менялись. Детали/логи/кадры — отчёт UI08.11 `slice-data`.
+
+Ручной gate: мышью выбрать запись/вкладку/поле; Enter/Tab/Esc, фокус текста,
+Ctrl+S/Z, диалог потери черновика, live resize и удобство graph pan/zoom. Семь
+видов в тесте не означают приёмку всех вложенных инспекторов и большого контента.
+Сохраняются прежние native teardown get_node error, scan abort и4ObjectDB.
+Stress мира не относится к этому срезу; renderer/runtime/schema не менялись.
+
+## Панель мира — UI A08.11, manual OPEN
+
+`tools/test_world_editor_ui.gd` через `--headless --path <copy> --script
+res://tools/test_world_editor_ui.gd`: настоящие controls, compact/wide reparent,
+Кисть/План, folds/стрелки, доступная ширина генератора/Cancel, четыре ошибки
+выбора участка, правильная видимость return new-section — PASS. Fixtures не
+меняют авторскую землю. `test_world_panel_host.gd` — pending/cancel/return/
+history/release PASS. Shared theme — существующий WorkshopTheme.
+
+Disposable Forward+1600×900/125%, фактические1280×750/125%,2560×1400/100%:
+кисть, покраска, вид карты, пустой план, генератор — кадры/exit0. `user://`
+проверен как `ember-tests/ui-world-*`. На малой копии карты24×24м: настоящие
+press/release events через `world.forward_input` → изменение draft → native
+Undo/Redo → `world.save_all()` → загрузка сцены CACHE_MODE_IGNORE → второй
+мазок → sessions.discard — PASS. Это API, не ручная приёмка мыши. Основная
+`landscape_compact.tscn` не менялась; renderer/save/schema не менялись.
+После исправления compact cold start повторены UI-тест с незарегистрированным
+dock и native1600×900: генератор, history/save cycle и details open/cancel/
+возврат в кисть — PASS. Док регистрируется только через существующий plugin.
+
+Открыто: ручной ввод/горячие клавиши/resize, длинный населённый план и полный
+набор специальных панелей. Общий `test_world_editor.gd` до/после UI одинаково
+FAIL: fake entries без target, старые smooth/shape fixture expectations и
+ошибки script-call; новых уникальных ERROR/SCRIPT ERROR нет. Тяжёлый baseline
+`test_compact_section_selection.gd` превысил100с до правок; изменение ограничено
+строками ошибок, выбор/геометрия не исправлялись. Прежние native teardown
+get_node error, scan abort и4ObjectDB OPEN. CPU/GPU stress не запускался:
+срез не меняет геометрию, streaming, плотность или rendering.
+Кадры и логи — Obsidian-отчёт UI08.11, вложения `slice-world`.
+
+## Анимации — безопасное назначение и UI A08.11, manual OPEN
+
+`tools/test_animation_catalog_authoring.gd` запускать через `--headless --path
+<disposable-copy> --script res://tools/test_animation_catalog_authoring.gd`.
+Копия должна иметь отдельный фактический `user://`, содержащий
+`ember-tests/ui-authoring-`; ключ `application/config/custom_user_dir_name`.
+Тест намеренно отказывается писать в обычный user dir. Native editor/import
+рабочего checkout не требуется и не разрешается этим gate.
+
+PASS: изменение полей/маркера до Enter → clip switch → Stay/Apply/Discard;
+validation failure и настоящий отказ записи сохраняют Library/dirty/guard;
+Save применяет форму, Undo/Redo восстанавливают назначение; Save/Reopen и
+Reload cancel/confirm; refresh списка не заменяет draft; успешный Save-and-switch
+перечитывается с диска. Compact/wide переиспользуют controls без потери полей,
+Apply остаётся в видимой части панели. Built-in Hoshi hash неизменен.
+В логе ожидается `Cannot save file ...qa_ui_authoring_blocked.tres` внутри проверки
+отказа записи; это намеренная fixture-ошибка, итог `ANIMATION_AUTHORING PASS []`.
+
+Связанный runtime: `--headless --fixed-fps 60 --path <copy> --script
+res://tools/test_animation_workshop.gd` — Hoshi/Mana, staff/dagger, masks, contact,
+locomotion phase, cancel, save/reopen. PASS. Без fixed step frame-count ожидания
+этого теста расходятся с часами SkeletonModifier; такой запуск не заменяет gate.
+
+Нативная Forward+ проба: 1600×900/125%, фактические1280×750/125% и2560×1400/100%,
+штатные доки, compact tabs/wide panes, form status, guard, штатные unsaved/save
+callbacks и reread. 1280×720 native не объявлять PASS при фактической высоте750.
+Mouse/Tab/text focus/shortcuts, live resize и настоящее закрытие editor с
+успехом/ошибкой Save — manual OPEN; прежний native AV этим срезом не закрыт.
+План/кадры — `docs/EMBER_EDITOR_UI_REWORK_PLAN.md` и `docs/EMBER_EDITOR_UX_AUDIT.md`.
+
 ## Игровые системы — библиотека, экипировка, эффекты и статусы, user UI acceptance OPEN
 
 `python tools/run_game_systems_tests.py` — disposable project с текущими native
@@ -321,6 +594,26 @@ Discard не меняет published MP. Новый Unit выбирает при�
 ширину 1600×900; captures action-constructor/action-steps/action-assignment.
 Переключение session не направляет changed в old queued form. Native Forward+
 и related operations/status/save/combat regressions PASS; manual UI gate OPEN.
+
+Подготовка и зоны приёмов. `test_combat_action_authoring.gd` дублирует
+«Ледяную полосу» и меняет карточку через нативные контролы. Проверяет Undo/Redo,
+Save/reopen/Discard, переход с ненулевой подготовки на ноль в открытой карточке,
+три клетки от исполнителя, движение цели из фиксированной или следящей зоны,
+четыре правила стен, остановку за пробитой преградой и срыв при сдвиге исполнителя.
+Тот же приём запускает ИИ, а новая стена отсекает его зону.
+`test_workshop_lake_party.gd -- --pair --prepared-area` в Forward+ открывает
+просеку с Каем и Мирой, назначает образец только в тестовой попытке, сравнивает
+подсветку до и после подтверждения и даёт Каю вытолкнуть стрелка. Заклинание
+срабатывает автоматически по прежним клеткам и не списывает MP повторно.
+Ручная проверка — создать или дублировать свой приём, назначить бойцу,
+переоткрыть карту/карточку и сравнить форму и подготовку в двух режимах стен.
+
+Живая проба черновика. \`test_combat_action_authoring.gd\` открывает
+настоящий Game Systems Workspace, меняет длину полосы и её правило стен,
+проверяет Undo, три этапа проигрывания, тип урона на другом бойце и срок
+заморозки после хода цели. Оригинальные SHA действия и эффекта сохраняются.
+\`editor_test_game_systems_previews.gd\` проверяет те же панели в редакторе
+и совместимость с прежними просмотрами предмета, бойца и параметра.
 
 Этап 6, подбор общих эффектов: установить process env
 `EMBER_GAME_SYSTEMS_EDITOR_FOCUS=effect-picker`, запустить
@@ -1066,7 +1359,7 @@ mode=cpu-secondary — diagnostic only;native quality evidence/limits — Perfor
   live tiles520→396;harvest/return/floor/body survival PASS,coverage/performance FAIL.
   Current clean median15,080/15,767мс,p9528,217/29,418;affected1425/1945 и695/1834,
   max55/56absent. SourceSHA unchanged,engine/script errors0. Подробности — Performance.
-- `test_runtime_shadow_lod` Vulkan/D3D12 PASS:4226→134 shadow primitives,
+- Историческая проба отдельного shadow LOD Vulkan/D3D12 PASS:4226→134 shadow primitives,
   unchanged visible4226/draws2, same-bias pixels exact; conservative receiver,
   local/low Sun fallback, resource/reparent/clear/rebind и512 stable binding updates.
   Это геометрический LOD, не редкое обновление солнечных каскадов; последнее отложено.
@@ -4164,6 +4457,12 @@ Forward+: сравнение с CPU reference через несколько ци
 клетки, сухую/глубокую стороны и прежний width control. Два дополнительных RED→PASS
 pixel-сценария: calm sheet и shallow trailing face не белятся как новая кромка;
 advancing face остаётся пеной. Это защищает устранение двойной полосы, воспроизведённой автором.
+`tools/test_water_floor_color.gd` сравнивает два цвета в реальном
+ViewportTexture с цветом дна после преломления. Без декодирования
+`source_color` ошибка RGB около0,47, с исправлением меньше0,025.
+Автор принял вид песка и полного цикла берега по записи Landscape Compact07.11:
+набег и откат, плавный контур и цвет мокрого песка. Это визуальная приёмка,
+не общий120FPS или свой ручной проход F6.
 `test_detail_swash_geometry`
 RED coarse span11.31→PASS near1.41/far11.31, неизменные Source/collision.
 GPU test сверяет RGBA carrier: Rage/Gunclamped/Bcrest/Agrain, query(true), прежний
@@ -6496,6 +6795,42 @@ scan-aborted при автоматическом выходе. Логи врем
 
 ## Как выбрать gate
 
+Общая детализация08.11: `test_terrain_underwater_coverage.gd` проверяет реальный
+overview/fine/seam publication и участие в native floor pass до water commit,
+после fine coverage и release. До исправления0triangles/FAIL, после64/PASS.
+Связанные gates — `test_terrain_residency`, `test_water_floor_capture_demand`,
+`test_water_refraction_floor_gap`. Это не приёмка всех береговых швов/скорости.
+Общая поставка covers/static/NPC/mips и moving cold/return на разных картах —
+World Performance → «Общая система детализации и загрузки — план08.11».
+
+Большой город/новый движок08.11: `benchmark_city_world.gd` — guarded disposable
+build/run/preview/play, одинаковый576м input,8 героев/32NPC, FOV40/70, native2560×1440,
+route/ablation/distance/population/reference. `test_detail_budget_fairness.gd`
+проверяет прогресс queued job под полностью занятым foreground в прежних3мс;
+связанные native gates — test_detail_preparation, test_detail_material_preparation,
+test_grass_preparation_tree. Готовый вид не равен120FPS или native AV fix.
+Матрица/ограничения/evidence — World Performance → «Проверка Godot4.8».
+
+Контуры плана на поверхности: `--headless --path <disposable-copy> --script
+res://tools/test_terrain_plan_surface.gd` — локальный PASS без stderr на4.7.2.
+В native редакторе копии основной карты выбрать участок/дорогу/старый берег,
+проверить контур на уступе и воде, перекрытие домом, повернутую строительную
+сетку и0.25м у курсора, перенос ручки, Undo/Redo, Save/reopen и отсутствие
+служебного material_overlay в сохранённой сцене. Автоматизированный native ввод
+угла, Undo/Redo и Save/reopen прошёл; остальные визуальные варианты остаются
+ручной приёмкой. Полный road-generation gate и FPS этим тестом не заменяются.
+Owners/ограничения — World Authoring → «Единое управление областями».
+
+Уборка/совместимость07.11: `test_authoring_lifecycle.gd` проверяет закрытие частей
+Canvas, повторное включение панели с Undo/Redo и независимое завершение shader request
+после отмены GrassPatch. `editor_test_authoring_lifecycle.gd` — opt-in plugin только
+в disposable проекте с `.cleanup-review` и `--cleanup-editor-smoke`: реальные три
+workspace, команда Surface Canvas и чистый выход на4.7.2/4.8 beta2. Общие gates:
+`run_map_startup_tests.py`, mixed `test_standalone_trigger_authoring.gd`, Forward+
+`test_compact_map_creation.gd`, `test_voxel_selection_interaction.gd`,
+`test_voxel_optics.gd`; источник/архив/engine cold-load limitation —
+[Quality](docs/directions/quality-cleanup.md). FPS и ручной DPI не принимаются этим набором.
+
 - Документация без изменения контрактов: `git diff --check`, проверка ссылок и
   `python tools/test_vox_axes.py`.
 - Resource/schema: validation, normalization, save/reopen и все consumers.
@@ -7073,6 +7408,56 @@ Evidence/точный scope аудита — Handoff → «Проверка вз
 
 ### Конструктор механизмов29.10
 
+Новые блоки логики: `test_mechanism_logic_blocks.gd` покрывает пороги,
+шаги и сброс порядка, импульс и удержание, начальный активный вход,
+валидацию числа входов и перенос через заготовку. `editor_test_mechanism_link.gd`
+в копии Forward+ проверяет примеры, причины ожидания, разворот и возврат
+схемы, число входов, сброс черновика, Undo/Redo и повторное открытие сцены.
+В игровом Circuit проверены три блока и запуск с восстановленным активным
+входом. Ручная сборка нового механизма автором открыта.
+`test_mechanism_form_drafts.gd` в копии прошёл. Старый
+`test_mechanism_circuits.gd` расходится и с моделью чекпойнта: в схеме
+13 портов с выходом двери, а значение «открыта» ждёт физического подтверждения
+от двери; тест ожидает 12 портов и принимает команду за открытие.
+
+`editor_test_mechanism_wire_routes.gd` в копии «Островной деревни» проверяет
+черновик 3D-связи, сетку и привязки к Terrain3D и стене, форму свободного
+пролёта, движение конца, подсветку сигнала, отмену перемещения точки,
+Undo/Redo, удаление связи вместе с маршрутом и переоткрытие.
+Меш не записывается в .tscn. Кадры с двух сторон стены показывают
+окклюзию. Ручная постановка автором открыта.
+
+`test_mechanism_light_chain.gd` собирает физические тела на основе шаблона
+«Плиты, мост и приёмник». Forward+ проверяет независимость веток, ожидание
+моста и двери, выключение луча, заслонение, угол, дальность и восстановление.
+Пример в редакторе проверен с теми же портами и имитацией пути луча.
+Привязка и прохождение на авторской карте остаются открыты.
+
+Библиотека: сценарий редактора проверяет общий каталог для приёмника и
+лотка, имитацию обоих примеров и выбор двух независимых действий лотка
+в «Связать». `test_mechanism_frozen_tray.gd` в Forward+ проверяет пустой
+лоток при охлаждении, воду без холода, замерзание, движение моста,
+оттепель, обратный порядок подачи и сохранение входов.
+
+`editor_test_mechanism_orb_quest.gd` в копии проверяет заготовку, изменение
+«Стихия = Лёд» на «Код = 5» в полях гнезда, сброс черновика, Undo/Redo
+и сохранение с переоткрытием. `test_mechanism_orb_quest.gd` запускает обе
+сохранённые из редактора сцены в Forward+ и проходит цель через обычное
+взаимодействие игрока. Проверены ожидание этапа и двери, отказ неверному
+предмету, параметры того же шара в автосохранении и завершённая цель
+после извлечения шара. Ручная сборка на авторской карте открыта.
+
+`editor_test_mechanism_parameters.gd` запускается в копии с пустой сценой
+`res://qa_parameters_base.tscn` и `EMBER_PARAMETERS_EDITOR_QA=1`. Проверяет
+добавление «Воздуха», переключение карточек, живое 3D-превью и перезапуск
+эффекта, Undo/Redo с обновлением превью и сброс черновика, создание
+числового параметра и собственного списка, затем сохраняет две настройки
+зарядника и гнезда. Для холодного игрового прогона передай пути этих сцен
+в `EMBER_ORB_SCENE_AIR` и `EMBER_ORB_SCENE_MARK` для
+`test_mechanism_orb_quest.gd`. Проверяются отказ при несовпадении, та же
+модель с эффектом после загрузки, открытая дверь и снятие эффекта при
+смене значения.
+
 - 3D wire-add: source→пустой щелчок→ограниченное меню→hold→door. Native popup
   key selection (Input.parse_input_event с window_id, не Viewport.push_input),
   auto source edge/continue output, один EUM action, Undo/Redo/scene save/reopen/
@@ -7156,6 +7541,14 @@ Evidence/точный scope аудита — Handoff → «Проверка вз
   Related: physical crates gate, mixed `test_combat_action_plan.gd` и
   `test_combat_vertical_profile.gd`, native `run_shore_combat_tests.py --native` PASS.
   Evidence `C:/Users/novos/Documents/Codex/2026-10-29/crate-combat/`.
+- Общая схема в бою: `test_combat_world_items.gd -- --shared-mechanisms` в
+  изолированной копии Forward+ с `EMBER_INTERACTION_TEST_ROOT` и
+  `content/item_parameters/code.tres`.
+  Две независимые плиты и условие «ВСЕ» управляют одним проходом. Зарядник
+  в меню боя меняет код того же предмета. Retry возвращает исходное значение.
+  Победный возврат и холодная загрузка сохраняют новое. Регрессия пещеры:
+  `test_chapter1_blockout.gd -- --pressure-battle` в копии проекта Forward+.
+  В 4.8 beta2 старый режим проверки ящиков падает на сильном ударе о землю.
 - Дерево с яблоком29.10: mixed runner `--test test_fruit_tree.gd`, настоящий Forward+.
   Native LMB/UI/wall/combat, rendered sway response/очистка stale sway/возврат к покою,
   неизменные shared mesh/collision/соседнее дерево, физический drop/F, повторы без
@@ -7492,6 +7885,104 @@ Main evidence: `C:/Users/novos/Documents/Codex/2026-10-27/ember-shore-mission/`.
 screen→cell picking PASS. Просмотрены boar-on-main/battle-on-main/mission-complete.
 Старый `main-bottle.log` закрывает только этапы до сдачи ракушек. Этот проход
 не доказывает полный холодный старт/экспорт/weak-PC и ручное управление.
+
+Сетка поверхности07.11: `tools/test_combat_surface_grid.gd` в native Forward+
+сравнивает видимые линии с реальным наклонным мешем, проверяет physics picking
+по обе стороны границы, обновление тайла, позднюю опору с прежним overlay,
+preview/Cancel и очистку при повторной настройке/выходе. Source и LOD сохраняются.
+`test_elemental_surface_cover` также PASS для прежних реакций и save/reopen.
+Landscape кадр: `user://combat_grid_revision/landscape_grid.png`.
+Вид сетки принят по кадру07.11; свой input и общий120FPS открыты.
+Локальный A/B — World Authoring → покрытия.
+
+Terrain3D · `tools/editor_test_native_covers.gd`, Forward+. Fixture-плагин
+запускается с `EMBER_NATIVE_COVERS_QA=1` на копии острова
+`res://qa_native_covers_island.tscn` в изолированном проекте. Проверяет
+верхнюю кнопку и нижнюю панель, листья (декаль и объём), мох и мокрый мазок
+по Terrain3D, мох на меше, ластик, Undo/Redo, Esc с черновиком, возврат к
+Terrain3D и повторную загрузку масок. Ручной ввод и порог 120 FPS открыты.
+
+Снег07.11: `tools/test_snow_cover.gd` native Forward+ проверяет один мазок земля→
+неподготовленный меш, Undo/Redo, ластик, дерево/три облика, PRE/POST_SAVE, discard
+через переоткрытие масок, отсутствие GPU mask/material в `.tscn`, native привязку
+листвы без временного белого меша, боевое пятно за клетками и слияние. PASS.
+Насыщенность15/55/100% выбирается через настоящий control; один25%мазок хранит
+соответствующие слабые маски земли/камня/дерева, проходит историю и save/reopen.
+`test_snow_compaction` также проверяет возврат прежнего диапазона других кистей.
+Настоящий NativeRock рисуется той же слабой кистью; три облика и reopen
+должны иметь native snow bindings без второго coplanar mesh. PASS.
+
+`tools/test_snow_rock_stability.gd` — native Forward+2560×1440, настоящий detailed
+`vox_painted_rock_group`,48позиций камеры на дуге≈57°. Диагностический цвет убирает
+зерно/свет из сравнения; физический ray отбирает видимые точки верхних граней.
+Старый overlay терял сплошное покрытие в66,87%из25495проб; отключение depth test
+только в диагностике дало0%. Native snow в host shader дал0,137%, gate<1%.
+Production depth test не отключён. Тест требует native binding и достаточное
+число видимых проб, а не только отсутствие ошибок. PASS; кадры —
+`user://snow_rock_check/on_*.png`. Это отдельная проверка глубины, не замена виду
+с обычным освещением, который снят в Landscape ниже.
+
+`tools/test_snow_shimmer.gd` — native Forward+2560×1440. Медленное субпиксельное
+движение камеры над редким снегом сравнивается с теми же точками голой поверхности.
+Координаты камеры приводятся из logical viewport к физическому render image.
+До фильтрации18,78%точек получили дополнительный диапазон яркости >0,12.
+Текущий неравномерный рисунок:0,098%, excess p99/max0,0513/0,1852(gate≤0,2%).
+Второй путь — настоящий MeshMossTarget на плоскости80°:0%, p99/max0,0174/0,1098.
+Проверяются также сохранение видимого
+снега вдали, контраст отдельных крупинок вблизи и зерно в двух направлениях,
+чтобы удаление/сплошное размытие снега или вытянутые полоски не дали ложный PASS.
+Near grain XY energy ratio0,50(земля)/0,92(меш), PASS. Для кадров добавить
+`-- --capture`; они попадут в `user://snow_stability/ground|mesh80/frames`.
+Landscape native показан при20/50/100% на прежних4ground/2object масках:
+`user://snow_natural/world_*.png`, `rock_*.png`, `ground_*.png`, `orbit.mp4`.
+У камня native binding, overlay=null; камера в ролике проходит дугу≈69°.
+Демонстрация масштабирует копии масок вRAM, карту не перезаписывает;
+настоящий путь кисти отдельно проверяет `test_snow_cover` выше.
+Движение листвы/полный поворот автора и художественная приёмка нового finish OPEN.
+`test_elemental_surface_cover` и `test_wall_moss` после изменения PASS.
+`test_paint_picker` проверяет слой и материал снега, его добавление в палитру и reopen.
+Текущий native `test_paint_picker` PASS33материала без временных aliases.
+Сам снег использует готовую `.res`-фактуру.
+Cold Landscape после сохранения:4ground слоя и2object слоя, три облика дерева PASS.
+Просмотрены `user://snow_revision/snow_reopened.png`, `snow_ground.png`, `snow_battle.png`.
+Объём/сминание07.11: `tools/test_snow_compaction.gd` native Forward+ проверяет
+MAX-stamp на GPU против CPU, углубление/валик по обе стороны стыка, отсутствие
+продавливания через верхнюю опору, release/байтовое восстановление, отсутствие
+remesh и правок source на шаг, реальные Skeleton3D poses на физической опоре,
+остановку/воздух, preview/Undo/Redo/сброс/сохранение/reopen пресета и validation.
+Сохранение после активных следов содержит прежние маски, без SnowRuntime/
+DrawableTexture2D/derived mesh. PASS. Это не мышь/ощущение ходьбы автора.
+
+Настоящая walk-анимация Kai в Landscape прошла склон7→0world units,196stamps;
+idle добавляет0stamps, release/return сохраняет CPU-байты и восстанавливаетGPU.
+Просмотрены `user://snow_walk/before.png`, `prints.png`, `returned.png`, кадры
+`frames/`, `walk.mp4`; снимки сняты native2560×1440. Холодное открытие читает
+пресет20см и прежние4ground/2object маски. Контакт в воздухе проверен fixture,
+ручной прыжок/шарканье и групповая игровая приёмка остаются открытыми.
+
+`tools/test_snow_compaction_stress.gd` запускается через native Forward+,
+`--resolution 2560x1440 --script res://tools/test_snow_compaction_stress.gd`.
+Он загружает настоящую Landscape, сравнивает baseline с36запрошенными полями
+в RAM (вода отсекает часть), два расстояния/FOV40и70,8потоков контактных stamps,
+память/release/return и отсутствие churn неподвижного кэша. Восемь потоков —
+нагрузка пути stamps, не восемь анимированных/физических актёров; полноценные
+party/enemy и общий зимний мир этой пробой не приняты.
+Текущий прогон:24реальных поля из36запрошенных,15GPU-полей,7,5МиБ pressureGPU/
+5,8МиБ CPU,1129stamps, churn0, корректность release/return PASS.
+Native stone/неравномерное зерно: Wide FOV40 GPU p95/p99/max8,54/9,08/9,72→
+9,62/10,30/10,51мс, wall11,16/11,49/13,16→12,23/12,74/14,71мс;
+FOV70 GPU7,68/8,22/8,81→8,12/8,64/8,93мс. Near FOV40/70 GPU p95/p99/max=
+6,84/7,44/8,16 и7,54/7,93/8,43мс.8stamps CPU p95=1,65–2,15мс.
+Полная video allocation1,59ГиБ. Бюджетная проекция64 с общим кэшем углов сохраняется,
+плотность не снижалась. В текущем прогоне подготовка24полей4,88с,
+frame p95/p99/max15,14/18,41/21,29мс. Barrier учитывает завершённую обработку
+мокрых пустых/дальних полей; предел30с. Startup Landscape39,01с после смены shader.
+При тесте был открыт HoshiCompanion: замеры не полностью изолированы.
+120FPS НЕ принят уже по baseline; performance gate открыт.
+Следующая техническая проверка — профиль первого включения близкой сетки
+(adapter max4,18мс) и восьми потоков stamps в том же stress, затем настоящий party/enemy
+маршрут с общей программой мира. Уменьшать состав/разрешение ради PASS нельзя.
+Вид нового объёма/присыпки/следов, кисть мышью и игровой ввод принимает автор.
 
 28.10 автор подтвердил прохождение всей миссии от начала до конца: функциональный
 ручной gate закрыт. Это не отдельная приёмка баланса/authoring/всех визуальных деталей.
@@ -8030,17 +8521,12 @@ Attack/Defend stop marker, статусы, подъём/бросок и отсу
 
 ## Lighting и Forward+ gate
 
-Runtime shadow receiver sweep04.11: `tools/test_runtime_shadow_lod.gd` на native Forward+
-проверяет64реальные смены receiver bounds без повторного full binding готовых proxy;
-near entry/transform/bounds/layers/raw surface replacement немедленно возвращают Source caster.
-Сохраняются alpha/vertex/instance defaults/rebind/long-shadow/locals/low Sun/multiple sun,
-source-change/pre-save/reparent/lifetime/collision и same-bias exact image. Изменение документа
-или schema сюда не входит;editor pre-save должен убирать derived proxy.
-При изменении этого пути нужен тот же dense camera-only маршрут с реальной1440p камерой,
-прежними NPC/светом/плотностью,wall p95/p99/max и отдельным CPU shadow-context;readback/PNG
-вне timing. FOV40/70 static old/new/old кадры проверяют render parity,manual mouse/moving TAA
-и общий120FPS остаются отдельными gates. Проверенные результаты/команды/evidence принадлежат
-Performance → «Исправление CPU shadow-context04.11»;успешные независимые проверки не повторять.
+Для уборки после перехода на Terrain3D проверяем в копии полный сценарий редактора
+и игры. Остров проверяет родную кисть, сохранение региона, высоты, воду и штатные
+тени. `landscape_compact` проверяет сохранение через мост Terrain3D, прежнюю
+детализацию объектов и ближние и дальние тени. Компактный полигон проверяет свою
+кисть и историю. Ручной ввод и общий бюджет 120 FPS принимаются отдельно.
+Замеры прежней подмены теней сохранены в World Performance.
 
 
 Stock static shadowmask compatibility01.11: disposable native editor only,never рабочий
@@ -8067,11 +8553,39 @@ Performance → «Геометрия отдельно от материалов�
 Ручная проверка: F5→F2 три вида→Shift+F2→двигать/приближать камеру→вернуть normal/auto;
 силуэты/переходы/ощущение клавиш OPEN. Примитивы оверлея — сумма проходов, не Source polycount.
 
-Профили света проверяются в порядке `0/2/4/8/12/16`: `8` — production,
+Цветовая диагностика08.11: native `test_diagnostic_lod_mesh`,
+`test_world_diagnostic_view`, `test_geometry_diagnostic_view`; owner regression:
+`test_animation_distance_lod`, `test_grass_preparation_tree`, `test_detail_preparation`,
+`test_terrain_residency`. GPU colour/native triangle oracle near780/far48/full12480;
+skin/blend remap, source identity, MultiMesh placements, restore, streamed/detached nodes,
+in-place Mesh invalidation, late required/stale publish/normal fallback checks.
+`test_world_diagnostic_maps` — только физическая disposable `.city-engine-review` copy,
+Forward+, existing main+palace, isolated user storage. Принимает только pending0,
+реальную окрашенную геометрию и неизменный Source SHA; captures actualLOD/queue/normal.
+Native editor QA использует обычный dropdown, все три режима, restore/Scene SHA.
+Код/границы — Performance → этап0: mip/skin/logic/physics costing,
+first-visible GPU observation и authored expectedLOD ещё OPEN. Debug FPS не игровой PASS.
+Ручной ввод/читаемость в полёте OPEN. Доказательства в `outputs/World-diagnostic-stage0`
+рабочего каталога Bridge и отчёте Мастерской.
+
+Terrain3D adapter08.11: `test_terrain3d_diagnostic_adapter` native4.7.2/1.1.0 —
+actual clipmap colours, height/hole/foliage silhouette0pixel mismatch, exact image restore,
+original Resource identities/height bytes, late native initialization/release PASS/stderr0.
+Без optional addon `test_world_diagnostic_view` на4.8beta2 PASS. Asset material_override/
+внутренний indexLOD unknown не объявляются подтверждённым цветным tier.
+`benchmark_terrain_backends` final marker-copy: тот же72м Source/36958roots/14groups/
+6,25см spacing,2000height samples≤1,597мм. Current/prepared/native/return ×8/20м/с,
+native1440p/scale1. Ground neutral, общий physical/cover clock активен; shadow flags прежние.
+Итоговый exit0/stderr0, Scene SHA unchanged. Физическая migration, authored materials,
+все3looks/editor save/Undo/full576мcity/раздельная память и120FPS OPEN.
+Принятые raw/summary/movie — Bridge `outputs/Terrain3D-comparison-2026-11-08`;
+метод/цифры/ограничения — Performance → «Terrain3D и подготовленная трава».
+
+В сценариях, которые используют профили локальных теней, проверяются `0/2/4/8/12/16`: `8` — production,
 `12` и `16` — stress. В Play `F3` показывает active/candidate shadows и
-frame/render metrics, `F4` переключает профили. Изменение света, материалов,
-воды или derived mesh проверяется на production-профиле и минимум одном stress
-профиле; подробный художественный gate остаётся в `LIGHTING_GATE.md`.
+frame/render metrics, `F4` переключает профили. При изменении нагрузки или
+поведения локальных теней сравниваются production-профиль и связанный
+stress-профиль. Для остальных изменений выбирать проверку по затронутому пути.
 
 Механики проверяются на Ember-сценах, а не на `hu_tao_yard`/`hu_tao_p1`.
 Forward+ проверка должна подтвердить отсутствие shader/renderer errors,
@@ -8226,6 +8740,10 @@ Gate требует:
 связанные `test_combat_lab.gd`, `test_combat_encounter_transition.gd`,
 `test_combat_defeat_retry.gd`, `test_encounter_resource.gd`,
 `test_battlefield_resource.gd` и дополнительный `test_combat_grid.gd` проходят.
+На реальном озере `tools/test_workshop_lake_party.gd -- --beaver` проверяет
+автоматический вход 4/4, а `-- --beaver --pair` — штатную кнопку запуска 2/4.
+Оба прохода проверяют объявленные клетки запруды, обход, прерывание и победу
+через подтверждение последнего удара и «Продолжить» до возврата управления.
 Все 20 `test_combat*.gd`, `test_party_save_v2.gd`,
 `test_inventory_equipment.gd`, `test_party_progression.gd` и
 `test_battlefield_resource.gd` проходят. Обычные Vulkan Forward+ captures E4 и
@@ -9199,3 +9717,296 @@ reopen≈60с; baseline GPU≈94ms with details /40ms hidden only on copy. Backg
 оставались активны. Мышь/ощущение/свой просмотр и оптимизация оставшихся CPU/GPU этапов OPEN.
 Evidence: Documents/Codex/2026-10-25/ember-grass-coast-performance. Другие успешные gates
 не повторять без нового относящегося изменения/дефекта.
+
+Подготовка размещений08.11: `test_saved_map_preparation`, `test_prepare_grass_positions`,
+`test_world_prepared_cache`, `test_terrain_prepared_bundle` — общий cache/queue/repair/
+local edit/legacy3looks/inherited+composition/cancel; fixture Scene получают явное имя.
+Native `editor_test_saved_map_preparation`: только marked physical QA, дожидаться terrain
+jobs и native open; Save нельзя вызывать через call_deferred/progress flush. Main232 и
+особняк178, native Save/Save World/reopen, repeat scatter0/Scene SHA сохранён. На выходе
+прежние4ObjectDB leaks OPEN. Одна ранняя scene-switch проба упала в старой коллизии;
+готовый final lifecycle не воспроизводит, rapid switch ещё OPEN. `test_saved_map_export`
+в реальном exported PCK/private empty profile: grass/flowers/legacy3looks generation0,
+no writable copy; JSON manifest не перехватывает путь shipped records. QA preset явно
+содержит shader includes/materials/legacy mesh и код; частичный preset — invalid fixture.
+Owner: Performance → «Сохранение и готовые размещения08.11». Данные проверены; полный
+Terrain3D production switch/reveal/gameplay/FPS остаётся последующим gate.
+
+Native height bridge08.11: `test_terrain3d_map_bridge` в marked QA, Forward+/Vulkan,
+4.7.2 и4.8beta2 (`-- frame=yaw-scale`): import/native material pixel regression,
+floor+ray/holes, SDK sculpt → автоматический placement key без ручного dirty,
+Undo/Redo, semantic snapshot unchanged, native regions+descriptor save/load,
+late tile renderer/collision handoff/restore. Exit0/stderr0. Ошибки теста при разработке
+исправлены до final lifecycle; PASS-строка без чистого stderr не считается приёмкой.
+`test_terrain3d_authored_map -- map=res://scenes/...`: current main1152²/9regions и
+особняк768×1152/6regions, по225floor/ray samples после import/reload, Source SHA прежние,
+exit0/stderr0. Проверка обычного облика/общих материалов, не приёмка трёх обликов,
+редакторских кистей/Save World, всех границ/воды, NPC движения или FPS. Native default
+backend не включён; проект использует прежний runtime до интеграции authoring owner.
+Owner/evidence: Performance → «Импорт и native height bridge08.11».
+
+Штатный authoring08.11: `test_terrain3d_authoring`4.7.2/4.8beta2 — conversion,
+настоящий сценовый native node, sculpt/paint/Undo/Redo, песок убирает готовую траву,
+native color/wetness/eraser с независимыми каналами и Undo/Redo, GPU tint/roughness
+до/после ordinary reopen, negative-height solid отдельно от holes,
+shared save/обычный reopen и content keys (tint/wetness не меняют placement key);
+exit0/stderr0. `editor_test_terrain3d_authoring` в marked physical copy — обе настоящие
+карты, вход world button → upstream UI, общий EditorUndoRedoManager, metres/picker,
+native color/wetness toolbar/pickers/shared history, native Save/background grass
+preparation и export hook без selection. Technical PASS,
+ручной ввод/вид OPEN. Native UI до первого hover больше не пишет в пустой material.
+Source native data_directory назначается до записи регионов: повторная загрузка
+уже заполненного live owner приводила к FPE; final save/reopen больше не воспроизводит.
+Закрытие editor ещё absolute-node-path/scan-abort/4ObjectDB OPEN, не stderr0.
+`test_terrain3d_surface_reopen -- map=res://scenes/... [measure] [prepared]` запускает настоящую
+сохранённую QA карту, проверяет цвет/влажность после game startup, освобождение
+временного clipmap target и передачу игровой камере. Main/особняк — runtime
+exit0/stderr0. Временный target предотвращает реальную ошибку ранней загрузки
+native node до появления player camera; сообщение не отключено через log level.
+`measure` — короткий A/B/A каналов одного shader на одинаковом движущемся маршруте,
+а не сравнение backend/приёмка общей производительности города. Детали — Performance.
+`test_terrain_look_bake` содержит минимальный native-hole repro через настоящий
+TerrainJob: finite footprint рядом с недоступной coarse опорой оставляет конечные
+варианты; отверстие под fine footprint не допускает растений. Red до правки
+exit1/170stderr, green exit0/stderr0. Полный особняк4200строк warnings →0.
+Native signature v3 (finite guards v2 + native-centre voxel roots) инвалидирует старые placements; legacy backend keys прежние.
+После offline baker178records/178patches особняк с `prepared`:112cache hits,
+0runtime generations при startup/проверочном ракурсе; exit0/stderr0.
+`test_terrain3d_export` — отдельная настоящая PCK4.8beta2+DLL: native regions,
+painted role, negative sculpt; exit0/stderr0. Неполный QA export preset/DLL раньше
+давал runtime errors: PASS-строка с ними не считается успехом. Данные native регионы
+не выводятся из наличия directory string — exporter включает сами .res записи.
+
+Native derived looks08.11: `test_terrain3d_looks`4.7.2/4.8beta2, Forward+/Vulkan,
+`frame=yaw-scale`: ordinary detail stays lazy → native low/voxel → floor/ray/GPU pick;
+current detailed sculpt/Undo/negative heights update both targets; sampled fine vertices
+match native heights. Render pigment check catches the white voxel regression from old
+mesh UV slots. Sphere inner looks/move/disable restore native; no new endpoints for
+movement within the prepared margin. Save/PackedScene/ordinary reopen regenerate from
+native and omit derived Mesh/ShaderMaterial nodes; closing during presentation build
+is drained. `test_object_resident_lod` verifies transient consumer hold defeats queued
+LOD and returns the same source/collision to ordinary LOD after release.
+`test_terrain3d_surface_reopen -- looks prepared [map=res://scenes/...]`:
+main1152²/324tiles and palace768×1152/216tiles, both inner looks, movement/restore,
+unchanged native height/control signatures, source lease release. New camera admission
+settles before the endpoint-reuse assertion; newly resident sources legitimately need
+one carrier. Offline v3 bundles234records/232patches and178/178; checked full routes
+main450hits/0generations, palace275/0. Source author scenes/terrain SHA256 unchanged.
+Runtime exit0/stderr0; surface-consumer and legacy anomaly authoring regressions PASS.
+Warm derivative preparation33.9s/18.4s; local cached sphere3.45s/2.43s. Root GPU main
+~6.7ms detailed, ~12.8ms low, ~11.8ms voxel; not a120FPS/global optimisation PASS.
+Cold final build/export of derived styles, full fallback memory/LOD, scene exit
+during in-flight sphere preparation and manual art/input OPEN. Native edited regional
+water is now covered by the water-input gate below.
+Evidence: Bridge `outputs/Terrain3D-native-looks-2026-11-08`.
+Native water/sphere material regression08.11:
+- `test_terrain3d_water_anomaly`: real native surface/shared water;2→0→sphere1/2 at
+  shoreline keeps flat dry pigment (red0.941RGB error, green0.00052); refresh retains
+  bank samplers; owner waterline updates actual floor clipping without endpoint rebuild.
+  `-- direct` covers first0→sphere and rejects the former null-mesh failure.
+- `test_terrain3d_water_real`: real saved main, same view/sequence, purple dry pixel
+  oracle3112/3145 →1/0. This catches the visible tiles, not just absent runtime errors.
+- `test_terrain3d_surface_reopen -- looks prepared consumers [map=...]`: main actual
+  floor capture226376triangles and palace two local water owners; styles/sphere movement,
+  grid/restore/unchanged native signatures and lease release.472/290hits,0generations.
+- Stable4.7.2 + beta4.8 on the small live-water case, native surface-consumer regression,
+  yaw/scale authoring/save/reopen: exit0/stderr0. Native client binding sends dirty
+  uniforms only and retains sphere morph/light fields. Source author hashes unchanged.
+Main sphere orbit material-sync CPU median0.288ms/p950.325ms; full120FPS/other water
+modes/manual input remain OPEN. Material evidence/code:
+Bridge `outputs/Terrain3D-native-water-2026-11-08`.
+Native water input gate08.11: `test_terrain3d_water_fields`4.7.2/4.8beta2 exit0/stderr0:
+current float RF after brush/Undo, dry island, holes/no false shore, negative solid floor,
+paint-only history reuse, Save/ordinary reopen, both preparation CLIs/runtime-key parity,
+unaffected region/history, fractional-only edit key and Undo disk hits. Native snapshot
+is transient; saved ground remains native, water intent remains semantic. Legacy keys
+and regional/cache/preparation regressions PASS. `test_compact_sea_swash_gpu -- native-float`
+702CPU/GPU comparisons PASS. Actual main576RF probes error<0.001cell; palace384native
+floor probes/two actual local basins (no regional owner there). Prepared hits214/135,
+0generations, both exit0/stderr0, Source scene/terrain SHA256 unchanged.
+Full-map initial snapshot cost/memory/576m/manual art and120FPS remain OPEN. Next:
+ordinary detailed startup phases measured below; hidden legacy ground removal is covered below.
+Native ground-release gate08.11: saved MapLoader sets native intent before projection _ready;
+0legacy preparation jobs/render vertices/physics on main324→0meshes+324→0shapes, palace0hosts.
+Native water uses current float vertices/centres through existing worker/store; dirty halo,
+CLI/runtime key parity, geometry bundle incl saved-region input caches, 0resampling on
+prepared reopen, corrupt input live fallback, brush/Undo/negative/holes/paint history,
+yaw/nonuniform scale pass4.7.2/4.8beta2. Legacy prepare policy5→6 now matches runtime;
+geometry/exact-physics/LOD/prepare regressions pass. Detach regenerates legacy on demand;
+small native looks/sphere/restore and main actual floor/grid/RF576probes, palace384probes
+and two local basins pass. Final runtimes exit0/stderr0. Source author hashes unchanged.
+Whole-process private peak6.703→6.197–6.220GiB (1Hz samples), not VRAM. Global startup
+31.896s baseline vs33.683–41.949s prepared samples is NOT a speedup acceptance or FPS A/B.
+Startup phase attribution and shared texture storage completed below; next gate is
+publication/first-view renderer readiness, then derived preparation/LOD.
+Evidence/code: Bridge `outputs/Terrain3D-native-ground-release-2026-11-08`.
+Evidence/code: Bridge `outputs/Terrain3D-native-water-fields-2026-11-08`.
+Native surface consumers08.11: `test_terrain3d_surface_consumers`4.7.2 и4.8beta2
+(`frame=yaw-scale`), Forward+/Vulkan: actual SurfaceGrid owner → live colours →
+teardown/hover restoration/priority; editor brush params move without material replacement;
+underwater floor draw/live water plane, overlay excluded from floor and mouse camera;
+nonvertical native GPU picker before/with overlay, no duplicate ground mesh;
+active-pass Save excludes generated GPU pass. Disabled native anomaly leaves ordinary detail lazy. Exit0/stderr0. `test_terrain3d_authoring` regression
+проверяет обычный reopen и исключение generated render_layers из сцены; exit0/stderr0.
+
+`test_terrain3d_surface_reopen -- map=res://scenes/... consumers prepared [measure]`:
+main actual floor viewport до mask compatibility0primitives, после226376 и непустые
+native pixels; Source/Native water plane совпадают. Старые nodes переинициализируют
+segments без изменения конечного mesh_size; новая маска включает native mouse layer.
+На особняке проверены оба local basin owner/waterline; planar floor controller там
+не требуется. Пустой список проверенных owners — FAIL. Боевая сетка включается/снимается
+на обеих картах. Main503prepared hits/0generations за проверенные перемещения/маршрут,
+особняк112/0; runtime exit0/stderr0. `measure` повторяет прежний paint-channel A/B/A
+и записывает CPU self time material relay; это не A/B старого/нового renderer.
+Legacy `test_terrain_underwater_coverage` и `test_world_anomaly_authoring` — exit0/stderr0.
+Полная региональная вода после native sculpt/облики/сфера/576м/120FPS OPEN.
+Owner/evidence — Performance → «Общие проходы native поверхности08.11».
+
+### Detailed native startup phases — 2026-11-08
+
+Existing opt-in StartupDiagnostics extended with spans/pipeline counters/reset-per-open;
+marker-only profile_world_startup measures ResourceLoader/instantiate/attach/ready and
+same-process repeat with isolated progress. Eight runs exit0/stderr0: native-startup-
+initial, phases-warm1, repeat, resources, render-ablation, early-camera, final-repeat,
+inactive-probe-smoke. Last is profile-off map bridge/sculpt/Undo/Save/reopen/fallback.
+New process with prepared disk data25.55–33.12s vs same-process reopen8.36–11.53s.
+Cache197scatter/333geometry(including9native inputs)/14water hits,0misses,0resampling;
+summed cache reads0.855s are overlapping worker times, not additive wall phases.
+Resource graph10–13s dominates; two37MB embedded-image maples + berry visual graph
+account for6.458s in attribution probe. First camera/frame-boundary wait4.9–5.9s
+correlates with renderer pipeline creation; actual camera/support checks sub-ms.
+Early camera moves this cost earlier without total-startup gain; render-loop-off
+alone does not remove it. Water publication and foliage readiness remain several seconds.
+No asset conversion/quality reduction, no FPS or historical speedup acceptance.
+Source author files SHA256 unchanged; causal patches QA-only and restored.
+Owners, exact timings, limitations and next acceptance: World Performance →
+«Фазы запуска детального мира08.11». Evidence Bridge outputs/Terrain3D-startup-phases-2026-11-08.
+Дополнительный capped60 label-smoke exit0/stderr0: native_collision_ready=true, physics_pending=0 при ненулевой water_geometry_pending; итог девять process gates.
+
+### Shared texture publication / startup — 2026-11-08
+
+Common ImageTexture storage hooked into VoxelPrefab mesh/prefab save and ModelStore
+prepared/derived publication. Immutable sampler policy is owner data; editable
+aliases and local-to-scene textures remain separate. Format/pixels/all mips preserved.
+Generic storage regression4.7.2/4.8beta2 PASS: cross-asset sharing, editable isolation,
+static+editable alias, negative float tables, alpha/mips, Make Unique/edit/save/reopen,
+old payload/snapshot retention and idempotence. TreeEditorTransfer5species normal
+parameters/paint/Undo/Redo/discard/library update/map placement/save/reopen PASS.
+SaveSnapshots UID/exact history bytes/corrupt snapshot/rename rollback PASS.
+Migration20assets semantic/roundtrip gate PASS; repeat0changed files. Five real assets
+×3views=15/15pixel-exact rendering pairs. Source author scene/terrain SHA256 unchanged.
+Native main A→B→A→B new processes, prepared cache same, stable4.7.2 Forward+2560×1440
+uncapped: resource load mean10.050→5.081s; complete startup25.673→20.499s (n=2each).
+Main all four197scatter/333geometry/14water hits0misses,31908grass instances.
+Palace startup8.254→8.035s single pair, no significant gain acceptance.
+4.8beta2 compatibility startup legacy QA with cold derived data69.03s: not engine A/B.
+Runtime final gates exit0/stderr0. No FPS/RAM/VRAM/weak-PC or manual UI/art acceptance.
+Production20assets/63textures published after QA; next goal is remaining publication/
+first-frame work, not bypassing readiness. Owners/details: World Performance →
+«Общее хранение текстур и загрузка ресурсов08.11». Evidence/backups/manifest:
+Bridge outputs/shared-texture-loading-2026-11-08.
+Финальный UID gate: user:// set_uid был ложным успехом rename; text использует прежний
+streamed ModelStore header update, binary UID меняется на res:// sibling до publication.
+Все11existing text UID и8binary header values совпадают с backup;4исходных отсутствия
+UID сохранены. Финальный native startup20.307с/load4.996с, повторный apply0files; exit0/stderr0.
+
+### Object CPU preflight / world publication — 2026-11-09
+
+`test_object_material_preflight` stable4.7.2/beta4.8beta2 Forward+/Vulkan PASS:
+real rock/house/external/tree, exact all mesh channels/face bytes/collider identity,
+no extra CPU face preparation at commit, required readiness and stale Source during
+both living-geometry and packed-channel face CPU phases. Return gate passes both engines.
+Existing living invalidation/volume bypass, object residency/return (three looks,
+geometry/pixels/physics/author fingerprint), packed stale/request-retreat, volume brush,
+depth-distance/Undo/Redo/save/reopen/discard PASS. Old ground POM-uniform expectation
+failed on baseline too; test now checks accepted cheap ground shader/metre scale,
+props/sphere depth contracts retained. No production ground shader change.
+Native main/palace startup exit0/stderr0; required objects ready before reveal.
+Six A/B plus final main:30real object contracts exact (packed mesh channels, face
+pixels, colliders, near/far). Source author scene/terrain SHA unchanged.
+Local object commit1047→5.6ms /616→48.4ms; CPU preparation remains in workers.
+Whole startup speedup NOT accepted: before20.418/20.535/20.236s,
+after19.837/26.235/19.804s. Final main19.742s/palace8.101s; first3D frame5–7.6s open.
+21accepted process gates include QA causal probes/functional tests, not21timing trials.
+FPS120/weak-PC/manual authoring/art acceptance OPEN. Next: first-frame renderer work.
+Owner: World Performance → «Подготовка объектов и публикация мира09.11».
+Evidence: Bridge outputs/world-publication-2026-11-09; QA ablations restored.
+
+### Real first draw / TAA attribution — 2026-11-09
+
+`profile_world_startup.gd -- --ember-profile frame-trace` records process/physics/
+pre_draw/post_draw in marked native QA. Optional `render-budget-ms=1500` fails on
+max render interval over1.5s (includes loading cover, so moving stalls cannot PASS).
+WorldCanvas holds cover through actual first/final rendered frames; headless fallback
+retained. Main first_camera_draw4.710s/39draw pipelines, subsequent physics0.221ms.
+Main timing19.586s/max render4.689s: speedup NOT accepted; TAA performance gate RED.
+Causal QA: water passes off still4.809s; TAA off87.9ms (not accepted visual setting).
+Early zero-mask camera/empty viewport/simple mesh and strip_debug did not improve
+whole startup; temporary overrides restored. No accepted shader/AA/geometry change.
+Final palace7.988s/max render86.6ms/TAAfalse MSAA4x passes1.5s budget; not TAA A/B.
+30main object geometry/face/collider/residency contracts exact vs preceding accepted code.
+`test_compact_world_startup` native stable/beta PASS (water/foliage cover, input,
+camera/plain map/waterfall); water floor demand and detail readiness PASS stable.
+Source author scene/terrain SHA unchanged. Manual author acceptance/weak-PC/FPS OPEN.
+Owner: Performance → «Первый 3D-кадр09.11 — причина локализована, ускорение открыто».
+Evidence in Bridge outputs/first-frame-2026-11-09 and outputs/taa-startup-2026-11-09.
+Normal entry comparisons use `process_uptime_ms` at the world_revealed stage.
+Native Terrain3D baseline 22.28/22.19s. Startup scene with early TAA 22.35s and 130ms
+first draw. Author map 19.45/19.10s and 4.19s/154ms first draw in one pair.
+Autoload regressed palace 11.03 → 16.04s. Threaded variants did not meet lifecycle
+and completion checks. QA experiments removed.
+
+Native QPC traces on 4.7.2 separate shader cache materialization from Vulkan
+pipeline creation. Cache hits 61, fresh SPIR-V compilations 0. Main-thread
+re-spirv 3.53–3.56s. Graphics pipeline calls 0.26–0.29s summed across threads.
+4.8 beta 2 matched warm startup with TAA. Terrain3D 22.99/22.45s → 16.45/16.53s.
+Author map 19.39 → 12.91s in one pair. Zero derived cache misses in both pairs.
+30 object contracts exact and 622ms max render below 1.5s budget. 12 clean game
+processes and 3 native traces. Evidence in Bridge outputs/shader-startup-2026-11-09.
+Default engine 4.7.2. Four matched Terrain3D gameplay runs finished.
+Stable 117.8/118.3 FPS. Beta 2 110.1/120.3 FPS with 14/1 frames above 100ms.
+Far destination ready in 2.10–2.21s across project runs. Windows release
+cold and warm route PASS with Terrain3D, both avatar models and combat catalogs.
+Visible Windows release 4.7.2/beta 2 at 113.8/113.2 FPS warm.
+Project control 113.5/114.0 FPS. Previous low results used a hidden window.
+Visible cold runs at 114.4/105.9 FPS with 3/10 frames above 100ms.
+Beta 2 selective cache tests shader-only 8, scatter-only 1, both 1.
+Native authoring save/reopen and encounter Resource PASS on 4.7.2.
+Matched first-visit shader warmup removed the frame above 100 ms. FPS budget
+and manual acceptance remain open. Evidence in Bridge
+outputs/release-fps-matrix-2026-11-09 and outputs/shader-warmup-2026-11-09.
+
+### Совместимость редактора, карт и переходов на 4.8 beta 2
+
+На физических копиях исходного проекта Godot 4.7.2 и 4.8 beta 2 прошли
+реальный редактор Forward+, Undo/Redo, обычный Save, Save World,
+подготовку растительности и повторное открытие main и особняка. Быстрое
+переключение четырёх вкладок и завершение редактора прошли с кодом 0.
+Старый тест `test_object_far_preparation.gd:28` не разбирается обеими версиями.
+При выходе после быстрых переключений движки сообщили о 3 и 4 RefCounted
+соответственно. После ожидания готовности карты beta 2 сообщила о 3.
+Предупреждение о прерванном сканировании при выходе было на обеих версиях.
+
+На beta 2 также прошли кисти Terrain3D, Undo/Redo и восстановление высот,
+текстур, окраски и влажности. 4.7.2 загрузила обе карты, записанные beta 2,
+с сохранёнными правками, тем же рельефом и числом объектов. Это проверка
+двух файлов сцен, конфигурация движка и игровые сейвы отдельно не переносились.
+
+Игровые двери и телепортатор на beta 2 прошли берег → дом → берег и улица →
+дом Кая → улица, включая возврат в нужные точки и физическую опору.
+Те же проверки на отдельной копии с Terrain3D прошли. Уход во время подготовки
+через 0, 1 и 3 кадра прошёл на обеих копиях beta 2. Полный прогон 4.7.2
+один раз упал при установке коллизии участка после выхода из дома на берег.
+Короткий повтор на идентичных файлах 4.7.2 прошёл на обоих движках.
+Устранение плавающего падения не подтверждено. По проверенным сценариям
+рекомендован обратимый рабочий переход, 4.7.2 остаётся точкой отката.
+Доказательства в Bridge `outputs/engine-compatibility-2026-11-09`.
+
+Для «Застройка → Карта → Локации» запустить `tools/editor_test_map_passage.gd`
+как fixture-плагин в копии `ember-map-links-*` с исходной «Островной деревней».
+Он создаёт Terrain3D-карту, проверяет отмену, пары для существующей и новой
+карт, Undo/Redo в обеих вкладках и сохранение обеих сцен. После него в той же
+копии запустить `--script res://tools/test_map_passage_roundtrip.gd` в Forward+.
+Проверяются реальные зоны, правильные точки и направление при прибытии,
+обратный проход и отсутствие автоматического возврата. Ручной проход автора
+проверяет постановку на своей дороге и понятность незавершённого перехода.

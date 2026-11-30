@@ -1,0 +1,44 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "chapter1_fair_cargo"
+definition = {
+  "id": "chapter1_fair_cargo",
+  "titleRu": "Груз приезжего торговца",
+  "summaryRu": "Вернуть на площадь три потерянных ящика.",
+  "statusFlagId": "chapter1_fair_cargo_status",
+  "startExplicitly": true,
+  "objectives": [
+    {
+      "id": "road",
+      "flagId": "chapter1_fair_cargo_road",
+      "textRu": "Принести ящик у телеги",
+      "directionRu": "На склонах ищи груз рядом с телегой у развилки. Поставь ящик на настил рядом с торговцем на площади."
+    },
+    {
+      "id": "bypass",
+      "flagId": "chapter1_fair_cargo_bypass",
+      "textRu": "Принести ящик с верхнего обхода",
+      "directionRu": "У развилки сверни на верхнюю тропу. Ящик лежит возле клёна. Поставь ящик на настил рядом с торговцем на площади."
+    },
+    {
+      "id": "gate",
+      "flagId": "chapter1_fair_cargo_gate",
+      "textRu": "Принести ящик из-за решётки",
+      "directionRu": "На нижней тропе есть огороженный склад. Рычаг стоит слева от решётки. Поставь ящик на настил рядом с торговцем на площади."
+    },
+    {
+      "id": "reward",
+      "flagId": "chapter1_fair_cargo_stock",
+      "textRu": "Поговорить с торговцем",
+      "directionRu": "Торговец ждёт у настила на площади.",
+      "requiresObjectiveIds": [
+        "road",
+        "bypass",
+        "gate"
+      ]
+    }
+  ]
+}

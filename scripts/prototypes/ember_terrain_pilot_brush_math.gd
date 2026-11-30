@@ -5,10 +5,10 @@ extends RefCounted
 const TerrainResource = preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
 ## Every compact map keeps 16 source columns per game block. These edit strides
 ## are shared by new maps and authored test maps; they are not stored per brush.
-const COARSE_CELL_SIZE := TerrainResource.CELLS_PER_BLOCK / 2
-const MEDIUM_CELL_SIZE := TerrainResource.CELLS_PER_BLOCK / 8
-const QUARTER_BLOCK_HEIGHT_STEP := TerrainResource.CELLS_PER_BLOCK / 4
-const HALF_BLOCK_HEIGHT_STEP := TerrainResource.CELLS_PER_BLOCK / 2
+const COARSE_CELL_SIZE := int(float(TerrainResource.CELLS_PER_BLOCK) / 2)
+const MEDIUM_CELL_SIZE := int(float(TerrainResource.CELLS_PER_BLOCK) / 8)
+const QUARTER_BLOCK_HEIGHT_STEP := int(float(TerrainResource.CELLS_PER_BLOCK) / 4)
+const HALF_BLOCK_HEIGHT_STEP := int(float(TerrainResource.CELLS_PER_BLOCK) / 2)
 
 
 static func edit_profile(scale: String, shape := "auto", requested_height_step := 0) -> Dictionary:
@@ -27,7 +27,7 @@ static func preview_radius_voxels(radius_blocks: float, cell_stride: int) -> flo
 
 static func stepped_height(height: int, height_step: int, height_limit: int) -> int:
 	if height_limit < height_step: return clampi(height, 1, height_limit)
-	return clampi(roundi(float(height) / float(height_step)) * height_step, height_step, (height_limit / height_step) * height_step)
+	return clampi(roundi(float(height) / float(height_step)) * height_step, height_step, (int(float(height_limit) / height_step)) * height_step)
 
 
 static func group_height(baseline: PackedInt32Array, width: int, x: int, z: int, cell_stride: int, height_step: int, height_limit: int) -> int:
@@ -117,7 +117,7 @@ static func section_group_height(source: TerrainResource, x: int, z: int, stride
 	var key := Vector2i(x, z)
 	if cache.has(key): return cache[key]
 	var total := 0
-	var address := Vector2i(x / TerrainResource.Sections.CELLS, z / TerrainResource.Sections.CELLS)
+	var address := Vector2i(int(float(x) / TerrainResource.Sections.CELLS), int(float(z) / TerrainResource.Sections.CELLS))
 	var part := source.sections.get(address) as TerrainResource
 	var local_x := x % TerrainResource.Sections.CELLS
 	var local_z := z % TerrainResource.Sections.CELLS

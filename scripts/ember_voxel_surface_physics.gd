@@ -243,9 +243,9 @@ static func navigation_grid(resource: EmberVoxelModelResource) -> Dictionary:
 	heights.fill(-1)
 	var density := resource.normalized_density()
 	var sample_offsets := PackedInt32Array([
-		maxi(0, density / 4),
-		maxi(0, density / 2),
-		mini(density - 1, (density * 3) / 4),
+		maxi(0, int(float(density) / 4)),
+		maxi(0, int(float(density) / 2)),
+		mini(density - 1, int(float((density * 3)) / 4)),
 	])
 	for block_z in depth:
 		for block_x in width:
@@ -260,7 +260,7 @@ static func navigation_grid(resource: EmberVoxelModelResource) -> Dictionary:
 						samples.append(height)
 			if samples.size() >= 5:
 				samples.sort()
-				heights[block_x + block_z * width] = samples[samples.size() / 2]
+				heights[block_x + block_z * width] = samples[int(float(samples.size()) / 2)]
 	return {"width": width, "depth": depth, "heights": heights}
 
 
@@ -280,9 +280,9 @@ static func navigation_grid_from_solid_heights(
 	heights.fill(-1)
 	var density := resource.normalized_density()
 	var sample_offsets := PackedInt32Array([
-		maxi(0, density / 4),
-		maxi(0, density / 2),
-		mini(density - 1, (density * 3) / 4),
+		maxi(0, int(float(density) / 4)),
+		maxi(0, int(float(density) / 2)),
+		mini(density - 1, int(float((density * 3)) / 4)),
 	])
 	for block_z in depth:
 		for block_x in width:
@@ -296,7 +296,7 @@ static func navigation_grid_from_solid_heights(
 						samples.append(height)
 			if samples.size() >= 5:
 				samples.sort()
-				heights[block_x + block_z * width] = samples[samples.size() / 2]
+				heights[block_x + block_z * width] = samples[int(float(samples.size()) / 2)]
 	return {"width": width, "depth": depth, "heights": heights}
 
 

@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://cmruvas0tstni"]
+
+[ext_resource type="PackedScene" uid="uid://c8x5jr76cvqh5" path="res://content/mesh_models/facade_bay_display_example/source.glb" id="1_ysgvc"]
+
+[node name="facade_bay_display_example" type="Node3D" unique_id=1517927791]
+metadata/ember_import_source = "res://content/mesh_models/facade_bay_display_example/source.glb"
+metadata/ember_facade_slot = "wall"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_bay_display_example/authoring/detail.blend",
+"half_depth": 0.1875,
+"size": Vector2(4, 3.15),
+"start": -2.0,
+&"title": "Выступающая витрина · 3 секции"
+}
+
+[node name="Source" parent="." unique_id=621250305 instance=ExtResource("1_ysgvc")]
+
+[editable path="Source"]

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_day2_evening"
+document = {
+  "id": "chapter1_day2_evening",
+  "nameRu": "Договориться о ярмарке",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Кай",
+      "textRu": "Завтра на ярмарке. Давай тогда у площади?",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "У площади. И да, теперь у нас обоих есть повод не опаздывать.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

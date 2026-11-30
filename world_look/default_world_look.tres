@@ -1,0 +1,50 @@
+[gd_resource type="Resource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://world_look/world_look.gd" id="1"]
+[ext_resource type="Shader" path="res://world_look/water.gdshader" id="2"]
+[ext_resource type="PackedScene" path="res://world_look/open_leaves.tscn" id="3"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_day"]
+sky_top_color = Color(0.315, 0.56, 0.75, 1)
+sky_horizon_color = Color(0.87, 0.92, 0.86, 1)
+ground_horizon_color = Color(0.85, 0.89, 0.79, 1)
+ground_bottom_color = Color(0.51, 0.56, 0.45, 1)
+sun_angle_max = 9.0
+
+[sub_resource type="Sky" id="Sky_day"]
+sky_material = SubResource("SkyMaterial_day")
+
+[sub_resource type="Environment" id="Environment_day"]
+background_mode = 2
+sky = SubResource("Sky_day")
+ambient_light_source = 3
+ambient_light_color = Color(0.74, 0.84, 0.92, 1)
+ambient_light_energy = 0.58
+reflected_light_source = 2
+
+[sub_resource type="ShaderMaterial" id="Water_day"]
+shader = ExtResource("2")
+shader_parameter/shallow_color = Color(0.32, 0.72, 0.67, 1)
+shader_parameter/deep_color = Color(0.13, 0.45, 0.55, 1)
+shader_parameter/foam_color = Color(0.80, 0.91, 0.85, 1)
+shader_parameter/visible_depth = 5.5
+shader_parameter/shore_width = 0.42
+shader_parameter/foam_strength = 0.64
+shader_parameter/wave_height = 0.13
+shader_parameter/wave_speed = 0.82
+shader_parameter/ripple_scale = 1.0
+shader_parameter/refraction_strength = 0.010
+shader_parameter/roughness = 0.26
+
+[resource]
+resource_name = "Общий вид карты"
+script = ExtResource("1")
+environment = SubResource("Environment_day")
+sun_rotation = Vector3(-42, -32, 0)
+sun_color = Color(1, 0.945, 0.85, 1)
+sun_energy = 1.12
+sun_shadows = true
+ground_tint = Color(0.96, 0.98, 0.94, 1)
+grass_tint = Color(0.455, 0.59, 0.32, 1)
+grass_scene = ExtResource("3")
+water_material = SubResource("Water_day")

@@ -105,6 +105,10 @@ static func plane(field: Dictionary,p: Vector2,step:=8) -> Dictionary:
 	var h10:=Smooth.corner(field,int(a.x)+step,int(a.y))
 	var h01:=Smooth.corner(field,int(a.x),int(a.y)+step)
 	var h11:=Smooth.corner(field,int(a.x)+step,int(a.y)+step)
+	# Native holes use NaN heights. An unavailable coarse triangle is not a
+	# surface normal; callers may keep their finite fine-grid placement instead.
+	if not is_finite(h10) or not is_finite(h01) or not is_finite(h00 if t.x+t.y<=1.0 else h11):
+		return {"height":NAN,"normal":Vector3.UP}
 	var dx:=(h10-h00)/step if t.x+t.y<=1.0 else (h11-h01)/step
 	var dz:=(h01-h00)/step if t.x+t.y<=1.0 else (h11-h10)/step
 	var h:=h00+(h10-h00)*t.x+(h01-h00)*t.y if t.x+t.y<=1.0 else h11+(h01-h11)*(1.0-t.x)+(h10-h11)*(1.0-t.y)
@@ -218,7 +222,7 @@ static func adaptive_heights(field: Dictionary,bounds: Rect2i,tolerance:=0.6) ->
 					var p:=Vector2(x,z)+Vector2.ONE*(float(half+1)/3.0)
 					var u:=(p-a).cross(c-a)/determinant;var v:=(b-a).cross(p-a)/determinant
 					if u>= -0.00001 and v>= -0.00001 and u+v<=1.00001:plane_normals[(x+z*size.x)*2+half]=n
-	return {"heights":result,"stride":stride,"max_error_m":largest/16.0,"control_points":points.size(),"planes":triangles.size()/3,"normals":plane_normals}
+	return {"heights":result,"stride":stride,"max_error_m":largest/16.0,"control_points":points.size(),"planes":int(float(triangles.size())/3),"normals":plane_normals}
 
 static func soften_within_stone_planes(mesh: ArrayMesh,crease_degrees:=30.0) -> ArrayMesh:
 	# Smooth small triangulation changes within a geological face; do not

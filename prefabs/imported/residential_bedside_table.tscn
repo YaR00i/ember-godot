@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_bedside_table/source.glb" id="1_gler5"]
+
+[node name="residential_bedside_table" type="Node3D" unique_id=328626043]
+metadata/ember_import_source = "res://content/mesh_models/residential_bedside_table/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "nightstand",
+"surface": {
+"bounds": Rect2(-0.18942837, -0.16747701, 0.37885675, 0.33495402),
+"y": 0.588
+},
+"title": "Прикроватная тумбочка"
+}
+
+[node name="Source" parent="." unique_id=92968277 instance=ExtResource("1_gler5")]
+
+[editable path="Source"]

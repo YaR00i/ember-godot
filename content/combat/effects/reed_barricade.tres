@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "reed_barricade"
+display_name = "Заслон из веток"
+description = "Закрывает пустую клетку. Герой может сломать заслон с соседней клетки."
+operation = 3
+block_mode = 2
+add_cell_tags = PackedStringArray("breakable_barrier")

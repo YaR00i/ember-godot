@@ -3,13 +3,25 @@ extends RefCounted
 ## Process-local map transition handoff. The authored targetMapId/targetRegionId
 ## remains in the existing Ember schema; no Godot-only save format is created.
 
-const DEFAULT_MAP_ID := "landscape_compact"
-const RETIRED_MAP_IDS := ["fan_town", "fan_town_house", "fan_town_inn", "fan_town_mage", "fan_town_smith", "agent_sandbox", "agent_sandbox_interior", "test_pier"]
+const DEFAULT_MAP_ID := "ember_village_island"
+const RETIRED_MAP_IDS := [
+	"fan_town", "fan_town_house", "fan_town_inn", "fan_town_mage", "fan_town_smith",
+	"agent_sandbox", "agent_sandbox_interior", "test_pier",
+	"landscape_compact", "coastal_house_interior",
+]
 const RETURN_TRIGGER_GUARD_MS := 1200
 const LOCATION_TEST_MODE := &"ember_location_test_mode"
+const DUNGEON_MAP_ID := "ember_dungeon"
 const TEST_DESTINATIONS := {
 	"Основная карта": {
-		"landscape_compact": "Берег и опушка", "coastal_house_interior": "Дом у берега",
+		DEFAULT_MAP_ID: "Островная деревня",
+	},
+	"Мастерская · Terrain3D": {
+		"ember_workshop_lake": "Озеро",
+		"ember_workshop_quarry": "Карьер",
+		"ember_workshop_quarry_construction": "Карьер · застройка",
+		"ember_workshop_quarry_rooms": "Карьер · комнаты",
+		"ember_quarry_water": "Карьер · реки и вода",
 	},
 	"Глава 1 · город": {
 		"chapter1_residential": "Жилая улица", "chapter1_home": "Дом Кая",
@@ -23,11 +35,23 @@ const TEST_DESTINATIONS := {
 		"chapter1_tide_cave": "Приливная пещера",
 	},
 	"Полигоны": {
+		DUNGEON_MAP_ID: "Подземелье",
 		"mira_palace_test": "Дворец и сад Миры · проба",
-		"traversal_ice_park": "Каток и сани", "traversal_vine_park": "Парк лиан",
-		"traversal_cable_park": "Парк канатов",
+		"traversal_ice_park": "Ледяной спуск, каток и сани", "traversal_vine_park": "Парк лиан",
+		"traversal_cable_park": "Большая трасса и парк канатов",
 	},
 }
+
+# The water scene is a playable variant of the construction map. Its gates
+# and saved regions still use the construction map ID.
+const TEST_ARRIVALS := {
+	"ember_quarry_water": ["ember_workshop_quarry_construction", "entry"],
+	DEFAULT_MAP_ID: [DEFAULT_MAP_ID, "island_entry"],
+}
+
+static var _test_destinations := {}
+static var test_world_light := EmberLights.MAP_LIGHT
+static var _dungeon_return := {}
 
 static var _pending_map_id := ""
 static var _pending_region_id := ""
@@ -38,8 +62,52 @@ static var _blocked_until_ms := 0
 static var _blocked_until_frame := 0
 
 
-static func scene_path(map_id: String) -> String:
-	return "res://scenes/%s.tscn" % map_id
+static func scene_path(map_id: String, directory := EmberInteractionContent.MAP_SCENE_DIRECTORY) -> String:
+	var flat := directory.path_join(map_id + ".tscn")
+	if ResourceLoader.exists(flat): return flat
+	var nested := directory.path_join(map_id).path_join(map_id + ".tscn")
+	return nested if ResourceLoader.exists(nested) else flat
+
+static func test_destinations(refresh := false) -> Dictionary:
+	if not refresh and not _test_destinations.is_empty():
+		return _test_destinations
+	_test_destinations = TEST_DESTINATIONS.duplicate(true)
+	var known := {}
+	for group: Dictionary in _test_destinations.values():
+		for id in group:
+			known[id] = true
+	var other := {}
+	for id in EmberInteractionContent.map_ids():
+		if known.has(id) or id == "world_canvas":
+			continue
+		if "_qa" in id or id.ends_with("_study") or id.ends_with("_review") or _is_island_house_fixture(id):
+			continue
+		other[id] = id.replace("_", " ").capitalize()
+	if not other.is_empty():
+		_test_destinations["Другие карты"] = other
+	return _test_destinations
+
+
+
+static func _is_island_house_fixture(id: String) -> bool:
+	return id.begins_with("island_house_") and id.trim_prefix("island_house_").get_slice("_", 0).is_valid_int()
+
+
+
+static func has_authored_region(map_id: String, region_id: String) -> bool:
+	var path := scene_path(map_id)
+	if not ResourceLoader.exists(path, "PackedScene"): return false
+	var scene := ResourceLoader.load(path, "PackedScene") as PackedScene
+	if scene == null: return false
+	var state := scene.get_state()
+	for node in state.get_node_count():
+		if state.get_node_type(node) != &"Area3D": continue
+		for property in state.get_node_property_count(node):
+			if state.get_node_property_name(node, property) == &"region_id" \
+					and state.get_node_property_value(node, property) == region_id:
+				return true
+	return false
+
 
 static func saved_destination(map_id: String) -> Dictionary:
 	var clean := map_id.strip_edges()
@@ -60,8 +128,11 @@ static func prepare(map_id: String, region_id: String) -> void:
 
 
 static func change_scene(tree: SceneTree, map_id: String, region_id: String) -> Error:
+	return _change_scene(tree, scene_path(map_id.strip_edges()), map_id, region_id)
+
+
+static func _change_scene(tree: SceneTree, path: String, map_id: String, region_id: String) -> Error:
 	var clean_map_id := map_id.strip_edges()
-	var path := scene_path(clean_map_id)
 	if tree == null or clean_map_id.is_empty() or not ResourceLoader.exists(path):
 		_clear_pending()
 		return ERR_FILE_NOT_FOUND
@@ -115,24 +186,88 @@ static func visit_test_location(tree: SceneTree, progress: EmberExploreState, ma
 	if progress == null or progress.combat_party_locked:
 		return ERR_UNAVAILABLE
 	var available := false
-	for group: Dictionary in TEST_DESTINATIONS.values():
+	for group: Dictionary in test_destinations().values():
 		if group.has(map_id):
 			available = true
 			break
 	if not available:
 		return ERR_INVALID_PARAMETER
+	if map_id == DUNGEON_MAP_ID:
+		return _visit_dungeon(tree, progress)
+	if has_dungeon_return(tree):
+		return return_from_dungeon(tree, progress, map_id)
 	var was_testing := test_mode(progress)
 	var old_persistence := progress.persistence_enabled
 	var old_restore := progress.restore_enabled
 	enable_test_mode(progress)
-	var arrival := "landscape_compact_start" if map_id == DEFAULT_MAP_ID else "entry"
-	var result := change_scene(tree, map_id, arrival)
+	var destination: Array = TEST_ARRIVALS.get(map_id, [map_id, ""])
+	var result := _change_scene(tree, scene_path(map_id), destination[0], destination[1])
 	if result != OK:
 		if not was_testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
 		progress.persistence_enabled = old_persistence
 		progress.restore_enabled = old_restore
 	return result
+
+static func has_dungeon_return(tree: SceneTree) -> bool:
+	return tree != null and tree.current_scene != null and not _dungeon_return.is_empty() \
+		and tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID)
+
+
+static func _visit_dungeon(tree: SceneTree, progress: EmberExploreState) -> Error:
+	if tree == null or tree.current_scene == null or not progress.can_interrupt_companion_hold():
+		return ERR_BUSY
+	if tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID):
+		return tree.reload_current_scene()
+	var resume := {
+		"path": tree.current_scene.scene_file_path,
+		"save": progress.capture_save(),
+		"leader": progress.exploration_leader_id,
+		"followMode": progress.party_follow_mode,
+		"testing": test_mode(progress),
+		"persistence": progress.persistence_enabled,
+		"restore": progress.restore_enabled,
+	}
+	# Disable the outgoing scene's autosave before requesting its removal.
+	enable_test_mode(progress)
+	var error := tree.change_scene_to_file(scene_path(DUNGEON_MAP_ID))
+	if error != OK:
+		if not resume.testing:
+			progress.remove_meta(LOCATION_TEST_MODE)
+		progress.persistence_enabled = resume.persistence
+		progress.restore_enabled = resume.restore
+		return error
+	_clear_pending()
+	_dungeon_return = resume
+	return OK
+
+
+static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, next_map_id := "") -> Error:
+	if progress == null or progress.combat_party_locked or not has_dungeon_return(tree):
+		return ERR_UNAVAILABLE
+	var resume := _dungeon_return
+	var original: bool = next_map_id.is_empty() or next_map_id == resume.save.mapId
+	var path: String = resume.path if original else scene_path(next_map_id)
+	var error := tree.change_scene_to_file(path)
+	if error != OK:
+		return error
+	_dungeon_return = {}
+	_clear_pending()
+	progress.restore_location_snapshot(resume.save, resume.leader, resume.followMode, original)
+	if original:
+		if not resume.testing:
+			progress.remove_meta(LOCATION_TEST_MODE)
+		progress.persistence_enabled = resume.persistence
+		# The old map consumes exactly one restored spawn even if it was itself
+		# a test location with subsequent save restoration disabled.
+		progress.restore_enabled = true
+		tree.scene_changed.connect(func() -> void: progress.restore_enabled = resume.restore, CONNECT_ONE_SHOT)
+	else:
+		enable_test_mode(progress)
+		var destination: Array = TEST_ARRIVALS.get(next_map_id, [next_map_id, ""])
+		prepare(destination[0], destination[1])
+	return OK
+
 
 static func consume_cargo(map_id: String) -> Array[Dictionary]:
 	if _cargo_map_id != map_id: return []
@@ -170,6 +305,7 @@ static func trigger_allowed(region_id: String, now_ms := -1) -> bool:
 
 
 static func clear_for_test() -> void:
+	_dungeon_return = {}
 	_clear_pending()
 	_blocked_region_id = ""
 	_blocked_until_ms = 0

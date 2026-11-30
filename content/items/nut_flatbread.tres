@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "nut_flatbread"
+definition = {
+  "hpRestore": 7,
+  "iconId": "bun",
+  "id": "nut_flatbread",
+  "kind": "consumable",
+  "mpRestore": 4,
+  "name": "Nut flatbread",
+  "nameRu": "Ореховая лепёшка",
+  "notesRu": "Дорожная еда. Восстанавливает HP и немного MP между боями.",
+  "rarity": "common",
+  "sellPrice": 2,
+  "slot": "none",
+  "stackMax": 10,
+  "useIn": "explore"
+}

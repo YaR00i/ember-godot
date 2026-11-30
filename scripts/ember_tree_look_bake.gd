@@ -4,8 +4,8 @@ extends RefCounted
 ## alpha artwork and pigment come from the accepted published tree layout.
 const Surface=preload("res://scripts/ember_tree_surface.gd")
 const Bark=preload("res://scripts/ember_tree_bark_surface.gd")
-const Species=preload("res://scripts/ember_tree_species.gd")
 const Geometry=preload("res://scripts/ember_tree_surface_geometry.gd")
+const Provider=preload("res://addons/ember_import/ember_voxel_large_tree_generator.gd")
 const LeafShape=preload("res://scripts/ember_leaf_shape_mask.gd")
 const CacheStorage=preload("res://scripts/prototypes/ember_derived_data_cache.gd")
 const CACHE_ROOT := "user://ember-tree-look-cache"
@@ -70,14 +70,13 @@ static func anomaly_meshes(model: Dictionary, detailed: ArrayMesh, voxel: ArrayM
 	return result
 
 static func cache_key(model: Dictionary, look: int) -> String:
-	var kind: int = model.treeSurface.settings.tree_type
 	var dependencies := []
 	for path in ["res://scripts/ember_tree_look_bake.gd", "res://scripts/ember_tree_surface.gd",
 		"res://scripts/ember_tree_surface_geometry.gd", "res://scripts/ember_tree_rounded_geometry.gd",
 		"res://scripts/ember_tree_bark_surface.gd", "res://scripts/ember_tree_species.gd",
 		"res://scripts/ember_leaf_shape_mask.gd", "res://scripts/vox_mesher.gd",
 		"res://scripts/ember_voxel_material_profiles.gd", Surface.LEAF_BASE,
-		Species.LEAF_ART[kind], Species.BARK_ART[kind]]:
+		Surface.leaf_art_path(model.treeSurface.settings), Surface.bark_art_path(model.treeSurface.settings)]:
 		dependencies.append(FileAccess.get_sha256(path))
 	return CacheStorage.digest([CACHE_VERSION, Engine.get_version_info().hex, look, model, dependencies])
 
@@ -122,7 +121,7 @@ static func prepare(source: EmberVoxelModelResource, smooth: ArrayMesh) -> Dicti
 				geometry = saved.geometry
 				disk_hits += 1
 			else:
-				var atlas := artwork_image(Species.LEAF_ART[int(model.treeSurface.settings.tree_type)])
+				var atlas := artwork_image(Surface.leaf_art_path(model.treeSurface.settings))
 				var built: Dictionary = build_faceted(model, null, atlas, true) if look == 1 else build(model, 0.0625, null, atlas, true)
 				geometry = built.geometry
 				disk.write(key, {"version": CACHE_VERSION, "geometry": geometry}, func(): return false)
@@ -189,7 +188,8 @@ static func build(model: Dictionary,cell_m:=0.0625,prepared_smooth: ArrayMesh=nu
 	var smooth: ArrayMesh = null if geometry_only else prepared_smooth if prepared_smooth!=null else Surface.build(model)
 	var layout:=Surface.leaf_layout(model)
 	var data: Dictionary=model.treeSurface
-	var atlas:=prepared_atlas if prepared_atlas!=null else artwork_image(Species.LEAF_ART[int(data.settings.tree_type)])
+	var atlas:=prepared_atlas if prepared_atlas!=null else artwork_image(Surface.leaf_art_path(data.settings))
+	var alpha_cutoff := Surface.leaf_alpha_cutoff(data.settings)
 	var cells: Dictionary={};var puffs: Dictionary={}
 	var arrays: Array=layout.mesh.surface_get_arrays(0) if layout.cards>0 else []
 	for root: Dictionary in layout.roots:
@@ -213,7 +213,7 @@ static func build(model: Dictionary,cell_m:=0.0625,prepared_smooth: ArrayMesh=nu
 					var cell:=Vector3i(((point+patch.normal*cell_m*depth)/cell_m).floor())
 					if not patch_cells.has(cell):patch_cells[cell]={"total":0,"covered":0,"uv":tex_uv}
 					patch_cells[cell].total+=1
-					if pixel.a>=0.40:
+					if pixel.a >= alpha_cutoff:
 						patch_cells[cell].covered+=1;patch_cells[cell].uv=tex_uv
 		# Coverage of the original patch, not "one tiny leaf touched the cell".
 		# This avoids inflating every transparent atlas gap into a solid square.
@@ -254,7 +254,9 @@ static func build_faceted(model: Dictionary,prepared_smooth: ArrayMesh=null,prep
 	var started:=Time.get_ticks_usec()
 	var data: Dictionary=model.treeSurface
 	var offset:=Vector3(data.pivot.x,0,data.pivot.y)
-	var raw:=Geometry.wood_mesh(Geometry.branches(data.structure),offset,16.0,6)
+	var branches := Geometry.branches(data.structure)
+	var forked := int(data.settings.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM
+	var raw := Geometry.forked_oak_wood(branches, offset, 16.0) if forked else Geometry.wood_mesh(branches, offset, 16.0, 6)
 	var faces:=raw.get_faces();var st:=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var a:=raw.surface_get_arrays(0)
 	for i in range(0,faces.size(),3):
@@ -267,7 +269,7 @@ static func build_faceted(model: Dictionary,prepared_smooth: ArrayMesh=null,prep
 		wood=Surface.painted_wood(wood,model,data)
 	var layout:=Surface.leaf_layout(model);var leaves:=faceted_leaves(layout)
 	var smooth: ArrayMesh = null if geometry_only else prepared_smooth if prepared_smooth!=null else Surface.build(model)
-	var atlas := prepared_atlas if prepared_atlas != null else artwork_image(Species.LEAF_ART[int(data.settings.tree_type)])
+	var atlas := prepared_atlas if prepared_atlas != null else artwork_image(Surface.leaf_art_path(data.settings))
 	var mask: Image = LeafShape.build(atlas).image if leaves.get_surface_count() > 0 else null
 	var geometry := pack_geometry(wood, leaves, mask)
 	if geometry_only: return {"geometry": geometry}

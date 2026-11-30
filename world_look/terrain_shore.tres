@@ -1,0 +1,11 @@
+[gd_resource type="Terrain3DTextureAsset" format=3]
+
+[ext_resource type="Texture2D" path="res://ember_assets/sand-albedo-height.png" id="1"]
+[ext_resource type="Texture2D" path="res://world_look/neutral_ground_normal.res" id="2"]
+
+[resource]
+name = "Ember shore"
+id = 1
+albedo_texture = ExtResource("1")
+normal_texture = ExtResource("2")
+uv_scale = 1.1111112

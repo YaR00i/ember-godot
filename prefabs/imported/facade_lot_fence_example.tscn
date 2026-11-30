@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://celprxlxt0iwq"]
+
+[ext_resource type="PackedScene" uid="uid://cjmwymrnsqwem" path="res://content/mesh_models/facade_lot_fence_example/source.glb" id="1_rqwgv"]
+
+[node name="facade_lot_fence_example" type="Node3D" unique_id=1482972578]
+metadata/ember_import_source = "res://content/mesh_models/facade_lot_fence_example/source.glb"
+metadata/ember_facade_slot = "lot_fence"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_lot_fence_example/authoring/detail.blend",
+"depth": Vector2(-0.0725, 0.0725),
+"ground": 0.0,
+"size": Vector2(1.6, 1.1),
+"start": -0.8,
+&"title": "Деревянная секция ограды · пример"
+}
+
+[node name="Source" parent="." unique_id=224444870 instance=ExtResource("1_rqwgv")]
+
+[editable path="Source"]

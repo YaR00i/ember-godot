@@ -5,7 +5,8 @@
 Решение автора 2026-10-10: старые города и карты больше не являются актуальным
 контентом; новые системы не подгоняются под них. `fan_town` с четырьмя интерьерами
 и обе `agent_sandbox` сцены — первая партия для вывода из активного проекта.
-Старт F5 выбран и переключён на `scenes/landscape_compact.tscn`.
+Текущий старт F5 и основная карта — [Островная деревня](directions/world-map.md#общий-стандарт-редактора-terrain3d).
+`landscape_compact` и её отдельный интерьер — предыдущий этап.
 
 Контентный архив `~/Documents/EmberArchives/legacy-ember-2026-10-10/` содержит
 старые сцены, найденные Resource/prefab зависимости, frozen JOI pack, снимок
@@ -132,9 +133,9 @@ engine/import cache не включены. SHA-256 ZIP:
    read-only native inventory; её user:// JSON export и current derived cache
    manifests не являются legacy content и сохраняются.
    Explicit offline voxel importer/parity/Undo APIs остаются для сохранённых tools,
-   но не вызываются активным editor UI. EmberPack/load_map helpers ещё физически
-   существуют; их export boundary и remaining retired references сверить
-   перед city retirement. run_native_editor_tests.py: open/save/discard/Undo/Redo,
+   но не вызываются активным editor UI. EmberPack/offline voxel migration APIs сохранены; неиспользуемый MapLoader.load_map
+   с JSON builders и TileMesher удалён при уборке07.11. Export boundary и physical
+   G4/G5 остаются отдельной проверкой. run_native_editor_tests.py: open/save/discard/Undo/Redo,
    missing source rejection, selector/report/dashboard с poisoned/absent JOI PASS.
    Native scene refresh, story/voxel/PCK и disposable editor/import обоих Ember
    plugins PASS. 713 author source SHA сохранены; manual Forward+ OPEN. run_map_startup_tests.py, четыре negative controls, native transitions,
@@ -216,8 +217,8 @@ engine/import cache не включены. SHA-256 ZIP:
    нет; единственный consumer — Graph lifecycle test — переведён на guarded
    neutral fixture с теми же frame retirement/focus/orphan assertions.
    Остальные 691 data files и 93 voxel sources/prefabs/materials неизменны.
-   Actual native catalog gate подтверждает 2 retained combat actions, empty
-   shop/quest catalogs, current battle queue и shared Pier models. Old save
+   Тест действующего каталога проверяет отсутствие выведенных ID, текущую цепочку
+   боя у переправы и общие модели причала. Новые квесты, лавки и действия допустимы. Old save
    quest flags, shop stock и unknown items проходят exact round-trip без
    definitions и без перезаписи source save. Story/shop/PCK/restore/menu/battle
    regressions PASS; Resource resurrection/incoming shop negative controls PASS.

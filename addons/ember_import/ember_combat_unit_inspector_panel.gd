@@ -9,6 +9,7 @@ const ActionCatalog := preload("res://scripts/prototypes/ember_combat_action_cat
 const AiProfileCatalog := preload("res://scripts/prototypes/ember_combat_ai_profile_catalog.gd")
 const LootTableCatalog := preload("res://scripts/prototypes/ember_combat_loot_table_catalog.gd")
 const ItemVisuals := preload("res://scripts/ember_item_visuals.gd")
+const ItemCatalog := preload("res://scripts/ember_item_catalog.gd")
 const VisualPopup := preload("res://addons/ember_import/ember_visual_library_popup.gd")
 
 var _unit: EmberCombatUnitResource
@@ -123,6 +124,12 @@ func _refresh() -> void:
 		_unit.loot_table.display_name if _unit.loot_table != null else "—",
 		", ".join(_unit.combat_tags) if not _unit.combat_tags.is_empty() else "—",
 	]
+	if not _unit.combat_consumables.is_empty():
+		var supplies := PackedStringArray()
+		for id in _unit.combat_consumables:
+			var item := ItemCatalog.definition(id)
+			supplies.append("%s ×%d" % [item.get("nameRu", id), _unit.combat_consumables[id]])
+		_summary.text += "\nС собой: " + ", ".join(supplies)
 	var errors := _unit.validation_errors(Combat.action_ids())
 	_validation.text = "✓ Боец готов" if errors.is_empty() else "⚠ " + "\n⚠ ".join(errors)
 	_validation.modulate = Color("79d99a") if errors.is_empty() else Color("ff8d78")

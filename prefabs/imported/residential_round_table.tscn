@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_round_table/source.glb" id="1_4ldq1"]
+
+[node name="residential_round_table" type="Node3D" unique_id=1012573671]
+metadata/ember_import_source = "res://content/mesh_models/residential_round_table/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "table",
+"surface": {
+"bounds": Rect2(-0.39276507, -0.38854405, 0.78553015, 0.7770881),
+"y": 0.75
+},
+"title": "Круглый стол"
+}
+
+[node name="Source" parent="." unique_id=1790551020 instance=ExtResource("1_4ldq1")]
+
+[editable path="Source"]

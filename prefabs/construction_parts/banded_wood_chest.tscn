@@ -1,0 +1,119 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://content/building_materials/cartoon_timber.svg" id="1_dgrjh"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wckpq"]
+albedo_color = Color(0.43137255, 0.31764707, 0.2509804, 1)
+albedo_texture = ExtResource("1_dgrjh")
+roughness = 0.85
+uv1_scale = Vector3(1.1111112, 1.1111112, 1.1111112)
+uv1_triplanar = true
+uv1_triplanar_sharpness = 8.0
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_v7vt4"]
+material = SubResource("StandardMaterial3D_wckpq")
+size = Vector3(0.84, 0.37, 0.5)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_u517w"]
+albedo_color = Color(0.58431375, 0.41960785, 0.29803923, 1)
+albedo_texture = ExtResource("1_dgrjh")
+roughness = 0.85
+uv1_scale = Vector3(1.1111112, 1.1111112, 1.1111112)
+uv1_triplanar = true
+uv1_triplanar_sharpness = 8.0
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_h2ayg"]
+material = SubResource("StandardMaterial3D_u517w")
+size = Vector3(0.89, 0.089999974, 0.55)
+
+[sub_resource type="BoxMesh" id="BoxMesh_njrvy"]
+material = SubResource("StandardMaterial3D_u517w")
+size = Vector3(0.86, 0.052000016, 0.43)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_q21s8"]
+albedo_color = Color(0.29803923, 0.33333334, 0.31764707, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_mgi4h"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.036000013, 0.45)
+
+[sub_resource type="BoxMesh" id="BoxMesh_cr8ek"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.44, 0.028999984)
+
+[sub_resource type="BoxMesh" id="BoxMesh_y74xn"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.44, 0.028999984)
+
+[sub_resource type="BoxMesh" id="BoxMesh_o5tf8"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.036000013, 0.45)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ysdu2"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.44, 0.028999984)
+
+[sub_resource type="BoxMesh" id="BoxMesh_5lsmf"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.05699998, 0.44, 0.028999984)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wrxot"]
+albedo_color = Color(0.69803923, 0.54901963, 0.29803923, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_qmb6p"]
+material = SubResource("StandardMaterial3D_wrxot")
+size = Vector3(0.115, 0.14099997, 0.037)
+
+[sub_resource type="BoxMesh" id="BoxMesh_1ugqr"]
+material = SubResource("StandardMaterial3D_q21s8")
+size = Vector3(0.022, 0.04399997, 0.009000003)
+
+[node name="BandedWoodChest" type="Node3D" unique_id=1975662251]
+
+[node name="Base" type="MeshInstance3D" parent="." unique_id=726765783]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.185, 0)
+mesh = SubResource("BoxMesh_v7vt4")
+
+[node name="Lid" type="MeshInstance3D" parent="." unique_id=200020928]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.409, 0)
+mesh = SubResource("BoxMesh_h2ayg")
+
+[node name="Crown" type="MeshInstance3D" parent="." unique_id=2112636712]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.477, 0)
+mesh = SubResource("BoxMesh_njrvy")
+
+[node name="Ironstrap" type="MeshInstance3D" parent="." unique_id=967496686]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.49, 0)
+mesh = SubResource("BoxMesh_mgi4h")
+
+[node name="Ironstrap2" type="MeshInstance3D" parent="." unique_id=504417963]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.243, -0.251)
+mesh = SubResource("BoxMesh_cr8ek")
+
+[node name="Ironstrap3" type="MeshInstance3D" parent="." unique_id=1796814548]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.243, 0.251)
+mesh = SubResource("BoxMesh_y74xn")
+
+[node name="Ironstrap4" type="MeshInstance3D" parent="." unique_id=286711941]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.49, 0)
+mesh = SubResource("BoxMesh_o5tf8")
+
+[node name="Ironstrap5" type="MeshInstance3D" parent="." unique_id=210220626]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.243, -0.251)
+mesh = SubResource("BoxMesh_ysdu2")
+
+[node name="Ironstrap6" type="MeshInstance3D" parent="." unique_id=343125512]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.243, 0.251)
+mesh = SubResource("BoxMesh_5lsmf")
+
+[node name="Lock" type="MeshInstance3D" parent="." unique_id=1493087595]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.341, 0.275)
+mesh = SubResource("BoxMesh_qmb6p")
+
+[node name="Keyhole" type="MeshInstance3D" parent="." unique_id=1675750789]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.332, 0.295)
+mesh = SubResource("BoxMesh_1ugqr")

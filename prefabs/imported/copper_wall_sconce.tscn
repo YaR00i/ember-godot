@@ -1,0 +1,47 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/copper_wall_sconce.tscn" id="1_tvjuj"]
+
+[node name="copper_wall_sconce" type="Node3D" unique_id=663601006]
+metadata/ember_import_source = "res://prefabs/construction_parts/copper_wall_sconce.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=921043441 instance=ExtResource("1_tvjuj")]
+
+[node name="Plate" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.014)
+
+[node name="Arm" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.061, 0.095)
+
+[node name="Stem" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.026, 0.173)
+
+[node name="Foot" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.031, 0.171)
+
+[node name="Glass" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.116, 0.171)
+
+[node name="Frame" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, 0.116, 0.104)
+
+[node name="Frame2" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.067, 0.116, 0.104)
+
+[node name="Frame3" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.067, 0.116, 0.238)
+
+[node name="Frame4" parent="Source" index="8"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.067, 0.116, 0.238)
+
+[node name="Roof" parent="Source" index="9"]
+transform = Transform3D(0.14354269, 0, 0.1272792, 0, 0.083, 0, -0.14354265, 0, 0.12727925, 0, 0.233, 0.171)
+
+[node name="Finial" parent="Source" index="10"]
+transform = Transform3D(0.044, 0, 0, 0, 0.036, 0, 0, 0, 0.044, 0, 0.28, 0.171)
+
+[node name="Light" parent="Source" index="11"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.11, 0.245)
+
+[editable path="Source"]

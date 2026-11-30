@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "mechanism_orb_gate"
+definition = {
+"id": "mechanism_orb_gate",
+"titleRu": "Испытание шара",
+"summaryRu": "Настрой шар и открой испытательную дверь.",
+"startExplicitly": true,
+"showWhenAvailable": false,
+"statusFlagId": "mechanism_orb_gate_status",
+"objectives": [{"id": "open", "flagId": "mechanism_orb_gate_open", "textRu": "Открыть испытательную дверь", "progressMode": "flag", "requiresObjectiveIds": []}]
+}

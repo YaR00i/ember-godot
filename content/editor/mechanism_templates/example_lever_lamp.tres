@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Лампа от рычага"
+document = {
+"nodes": [
+{"id": "lever", "kind": "lever", "label": "Рычаг", "position": Vector2(40, 40)},
+{"id": "lamp", "kind": "lamp", "label": "Лампа", "position": Vector2(350, 40)}
+],
+"links": [{"from": "lever", "to": "lamp", "port": 0}]
+}

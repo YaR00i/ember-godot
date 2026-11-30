@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="EmberEncounterResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_encounter_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/battlefields/lake_beetle_pass.tres" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/prototypes/combat_grid_3d_world.tscn" id="3"]
+[ext_resource type="Resource" path="res://content/combat/actions/beetle_shove.tres" id="4"]
+
+[resource]
+script = ExtResource("1")
+encounter_id = "lake_beetle_pass"
+display_name = "Панцирный жук и стрелок"
+intro_text = "Панцирный жук держит проход у озера. Стрелок ищет позицию за ним."
+battlefield = ExtResource("2")
+arena_scene = ExtResource("3")
+enemy_unit_ids = PackedStringArray("lake_armored_beetle", "lake_marksman")
+charge_unit_id = "lake_armored_beetle"
+charge_action = ExtResource("4")
+victory_xp = 14
+repeatable = true

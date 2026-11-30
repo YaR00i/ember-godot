@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1_effect"]
+
+[resource]
+script = ExtResource("1_effect")
+effect_id = "make_puddle"
+display_name = "Оставить лужу"
+description = "Делает клетку мокрой, убирает горящие листья и лёд. Сохраняется до конца боя или изменения поверхности."
+operation = 3
+add_cell_tags = PackedStringArray("wet")
+remove_cell_tags = PackedStringArray("burning_leaves", "frozen", "oil", "burning_oil")
+ui_color = Color(0.4, 0.8, 0.94, 1)

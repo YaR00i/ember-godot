@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/oak_hall_bench.tscn" id="1_coeow"]
+
+[node name="oak_hall_bench" type="Node3D" unique_id=1311753241]
+metadata/ember_import_source = "res://prefabs/construction_parts/oak_hall_bench.tscn"
+metadata/ember_facade_slot = "furnish"
+
+[node name="Source" parent="." unique_id=668618070 instance=ExtResource("1_coeow")]
+
+[editable path="Source"]

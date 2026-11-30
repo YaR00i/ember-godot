@@ -3,6 +3,7 @@ extends RefCounted
 ## Prepares one flat compact map without touching the current scene.
 
 const TerrainResource = preload("res://scripts/prototypes/ember_terrain_pilot_resource.gd")
+const NativeCreation := preload("res://addons/ember_import/ember_native_map_creation.gd")
 const BrushMath = preload("res://scripts/prototypes/ember_terrain_pilot_brush_math.gd")
 const WorldCanvas = preload("res://scripts/world_canvas.gd")
 const Region = preload("res://scripts/ember_region.gd")
@@ -104,7 +105,7 @@ func prepare(raw_id: String, width_blocks: int, depth_blocks: int, ground_height
 	if ground_height % BrushMath.QUARTER_BLOCK_HEIGHT_STEP != 0:
 		error = "Высота ровной земли должна быть кратна ступени 4 вокселя."
 		return false
-	if FileAccess.file_exists(scene_path()) or FileAccess.file_exists(terrain_path()):
+	if _name_in_use():
 		error = "Карта или земля с таким ID уже существует. Выберите другое имя."
 		return false
 	source = TerrainResource.new()
@@ -145,6 +146,29 @@ func scene_path() -> String:
 
 func terrain_path() -> String:
 	return terrain_directory.path_join(map_id + ".res")
+
+
+func native_directory() -> String:
+	return terrain_directory.path_join("native").path_join(map_id)
+
+
+func _name_in_use() -> bool:
+	return ResourceLoader.exists(EmberMapTransition.scene_path(map_id, scene_directory), "PackedScene") \
+		or FileAccess.file_exists(terrain_path()) or DirAccess.dir_exists_absolute(native_directory())
+
+
+func commit_native() -> String:
+	if source == null or not error.is_empty():
+		error = "Сначала обновите предпросмотр."
+		return ""
+	if _name_in_use():
+		error = "Карта или земля с таким ID уже существует. Файлы не изменены."
+		return ""
+	var result := await NativeCreation.create(source, map_id, scene_path(), native_directory())
+	if result != OK:
+		error = "Не удалось создать карту Terrain3D. " + error_string(result)
+		return ""
+	return scene_path()
 
 
 func commit() -> String:

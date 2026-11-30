@@ -84,12 +84,20 @@ static func _collect_scene_entries(
 		var interact := current as EmberInteract
 		var script_id := interact.resolved_action_script_id().strip_edges()
 		var script_ids: Array[String] = [script_id]
+		var fallback_id := interact.fallback_script_id.strip_edges()
+		if not fallback_id.is_empty() and fallback_id != script_id:
+			script_ids.append(fallback_id)
 		if interact.get_script() == QuestGiver and interact.quest_id == quest_id:
-			for route_id in (interact.get("objective_scripts") as Dictionary).values():
-				if str(route_id) not in script_ids:
+			var routes := (interact.get("objective_scripts") as Dictionary).values()
+			for property in ["available_script_id", "active_fallback_script_id", "completed_script_id"]:
+				routes.append(interact.get(property))
+			for route_id in routes:
+				if not str(route_id).is_empty() and str(route_id) not in script_ids:
 					script_ids.append(str(route_id))
 		var keys: Array[String] = []
+		var matched_script_id := ""
 		for routed_id in script_ids:
+			var previous_keys := keys.size()
 			for document_kind in ["action", "dialogue"]:
 				var key := _document_key(document_kind, routed_id)
 				if event_ids_by_document.has(key):
@@ -99,6 +107,8 @@ static func _collect_scene_entries(
 					var dialogue_key := _document_key("dialogue", str(step.get("dialogueId", "")))
 					if event_ids_by_document.has(dialogue_key) and dialogue_key not in keys:
 						keys.append(dialogue_key)
+			if matched_script_id.is_empty() and keys.size() > previous_keys:
+				matched_script_id = routed_id
 		if not keys.is_empty():
 			var event_ids: Array[String] = []
 			for key in keys:
@@ -116,7 +126,7 @@ static func _collect_scene_entries(
 				"interactName": str(interact.name),
 				"kind": interact.kind,
 				"activation": interact.activation_title(),
-				"scriptId": script_id,
+				"scriptId": matched_script_id,
 				"questId": interact.effective_quest_id(),
 				"matchesQuest": interact.effective_quest_id() == quest_id,
 				"eventIds": event_ids,

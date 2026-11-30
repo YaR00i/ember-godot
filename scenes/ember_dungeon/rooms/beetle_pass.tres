@@ -1,0 +1,17 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scenes/ember_dungeon/dungeon_room_type.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/combat_fields/lake_beetle_pass.tscn" id="2"]
+
+[resource]
+script = ExtResource("1")
+title = "Панцирный проход"
+min_size = Vector2i(14, 12)
+max_size = Vector2i(16, 12)
+shapes = 6
+door_offset = 2
+accent = Color(0.69, 0.61, 0.41, 1)
+difficulty = 1
+encounter_scenes = Array[PackedScene]([ExtResource("2")])
+reward_items = Array[String](["river_guard_sword", "field_dressing"])
+alternate_reward_items = Array[String](["sentry_seal", "nut_flatbread"])

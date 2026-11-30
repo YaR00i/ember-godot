@@ -1,0 +1,37 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_28138"]
+
+[resource]
+resource_name = "Кусты · Ягодный с широкой листвой"
+script = ExtResource("1_28138")
+generator_id = "bush"
+seed = 173
+parameters = {
+&"base_height": 2,
+"berry_clusters": 3,
+"berry_color": Color(0.9019608, 0.36078432, 0.5058824, 1),
+&"bush_type": 0,
+"cluster_flatten": 20,
+"density": 16,
+"foliage_color": Color(0.40784314, 0.53333336, 0.26666668, 1),
+"foliage_density": 90,
+"foliage_detail": 60,
+"foliage_highlight_color": Color(0.5058824, 0.6431373, 0.33333334, 1),
+"foliage_pattern_strength": 60,
+"foliage_shadow_color": Color(0.3137255, 0.4627451, 0.2509804, 1),
+&"foliage_style": 1,
+"generation_version": 8,
+"height": 16,
+&"leaf_size": 100,
+"roughness": 35,
+"size_variation": 10,
+"spread_radius": 20,
+"stem_color": Color(0.34117648, 0.38039216, 0.21176471, 1),
+"stem_count": 6,
+"structure_diversity": 60,
+"variant_count": 4
+}
+family_id = "vox_leafy_berry_shrub"
+family_title = "Ягодный куст · широкая листва"
+variation_name = "Карьер"

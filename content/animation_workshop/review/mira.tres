@@ -1,0 +1,17 @@
+[gd_resource type="Resource" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://addons/animation_workshop/review_set.gd" id="1"]
+[ext_resource type="Script" path="res://tools/ember_mira_animation_workshop.gd" id="2"]
+[ext_resource type="Resource" path="res://content/animation_workshop/models/ember_vroid.tres" id="3"]
+
+[resource]
+script = ExtResource("1")
+title = "Движения игры · Ember"
+library_path = "res://assets/local_characters/hoshi/mira_motion_editable.tres"
+editor_scene = "res://assets/local_characters/hoshi/mira_animation_workshop.scn"
+default_clip = &"walk_adventure_stowed"
+reference_pose = &"idle_stowed"
+default_model = "Мира · авторский костюм"
+model_catalog = ExtResource("3")
+preview_setup = ExtResource("2")
+

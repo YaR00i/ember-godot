@@ -1,99 +1,123 @@
 # Качество и порядок
-Обновлено: 2026-10-23. Активность: Test Pier и оставшийся исходный импорт удалены; проверки используют искусственные данные.
+Обновлено: 2026-11-08. Уборка, совместимость Godot и общий путь детализации.
 
-## Цель
-Проект без лишнего и устаревшего: понятно, что живое; тесты и документы сжаты; вес репозитория разумный.
+## Цель и владельцы
+Актуальные карты, библиотека и инструменты работают без старых импортных веток и
+повторяющихся ошибок. Owners: `EmberMapTransition`, native scenes/Resources,
+`EmberMapLoader`, редакторские plugins, `tools/`, этот статус. Main project.godot
+переведён на 4.8 beta 2 после проверки физической копии. Откат хранится
+отдельно под 4.7.2 с авторскими картами, черновиками и игровым профилем.
 
-## Владельцы
-`tools/` (тесты и пробы, ~554 скриптов), `docs/` (карта и NOW), `.gitignore`, ветки Git.
+## Сделано 07.11
+- Проверен граф native .tscn/.scn/.tres/.res и текстовых/динамических потребителей.
+  Все 19 карт игрового телепортатора, combat_lab, оптика и авторская проба полёта
+  сохранены. Combat живёт вне телепортатора, но остаётся игровым consumer.
+- Вне проекта заархивированы 263 файла, освобождено 173,84 МиБ: 23 старые сцены, отдельные
+  terrain payloads, их одноразовые build/capture/study команды, spike,
+  TileMesher и отвергнутый Landscape V2 с opt-in веткой WorldEditor.
+  Архивы проверены по CRC и SHA256 каждого payload до удаления.
+- 11 скрытых старых native DLL temps (118,93 МиБ) побайтно совпадали с рабочей
+  editor DLL и удалены отдельно. Канонический Zylann сохранён: общий Surface/
+  Canvas действительно использует native greedy meshing, а не только VoxelTerrain nodes.
+- Большой старый полигон имеет ручной рельеф (120×96, высоты 8–128), поэтому его
+  данные не заменены плоской нагрузкой: тот же SHA перенесён в
+  `tools/fixtures/terrain/sculpted_stress_120x96.res`, Forward+ profile обновлён.
+  Сам тест 96×96/576 tiles создаёт данные текущим Creation и сохраняет прежние
+  проверки рельефа/воды/Undo/Redo/save/reopen. Одноразовый historical grass-transfer
+  test с внешним before/ artifact архивирован; общий material workflow остаётся.
+- Все 108 Sources `content/voxel_models` сохранены по SHA. Старые bench/fence всё
+  ещё стоят на main; библиотечные canvas/merge/stamp — авторские данные, не мусор.
+  Material-depth regression получает прежнюю Source существующим constructor.
+- Исправлены dangling references при закрытии selection overlay, generator Undo,
+  tool buttons и пустая строка Inspector Actions. История генератора переживает
+  временный выход из дерева. Три устаревших UID main/берёзы заменены актуальными.
+- Убраны legacy main-screen dock leaks в 4.8; workspace ищется под общим editor root,
+  поскольку 4.8 переносит вкладки в EditorDock. Совместимость с 4.7 сохранена.
+- Grass light sliders снова отправляют live preview, включая Undo/Redo.
+- Shared shader loader сам получает каждый threaded request при исчезновении
+  GrassPatch; invalid host/callback отменяет waiter без обращения к удалённому
+  объекту. Poll прекращается после загрузки, остатки join при закрытии root.
+- Disposable test preparation теперь включает новые animation/preset/texture
+  зависимости и собственный native import/UID cache. Author maps/JOI не копируются
+  в минимальные startup/interaction fixtures. Native cutaway ждёт результат fade
+  с deadline вместо гонки короткого timer с Tween.
 
-## Принято автором
-Ревизия мира, вокселей и материалов 22.10 (отчёт в чате; факты ниже). Checkpoint-коммит `0476913` (537 файлов).
+## Переход на Terrain3D
 
-## Сделано без приёмки
-В документационном срезе NOW сокращён до около 80 строк; открытые gates/возвраты оставлены у владельцев тем.
-Сцены, код и данные этим срезом не удалялись и не переносились.
-Роли/границы помощников настроены (Workflow → «Команда и делегирование»); добавлен профиль тестировщика
-для узких проверок после передачи кода. Общие/Ember-правила требуют конкретного основания расширения набора.
-TOML/обязательные поля и ссылка на профиль проверены; отдельный тестировщик ещё не запускался.
-Пилот 22.10: один read-only критик `gpt-6.1-sol` medium; тип `ember_critic` текущей сессией не распознан,
-использован `default` с тем же профилем/моделью. Нативная загрузка имени роли остаётся непроверенной.
-В изолированном проекте Forward+ настоящая placement session + editor history/API: move, Undo/Redo,
-save/reopen/discard PASS. SHA256 861 авторского файла и общих ресурсов копии совпали; авторская карта не сохранялась.
-Мышь/горячие клавиши/ощущение — ручная приёмка автора OPEN; Computer Use не использовать (AGENTS).
-Evidence: `C:/Users/novos/Documents/Codex/2026-10-22/ember-team-rock-163354/` (commands.jsonl, integrity.json, scene-copy.diff).
+В тестовой копии сняты пустая воксельная поверхность острова, старый
+переключатель подменных теней и дублирующая привязка цвета травы.
+У острова размещение луга, рельеф и его физическая поверхность принадлежат
+Terrain3D. Конвертированным картам ещё нужен мост для прежнего редактора,
+детализации и воды. Сохранённые данные посадок и интерактивные растения
+остаются у своих владельцев. Forward+ проверил повторное открытие острова
+и конвертированной карты, смену библиотеки растений на острове, связь
+материала луга с цветом Terrain3D и физическую опору в игре.
 
-## Открыто (факты ревизии 22.10)
-- **Git:** рабочая ветка `codex/runtime-water-region-activity`; GitHub-копия отстаёт на 8 коммитов (push только по просьбе автора);
-  `main` старая (24.09, −16 коммитов); три побочные ветки сентября не слиты: `combat-action-plan-v2644`, `combat-v2643-preservation`
-  (по 1 коммиту), `w04-gameplay-acceptance` (2 коммита, водная лаборатория); worktrees в `~/.codex/worktrees/` и `ember-water-acceptance`, `ember-startup-diag`.
-- **Сцены:** после уборки23.10 —53 в `scenes/`;4 входят в статическую цепочку игры, остальные имеют
-  editor/test/документальные потребители. `ground_finish_study` и `compact_landform_legacy_study`
-  не признаны сиротами: остаются тесты/парное сравнение и ручные gates. Название/дата сами по себе не основание удаления.
-- **Скрипты:** `scripts/prototypes/` содержит 41 рабочий скрипт (бой, земля) и 50 исследовательских (деревья, материалы) — название папки вводит в заблуждение.
-  Мёртвых скриптов нет. Шейдеров исследований 6 (`ember_compact_sky_reflection_study` 786 строк).
-- **Данные:**85 моделей Source после удаления14 старых импортов; свои формы/слияния/штампы сохранены по решению автора.
-  Три авторских canvas-варианта старого импорта сохранены как свои объекты. Предыдущая оценка `content/world_terrains`180МБ
-  (игра использует `landscape_compact.res`), `content/world_surfaces` 77 МБ, `prefabs/voxels` 281 МБ производных; `.git` 1,7 ГБ;
-  `docs/art/` 454 МБ черновиков не в Git (`.aseprite` 3×76 МБ).
-- **Документы:** NOW сокращён до около 80 строк; `docs/README.md` устарел по дате; `MIGRATION_TEST_PLAN.md` 6,5 тыс. строк,
-  `EMBER_TERRAIN_AUTHORING.md` 4,3 тыс. строк; растут.
-- Тесты: нужен «набор после сборки единой карты» (сейчас ~19 целевых + регрессии камня).
+В редакторе острова воспроизведён сбой Terrain3D 1.1 при запуске мазка
+на узле, который уже вышел из сцены. Данные высот ещё доступны, а инстансер,
+к которому обращается Terrain3D при начале мазка, уже уничтожен.
+Плагин проверяет текущий узел и инстансер перед мазком, при смене контекста
+сбрасывает старую цель. Forward+ проверяет отклонение мазка на снятом узле
+и цикл острова: мазок, Undo/Redo, Save, сброс несохранённого мазка,
+повторное открытие и чтение результата в новом процессе. Ручная кисть открыта.
+[Технические владельцы](../EMBER_TECHNICAL_HANDOFF.md).
 
-## Где остановились
-Автор разрешил уборку23.10; уточнил: объекты удалять только из старого импорта, свои черновики не трогать.
-Удалены9 сцен: new_landscape/2/3, spike, compact_bark_material_study, compact_clear_water_study,
-compact_tree_branch_network_study, compact_tree_branching_study, compact_tree_crown_study;
-3 отдельные земли new_landscape/2/3,5 capture-команд и старый migrate_sandbox_voxel_batch с UID.
-Удалены9 импортов с prefab/мешами: vox_fan_crate_old/horseshoe/inn_sign/lantern_stone/window,
-vox_vil_counter/mailbox/planter/sign. Имена после vox_fan_/vox_vil_ перечислены с общим префиксом.
-Всего62 файла /64.60МиБ; изменённых авторских файлов в пакете нет. Городок fan_town с интерьерами уже
-удалён прежним retirement. Архив этого пакета вне проекта с ZIP CRC/payload SHA — ниже.
-Проверено: каталог99→90 моделей,88 групп библиотеки;0 pending/failed preview. Старые city-reference
-checks PASS; native Forward+ старт landscape_compact, игрок, валидный Source и4 mesh props PASS.
-Основная сцена/terrain сохранили исходные SHA256. Полный набор не запускался, runtime/editor код не менялся.
-Последующий срез удалил Test Pier, его скрипт/UID/Surface и5 исходных импортов:
-vox_fan_anvil/barrel/crate_stack/door и vox_vil_bush, с точными prefab/mesh-производными —24 файла/27.65МиБ.
-493 остальных Source/prefab/mesh и основная сцена/terrain сохранили SHA256.
-Три авторские canvas-вариации импорта и6 новых рисованных моделей сохранены.
-`tools/fixtures/ember_editor_mechanics_fixture.gd` создаёт входы только в user:// или защищённом
-временном проекте. `test_exploration_mechanics.gd` заменяет `test_test_pier.gd`: пара, движение,
-преграда, сумка, pause Save/Load и повторный вход. Каталог/preview/PCK используют3 синтетические модели.
-Editor/world/context/conversion/object-canvas проверки используют ту же искусственную поверхность;
-тест больших Surface остаётся отдельным. Проба двери строит простой объём; размещение — тестовый куст.
-Старые сохранения Причала возвращаются ко входу landscape_compact; данные прогресса не переписываются.
-Рабочая карта одна — landscape_compact; новые места при необходимости добавляются генератором.
-Новых авторских карт нет. Полный набор не запускался; ручная приёмка мыши не заявляется.
-Адресные PASS после переноса: каталог/полка/source-free PCK, импорт→Resource;
-exploration Save/Load/re-entry, object-canvas и water; native Forward+ world editor,
-context, conversion и object-canvas (Undo/Redo/save/reopen), placement preview и preview renderer.
-В старом object-canvas gate исправлено имя действующей боковой панели и завершение тестового процесса;
-conversion перед выходом очищает уже проверенную историю, без ошибок teardown.
-Новый shrub проверен в выборе размещения; дверь — компиляция скрипта и размер mesh.
-После удаления PASS retired references/catalogs/progress round-trip/fallback Причала;
-основная карта Forward+ startup, валидный terrain, игрок и4 mesh props. Каталог90→85.
-Основная карта/земля и493 защищённых файла неизменны по SHA. Commit/push не выполнялись.
+## Что сохранено из материалов
+`scenes/object_material_study.tscn` — шесть baked примеров стекла/льда/кристаллов.
+Profiles `ice_clean`, `ice_natural`, `crystal_clean`, `crystal_rough`, shader и все
+зависимости сохранены. Это процедурная оптика, без потерянных bitmap текстур.
+Открыть сцену → F6: F чистый/природный; C cloud; O оптика; R искажение; 1/2/3 свет.
+Owner/ограничения — Terrain Authoring → «Оптика».
 
-## Сохранённая база и архивы
-Архив Test Pier и последних5 исходных импортов:
+## Проверка и границы
+Native editor smoke на 4.7.2/4.8 beta2: три workspace, открытие Canvas и выход —
+exit 0, stderr 0. Runtime lifecycle на обеих версиях также чистый. На 4.8 прошли
+загрузка 21 сцены, создание карты, 576 tiles, material/rim/optics, native mesher,
+анимации Хоши/Маны с посохом и кинжалом, снег и его сминание. Основная карта
+прошла запуск и проход камеры в Forward+ 2560×1440: exit 0, stderr 0.
+Минимальные native startup/cutaway и standalone trigger gates прошли на 4.7.2.
+Граф 2342 native ресурсов не содержит отсутствующих файловых зависимостей.
+Это техническая проверка; ручные F5/F6, DPI, все игровые действия/сохранения,
+weak-PC, полный 120 FPS маршрут и release export остаются отдельной приёмкой.
+
+Отдельно воспроизведено engine-level cold shader limitation обеих версий:
+чистый ResourceLoader request→wait→get без кода Ember оставляет несколько
+RefCounted RC0 при выходе. Это не повторяющийся runtime warning из нашего loader.
+Repro сохранён; движок/глобальные ReShade/Vulkan настройки не патчились.
+Нормальная карта уже загружает shared terrain shader до grass; lifecycle fixture
+проверяет тот же порядок. Cold repro не выдаётся за чистый PASS.
+
+## Сохранность и продолжение
+Исходные архивы/manifest/source snapshot/логи:
+`C:/Users/novos/Documents/Codex/2026-11-06/kimodo-cpp-kimodo-blender-bridge-1/work/cleanup/`.
+Пользовательский итог, копия архивов, выбранные логи и открытие материалов:
+sibling `outputs/Ember-cleanup/` → `Итог.md`, `results.json`, `archive/`, `evidence/`.
+До изменений сохранены полные оригиналы затронутых dirty файлов; reset/checkout,
+branch/commit/push не выполнялись. Снег интегрирован после завершения его чата.
+
+Оставшиеся QA terrain templates/dense Surface имеют действующих потребителей;
+перенос в синтетические fixtures возможен, но текущие stress размеры и проверяемые
+water/section semantics нельзя уменьшать ради удаления файла. List/evidence в
+cleanup-assets-audit/candidate-plan.json → blocked. Ценные материалы не входят
+в будущие списки удаления только из-за возраста или отсутствия на main.
+
+Сравнение4.7.2/4.8 beta2 на большом городе завершено08.11 на одинаковом актуальном
+наборе. Устойчивый общий выигрыш и польза streaming для нынешних ресурсов не доказаны.
+Дома/NPC определены по отключениям; native AV и cold-loader repro остаются OPEN.
+Измерения/ограничения — [World Performance](../EMBER_WORLD_PERFORMANCE.md#проверка-godot48-на-большом-населённом-мире--измерено0811).
+Общая детализация/reveal всех карт — World Performance → «Общая система детализации
+и загрузки — план08.11». Floor-pass defect исправлен; береговые швы и общая поставка OPEN.
+Количество удалённых файлов не является доказательством роста FPS.
+
+## Предыдущие архивы
+Test Pier/последние исходные импорты23.10:
 `C:/Users/novos/Documents/Codex/2026-10-23/ember-pier-retirement/test-pier-and-original-imports.zip`.
-ZIP CRC и SHA256 каждого payload проверены до удаления; рядом manifest, снимок493 защищённых файлов,
-native dependency graph и логи адресных проверок. Ни один живой native Resource не ссылался на пакет.
-Первая уборка23.10: `C:/Users/novos/Documents/Codex/2026-10-23/ember-cleanup/retired-maps-and-imports.zip`;
-62 исходных файла, ZIP CRC и SHA256 каждого payload проверены до удаления; рядом retirement-manifest.json,
-retirement-plan.json и object-usage.json. Общий builder clear/irregular seabed сохранён: irregular Source
-остаётся входом водных проверок. Основная карта/Source и общие материалы в пакет не входят.
-Материалы/пять пород — `41247dd`, трава/POM/правила формы — `d9e33a9`, игровые системы — `6124184`,
-прежняя мировая база — `0a7e1c5`, её статус — `0848090`; native cleanup — `841b294`; поздний checkpoint — `0476913`.
-Единая карта/камень — `f56d572`, земля/дневной свет — `f96963a`. Checkpoint не является приёмкой.
-Полный архив до material/tree commit (1084 файлов, проверенный SHA-256 manifest по сохранённой записи):
-`C:/Users/novos/Documents/Codex/2026-10-15/ember-checkpoint-trees/`; тяжёлые drafts/captures остаются локальными.
-Предыдущий — `C:/Users/novos/Documents/Codex/2026-10-13/ember-material-depth/checkpoint-b7353afb/`.
-Историческая передача: `C:/Users/novos/Documents/Codex/2026-10-12/new-chat-2/outputs/EMBER_HANDOFF_2026-10-13.md`.
-Прежнее «без commit/push» в статусах проб не описывает нынешний HEAD; актуальную сохранность сверять через Git.
-
-## Зависимости
-Не меняет поведение игры; опирается на факты других направлений (что живое).
+Первая уборка23.10:
+`C:/Users/novos/Documents/Codex/2026-10-23/ember-cleanup/retired-maps-and-imports.zip`.
+Checkpoint trees15.10:
+`C:/Users/novos/Documents/Codex/2026-10-15/ember-checkpoint-trees/`.
+Текущий HEAD и dirty state проверять через Git; checkpoint не является приёмкой.
 
 ## Ссылки
-`../EMBER_WORKFLOW.md`, `../EMBER_JOI_EXIT_PLAN.md`; evidence ревизии — ember-rock-form-probe/.
+`../EMBER_WORKFLOW.md`, `../EMBER_JOI_EXIT_PLAN.md`, `../EMBER_TERRAIN_AUTHORING.md`;
+технический gate — `../../MIGRATION_TEST_PLAN.md` → «Как выбрать gate».

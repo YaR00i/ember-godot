@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberEncounterResource" format=3 uid="uid://bj0xnqy0v8nss"]
+
+[ext_resource type="PackedScene" path="res://scenes/prototypes/combat_grid_3d_world.tscn" id="1_8h7k6"]
+[ext_resource type="Resource" path="res://content/combat/battlefields/lake_beetle_pass.tres" id="2_adeld"]
+[ext_resource type="Script" uid="uid://e50vl7dosnaa" path="res://scripts/prototypes/ember_encounter_resource.gd" id="3_knewt"]
+
+[resource]
+script = ExtResource("3_knewt")
+encounter_id = "lake_reed_patrol"
+display_name = "Дозор у камышей"
+intro_text = "Лиса держится на расстоянии, жук занимает проход."
+battlefield = ExtResource("2_adeld")
+arena_scene = ExtResource("1_8h7k6")
+party_unit_ids = PackedStringArray("mira", "orik", "sena", "protagonist")
+enemy_unit_ids = PackedStringArray("lake_reed_fox", "lake_armored_beetle")
+victory_xp = 14

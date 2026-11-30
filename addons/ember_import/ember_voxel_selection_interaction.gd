@@ -1008,8 +1008,22 @@ func _set_surface_depth(value: int) -> void:
 	)
 	queue_redraw()
 
+func _has_live_dependencies() -> bool:
+	if not is_instance_valid(workspace) or workspace.is_queued_for_deletion():
+		return false
+	for node in [_hover, _ghost, workspace._selection_panel]:
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			return false
+	return true
+
 func _process(_delta: float) -> void:
-	if workspace == null:
+	if not _has_live_dependencies():
+		# Visuals and panels have different parents and can disappear before us.
+		# Discard transient gestures without reading the disposed stamp controls.
+		_stamp = null
+		_stamp_settings_id = ""
+		cancel_gesture(false)
+		set_process(false)
 		return
 	if not workspace.is_visible_in_tree() or not workspace._selection_panel.active:
 		cancel_gesture()
@@ -1275,6 +1289,8 @@ func _arrow(axis: int) -> PackedVector2Array:
 	return PackedVector2Array([start+direction*16,start+direction*90])
 
 func _draw() -> void:
+	if not _has_live_dependencies():
+		return
 	if dragging or _finish or _surface_stage == 2:
 		var label := operation_hint()
 		if _surface_stage == 1:

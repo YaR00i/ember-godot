@@ -5,11 +5,14 @@ const Records = preload("res://scripts/ember_world_items.gd")
 const Interact = preload("res://scripts/ember_world_item_interact.gd")
 const PickupEffect = preload("res://scripts/ember_item_pickup_effect.gd")
 const Presentation = preload("res://scripts/ember_item_presentation.gd")
+const MechanismCircuit = preload("res://scripts/ember_mechanism_circuit.gd")
 @export var pickup_id := ""
 @export var item_id := ""
 @export var map_id := "landscape_compact"
 @export var authored_pickup := true
 @export var available_flag_id := ""
+@export_node_path("Node3D") var spawn_circuit_path: NodePath
+@export var spawn_component_id := ""
 @export var carryable := false
 @export var breakable := false
 @export var break_effect: PackedScene
@@ -25,6 +28,10 @@ var _carrier: WeakRef
 var progress_state: EmberExploreState
 var display_name := "Предмет"
 var _waiting_for_world := true
+var _suspension: Node3D
+var _attached_rope: WeakRef
+var _awaiting_landing := false
+var _suspension_origin := Vector3.ZERO
 var _physics_support_requested := false
 var _authored_transform := Transform3D.IDENTITY
 var _release_pending := false
@@ -33,6 +40,7 @@ var _impact_queued := false
 var _release_velocity := Vector3.ZERO
 var _release_spin := Vector3.ZERO
 var _carry_visual_bottom := 0.0
+var _parameter_effects := {}
 var crate_action := ""
 var crate_action_phase := 0.0
 var _crate_carry_reverse := false
@@ -42,6 +50,7 @@ var _crate_hover_yaw := INF
 
 func _ready() -> void:
 	_authored_transform = global_transform
+	_suspension_origin = global_position
 	freeze = true
 	gravity_scale = 16.0
 	mass = item_mass
@@ -102,7 +111,9 @@ func _ready() -> void:
 	var reach := CollisionShape3D.new()
 	reach.name = "Shape"
 	var sphere := SphereShape3D.new()
-	sphere.radius = 4.0
+	var map := _physics_map()
+	var tile_size := map.imported_tile_size if map != null and map.imported_tile_size > 0.0 else 16.0
+	sphere.radius = tile_size * 0.25
 	reach.shape = sphere
 	reach.position = bounds.get_center()
 	interact.add_child(reach)
@@ -155,14 +166,44 @@ func restore_progress() -> void:
 	if int(row.get("count",0)) <= 0 or str(row.get("mapId", map_id)) != map_id:
 		queue_free()
 		return
+	_refresh_item_parameters()
+	if is_instance_valid(_suspension):
+		# The intact rope supplies the authoritative placement. Older saves
+		# can still contain the loose crate from before the hoist was installed.
+		global_position = _suspension_origin
+		freeze = true
+		get_node("Pickup").refresh_runtime_binding()
+		return
 	var settings := Records.normalized_physical(row.get("physical", {}))
 	if not settings.is_empty(): _authored_transform.origin = Records.vector(settings.returnOrigin)
 	var destination:=Records.vector(row.position)
+	var rotation_radians := Records.vector(row.rotation)
+	if is_in_socket():
+		global_position = destination
+		global_rotation = rotation_radians
+		_park_socket_item()
+		return
+	if not row.has("carrierHeroId"):
+		var map := _physics_map()
+		var rope_shape := crate_box() if _attached_rope != null else null
+		var hull := rope_shape if rope_shape != null else get_node_or_null("BodyShape") as CollisionShape3D
+		if map != null and hull != null and hull.shape != null and (rope_shape != null or is_instance_valid(map.authored_terrain3d)):
+			var support := map.surface_floor_sample(destination + Vector3.UP * map.imported_tile_size)
+			if support.get("solid", false) and absf(float(support.position.y) - destination.y) < map.imported_tile_size * 1.5:
+				# A resting hull can reload on the wrong side of a terrain triangle.
+				# Lift only if its saved pose intersects the local support.
+				var local_bounds := hull.shape.get_debug_mesh().get_aabb()
+				if rope_shape != null:
+					var box := rope_shape.shape as BoxShape3D
+					local_bounds = AABB(-box.size * 0.5, box.size)
+				var bounds := (Transform3D(Basis.from_euler(rotation_radians), Vector3.ZERO) * hull.transform) * local_bounds
+				var clearance := (0.18 if rope_shape != null else 0.025) * map.imported_tile_size
+				destination.y = maxf(destination.y, float(support.position.y) - bounds.position.y + clearance)
 	if is_item_available():_request_physics_support(destination)
 	else:
 		_waiting_for_world=true;_physics_support_requested=false;freeze=true
 	global_position = destination
-	global_rotation = Records.vector(row.rotation)
+	global_rotation = rotation_radians
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	if return_radius > 0.0 and global_position.distance_to(_authored_transform.origin) > return_radius:
@@ -184,10 +225,33 @@ func capture_progress() -> void:
 
 func is_item_available() -> bool:
 	if progress_state != null and progress_state.world_items.has(pickup_id) and str(progress_state.world_items[pickup_id].get("mapId", map_id)) != map_id: return false
+	if _has_spawn_condition() and (progress_state == null or not progress_state.flags.get(_spawn_release_key(), false)):
+		return false
 	return available_flag_id.is_empty() or (progress_state != null and progress_state.flags.get(available_flag_id,false) == true)
 
+
+func _has_spawn_condition() -> bool:
+	return authored_pickup and (not spawn_circuit_path.is_empty() or not spawn_component_id.is_empty())
+
+
+func _spawn_release_key() -> String:
+	return "mechanism_spawn_" + pickup_id
+
+
+func _check_spawn_condition() -> void:
+	if not _has_spawn_condition() or progress_state == null or spawn_circuit_path.is_empty():
+		return
+	if progress_state.combat_party_locked or progress_state.has_pending_spawn_restore() or not progress_state.world_items.has(pickup_id):
+		return
+	if int(progress_state.world_items[pickup_id].get("count", 0)) <= 0 or progress_state.flags.get(_spawn_release_key(), false):
+		return
+	var circuit := get_node_or_null(spawn_circuit_path)
+	if circuit != null and circuit.get_script() == MechanismCircuit and circuit.output_active(spawn_component_id):
+		progress_state.set_flag(_spawn_release_key(), true)
+		refresh_availability()
+
 func restore_carrier(actor: Node3D) -> void:
-	if not carryable or not is_item_available(): return
+	if not carryable or not is_item_available() or is_in_socket(): return
 	if actor == null:
 		_clear_carrier()
 		collision_layer = 4; collision_mask = 1 | 4
@@ -206,12 +270,15 @@ func restore_carrier(actor: Node3D) -> void:
 
 func refresh_availability() -> void:
 	if combat_suspended:return
+	if is_in_socket():
+		_park_socket_item()
+		return
 	visible = is_item_available()
 	collision_layer = 4 if visible and not is_carried() else 0
 	if not visible:
 		freeze=true;_waiting_for_world=true;_physics_support_requested=false
 		_release_pending=false
-	elif not is_carried():
+	elif not is_carried() and not is_instance_valid(_suspension):
 		if _waiting_for_world and not _physics_support_requested:_request_physics_support(global_position)
 		elif not _waiting_for_world:freeze=false
 	if has_node("Pickup"): get_node("Pickup").refresh_runtime_binding()
@@ -225,8 +292,18 @@ func _request_physics_support(point:Vector3)->void:
 
 func _physics_process(_delta: float) -> void:
 	if combat_suspended:return
-	if not is_item_available(): return
+	if is_in_socket(): return
+	if not is_item_available():
+		_check_spawn_condition()
+		return
+	if is_instance_valid(_suspension): return
+	if _awaiting_landing and not _waiting_for_world and sleeping:
+		_awaiting_landing = false
+		get_node("Pickup").refresh_runtime_binding()
 	if not _waiting_for_world and return_radius > 0.0 and global_position.distance_to(_authored_transform.origin) > return_radius:
+		recover_from_void()
+		return
+	if _attached_rope != null and not _waiting_for_world and not is_carried() and _below_rope_load_support():
 		recover_from_void()
 		return
 	if is_carried():
@@ -261,6 +338,7 @@ func queue_release_motion(velocity: Vector3,spin: Vector3) -> void:
 
 func take(actor: Node3D = null) -> String:
 	if combat_suspended:return "Предмет участвует в бою"
+	if not can_pick_up(): return "Дождись, пока груз опустится"
 	if carryable:
 		_release_pending=false
 		return _toggle_carry(actor)
@@ -270,6 +348,7 @@ func take(actor: Node3D = null) -> String:
 	if progress_state == null: return "Предмет недоступен"
 	var result := progress_state.pickup_world_item(pickup_id)
 	if not result.ok: return "Нет места в стопке" if result.reason == "stack_full" else "Предмет уже подобран"
+	if is_instance_valid(actor) and actor.has_method("animation_pickup_confirmed"):actor.animation_pickup_confirmed()
 	# Disable the prompt immediately, before deferred deletion or another F press.
 	get_node("Pickup").remove_from_group("ember_interact")
 	var visual := get_node_or_null("ItemVisual") as Node3D
@@ -305,7 +384,8 @@ func heavy_crate_face(at: Vector3) -> Vector3:
 	var half: Vector3 = box.shape.size * 0.5
 	if absf(local.x) / half.x > absf(local.z) / half.z:
 		return box.global_basis.x.normalized() * signf(local.x)
-	return box.global_basis.z.normalized() * signf(local.z)
+	# An overhead carry can put the actor directly below the centre.
+	return box.global_basis.z.normalized() * (-1.0 if local.z <= 0.0 else 1.0)
 
 func push_from(direction: Vector3, speed: float) -> void:
 	if not pushable or is_carried() or freeze or not is_item_available(): return
@@ -358,19 +438,21 @@ func recover_from_void() -> void:
 	if combat_suspended:return
 	if progress_state == null or int(progress_state.world_items.get(pickup_id, {}).get("count", 0)) <= 0: return
 	_release_pending=false
+	_awaiting_landing = false
 	_clear_carrier()
 	var map:=_physics_map()
 	var available:=is_item_available()
-	var ready:=available and (map==null or map.prepare_physics_destination(_authored_transform.origin))
+	var completed_job:=available and (map==null or map.prepare_physics_destination(_authored_transform.origin))
 	_physics_support_requested=available
 	global_transform = _authored_transform
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	_waiting_for_world=not ready
-	freeze = not ready
+	_waiting_for_world=not completed_job
+	freeze = not completed_job
 	collision_layer = 4 if available else 0
 	collision_mask = 1 | 4
 	sleeping = false
+	get_node("Pickup").refresh_runtime_binding()
 	capture_progress()
 	progress_state.save_autosave()
 
@@ -387,8 +469,143 @@ func _physics_map()->EmberMapLoader:
 func is_carried() -> bool:
 	return _carrier != null and is_instance_valid(_carrier.get_ref())
 
+func can_pick_up() -> bool:
+	return not is_instance_valid(_suspension) and not _awaiting_landing and not is_in_socket()
+
+
+func is_in_socket() -> bool:
+	return progress_state != null and not str(progress_state.world_items.get(pickup_id, {}).get("socketId", "")).is_empty()
+
+
+func item_parameters() -> Dictionary:
+	return progress_state.world_items.get(pickup_id, {}).get("properties", {}) if progress_state != null else {}
+
+
+func change_carried_parameter(actor: Node3D, rule: Dictionary) -> bool:
+	if not is_carried() or _carrier.get_ref() != actor or not Records.Parameters.rule_is_valid(rule):
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if row.is_empty(): return false
+	var current := item_parameters()
+	var properties := Records.Parameters.with_assignment(current, rule)
+	if properties == current: return true
+	row.properties = properties
+	_refresh_item_parameters()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func dock_carried_item(actor: Node3D, socket: String, pose: Transform3D) -> bool:
+	if not is_carried() or _carrier.get_ref() != actor or socket.is_empty() or not pose.is_finite():
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if int(row.get("count", 0)) <= 0: return false
+	_clear_carrier()
+	global_transform = pose
+	row.socketId = socket
+	capture_progress()
+	_park_socket_item()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func undock_item(actor: Node3D, socket: String) -> bool:
+	if not is_instance_valid(actor) or progress_state == null or actor.has_meta("ember_carried_item"):
+		return false
+	var row: Dictionary = progress_state.world_items.get(pickup_id, {})
+	if row.get("socketId", "") != socket or socket.is_empty(): return false
+	row.erase("socketId")
+	restore_carrier(actor)
+	if has_node("Pickup"): get_node("Pickup").refresh_runtime_binding()
+	progress_state.notify_world_item_state_changed()
+	return true
+
+
+func _park_socket_item() -> void:
+	freeze = true
+	visible = true
+	collision_layer = 0
+	collision_mask = 0
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	if has_node("Pickup"): get_node("Pickup").refresh_runtime_binding()
+
+
+func _refresh_item_parameters() -> void:
+	var visual := get_node_or_null("ItemVisual")
+	if visual == null: return
+	var values := item_parameters()
+	if visual.has_method("apply_item_parameters"): visual.apply_item_parameters(values)
+	var wanted := Records.Parameters.effects(values)
+	for property in _parameter_effects.keys():
+		var active: Dictionary = _parameter_effects[property]
+		var effect: Node = active.node
+		if is_instance_valid(effect) and active.scene == wanted.get(property): continue
+		if is_instance_valid(effect):
+			var parent := effect.get_parent()
+			if parent != null: parent.remove_child(effect)
+			effect.queue_free()
+		_parameter_effects.erase(property)
+	for property in wanted:
+		if _parameter_effects.has(property): continue
+		var effect := wanted[property].instantiate()
+		if not effect is Node3D:
+			if effect != null: effect.free()
+			continue
+		effect.name = "ParameterEffect_" + property
+		visual.add_child(effect, true, Node.INTERNAL_MODE_BACK)
+		_parameter_effects[property] = {"node": effect, "scene": wanted[property]}
+
+func suspension_origin() -> Vector3:
+	return _suspension_origin
+
+func bind_rope(rope: Node3D) -> void:
+	_attached_rope = weakref(rope)
+
+func has_attached_rope() -> bool:
+	return _attached_rope != null and is_instance_valid(_attached_rope.get_ref())
+
+func _below_rope_load_support() -> bool:
+	if linear_velocity.y > 0.0: return false
+	var map := _physics_map()
+	if map == null: return false
+	var sample := map.surface_floor_sample(global_position + Vector3.UP * map.imported_tile_size * 2.0)
+	return sample.get("solid", false) and global_position.y < float(sample.position.y) - map.imported_tile_size * 0.45
+
+func attach_suspension(rope: Node3D) -> bool:
+	if not carryable or not can_pick_up() or is_carried() or not is_item_available():
+		return false
+	_suspension = rope
+	global_position = _suspension_origin
+	var map := _physics_map()
+	if map != null and map.imported_tile_size > 0.0:
+		gravity_scale = map.imported_tile_size
+	freeze = true
+	get_node("Pickup").refresh_runtime_binding()
+	return true
+
+func release_suspension(rope: Node3D, recovery: Vector3) -> void:
+	if _suspension != rope: return
+	_suspension = null
+	_awaiting_landing = true
+	_authored_transform.origin = recovery
+	_request_physics_support(global_position)
+	sleeping = false
+
+func restore_suspension_release(recovery: Vector3, suspended_at: Vector3) -> void:
+	_authored_transform.origin = recovery
+	var map := _physics_map()
+	if map != null and map.imported_tile_size > 0.0:
+		gravity_scale = map.imported_tile_size
+	# A save taken on the cut frame can still contain the hanging transform.
+	if not is_carried() and global_position.is_equal_approx(suspended_at):
+		_awaiting_landing = true
+		get_node("Pickup").refresh_runtime_binding()
+
 func _carry_direction(actor: Node3D) -> Vector3:
-	return actor.interaction_forward() if actor.has_method("interaction_forward") else -actor.global_basis.z
+	if actor.has_method("interaction_forward"):
+		return actor.interaction_forward()
+	return actor.global_basis.z if actor.has_meta("hero_id") else -actor.global_basis.z
 
 func _uses_crate_pose(actor: Node3D) -> bool:
 	return item_id == "quest_crate" and is_instance_valid(actor) and actor.has_method("uses_crate_animation") and actor.uses_crate_animation()
@@ -424,9 +641,17 @@ func _sync_carried_pose(actor: Node3D, dt := 0.0) -> void:
 	if direction.is_zero_approx(): direction = Vector3.FORWARD
 	direction = direction.normalized()
 	var head_height := 24.0
+	var units := 1.0
 	var shape_node := actor.get_node_or_null("Shape") as CollisionShape3D
 	if shape_node != null and shape_node.shape is CapsuleShape3D:
 		head_height = (shape_node.position.y + shape_node.shape.height * 0.5) * actor.global_basis.get_scale().y
+	if actor is EmberPlayer:
+		units = actor.tile_size / 16.0
+	elif actor.has_meta("hero_id"):
+		var body := actor.get_node_or_null("Body") as MeshInstance3D
+		if body != null and body.mesh is CapsuleMesh:
+			head_height = body.mesh.height * actor.global_basis.get_scale().y
+			units = head_height / EmberExplorationHeroScale.height(str(actor.get_meta("hero_id")), 16.0)
 	if _uses_crate_pose(actor):
 		var box := crate_box()
 		var half: Vector3 = box.shape.size * 0.5
@@ -456,7 +681,7 @@ func _sync_carried_pose(actor: Node3D, dt := 0.0) -> void:
 		global_transform = held
 		return
 	var item_scale := global_basis.get_scale()
-	var overhead := head_height + 2.0 - _carry_visual_bottom * item_scale.y
+	var overhead := head_height + 2.0 * units - _carry_visual_bottom * item_scale.y
 	global_transform = Transform3D(Basis(Vector3.UP, atan2(direction.x,direction.z)).scaled(item_scale), actor.global_position + Vector3.UP * overhead)
 
 func _crate_lift_arc(ground: Transform3D, overhead: Transform3D, direction: Vector3, half_depth: float, weight: float) -> Transform3D:
@@ -507,6 +732,7 @@ func resume_after_combat(at: Vector3,carrier: Node3D=null) -> void:
 	else:
 		collision_mask = 1 | 4
 		refresh_availability()
+	_refresh_item_parameters()
 	capture_progress()
 
 func _toggle_carry(actor: Node3D, animate := true) -> String:
@@ -519,7 +745,8 @@ func _toggle_carry(actor: Node3D, animate := true) -> String:
 			return "Предмет уже несут"
 		if not crate_action.is_empty():
 			return ""
-		var at := actor.global_position + _carry_direction(actor) * 24.0
+		var units: float = actor.tile_size / 16.0 if actor is EmberPlayer else 1.0
+		var at := actor.global_position + _carry_direction(actor) * (24.0 * units)
 		var facing := Basis.IDENTITY
 		if _uses_crate_pose(actor):
 			var direction := _carry_direction(actor)
@@ -528,12 +755,12 @@ func _toggle_carry(actor: Node3D, animate := true) -> String:
 			var box := crate_box()
 			at = actor.global_position + direction * (box.shape.size.z * 0.5 + actor.tile_size * 0.31) - facing * box.position
 		var space := get_world_3d().direct_space_state
-		var wall := PhysicsRayQueryParameters3D.create(actor.global_position + Vector3.UP * 12.0, at + Vector3.UP * 12.0, 1)
-		var floor_query := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 40.0, at + Vector3.DOWN * 128.0, 1)
+		var wall := PhysicsRayQueryParameters3D.create(actor.global_position + Vector3.UP * (12.0 * units), at + Vector3.UP * (12.0 * units), 1)
+		var floor_query := PhysicsRayQueryParameters3D.create(at + Vector3.UP * (40.0 * units), at + Vector3.DOWN * (128.0 * units), 1)
 		var floor_hit := space.intersect_ray(floor_query)
 		if not space.intersect_ray(wall).is_empty() or floor_hit.is_empty() or (floor_hit.normal as Vector3).y < 0.7:
 			return "Здесь нет места для ящика"
-		at.y = (floor_hit.position as Vector3).y + 0.15
+		at.y = (floor_hit.position as Vector3).y + 0.15 * units
 		if _uses_crate_pose(actor): at.y -= _carry_visual_bottom
 		var body_shape := get_node("BodyShape") as CollisionShape3D
 		var query := PhysicsShapeQueryParameters3D.new()
@@ -541,7 +768,7 @@ func _toggle_carry(actor: Node3D, animate := true) -> String:
 		query.transform = Transform3D(facing, at) * body_shape.transform
 		query.collision_mask = 1 | 4
 		query.exclude = [get_rid()]
-		query.margin = 0.01
+		query.margin = 0.01 * units
 		if not space.intersect_shape(query, 1).is_empty():
 			return "Место занято"
 		if animate and _uses_crate_pose(actor):
@@ -564,6 +791,11 @@ func _toggle_carry(actor: Node3D, animate := true) -> String:
 		var held: WeakRef = actor.get_meta("ember_carried_item")
 		if is_instance_valid(held.get_ref()):
 			return "Сначала поставьте предмет"
+	if _attached_rope != null:
+		var rope := _attached_rope.get_ref() as Node3D
+		if is_instance_valid(rope):
+			rope.untie_for_pickup()
+		_attached_rope = null
 	_carrier = weakref(actor)
 	actor.set_meta("ember_carried_item", weakref(self))
 	freeze = true

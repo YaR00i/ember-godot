@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://c1qy3jb20mqo4"]
+
+[ext_resource type="PackedScene" uid="uid://ckx4ydtx8tnlg" path="res://content/mesh_models/facade_window_example_round/source.glb" id="1_kly34"]
+
+[node name="facade_window_example_round" type="Node3D" unique_id=1512127364]
+metadata/ember_import_source = "res://content/mesh_models/facade_window_example_round/source.glb"
+metadata/ember_facade_slot = "window"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_window_example_round/authoring/detail.blend",
+"origin": Vector2(-1.1920929e-07, 0),
+"outline": PackedVector2Array(0.6250001, 0.625, 0.61730534, 0.7227715, 0.5944104, 0.8181356, 0.5568792, 0.90874404, 0.50563574, 0.9923658, 0.44194186, 1.0669417, 0.3673659, 1.1306356, 0.2837442, 1.181879, 0.19313574, 1.2194103, 0.09777166, 1.2423052, 1.1920929e-07, 1.25, -0.09777142, 1.2423052, -0.1931355, 1.2194103, -0.28374395, 1.181879, -0.36736566, 1.1306356, -0.44194162, 1.0669417, -0.5056355, 0.9923658, -0.556879, 0.90874404, -0.5944102, 0.8181356, -0.6173051, 0.7227715, -0.6249999, 0.625, -0.6173051, 0.5272285, -0.5944102, 0.43186438, -0.556879, 0.34125593, -0.5056355, 0.25763422, -0.44194162, 0.18305826, -0.36736566, 0.11936438, -0.28374395, 0.06812092, -0.1931355, 0.030589677, -0.09777142, 0.0076947873, 1.1920929e-07, 0, 0.09777166, 0.0076947873, 0.19313574, 0.030589677, 0.2837442, 0.06812092, 0.3673659, 0.11936438, 0.44194186, 0.18305826, 0.50563574, 0.25763422, 0.5568792, 0.34125593, 0.5944104, 0.43186438, 0.61730534, 0.5272285),
+"size": Vector2(1.2499998, 1.25),
+&"title": "Окно круглое · пример"
+}
+
+[node name="Source" parent="." unique_id=897990615 instance=ExtResource("1_kly34")]
+
+[editable path="Source"]

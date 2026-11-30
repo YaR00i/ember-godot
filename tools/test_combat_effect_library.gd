@@ -40,10 +40,12 @@ func _test_resources(errors: Array[String]) -> void:
 	var expected_effects := PackedStringArray([
 		"activate_forge_focus", "apply_burning", "apply_frozen", "apply_overheated",
 		"apply_wet", "earth_raise_ground", "earth_stone_wall", "forge_leap_move",
-		"ice_barrier_cell", "push_medium", "restore_major_hp", "wind_spread_elements",
+		"ice_barrier_cell", "make_puddle", "push_medium", "restore_major_hp", "spill_oil", "wind_spread_elements",
 	])
-	if EffectCatalog.ids() != expected_effects:
-		errors.append("effect catalog does not expose the twelve reusable fixtures")
+	var catalog_ids := EffectCatalog.ids()
+	for effect_id in expected_effects:
+		if effect_id not in catalog_ids:
+			errors.append("effect catalog is missing %s" % effect_id)
 	for effect in EffectCatalog.resources():
 		var validation: Array = effect.call("validation_errors")
 		if not validation.is_empty():

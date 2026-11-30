@@ -7,10 +7,14 @@ const Generator = preload("res://addons/ember_import/ember_voxel_generator.gd")
 const Creation = preload("res://addons/ember_import/ember_voxel_tree_object_creation.gd")
 const VectorField = preload("res://addons/ember_import/ember_voxel_vector_field.gd")
 const TreePartField = preload("res://addons/ember_import/ember_tree_part_density_field.gd")
+const TreeBranchField = preload("res://addons/ember_import/ember_tree_branch_field.gd")
+const ArtworkShelf = preload("res://addons/ember_import/ember_tree_artwork_shelf.gd")
+const RecipeTabs = preload("res://addons/ember_import/ember_tree_recipe_tabs.gd")
 const BuildingPlan = preload("res://addons/ember_import/ember_building_plan_field.gd")
 const BuildingLayout = preload("res://addons/ember_import/ember_building_layout.gd")
 
 signal preview_changed(packed: PackedScene, source: EmberVoxelModelResource)
+signal tree_branch_selected(key: String)
 signal variant_created(prop: EmberVoxelProp)
 signal assets_changed(model_id: String)
 
@@ -33,9 +37,16 @@ var _source_id := ""
 var _building_plan:Control
 
 
-func _exit_tree() -> void:
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE or not is_instance_valid(history):
+		return
+	# Tree exit also occurs on reparenting. Keep Undo/Redo until actual disposal,
+	# and never synchronize UI while its child controls are being destroyed.
+	if history.version_changed.is_connected(_sync_controls):
+		history.version_changed.disconnect(_sync_controls)
 	history.clear_history()
 	history.free()
+	history = null
 
 
 func _ready() -> void:
@@ -68,6 +79,7 @@ func _ready() -> void:
 	_button(history_row, "Сбросить", discard)
 	_preview_button = _button(self, "Собрать предпросмотр", prepare)
 	_save_button = _button(self, "Сохранить вариацию и поставить", save_variant)
+	_save_button.theme_type_variation = &"WorkshopPrimaryButton"
 	_save_button.disabled = true
 	history.version_changed.connect(_sync_controls)
 
@@ -112,10 +124,14 @@ func open_source(source: EmberVoxelModelResource, next_context := {}) -> bool:
 		_info.text = "Трава сверху, земля и каменное основание. Толщина земли меняет долю камня.\nПредпросмотр точный; ручная лепка защищена до сохранения."
 		if int(recipe.parameters.get("shape",0))==3:
 			_info.text = "Цельный земляной выступ с травяной площадкой. Толщина земли меняет покрытие, не форму.\nСид и природная форма меняют силуэт; дальше можно лепить и красить в Canvas или3D."
+	if recipe.generator_id == Generator.BUSH and int(recipe.parameters.generation_version) == Generator.BushProvider.FOLIAGE_VOLUME_VERSION:
+		_info.text = "Выбери форму и настрой листву. Длина задаёт шаг модулей. Для стыковки используй одинаковую длину, ширину и высоту. Рецепт сохраняет рисунок дубовой листвы."
+	if recipe.generator_id == Generator.BUSH and int(recipe.parameters.generation_version) == Generator.BushProvider.LEAFY_VERSION:
+		_info.text = "Настрой форму, листья и ягоды. Ноль кистей даёт куст без плодов. Собери предпросмотр и сохрани вариацию."
 	if recipe.generator_id == Generator.BUILDING:
 		_info.text = "Размеры, этажи и крыша меняют форму дома. Цвета задают оформление.\nСоберите предпросмотр; исходник меняется только после сохранения."
 	if recipe.generator_id==Generator.LARGE_TREE and int(recipe.parameters.generation_version) in [21,22,23,24,25]:
-		_info.text="Количество ветвей и развилок меняет каркас. Цвет меняет оформление.\nПредпросмотр — только рецепт; ручная лепка не переносится. Исходник не изменится."
+		_info.text="Настрой дерево и собери предпросмотр. Ручная лепка в вариацию не переносится."
 	_rebuild_fields()
 	_preview_button.disabled = false
 	return true
@@ -129,31 +145,57 @@ func _rebuild_fields() -> void:
 		child.queue_free()
 	controls.clear()
 	var section := ""
+	var grouped := bool(recipe.parameters.get("painted_tree", false))
 	_syncing = true
 	for field in _editing_fields():
-		if str(field.group) != section:
+		var parent: Container = RecipeTabs.field_parent(_fields, field) if grouped else _fields
+		var field_type := str(field.get("type", "number"))
+		if not grouped and str(field.group) != section:
 			section = str(field.group)
 			var heading := Label.new()
 			heading.text = section.to_upper()
 			_fields.add_child(heading)
-		var label := Label.new()
-		label.text = field.label
-		_fields.add_child(label)
+		if field_type != "tree_artwork":
+			if grouped and field_type not in ["tree_parts", "tree_branch_edits"]:
+				var row := HBoxContainer.new()
+				parent.add_child(row)
+				parent = row
+			var label := Label.new()
+			label.text = field.label
+			label.tooltip_text = field.label
+			if parent is HBoxContainer:
+				label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			parent.add_child(label)
 		if str(field.get("type", "number")) == "tree_parts":
 			var part:=TreePartField.new();part.configure(recipe.parameters,recipe.seed)
-			part.value_changed.connect(set_tree_part_density);_fields.add_child(part);controls[field.key]=part
+			part.value_changed.connect(set_tree_part_density);parent.add_child(part);controls[field.key]=part
+		elif str(field.get("type", "")) == "tree_branch_edits":
+			var branch := TreeBranchField.new()
+			parent.add_child(branch)
+			branch.configure(recipe.parameters, recipe.seed)
+			branch.edits_changed.connect(set_tree_branch_edits)
+			branch.branch_selected.connect(func(key: String): tree_branch_selected.emit(key))
+			controls[field.key] = branch
+		elif str(field.get("type", "")) == "tree_artwork":
+			var shelf := ArtworkShelf.new()
+			shelf.leaves = field.key == "tree_leaf_atlas"
+			ArtworkShelf.add_to_tabs(parent, shelf, shelf.leaves)
+			shelf.configure(recipe.parameters)
+			shelf.artwork_selected.connect(func(value: Variant): set_parameter(field.key, value))
+			controls[field.key] = shelf
 		elif str(field.get("type", "number")) == "vector3i":
 			var vector := VectorField.new()
 			vector.setup(int(field.min), int(field.max))
 			vector.set_vector_value(recipe.parameters[field.key])
 			vector.value_changed.connect(func(value: Vector3i): set_parameter(field.key, value))
-			_fields.add_child(vector)
+			parent.add_child(vector)
 			controls[field.key] = vector
 		elif str(field.get("type", "number")) == "bool":
 			var toggle := CheckButton.new()
 			toggle.button_pressed = bool(recipe.parameters[field.key])
 			toggle.toggled.connect(func(value: bool): set_parameter(field.key, value))
-			_fields.add_child(toggle)
+			parent.add_child(toggle)
 			controls[field.key] = toggle
 		elif field.has("options"):
 			var option := OptionButton.new()
@@ -161,7 +203,11 @@ func _rebuild_fields() -> void:
 			option.select(field.values.find(recipe.parameters[field.key]) if field.has("values") else int(recipe.parameters[field.key]))
 			if field.key == "foliage_style" and recipe.generator_id == Generator.LARGE_TREE: option.set_item_disabled(2, not Generator.LargeTreeProvider.FoliagePattern.supports_style(recipe.parameters, 2))
 			option.item_selected.connect(func(value: int): set_parameter(field.key, field.values[value] if field.has("values") else value))
-			_fields.add_child(option)
+			if parent is HBoxContainer:
+				option.fit_to_longest_item = false
+				option.clip_text = true
+				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			parent.add_child(option)
 			controls[field.key] = option
 		elif str(field.get("type", "number")) == "color":
 			var picker := ColorPickerButton.new()
@@ -169,7 +215,9 @@ func _rebuild_fields() -> void:
 			picker.edit_alpha = false
 			picker.color = recipe.parameters[field.key]
 			picker.color_changed.connect(func(value: Color): set_parameter(field.key, value))
-			_fields.add_child(picker)
+			if parent is HBoxContainer:
+				picker.custom_minimum_size.x = 52
+			parent.add_child(picker)
 			controls[field.key] = picker
 		else:
 			var value := SpinBox.new()
@@ -180,7 +228,7 @@ func _rebuild_fields() -> void:
 				value.custom_arrow_step=value.step;value.step=0.001
 			value.value = recipe.parameters[field.key]
 			value.value_changed.connect(func(number: float): set_parameter(field.key, number if field.get("type","")=="float" else int(number)))
-			_fields.add_child(value)
+			parent.add_child(value)
 			controls[field.key] = value
 	_sync_rock_fields()
 	_syncing = false
@@ -243,8 +291,8 @@ func set_parameter(key: String, value: Variant) -> void:
 		var candidate=recipe.parameters.duplicate(true);candidate[key]=value
 		var errors=Generator.BuildingProvider.Layout.errors(recipe.structure,Generator.normalized_parameters(Generator.BUILDING,candidate))
 		if not errors.is_empty():_sync_controls();_info.text=errors[0];return
-	if recipe.parameters[key] == value and not (recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(recipe.parameters, key, value)) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(recipe.parameters, int(value))): return
 	var before: Variant = recipe.parameters[key]
+	if typeof(before) == typeof(value) and before == value and not (recipe.generator_id == Generator.ROCK and Generator.Rock.Surface.needs_vein_upgrade(recipe.parameters, key, value)) and not (key == "foliage_style" and Generator.LargeTreeProvider.FoliagePattern.needs_style_upgrade(recipe.parameters, int(value))): return
 	history.create_action("Параметр генератора: " + key)
 	history.add_do_method(_assign.bind(key, value))
 	history.add_undo_method(_assign.bind(key, before))
@@ -282,6 +330,31 @@ func set_tree_part_density(value: Dictionary,revision: String) -> void:
 	history.add_undo_method(_assign.bind("tree_leaf_revision",recipe.parameters.tree_leaf_revision));history.commit_action()
 
 
+func set_tree_branch_edits(edits: Dictionary, revision: String) -> void:
+	if _syncing or recipe == null:
+		return
+	history.create_action("Правка отдельной ветви")
+	for key in ["tree_branch_edits", "tree_branch_revision"]:
+		var value: Variant = edits if key == "tree_branch_edits" else revision
+		var previous: Variant = recipe.parameters.get(key, {} if key == "tree_branch_edits" else "")
+		history.add_do_method(_assign.bind(key, value))
+		history.add_undo_method(_assign.bind(key, previous))
+	history.commit_action()
+
+
+func selected_tree_branch() -> String:
+	var field: Control = controls.get("tree_branch_edits")
+	return field.selected_key() if field is TreeBranchField else ""
+
+
+func pick_tree_branch(camera: Camera3D, pixel: Vector2, mesh: MeshInstance3D) -> bool:
+	var field: Control = controls.get("tree_branch_edits")
+	if creation == null or not field is TreeBranchField or not field.select_from_view(camera, pixel, mesh, creation.source):
+		return false
+	RecipeTabs.show_branch(_fields)
+	return true
+
+
 func _sync_controls() -> void:
 	if recipe == null:
 		return
@@ -292,8 +365,10 @@ func _sync_controls() -> void:
 	if changed: _rebuild_fields()
 	_syncing = true
 	for key in controls:
-		if controls[key] is TreePartField:
+		if controls[key] is TreePartField or controls[key] is TreeBranchField:
 			controls[key].configure(recipe.parameters,recipe.seed)
+		elif controls[key] is ArtworkShelf:
+			controls[key].configure(recipe.parameters)
 		elif controls[key] is VectorField:
 			controls[key].set_vector_value(recipe.parameters[key])
 		elif controls[key] is ColorPickerButton:

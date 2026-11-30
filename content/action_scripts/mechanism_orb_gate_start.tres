@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "mechanism_orb_gate_start"
+document = {
+"id": "mechanism_orb_gate_start", "nameRu": "Начать испытание шара",
+"steps": [{"type": "set_flag", "flag": "mechanism_orb_gate_status", "value": "active"}]
+}

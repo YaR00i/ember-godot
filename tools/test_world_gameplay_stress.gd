@@ -504,7 +504,7 @@ func accept_world(scene:Node,anchor:Vector3)->void:
  progress.collision_types=collision_types
  progress.vegetation_size.foreground_budget_us=preparation.frame_budget_us()
  progress.comparison_scope="Expanded gameplay load; report measured wall times, no inherited performance PASS"
- map.set_runtime_shadow_lod_enabled(true);map.set_runtime_physics_activity_enabled(true)
+ map.set_runtime_physics_activity_enabled(true)
  for visual in population_visuals:visual._animation_full_rate=visual.important_character
  if run_mode=="cpu-hub":
   await wait_grass(scene,"crowd_live_ready")

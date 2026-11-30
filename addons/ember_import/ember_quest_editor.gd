@@ -14,6 +14,7 @@ var _status_flag: LineEdit
 var _title: LineEdit
 var _summary: TextEdit
 var _show_available: CheckBox
+var _explicit_start: CheckBox
 var _objectives: VBoxContainer
 var _validation: Label
 var _editor_layout: Dictionary = {}
@@ -73,6 +74,12 @@ func setup(
 	_show_available.tooltip_text = "Если выключено, запись появится только после установки флага статуса или выполнения первой цели."
 	_show_available.button_pressed = bool(document.get("showWhenAvailable", false))
 	add_child(_show_available)
+	_explicit_start = CheckBox.new()
+	_explicit_start.name = "QuestExplicitStart"
+	_explicit_start.text = "Начинать только через событие задания"
+	_explicit_start.tooltip_text = "События мира не активируют это задание до явного старта."
+	_explicit_start.button_pressed = bool(document.get("startExplicitly", false))
+	add_child(_explicit_start)
 	var heading := HBoxContainer.new()
 	add_child(heading)
 	var label := Label.new()
@@ -319,6 +326,7 @@ func _document() -> Dictionary:
 		"titleRu": _title.text,
 		"summaryRu": _summary.text,
 		"showWhenAvailable": _show_available.button_pressed,
+		"startExplicitly": _explicit_start.button_pressed,
 		"objectives": objectives,
 		"editorLayout": _editor_layout.duplicate(true),
 	})

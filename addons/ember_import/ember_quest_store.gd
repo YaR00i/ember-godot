@@ -181,6 +181,7 @@ static func normalized_document(raw: Dictionary) -> Dictionary:
 		"titleRu": str(raw.get("titleRu", "")).strip_edges(),
 		"summaryRu": str(raw.get("summaryRu", "")).strip_edges(),
 		"showWhenAvailable": bool(raw.get("showWhenAvailable", false)),
+		"startExplicitly": bool(raw.get("startExplicitly", false)),
 		"objectives": [],
 		"editorLayout": (
 			(raw_layout as Dictionary).duplicate(true)

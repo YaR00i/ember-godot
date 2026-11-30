@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Oak"]
+albedo_color = Color(0.52, 0.34, 0.22, 1)
+roughness = 0.83
+
+[sub_resource type="StandardMaterial3D" id="Edge"]
+albedo_color = Color(0.66, 0.46, 0.28, 1)
+roughness = 0.83
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.31, 0.25, 0.21, 1)
+roughness = 0.83
+
+[sub_resource type="BoxMesh" id="Board"]
+material = SubResource("Oak")
+size = Vector3(1.11, 0.06, 0.25)
+
+[sub_resource type="BoxMesh" id="Nosing"]
+material = SubResource("Edge")
+size = Vector3(1.12, 0.042, 0.025)
+
+[sub_resource type="BoxMesh" id="WallBracket"]
+material = SubResource("Iron")
+size = Vector3(0.049, 0.243, 0.022)
+
+[sub_resource type="BoxMesh" id="Strut"]
+material = SubResource("Oak")
+size = Vector3(0.041, 0.253, 0.037)
+
+[sub_resource type="BoxMesh" id="BraceTop"]
+material = SubResource("Iron")
+size = Vector3(0.05, 0.026, 0.22)
+
+[node name="OakBracketShelf" type="Node3D"]
+
+[node name="Board" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.104, 0.125)
+mesh = SubResource("Board")
+
+[node name="Nosing" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.11, 0.248)
+mesh = SubResource("Nosing")
+
+[node name="WallBracket" type="MeshInstance3D" parent="."]
+position = Vector3(-0.369, -0.042, 0.011)
+mesh = SubResource("WallBracket")
+
+[node name="WallBracket2" type="MeshInstance3D" parent="."]
+position = Vector3(0.369, -0.042, 0.011)
+mesh = SubResource("WallBracket")
+
+[node name="Strut" type="MeshInstance3D" parent="."]
+position = Vector3(-0.369, -0.009, 0.09)
+rotation = Vector3(0.78, 0, 0)
+mesh = SubResource("Strut")
+
+[node name="Strut2" type="MeshInstance3D" parent="."]
+position = Vector3(0.369, -0.009, 0.09)
+rotation = Vector3(0.78, 0, 0)
+mesh = SubResource("Strut")
+
+[node name="BraceTop" type="MeshInstance3D" parent="."]
+position = Vector3(-0.369, 0.061, 0.11)
+mesh = SubResource("BraceTop")
+
+[node name="BraceTop2" type="MeshInstance3D" parent="."]
+position = Vector3(0.369, 0.061, 0.11)
+mesh = SubResource("BraceTop")

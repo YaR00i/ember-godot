@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/street_market_stall/source.glb" id="1_tc14f"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_6ny6y"]
+size = Vector3(2.0405, 1.0651376, 1.1784928)
+
+[node name="StreetMarketStall" type="Node3D" unique_id=1800624369]
+
+[node name="Model" type="Node3D" parent="." unique_id=1719701899 instance=ExtResource("1_tc14f")]
+transform = Transform3D(1.3520408, 0, 0, 0, 1.3520408, 0, 0, 0, 1.3520408, 0, -2.2564615e-08, 0)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=1999320351]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=282816999]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5325688, 0)
+shape = SubResource("BoxShape3D_6ny6y")

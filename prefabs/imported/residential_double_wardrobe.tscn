@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_double_wardrobe/source.glb" id="1_4p6jq"]
+
+[node name="residential_double_wardrobe" type="Node3D" unique_id=1709658744]
+metadata/ember_import_source = "res://content/mesh_models/residential_double_wardrobe/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "wardrobe",
+"title": "Двустворчатый гардероб"
+}
+
+[node name="Source" parent="." unique_id=1362493328 instance=ExtResource("1_4p6jq")]
+
+[editable path="Source"]

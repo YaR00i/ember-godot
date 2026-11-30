@@ -1,0 +1,26 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Решётка с запретной плитой"
+document = {
+"nodes": [
+{"id": "left", "kind": "plate", "label": "Левая плита", "position": Vector2(40, 40)},
+{"id": "right", "kind": "plate", "label": "Правая плита", "position": Vector2(40, 200)},
+{"id": "wrong", "kind": "plate", "label": "Запретная плита", "position": Vector2(40, 360)},
+{"id": "both", "kind": "all", "label": "Обе плиты нажаты", "position": Vector2(350, 40)},
+{"id": "free", "kind": "not", "label": "Запретная свободна", "position": Vector2(350, 360)},
+{"id": "safe", "kind": "all", "label": "Можно открыть", "position": Vector2(660, 160)},
+{"id": "gate", "kind": "door", "label": "Решётка", "start_closed": true, "position": Vector2(970, 160)}
+],
+"links": [
+{"from": "left", "to": "both", "port": 0},
+{"from": "right", "to": "both", "port": 1},
+{"from": "wrong", "to": "free", "port": 0},
+{"from": "both", "to": "safe", "port": 0},
+{"from": "free", "to": "safe", "port": 1},
+{"from": "safe", "to": "gate", "port": 0}
+]
+}

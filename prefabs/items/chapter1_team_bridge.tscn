@@ -1,0 +1,164 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_mechanism_circuit.gd" id="circuit"]
+[ext_resource type="Script" path="res://scripts/ember_mechanism_component.gd" id="component"]
+
+[sub_resource type="StandardMaterial3D" id="stone"]
+albedo_color = Color(0.32, 0.39, 0.40, 1)
+
+[sub_resource type="StandardMaterial3D" id="bridge"]
+albedo_color = Color(0.52, 0.36, 0.22, 1)
+roughness = 0.88
+
+[sub_resource type="BoxMesh" id="wall_mesh"]
+material = SubResource("stone")
+size = Vector3(208, 40, 36)
+
+[sub_resource type="BoxShape3D" id="wall_shape"]
+size = Vector3(208, 40, 36)
+
+[sub_resource type="BoxMesh" id="slat_mesh"]
+material = SubResource("bridge")
+size = Vector3(30.8, 7.4, 1.5)
+
+[sub_resource type="BoxShape3D" id="deck_shape"]
+size = Vector3(32, 40, 2)
+
+[sub_resource type="BoxMesh" id="lever_mesh"]
+size = Vector3(6, 12, 6)
+
+[sub_resource type="BoxShape3D" id="recovery_shape"]
+size = Vector3(464, 172, 316)
+
+[node name="TideTeamBridge" type="Node3D"]
+script = ExtResource("circuit")
+circuit_id = "tide_bridge"
+links = Array[Dictionary]([{"from": "inside", "to": "secured", "port": 0}, {"from": "outside", "to": "either", "port": 0}, {"from": "secured", "to": "either", "port": 1}, {"from": "either", "to": "bridge", "port": 0}])
+
+[node name="LeftWall" type="StaticBody3D" parent="."]
+position = Vector3(-120, 20, 0)
+collision_mask = 0
+[node name="Visual" type="MeshInstance3D" parent="LeftWall"]
+mesh = SubResource("wall_mesh")
+[node name="Shape" type="CollisionShape3D" parent="LeftWall"]
+shape = SubResource("wall_shape")
+
+[node name="RightWall" type="StaticBody3D" parent="."]
+position = Vector3(120, 20, 0)
+collision_mask = 0
+[node name="Visual" type="MeshInstance3D" parent="RightWall"]
+mesh = SubResource("wall_mesh")
+[node name="Shape" type="CollisionShape3D" parent="RightWall"]
+shape = SubResource("wall_shape")
+
+[node name="Drawbridge" type="AnimatableBody3D" parent="."]
+position = Vector3(0, 0.3, 20)
+collision_mask = 0
+sync_to_physics = false
+
+[node name="Shape" type="CollisionShape3D" parent="Drawbridge"]
+position = Vector3(0, 20, 0)
+shape = SubResource("deck_shape")
+
+[node name="Plank1" type="MeshInstance3D" parent="Drawbridge"]
+position = Vector3(0, 4, 0)
+mesh = SubResource("slat_mesh")
+
+[node name="Plank2" type="MeshInstance3D" parent="Drawbridge"]
+position = Vector3(0, 12, 0)
+mesh = SubResource("slat_mesh")
+
+[node name="Plank3" type="MeshInstance3D" parent="Drawbridge"]
+position = Vector3(0, 20, 0)
+mesh = SubResource("slat_mesh")
+
+[node name="Plank4" type="MeshInstance3D" parent="Drawbridge"]
+position = Vector3(0, 28, 0)
+mesh = SubResource("slat_mesh")
+
+[node name="Plank5" type="MeshInstance3D" parent="Drawbridge"]
+position = Vector3(0, 36, 0)
+mesh = SubResource("slat_mesh")
+
+[node name="BridgeDown" type="Marker3D" parent="."]
+position = Vector3(0, 0.3, 20)
+rotation = Vector3(-1.5707963, 0, 0)
+
+[node name="OutsideLever" type="Node3D" parent="."]
+position = Vector3(0, 0, 31)
+[node name="Visual" type="MeshInstance3D" parent="OutsideLever"]
+position = Vector3(-5, 6, 0)
+mesh = SubResource("lever_mesh")
+[node name="Label" type="Label3D" parent="OutsideLever"]
+position = Vector3(0, 26, 0)
+text = "Мост · переключись на Миру (Tab)"
+billboard = 1
+pixel_size = 0.1
+
+[node name="InsideLever" type="Node3D" parent="."]
+position = Vector3(0, 0, -34)
+[node name="Visual" type="MeshInstance3D" parent="InsideLever"]
+position = Vector3(5, 6, 0)
+mesh = SubResource("lever_mesh")
+[node name="Label" type="Label3D" parent="InsideLever"]
+position = Vector3(0, 26, 0)
+text = "Закрепление моста"
+billboard = 1
+pixel_size = 0.1
+
+[node name="RecoveryZone" type="Area3D" parent="."]
+position = Vector3(0, 0, -131)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="RecoveryZone"]
+shape = SubResource("recovery_shape")
+
+[node name="SafeStart" type="Marker3D" parent="."]
+position = Vector3(0, 0, 44)
+
+[node name="Outside" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "outside"
+label = "Кай, удержи мост"
+kind = "lever"
+target_path = NodePath("../OutsideLever")
+companion_hero_id = "protagonist"
+companion_latch_id = "secured"
+companion_recovery_area_path = NodePath("../RecoveryZone")
+companion_recovery_start_path = NodePath("../SafeStart")
+metadata/graph_position = Vector2(0, 0)
+
+[node name="Inside" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "inside"
+label = "Зафиксировать мост"
+kind = "lever"
+target_path = NodePath("../InsideLever")
+metadata/graph_position = Vector2(0, 156)
+
+[node name="Secured" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "secured"
+label = "Мост закреплён"
+kind = "latch"
+metadata/graph_position = Vector2(248, 156)
+
+[node name="Either" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "either"
+label = "Мост опущен"
+kind = "any"
+metadata/graph_position = Vector2(496, 0)
+
+[node name="Bridge" type="Node" parent="."]
+script = ExtResource("component")
+component_id = "bridge"
+label = "Поворот моста"
+kind = "drive"
+target_path = NodePath("../Drawbridge")
+stop_path = NodePath("../BridgeDown")
+move_seconds = 0.85
+metadata/graph_position = Vector2(744, 0)

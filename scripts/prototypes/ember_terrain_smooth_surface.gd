@@ -101,7 +101,7 @@ class FieldJob extends RefCounted:
 			if not Rect2i(key*64,Vector2i(64,64)).intersects(_bounds.grow(HALO)):continue
 			var bytes: PackedByteArray=_rules[key]
 			for code in bytes:
-				if code>0 and code<=64:radii[(code-1)/32+1]=true
+				if code>0 and code<=64:radii[int(float((code-1))/32)+1]=true
 		for radius: int in radii:
 			var job:=FieldJob.new(_source,_bounds,_pass_limit,{"radius_cells":radius},false)
 			while not job.finished:job.step(1000000)
@@ -117,7 +117,7 @@ class FieldJob extends RefCounted:
 						if code==0:total+=variants[3][i]
 						elif code>=128:total+=lerpf(variants[3][i],_original[i],float(code-127)/128.0)
 						else:
-							var radius: int=(code-1)/32+1
+							var radius: int=int(float((code-1))/32)+1
 							total+=lerpf(_original[i],variants[radius][i],float((code-1)%32)/31.0)
 				_heights[i]=total*0.25
 
@@ -229,8 +229,8 @@ static func anomaly_mesh_target(mesh: ArrayMesh,data: Dictionary) -> Array:
 
 static func contact_cell(source,point:Vector3,surface_normal:Vector3,search_radius:=1) -> Vector2i:
 	var inward:=Vector3(surface_normal.x,0,surface_normal.z)
-	var sample:=point-inward.normalized()*0.51 if surface_normal.y<0.8 else point
-	var cell:=Vector2i(clampi(floori(sample.x),0,source.width-1),clampi(floori(sample.z),0,source.depth-1))
+	var sample_point:=point-inward.normalized()*0.51 if surface_normal.y<0.8 else point
+	var cell:=Vector2i(clampi(floori(sample_point.x),0,source.width-1),clampi(floori(sample_point.z),0,source.depth-1))
 	if surface_normal.y>=0.8:return cell
 	if source.has_column(cell.x,cell.y) and source.column_value("heights",source.column_index(cell.x,cell.y))+source.origin_y>point.y:return cell
 	if search_radius>1:
@@ -403,23 +403,23 @@ static func prepare_render_upload(input:Array,detail:Dictionary,cancelled:=Calla
 	var tool:=SurfaceTool.new();tool.create_from_arrays(input);tool.index()
 	var arrays:=tool.commit_to_arrays()
 	if cancelled.is_valid() and cancelled.call():return {}
-	var remap:PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
-	if remap.size()!=input[Mesh.ARRAY_VERTEX].size() or arrays[Mesh.ARRAY_VERTEX].size()>=input[Mesh.ARRAY_VERTEX].size():return original
-	var mapped:=detail.duplicate();var base:=remap.duplicate() if indices.is_empty() else indices.duplicate()
+	var index_remap:PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+	if index_remap.size()!=input[Mesh.ARRAY_VERTEX].size() or arrays[Mesh.ARRAY_VERTEX].size()>=input[Mesh.ARRAY_VERTEX].size():return original
+	var mapped:=detail.duplicate();var base:=index_remap.duplicate() if indices.is_empty() else indices.duplicate()
 	if not indices.is_empty():
-		for i in base.size():base[i]=remap[base[i]]
+		for i in base.size():base[i]=index_remap[base[i]]
 	mapped.indices=base
 	var lods:Dictionary={}
 	for error in detail.get("lods",{}):
 		if cancelled.is_valid() and cancelled.call():return {}
 		var level:PackedInt32Array=detail.lods[error].duplicate()
-		for i in level.size():level[i]=remap[level[i]]
+		for i in level.size():level[i]=index_remap[level[i]]
 		lods[error]=level
 	mapped.lods=lods
 	return {"arrays":arrays,"detail":mapped}
 
 
-static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fastpath:=true,prepared_field: Dictionary={},capture_layout:=false,cancelled:=Callable(),far_stride:=1) -> Dictionary:
+static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fastpath:=true,prepared_field: Dictionary={},capture_layout:=false,cancelled:=Callable(),_far_stride:=1,prepare_lods:=true) -> Dictionary:
 	# Explicit studies may supply an already derived field. Render, collision
 	# and returned floor data still consume this single set of heights.
 	if cancelled.is_valid() and cancelled.call():return {}
@@ -476,7 +476,7 @@ static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fa
 	arrays[Mesh.ARRAY_VERTEX]=points;arrays[Mesh.ARRAY_NORMAL]=normals;arrays[Mesh.ARRAY_COLOR]=colors
 	arrays[Mesh.ARRAY_TEX_UV]=uv;arrays[Mesh.ARRAY_TEX_UV2]=uv2
 	var result: Dictionary={"arrays":arrays,"collision_faces":points,"smooth_field":data}
-	result.render_detail=render_detail(arrays,bounds,data,cancelled,not blend_materials)
+	result.render_detail=render_detail(arrays,bounds,data,cancelled,not blend_materials) if prepare_lods else {}
 	if cancelled.is_valid() and cancelled.call():return {}
 	if capture_layout:
 		var render_points:PackedVector3Array=result.arrays[Mesh.ARRAY_VERTEX]
@@ -495,7 +495,7 @@ static func build_arrays(source,bounds: Rect2i,blend_materials:=false,uniform_fa
 ## ImporterMesh/meshoptimizer preserves native mesh/material boundaries. Its
 ## error also includes normal/pigment importance. Calibrate it upward with the
 ## actual vertical error against the canonical piecewise-linear fine surface.
-static func render_detail(input:Array,bounds:Rect2i,field:Dictionary,cancelled:=Callable(),uniform_palette_lod:=false)->Dictionary:
+static func render_detail(input:Array,bounds:Rect2i,surface_field:Dictionary,cancelled:=Callable(),uniform_palette_lod:=false)->Dictionary:
 	var start:=Time.get_ticks_usec()
 	var result:Dictionary={"indices":PackedInt32Array(),"lods":{},"base_triangles":input[0].size()/3,"planar":false}
 	var analysis:=_render_uniform_palette_input(input) if uniform_palette_lod else input
@@ -511,7 +511,7 @@ static func render_detail(input:Array,bounds:Rect2i,field:Dictionary,cancelled:=
 		if cancelled.is_valid() and cancelled.call():return {}
 		var lod:=importer.get_surface_lod_indices(0,level)
 		if not _render_palette_ids_valid(arrays,lod):continue
-		var measured:=_render_height_error(input[0],lod,bounds,field) if not field.is_empty() else 0.0
+		var measured:=_render_height_error(input[0],lod,bounds,surface_field) if not surface_field.is_empty() else 0.0
 		var error:=maxf(measured+0.00001,maxf(0.000001,importer.get_surface_lod_size(0,level)))
 		result.lods[error]=lod
 	if not result.lods.is_empty():result.indices=indices
@@ -561,8 +561,8 @@ static func _render_fine_height(heights:PackedFloat32Array,width:int,start:Vecto
 	var cx:=floori(x);var cz:=floori(z);var fx:=x-cx;var fz:=z-cz;var i:=(cz-start.y)*width+cx-start.x
 	if fx+fz<=1.0:return heights[i]+(heights[i+1]-heights[i])*fx+(heights[i+width]-heights[i])*fz
 	return heights[i+width+1]+(heights[i+width]-heights[i+width+1])*(1-fx)+(heights[i+1]-heights[i+width+1])*(1-fz)
-static func _render_height_error(points:PackedVector3Array,indices:PackedInt32Array,bounds:Rect2i,field:Dictionary)->float:
-	var heights:PackedFloat32Array=field.heights;var width:int=field.size.x;var start:Vector2i=field.start;var largest:=0.0
+static func _render_height_error(points:PackedVector3Array,indices:PackedInt32Array,_bounds:Rect2i,surface_field:Dictionary)->float:
+	var heights:PackedFloat32Array=surface_field.heights;var width:int=surface_field.size.x;var start:Vector2i=surface_field.start;var largest:=0.0
 	for i in range(0,indices.size(),3):
 		var a:=points[indices[i]];var b:=points[indices[i+1]];var c:=points[indices[i+2]]
 		var bx:=b.x-a.x;var bz:=b.z-a.z;var cx:=c.x-a.x;var cz:=c.z-a.z;var den:=bx*cz-bz*cx

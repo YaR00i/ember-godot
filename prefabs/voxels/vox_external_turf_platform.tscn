@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://hekrj0rp6ra6"]
+
+[ext_resource type="Script" path="res://scripts/ember_voxel_prop.gd" id="1_qha23"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/turf_platform/prepared/e628f65a45676c02/voxel-boundary.res" id="2_woiir"]
+[ext_resource type="Shape3D" path="res://content/mesh_models/turf_platform/prepared/e628f65a45676c02/collision.res" id="3_5b7km"]
+
+[node name="vox_external_turf_platform" type="Node3D" unique_id=1466068889]
+script = ExtResource("1_qha23")
+model_id = "vox_external_turf_platform"
+moss_mask = PackedByteArray()
+metadata/ember_solid_source = true
+metadata/ember_external_source = true
+metadata/ember_source_signature = "beb9546ace595c5fe6172527ef0bc6368e76ec62dc253435893d77c173fbb6b7"
+
+[node name="Mesh" type="MeshInstance3D" parent="." unique_id=1859278159]
+transform = Transform3D(16, 0, 0, 0, 16, 0, 0, 0, 16, -40, 0, -32)
+mesh = ExtResource("2_woiir")
+metadata/ember_block_position = Vector3(-2.5, 0, -2)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=1328339394]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=609347298]
+transform = Transform3D(16, 0, 0, 0, 16, 0, 0, 0, 16, -40, 0, -32)
+shape = ExtResource("3_5b7km")
+metadata/ember_block_position = Vector3(-2.5, 0, -2)

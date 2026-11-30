@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "seed": 20261107,
+  "side_m": 576,
+  "city": {"origin_m": [216, 216], "columns": 10, "rows": 8, "lot_pitch_m": 12},
+  "grass_density_m2": 64,
+  "flower_density_m2": 10,
+  "patch_size_m": 4,
+  "npc_count": 32,
+  "important_characters": 8,
+  "biomes": [
+    {"id": "forest", "bounds_m": [72, 216, 120, 144]},
+    {"id": "meadow", "bounds_m": [216, 348, 144, 144]},
+    {"id": "snow_rock", "bounds_m": [384, 216, 120, 144]},
+    {"id": "lake", "bounds_m": [216, 96, 144, 96]}
+  ],
+  "sample_seconds": 3.0,
+  "settle_seconds": 1.5,
+  "draw_distances_m": [64, 128, 256, 512],
+  "notes": "One data-driven disposable fixture; full production grass density and real rigs. No author map writes."
+}

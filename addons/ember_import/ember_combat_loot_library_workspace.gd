@@ -19,6 +19,38 @@ var _list: ItemList
 var _summary: Label
 var _editor: VBoxContainer
 var _selected_id := ""
+var _library: VBoxContainer
+var _detail_scroll: ScrollContainer
+var _compact_pages: TabContainer
+var _compact_page_index := 0
+var _layout_queued := false
+
+
+func _ready() -> void:
+	resized.connect(_queue_library_layout)
+	visibility_changed.connect(_queue_library_layout)
+	get_viewport().size_changed.connect(_queue_library_layout)
+	_queue_library_layout()
+
+
+func _queue_library_layout() -> void:
+	if _layout_queued: return
+	_layout_queued = true; _fit_library_layout.call_deferred()
+
+
+func _fit_library_layout() -> void:
+	_layout_queued = false
+	if _compact_pages == null or not is_inside_tree(): return
+	var room := size.min((get_viewport_rect().end - global_position).max(Vector2.ZERO))
+	var compact := room.x < 1100
+	if _compact_pages.get_child_count() == 2: _compact_page_index = _compact_pages.current_tab
+	var panels_parent: Node = _compact_pages if compact else self
+	for panel in [_library, _detail_scroll]:
+		if panel.get_parent() != panels_parent: panel.reparent(panels_parent)
+	_compact_pages.visible = compact
+	if compact:
+		_compact_pages.set_tab_title(0, "Каталог"); _compact_pages.set_tab_title(1, "Таблица")
+		_compact_pages.current_tab = clampi(_compact_page_index, 0, 1)
 
 
 func setup(editor_interface: EditorInterface, undo_redo: Object = null) -> void:
@@ -31,6 +63,7 @@ func setup(editor_interface: EditorInterface, undo_redo: Object = null) -> void:
 	if get_child_count() == 0:
 		_build()
 	refresh()
+	_queue_library_layout()
 
 
 func refresh(preferred_id := "") -> void:
@@ -53,6 +86,7 @@ func select_table(table_id: String) -> void:
 
 func _build() -> void:
 	var library := VBoxContainer.new()
+	_library = library
 	library.name = "CombatLootLibrary"
 	library.custom_minimum_size.x = 360
 	library.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -95,6 +129,7 @@ func _build() -> void:
 	hint.add_theme_font_size_override("font_size", 12)
 	library.add_child(hint)
 	var scroll := ScrollContainer.new()
+	_detail_scroll = scroll
 	scroll.name = "CombatLootLibraryEditorScroll"
 	scroll.custom_minimum_size.x = 620
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -106,6 +141,10 @@ func _build() -> void:
 	_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_editor.add_theme_constant_override("separation", 8)
 	scroll.add_child(_editor)
+	_compact_pages = TabContainer.new(); _compact_pages.name = "CombatLootCompactPages"
+	_compact_pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_compact_pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_compact_pages.hide(); add_child(_compact_pages)
 
 
 func _refresh_list() -> void:
@@ -167,6 +206,8 @@ func _on_item_selected(index: int) -> void:
 		return
 	_selected_id = next_id
 	_show_selected()
+	if _compact_pages.visible:
+		_compact_pages.current_tab = 1; _compact_page_index = 1
 	table_selected.emit(_selected_id)
 
 

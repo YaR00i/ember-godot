@@ -18,6 +18,11 @@ static var _diagnostics: Dictionary = {}
 static var _diagnostic_records: Dictionary = {}
 static var _diagnostics_mutex := Mutex.new()
 
+static func reset_diagnostics()->void:
+	_diagnostics_mutex.lock()
+	_diagnostics.clear();_diagnostic_records.clear()
+	_diagnostics_mutex.unlock()
+
 static func diagnostics_snapshot() -> Dictionary:
 	_diagnostics_mutex.lock()
 	var result := _diagnostics.duplicate(true)

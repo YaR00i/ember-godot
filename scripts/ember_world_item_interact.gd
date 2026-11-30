@@ -3,7 +3,7 @@ extends "res://scripts/ember_interact.gd"
 
 func distance_to_world(world: Vector3) -> float:
 	var body := get_parent()
-	if body.is_heavy_crate():
+	if body.is_heavy_crate() or body.has_attached_rope():
 		var box: CollisionShape3D = body.crate_box()
 		if box != null:
 			var half: Vector3 = box.shape.size * 0.5
@@ -28,6 +28,6 @@ func refresh_runtime_binding() -> void:
 	collision_layer = 0
 	collision_mask = 0
 	var body := get_parent()
-	if body.progress_state != null and body.is_item_available() and int(body.progress_state.world_items.get(body.pickup_id,{"count":1}).get("count",0)) > 0:
+	if body.progress_state != null and body.can_pick_up() and body.is_item_available() and int(body.progress_state.world_items.get(body.pickup_id,{"count":1}).get("count",0)) > 0:
 		add_to_group("ember_interact")
 	else: remove_from_group("ember_interact")

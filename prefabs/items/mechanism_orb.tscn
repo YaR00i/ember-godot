@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_parameter_orb.gd" id="1"]
+
+[sub_resource type="SphereMesh" id="orb"]
+radius = 0.23
+height = 0.46
+radial_segments = 16
+rings = 8
+
+[node name="ШарМеханизма" type="MeshInstance3D"]
+mesh = SubResource("orb")
+script = ExtResource("1")

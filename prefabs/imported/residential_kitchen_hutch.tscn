@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_kitchen_hutch/source.glb" id="1_4p027"]
+
+[node name="residential_kitchen_hutch" type="Node3D" unique_id=3370821]
+metadata/ember_import_source = "res://content/mesh_models/residential_kitchen_hutch/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "sideboard",
+"title": "Кухонный буфет"
+}
+
+[node name="Source" parent="." unique_id=1555717811 instance=ExtResource("1_4p027")]
+
+[editable path="Source"]

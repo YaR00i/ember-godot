@@ -5,6 +5,7 @@ signal component_chosen(circuit: Node3D, id: String)
 signal logic_requested(circuit: Node3D, kind: String, source_id: String, world_position: Vector3)
 ## Editor-only projection of the existing circuit. No wire nodes enter the scene.
 const Model = preload("res://scripts/ember_mechanism_graph.gd")
+const Groups = preload("res://scripts/ember_mechanism_groups.gd")
 var active := false
 var _scene: Node
 var _actions: RefCounted
@@ -26,6 +27,7 @@ var _role_scene: WeakRef
 var _role_message: Label
 var _capture_click := false
 var _inspector_mode := false
+var docked_graph := false
 var _show_ports := true
 var _logic_popup: PopupMenu
 var _pending_circuit: WeakRef
@@ -49,7 +51,7 @@ func setup(actions: RefCounted, redraw: Callable, properties: Callable, selectio
 	_toggle.toggled.connect(func(on):
 		_cancel_drag()
 		_cancel_logic_menu()
-		active = on and _show_ports; _draft = ""; _camera = null; _capture_click = false
+		active = on and _show_ports and not docked_graph; _draft = ""; _camera = null; _capture_click = false
 		refresh_circuits()
 		_picker.visible = on and (not _inspector_mode or _picker.item_count > 0)
 		_request()
@@ -85,7 +87,7 @@ func is_editing() -> bool:
 func set_ports_visible(on: bool) -> void:
 	_cancel_drag()
 	_cancel_logic_menu()
-	_show_ports = on; active = is_editing() and on; _draft = ""; _request()
+	_show_ports = on; active = is_editing() and on and not docked_graph; _draft = ""; _request()
 
 func set_scene(scene: Node) -> void:
 	if _scene == scene and is_instance_valid(_scene): return
@@ -115,6 +117,8 @@ func open_role_dialog(target: Node3D) -> void:
 		_role.add_item("Лампа · меш или источник света"); _role.set_item_metadata(1, "lamp")
 		_role.add_item("Дверь · тело и зона прохода автоматически"); _role.set_item_metadata(2, "door")
 		_role.add_item("Нажимная плита · датчик автоматически"); _role.set_item_metadata(3, "plate")
+		_role.add_item("Мишень · попадание снаряда"); _role.set_item_metadata(4, "shot_target")
+		_role.add_item("Датчик присутствия"); _role.set_item_metadata(5, "presence")
 		column.add_child(_role)
 		_role_circuit = OptionButton.new(); _role_circuit.name = "ObjectMechanismCircuit"; _role_circuit.clip_text = true; column.add_child(_role_circuit)
 		var hint := Label.new(); hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -170,6 +174,31 @@ func circuit() -> Node3D:
 	if not is_instance_valid(_scene) or not (_scene == node or _scene.is_ancestor_of(node)): return null
 	return node
 
+func focused_target() -> Node3D:
+	var current := circuit()
+	if current == null or _selected.is_empty():
+		return null
+	var component: Node = current.component(_selected)
+	return component.binding(component.target_path) as Node3D if component != null else null
+
+func request_overlay() -> void:
+	_request()
+
+func draw_focused_object(overlay: Control, camera: Camera3D) -> void:
+	var target := focused_target()
+	if target == null or not is_instance_valid(camera):
+		return
+	if target is Area3D:
+		_draw_presence_bounds(overlay, target, camera)
+	var anchor := target.global_position
+	if camera.is_position_behind(anchor):
+		return
+	var pixel := camera.unproject_position(anchor)
+	if not Rect2(Vector2(8, 8), overlay.size - Vector2(16, 16)).has_point(pixel):
+		return
+	overlay.draw_circle(pixel, 6, Color(0.04, 0.10, 0.14, 0.88))
+	overlay.draw_arc(pixel, 6, 0, TAU, 20, Color("8adfca"), 2, true)
+
 func _request() -> void:
 	if _redraw.is_valid(): _redraw.call()
 
@@ -184,13 +213,18 @@ func ports(camera: Camera3D) -> Array[Dictionary]:
 	var rows := maxi(1, int((viewport_size.y - 100) / 94))
 	for row in root.snapshot().nodes:
 		var target := root.get_node_or_null(NodePath(str(row.target))) as Node3D if not str(row.target).is_empty() else null
-		var logical: bool = str(row.kind) in ["all", "any", "not", "hold", "latch"]
+		var logical: bool = str(row.kind) in Model.LOGIC_KINDS
 		var placed: bool = logical and row.has("world_position")
 		var dragging: bool = _drag_id == str(row.id) and _drag_root != null and _drag_root.get_ref() == root and _drag_moved
 		var world := root.to_global(Vector3(-35 + index * 30, 55, 0))
 		if target != null:
 			world = target.global_position + Vector3.UP * 12
-			if target is MeshInstance3D and target.mesh:
+			if str(row.kind) == "socket":
+				world = target.global_position
+			elif str(row.kind) in ["shot_target", "presence"]:
+				var shape := target.get_node_or_null("Shape") as CollisionShape3D
+				if shape != null: world = shape.global_position
+			elif target is MeshInstance3D and target.mesh:
 				var bounds: AABB = target.mesh.get_aabb()
 				world = target.to_global(bounds.get_center() + Vector3.UP * bounds.size.y * 0.5) + Vector3.UP * 4
 		else:
@@ -212,11 +246,11 @@ func ports(camera: Camera3D) -> Array[Dictionary]:
 		if best_distance == INF and not (_inspector_mode and (placed or dragging)): continue
 		if _inspector_mode and (placed or dragging): center = anchor - Vector2(0, 28)
 		occupied.append(center)
-		var count := Model.inputs(str(row.kind))
+		var count := Model.inputs(str(row.kind), row)
 		for port in count:
 			result.append({"id":str(row.id), "port":port, "output":false,
 				"at":center + Vector2(-74, 28 + port * (32 if _inspector_mode else 22)), "center":center,
-				"anchor":anchor, "world":world, "label":str(row.label), "kind":str(row.kind)})
+				"anchor":anchor, "world":world, "label":str(row.label), "kind":str(row.kind), "inputs":count})
 		if Model.output(str(row.kind)):
 			result.append({"id":str(row.id), "port":0, "output":true,
 				"at":center + Vector2(74, 28), "center":center,
@@ -266,7 +300,7 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 					var rectangle := Rect2(candidate.at + Vector2(-146 if candidate.output else 12, -14), Vector2(134, 28)) if _inspector_mode else Rect2(candidate.center + Vector2(-82, -16), Vector2(164, 82))
 					if rectangle.has_point(event.position):
 						_selected = candidate.id; _capture_click = true
-						if _inspector_mode and str(candidate.kind) in ["all", "any", "not", "hold", "latch"]:
+						if _inspector_mode and str(candidate.kind) in Model.LOGIC_KINDS:
 							_drag_root = weakref(circuit()); _drag_id = str(candidate.id); _drag_start = event.position
 							_drag_depth = maxf(0.5, -camera.to_local(candidate.world).z)
 							_drag_origin = camera.project_position(candidate.center + Vector2(0,28), _drag_depth)
@@ -307,7 +341,7 @@ func _refresh_feedback() -> void:
 	if root == null or _draft.is_empty(): return
 	var document: Dictionary = root.snapshot()
 	for row in document.nodes:
-		for port in Model.inputs(str(row.kind)):
+		for port in Model.inputs(str(row.kind), row):
 			var candidate := document.duplicate(true)
 			candidate.links.append({"from":_draft, "to":str(row.id), "port":port})
 			var errors := Model.errors(candidate)
@@ -329,7 +363,7 @@ func open_logic_menu(camera: Camera3D, at: Vector2) -> bool:
 	if not is_instance_valid(_logic_popup):
 		_logic_popup = PopupMenu.new(); _logic_popup.name = "MechanismWireAdd"
 		_logic_popup.max_size = Vector2i(360, 340); add_child(_logic_popup)
-		for kind in ["all", "any", "not", "hold", "latch"]:
+		for kind in Model.LOGIC_KINDS:
 			_logic_popup.add_item(str(Model.LABELS[kind])); _logic_popup.set_item_metadata(_logic_popup.item_count - 1, kind)
 		_logic_popup.id_pressed.connect(_choose_logic)
 		# PopupMenu hides before id_pressed. Let the selection consume its draft first.
@@ -376,13 +410,30 @@ func use_port(point: Dictionary, remove := false) -> void:
 		for i in range(doc.links.size() - 1, -1, -1):
 			if str(doc.links[i].to) == str(point.id) and int(doc.links[i].port) == int(point.port): doc.links.remove_at(i)
 	elif not _draft.is_empty():
-		doc.links.append({"from":_draft, "to":str(point.id), "port":int(point.port)})
+		Groups.add_wire(doc, {"from":_draft, "to":str(point.id), "port":int(point.port)})
 	else:
 		_hint.text = "Сначала выбери выход · свойства выбранного: «Свойства / схема»"; return
 	var answer: Dictionary = _actions.apply_mechanism_document(root, doc)
 	_hint.text = "Провод снят" if remove and answer.ok else ("Соединено · выход → вход" if answer.ok else str(answer.error))
 	if answer.ok: _draft = ""
 	_request()
+
+func _draw_presence_bounds(overlay: Control, zone: Area3D, camera: Camera3D) -> void:
+	for child in zone.get_children():
+		var shape := child as CollisionShape3D
+		if shape == null or shape.shape == null or shape.disabled:
+			continue
+		var bounds := shape.shape.get_debug_mesh().get_aabb()
+		for corner in 8:
+			var start := shape.to_global(bounds.get_endpoint(corner))
+			if camera.is_position_behind(start):
+				continue
+			for edge in [1, 2, 4]:
+				if corner & edge:
+					continue
+				var end := shape.to_global(bounds.get_endpoint(corner | edge))
+				if not camera.is_position_behind(end):
+					overlay.draw_line(camera.unproject_position(start), camera.unproject_position(end), Color(0.47, 0.81, 1.0, 0.7), 1.5, true)
 
 func draw_overlay(overlay: Control) -> void:
 	if not active or not is_instance_valid(_camera): return
@@ -396,7 +447,13 @@ func draw_overlay(overlay: Control) -> void:
 	var help := "Порты: выход → вход · Подпись блока: перетащить · Shift+вход: снять · Esc: отмена" if _inspector_mode else "Выход → вход · Shift+вход: снять · Esc: отмена"
 	overlay.draw_string(font, Vector2(24, footer + 37), help, HORIZONTAL_ALIGNMENT_LEFT, overlay.size.x - 48, 12, Color("a7bdce"))
 	var scale := maxf(1.0, ThemeDB.fallback_font_size / 16.0)
-	for link in root.snapshot().links:
+	var document: Dictionary = root.snapshot()
+	for row in document.nodes:
+		if row.kind == "presence" and not str(row.target).is_empty():
+			var zone := root.get_node_or_null(NodePath(str(row.target))) as Area3D
+			if zone != null:
+				_draw_presence_bounds(overlay, zone, _camera)
+	for link in document.links:
 		var from := {}; var to := {}
 		for point in points:
 			if point.output and point.id == str(link.from): from = point
@@ -413,7 +470,7 @@ func draw_overlay(overlay: Control) -> void:
 			var at: Vector2 = point.at + Vector2(-146 if point.output else 12, -14)
 			var name_box := _box(str(point.id) == _selected)
 			var text_value := str(point.label)
-			if not point.output and Model.inputs(str(point.kind)) > 1: text_value = Model.input_label(str(point.kind), int(point.port))
+			if not point.output and int(point.inputs) > 1: text_value = Model.input_label(str(point.kind), int(point.port))
 			overlay.draw_style_box(name_box, Rect2(at, Vector2(134, 28)))
 			overlay.draw_string(font, at + Vector2(6, 20), text_value, HORIZONTAL_ALIGNMENT_LEFT, 122, 13, Color.WHITE)
 			if point.output and point.id == _draft: _wire(overlay, point.at, _mouse, Color("ffe49b"))
@@ -440,7 +497,7 @@ func draw_overlay(overlay: Control) -> void:
 	for point in points:
 		var color := Color("77d9c2") if point.output else Color("92bde6")
 		overlay.draw_circle(point.at, 7, color)
-		var port_text := "→" if point.output else Model.input_label(str(point.kind), int(point.port)) if point.kind == "latch" else str(point.port + 1)
+		var port_text := "→" if point.output else Model.input_label(str(point.kind), int(point.port)) if point.kind in ["latch", "counter", "sequence"] else str(point.port + 1)
 		overlay.draw_string(font, point.at + Vector2(-40 if point.output else 12, 5), port_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 		if point.output and point.id == _draft: _wire(overlay, point.at, _mouse, Color("ffe49b"))
 

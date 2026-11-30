@@ -23,9 +23,12 @@ static func fields() -> Array[Dictionary]:
 		{"key":"timber_color","title":"Деревянные детали","type":"color"},
 		{"key":"facade_style","title":"Оформление фасада","min":0,"max":1,"options":["Штукатурка и балки","Светлая кладка"]},
 		{"key":"corner_posts","title":"Декоративные угловые стойки","type":"bool"},
+		{"key":"gable_timbers","title":"Деревянное обрамление фронтона","type":"bool"},
 		{"key":"entry_canopy","title":"Козырёк над входом","type":"bool"},
 		{"key":"entry_style","title":"Оформление входа","min":0,"max":2,"options":["Деревянная рама","Каменный портал","Каменная арка"]},
 		{"key":"window_style","title":"Оформление окон","min":0,"max":2,"options":["Деревянные прямоугольные","Каменные со скосом","Арочные"]},
+		{"key":"window_sill","title":"Подоконники","min":0,"max":1,"type":"bool"},
+		{"key":"opening_casing","title":"Наружные наличники","min":0,"max":1,"type":"bool"},
 		{"key":"balcony_width_m","title":"Ширина балконов, м","min":1.0,"max":2.5,"step":0.125,"type":"float"},
 		{"key":"balcony_depth_m","title":"Вынос балконов, м","min":0.5,"max":1.0,"step":0.125,"type":"float"},
 		{"key":"fence","title":"Ограда с калиткой","type":"bool"},
@@ -56,6 +59,7 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 	var result := {"width_m":4.5,"depth_m":3.5,"floors":1,"floor_height_m":2.75,"roof_shape":Layout.ROOF_GABLE,"roof_height_m":1.25,"overhang_m":0.25,
 		"wall_color":Color("e2d2ac"),"roof_color":Color("775247"),"timber_color":Color("4c4035"),"density":DENSITY,"facade_style":0,"corner_posts":true,"fence":false,"fence_style":0,"gate_style":0,"wing_side":0,"wing_roof":0,"wing_width_m":2.0,"wing_length_m":2.0,
 		"wing_inset_m":0.0,"wing_on_side":false,"opposite_wing":false,"opposite_roof":1,"opposite_width_m":1.5,"opposite_length_m":2.0,"opposite_inset_m":0.0,"entry_canopy":false,"entry_style":0,"window_style":0,
+		"window_sill":true,"opening_casing":false,"gable_timbers":false,
 		"balcony_width_m":Layout.BALCONY_HALF_WIDTH_M * 2.0,"balcony_depth_m":Layout.BALCONY_DEPTH_M,
 		"fence_custom":false,"fence_front_m":0.0,"fence_right_m":0.0,"fence_rear_m":0.0,"fence_left_m":0.0,
 		"fence_bay_side":0,"fence_bay_m":1.5,"fence_bay_position":0.5}
@@ -74,10 +78,16 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 	var corner: Variant = parameters.get("fixed_corner")
 	if corner is Vector2 and corner.is_finite() and maxf(absf(corner.x), absf(corner.y)) <= 5.0:
 		result.fixed_corner = corner
+	var editable_finish: Variant = parameters.get("editable_finish")
+	if editable_finish is Dictionary and not editable_finish.is_empty():
+		result.editable_finish = editable_finish.duplicate(true)
 	return result
 
-static func build(parameters: Dictionary, _seed: int, _color: Color, material: Dictionary, title: String, model_id: String,structure:Dictionary={}) -> Dictionary:
+static func build(parameters: Dictionary, _seed: int, _color: Color, material: Dictionary, title: String, model_id: String,structure:Dictionary={}, verify_legacy := false, verify_blocks := false) -> Dictionary:
 	var settings := normalize(parameters)
+	var layout := structure
+	if not verify_legacy and structure.is_empty():
+		layout = Layout.defaults(int(settings.floors), settings.width_m, verify_blocks)
 	var layout_errors:=Layout.errors(structure,settings)
 	if not layout_errors.is_empty():return {"error":layout_errors[0]}
 	var width := roundi(settings.width_m*DENSITY); var depth := roundi(settings.depth_m*DENSITY)
@@ -101,7 +111,7 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 	var grid_center_shift := Vector2.ZERO
 	var yard := {}
 	if settings.fence and settings.fence_custom:
-		yard = Layout.fence_plan(settings, structure.get("door", {"side": 0, "t": 0.5}))
+		yard = Layout.fence_plan(settings, (structure if verify_blocks else layout).get("door", {"side": 0, "t": 0.5}))
 		if yard.has("error"):
 			return yard
 		var extent: Rect2 = yard.bounds.grow(0.125)
@@ -121,6 +131,8 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 	source.tags=PackedStringArray(["generated","building","coastal_house","godot-native"])
 	source.material=material.duplicate(true)
 	source.palette=PackedColorArray([Color.TRANSPARENT,settings.wall_color,settings.roof_color,settings.timber_color,Color("727570"),Color("779a9b")])
+	if not verify_legacy:
+		source.palette.append(Color("b58b49"))
 	if settings.facade_style==1:source.palette[1]=settings.wall_color.darkened(.08);source.palette[3]=Color("a99d88")
 	source.voxels.resize(grid.x*grid.y*grid.z); source.voxel_part_ids.resize(source.voxels.size())
 	var origin := Layout.model_offset(settings) * DENSITY + Vector2(grid.x, grid.z) * 0.5 - grid_center_shift
@@ -131,6 +143,8 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 	var parts: Array[Dictionary]=[]
 	box(parts,Vector3(x0-1,0,z0-1),Vector3(x1+1,4,z1+1),4,"Каменное основание")
 	append_main_roof(parts, settings, Rect2(x0, z0, width, depth), eave, roof_height, slope, overhang)
+	if not verify_legacy and not verify_blocks and settings.gable_timbers and settings.roof_shape == Layout.ROOF_GABLE:
+		append_gable_timbers(parts, Vector2(x0, x1), z0, eave, roof_height, slope)
 	if settings.corner_posts:
 		for x in [x0,x1-2]:
 			for z in [z0,z1-2]: box(parts,Vector3(x-1,4,z-1),Vector3(x+3,eave,z+3),3,"Угловая стойка")
@@ -144,7 +158,12 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 			append_wing(parts, settings, Vector2(x0, z1), eave, slope, overhang, false)
 	if Layout.has_opposite_wing(settings) and not Layout.has_cross_gable(settings, true):
 		append_wing(parts, settings, Vector2(x0, z1), eave, slope, overhang, true)
-	if structure.is_empty():
+	if not verify_legacy:
+		for window: Dictionary in layout.windows:
+			var sill := 4.0 + int(window.level) * floor_height + floor_height * 0.38
+			append_recessed_opening(parts, settings, window, origin, sill, false, verify_blocks)
+		append_recessed_opening(parts, settings, layout.door, origin, 4.0, true, verify_blocks)
+	elif structure.is_empty():
 		legacy_openings(parts,settings,x0,x1,z0,z1,floor_height,(x0+x1)*0.5,origin)
 	else:
 		for window:Dictionary in structure.windows:
@@ -157,14 +176,14 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 		if int(settings.entry_style) == 0:
 			layout_facade_box(parts,structure.door,settings,origin,4,8,31,3,"Дверная рама")
 			layout_facade_box(parts,structure.door,settings,origin,4,6,29,3,"Дверь · внешний объём",-1)
-	if int(settings.entry_style) != 0:
+	if verify_legacy and int(settings.entry_style) != 0:
 		var door: Dictionary = structure.get("door", {"side": 0, "t": 0.5})
 		append_styled_entry(parts, settings, door, origin)
 	if settings.entry_canopy:
-		var door: Dictionary = structure.get("door", {"side": 0, "t": 0.5})
+		var door: Dictionary = (structure if verify_blocks else layout).get("door", {"side": 0, "t": 0.5})
 		append_entry_canopy(parts, settings, door, origin)
 	if settings.fence:
-		var door:Dictionary=structure.get("door",{"side":0,"t":0.5})
+		var door:Dictionary=(structure if verify_blocks else layout).get("door",{"side":0,"t":0.5})
 		var normal:Vector3=Layout.edge(door.side,settings).normal
 		var side=[Vector3.FORWARD,Vector3.RIGHT,Vector3.BACK,Vector3.LEFT].find(normal)
 		var point=Layout.point(door,settings.width_m,settings.depth_m,settings)*DENSITY+Vector2(grid.x,grid.z)*.5+Layout.model_offset(settings)*DENSITY
@@ -177,22 +196,35 @@ static func build(parameters: Dictionary, _seed: int, _color: Color, material: D
 			append_yard(parts, yard, origin, int(settings.fence_style), int(settings.gate_style))
 	for detail: Dictionary in structure.get("facade_details", []):
 		append_facade_detail(parts, settings, detail, origin)
-	if parts.size()>Layout.PART_LIMIT:return {"error":"Слишком много деталей: уменьшите количество окон или выключите ограду."}
+	var part_count := parts.filter(func(part: Dictionary) -> bool: return not part.get("untracked", false)).size()
+	if part_count > Layout.PART_LIMIT:return {"error":"Слишком много деталей: уменьшите количество окон или выключите ограду."}
 	var guides: Array[PackedVector3Array]=[]
 	for part in parts:
+		if part.get("untracked", false):
+			paint(source, grid, part, 0)
+			continue
 		var directions:=PackedVector3Array()
 		for plane: Plane in part.planes: directions.append(plane.normal)
 		guides.append(directions); source.merge_parts.append(part.title)
 		paint(source,grid,part,source.merge_parts.size())
 	var roles:=PackedStringArray();var ids:=PackedStringArray();roles.resize(source.palette.size());ids.resize(source.palette.size())
 	source.solid_surface={"version":1,"parts":guides,"occupancy":Solid.occupancy_hash(source.voxels),"roles":roles,"material_ids":ids}
+	if not verify_legacy:
+		source.solid_surface["topology"] = "blocks"
+		if not verify_blocks:
+			var operations: Array[Dictionary] = []
+			for part in parts:
+				operations.append({"planes": part.planes, "slot": part.slot})
+			source.solid_surface["convex_facade"] = operations
+			source.solid_surface["facade_voxels"] = source.voxels.hex_encode().sha256_text()
 	var placement := Layout.placement_offset(settings) + Vector3(grid_center_shift.x, 0, grid_center_shift.y) / DENSITY
 	if placement != Vector3.ZERO:
 		source.solid_surface["building_offset"] = placement
-	if not structure.is_empty():
-		var location=(Layout.point(structure.door,settings.width_m,settings.depth_m,settings)+Layout.model_offset(settings))*DENSITY
+	var entry_layout := structure if verify_blocks else layout
+	if not entry_layout.is_empty():
+		var location=(Layout.point(entry_layout.door,settings.width_m,settings.depth_m,settings)+Layout.model_offset(settings))*DENSITY
 		location += Vector2(grid.x, grid.z) * 0.5 - grid_center_shift
-		var normal:Vector3=Layout.edge(structure.door.side,settings).normal
+		var normal:Vector3=Layout.edge(entry_layout.door.side,settings).normal
 		source.solid_surface["building_entry"]={"point":Vector3(location.x,20,location.y)+normal*4,"normal":normal}
 	var errors:=source.validation_errors()
 	if not errors.is_empty():return {"error":errors[0]}
@@ -271,6 +303,20 @@ static func gable_wall(parts: Array[Dictionary], footprint: Rect2, eave: float, 
 	wall.append(Plane(Vector3(-pitch, 1, 0).normalized(), (eave - pitch * left) / normal_length))
 	wall.append(Plane(Vector3(pitch, 1, 0).normalized(), (eave + pitch * right) / normal_length))
 	parts.append({"planes": wall, "slot": 1, "title": title})
+
+
+static func append_gable_timbers(parts: Array[Dictionary], wall_x: Vector2, front: float, eave: float, rise: float, pitch: float) -> void:
+	var ridge := (wall_x.x + wall_x.y) * 0.5
+	for side in 2:
+		var left := wall_x.x if side == 0 else ridge
+		var right := ridge if side == 0 else wall_x.y
+		var gradient := pitch if side == 0 else -pitch
+		var intercept := eave - gradient * wall_x[side]
+		var beam := bounds_planes(Vector3(left, eave - 2.0, front - 1.0), Vector3(right, eave + rise, front + 1.0))
+		var normal := Vector3(-gradient, 1.0, 0.0)
+		beam.append(Plane(normal, intercept).normalized())
+		beam.append(Plane(-normal, 3.0 - intercept).normalized())
+		parts.append({"planes": beam, "slot": 3, "untracked": true})
 
 
 static func gable_roof(parts: Array[Dictionary], wall_x: Vector2, roof_z: Vector2, eave: float, rise: float, pitch: float, overhang: float, title: String) -> void:
@@ -396,6 +442,56 @@ static func facade_turn(normal: Vector3) -> int:
 		_: return 0
 
 
+static func append_recessed_opening(parts: Array[Dictionary], settings: Dictionary, opening: Dictionary,
+		origin: Vector2, base: float, door: bool, verify_blocks: bool) -> void:
+	var start := parts.size()
+	var y := roundf(base)
+	var style: int = settings.entry_style if door else settings.window_style
+	var half := 8.0 if door else 6.0
+	var height := 31.0 if door else 16.0
+	var trim := 4 if (style != 0 if door else style == 1) else 3
+	var inner_y := y if door else y + 2.0
+	var inner_height := height - (2.0 if door else 4.0)
+	var spring := y + (22.0 if door else 8.0)
+	var angles: Array[float] = [30.0, 55.0, 75.0]
+	if style == 2 and not verify_blocks:
+		angles.clear()
+		for index in range(1, 11):
+			angles.append(index * (90.0 / 11.0))
+	if settings.opening_casing:
+		parts.append({"planes": opening_planes(half + 2.0, y if door else y - 2.0, y + height + 2.0,
+			-2.0, 0.0, style, spring, angles), "slot": trim, "untracked": true})
+	# Local +Z points into the building. The outer recess removes facade voxels
+	# before the frame is painted. The inner recess leaves the infill behind it.
+	parts.append({"planes": opening_planes(half, y, y + height, -5.0, 6.0, style, spring, angles),
+		"slot": 0, "untracked": true})
+	parts.append({"planes": opening_planes(half, y, y + height, 2.0, 6.0, style, spring, angles),
+		"slot": trim, "title": "Дверная рама" if door else "Рама окна"})
+	parts.append({"planes": opening_planes(half - 2.0, inner_y, inner_y + inner_height, 2.0, 6.0, style, spring, angles),
+		"slot": 0, "untracked": true})
+	parts.append({"planes": opening_planes(half - 2.0, inner_y, inner_y + inner_height, 4.0, 6.0, style, spring, angles),
+		"slot": 3 if door else 5, "title": "Дверное полотно" if door else "Стекло окна"})
+	if door:
+		parts.append({"planes": bounds_planes(Vector3(2, y + 14, 2), Vector3(5, y + 16, 4)),
+			"slot": 6, "untracked": true})
+	elif settings.window_sill:
+		parts.append({"planes": bounds_planes(Vector3(-half - 1, y - 2, -3), Vector3(half + 1, y, 3)),
+			"slot": trim, "untracked": true})
+	var normal: Vector3 = Layout.edge(opening.side, settings).normal
+	var center := Layout.point(opening, settings.width_m, settings.depth_m, settings) * DENSITY + origin
+	place_horizontal_parts(parts, start, center.round(), facade_turn(-normal))
+
+
+static func opening_planes(half: float, bottom: float, top: float, front: float, back: float, style: int, spring: float, angles: Array[float]) -> Array[Plane]:
+	var planes := bounds_planes(Vector3(-half, bottom, front), Vector3(half, top, back))
+	if style == 2:
+		append_arch_planes(planes, spring, half, top - spring, angles)
+	elif style == 1:
+		for direction: float in [-1.0, 1.0]:
+			planes.append(Plane(Vector3(direction, 1, 0), half + top - 2.0).normalized())
+	return planes
+
+
 static func append_styled_window(parts: Array[Dictionary], settings: Dictionary, window: Dictionary, origin: Vector2, y: float) -> void:
 	var start := parts.size()
 	var frame := bounds_planes(Vector3(-6, y, -1), Vector3(6, y + 16, 3))
@@ -413,10 +509,10 @@ static func append_styled_window(parts: Array[Dictionary], settings: Dictionary,
 	place_opening_parts(parts, start, settings, window, origin)
 
 
-static func append_arch_planes(planes: Array[Plane], spring_y: float, half_width: float, rise: float) -> void:
+static func append_arch_planes(planes: Array[Plane], spring_y: float, half_width: float, rise: float, angles: Array[float] = [30.0, 55.0, 75.0]) -> void:
 	# Both profiles spring at the same height. Tangents keep each piece convex.
 	for direction: float in [-1.0, 1.0]:
-		for degrees: float in [30.0, 55.0, 75.0]:
+		for degrees: float in angles:
 			var angle := deg_to_rad(degrees)
 			var normal := Vector3(direction * cos(angle) / half_width, sin(angle) / rise, 0.0)
 			planes.append(Plane(normal, 1.0 + spring_y * normal.y).normalized())

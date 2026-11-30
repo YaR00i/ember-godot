@@ -1,12 +1,18 @@
 [gd_scene format=4]
 
+[ext_resource type="Script" path="res://world_look/ember_connected_water.gd" id="ember_connected_world_water"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_shore.tres" id="ember_shared_terrain_shore"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_meadow.tres" id="ember_shared_terrain_meadow"]
 [ext_resource type="Script" path="res://scripts/world_canvas.gd" id="1_i7hv7"]
 [ext_resource type="Script" path="res://scripts/ember_map_loader.gd" id="2_1ei35"]
-[ext_resource type="Resource" path="res://content/world_terrains/chapter1/chapter1_mansion.res" id="3_fpphy"]
-[ext_resource type="Material" path="res://materials/ember_compact_sky_reflection_study.tres" id="4_bdy27"]
 [ext_resource type="Material" path="res://materials/ember_voxel_toon.tres" id="5_jferi"]
 [ext_resource type="Script" path="res://scripts/ember_interact.gd" id="6_56qj2"]
 [ext_resource type="Script" path="res://scripts/ember_region.gd" id="7_e36sc"]
+
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="chapter_native_terrain_rock"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="chapter_native_terrain_soil"]
+[ext_resource type="Shader" uid="uid://cmlhxg5ts0xcv" path="res://world_look/water.gdshader" id="chapter_native_6_nm8l8"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_a10xx"]
 sky_top_color = Color(0.24, 0.32, 0.48, 1)
@@ -198,24 +204,36 @@ size = Vector3(9, 9, 9)
 [sub_resource type="SphereShape3D" id="SphereShape3D_thf2g"]
 radius = 11.2
 
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_l0k52"]
+_shader_parameters = {
+&"bias_distance": null,
+&"blend_sharpness": null,
+&"depth_blur": null,
+&"distant_normal_scale": null,
+&"flat_terrain_normals": null,
+&"general_uniforms": null,
+&"mipmap_bias": null,
+&"mipmaps": null,
+&"private": null
+}
+world_background = 0
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_ildyr"]
+texture_list = Array[Terrain3DTextureAsset]([ExtResource("ember_shared_terrain_meadow"), ExtResource("ember_shared_terrain_shore"), ExtResource("chapter_native_terrain_rock"), ExtResource("chapter_native_terrain_soil")])
+resource_name = "Chapter ground"
+
 [node name="chapter1_mansion" type="Node3D" unique_id=34203742]
 script = ExtResource("1_i7hv7")
 sandbox_storage_root = "user://ember-chapter1-blockout"
+preserve_active_party = true
 map_id = "chapter1_mansion"
 metadata/chapter1_blockout = true
 metadata/blockout_title = "Особняк Миры · входной зал"
 
-[node name="Map" type="Node3D" parent="." unique_id=1413645107]
+[node name="Map" type="Node3D" parent="." unique_id=1413645107 node_paths=PackedStringArray("authored_terrain3d")]
 script = ExtResource("2_1ei35")
 map_id = "chapter1_mansion"
-compact_smooth_study_column_limit = 1572864
-compact_terrain = ExtResource("3_fpphy")
-compact_ground_style = 1
-compact_smooth_material_blend = true
-compact_water_visual_material = ExtResource("4_bdy27")
-compact_water_mesh_step = 8
-compact_water_volume_sides = true
-compact_material_light_mode = 1
+authored_terrain3d = NodePath("Terrain3D")
 authored_size_blocks = Vector2i(18, 16)
 camera_distance = 150.0
 camera_polar = 0.73
@@ -236,6 +254,17 @@ shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
 [node name="Terrain" type="Node3D" parent="Map" unique_id=1012390074]
+
+[node name="Terrain3D" type="Terrain3D" parent="Map" node_paths=PackedStringArray("light_target")]
+data_directory = "res://scenes/chapter1_ground/chapter1_mansion"
+material = SubResource("Terrain3DMaterial_l0k52")
+assets = SubResource("Terrain3DAssets_ildyr")
+light_target = NodePath("../Look/Sun")
+free_editor_textures = false
+save_16_bit = false
+collision_mode = 3
+top_level = true
+metadata/_edit_lock_ = true
 
 [node name="Props" type="Node3D" parent="Map" unique_id=455573475]
 
@@ -458,3 +487,8 @@ offset_bottom = 104.0
 theme_override_font_sizes/font_size = 18
 text = "Особняк Миры · входной зал · ЧЕРНОВОЙ МАРШРУТ
 WASD — ходьба · F — дверь / разговор · Tab — лидер"
+
+[node name="ConnectedWater" type="Node" parent="." node_paths=PackedStringArray("map")]
+script = ExtResource("ember_connected_world_water")
+map = NodePath("../Map")
+prepared_water_path = "res://scenes/chapter1_ground/chapter1_mansion/prepared_water.res"

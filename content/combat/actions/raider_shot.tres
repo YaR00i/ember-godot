@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[resource]
+script = ExtResource("1")
+action_id = "raider_shot"
+display_name = "Выстрел"
+hint = "Физический выстрел на расстоянии до четырёх клеток."
+requirements_text = "Нужна открытая линия выстрела."
+power = 4
+accuracy_modifier = 5
+range_cells = 4
+ui_color = Color(0.97, 0.77, 0.43, 1)

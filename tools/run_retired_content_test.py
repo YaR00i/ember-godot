@@ -1,11 +1,10 @@
 """Check current retained catalogs and saved historical progress in isolation."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-from run_interaction_tests import ROOT, prepare_project
+from run_party_tests import ROOT, prepare_project
 from run_voxel_migration_tests import hashes
 
 
@@ -16,7 +15,7 @@ def main():
         folders = ('content/action_scripts', 'content/dialogues', 'content/quests',
                    'content/shops', 'content/voxel_models', 'content/world_surfaces')
         for folder in folders:
-            shutil.copytree(ROOT / folder, project / folder)
+            shutil.copytree(ROOT / folder, project / folder, dirs_exist_ok=True)
         frozen = {folder: hashes(project / folder) for folder in (*folders, 'content/items', 'content/item_icons', 'materials')}
         shutil.copyfile(ROOT / 'tools/test_retired_content_catalogs.gd', project / 'tools/test_retired_content_catalogs.gd')
         result = subprocess.run([str(ROOT / 'tools/godot/Godot_v4.7.2-stable_win64.exe'), '--headless', '--path', str(project),

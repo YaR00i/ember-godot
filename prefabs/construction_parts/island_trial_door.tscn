@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k0c7w"]
+albedo_color = Color(0.34509805, 0.45490196, 0.44313726, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_3tgw5"]
+material = SubResource("StandardMaterial3D_k0c7w")
+size = Vector3(0.75, 1.75, 0.05)
+
+[node name="TrialDoor" type="Node3D" unique_id=1579019373]
+
+[node name="@MeshInstance3D@25745" type="MeshInstance3D" parent="." unique_id=1673666270]
+mesh = SubResource("BoxMesh_3tgw5")

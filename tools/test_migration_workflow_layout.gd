@@ -43,8 +43,8 @@ func _run() -> int:
 			errors.append("close action does not route to the editor plugin")
 	if dock.custom_minimum_size.y > 0.0:
 		errors.append("workflow still forces a fixed bottom-panel height")
-	if dock.find_child("MigrateSelectedVoxelModel", true, false) == null:
-		errors.append("voxel workflow has no Godot migration action")
+	if dock.find_child("MigrateSelectedVoxelModel", true, false) != null:
+		errors.append("retired migration action returned to native service panel")
 	if dock.find_child("OpenNativeVoxelModel", true, false) == null:
 		errors.append("voxel workflow has no native Resource action")
 	var refresh_report := dock.find_child("RefreshContentMigrationReport", true, false) as Button

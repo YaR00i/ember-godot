@@ -80,22 +80,27 @@ static func shop_ids() -> Array[String]:
 static func map_ids(scene_directory := MAP_SCENE_DIRECTORY) -> Array[String]:
 	var result: Array[String] = []
 	var sources := {}
+	var candidates := {}
 	for filename in DirAccess.get_files_at(scene_directory):
 		if filename.ends_with(".tscn.remap"):
 			filename = filename.trim_suffix(".remap")
 		if not filename.ends_with(".tscn"):
 			continue
-		var map_id := filename.get_basename()
-		var path := scene_directory.path_join(filename)
-		# Catalog discovery reads native dependencies, not every map's meshes and
-		# terrain. Exact saved regions are read only for the selected destination.
-		if map_id not in result and _has_map_source(path, sources, []):
+		candidates[filename.get_basename()] = true
+	for directory in DirAccess.get_directories_at(scene_directory):
+		candidates[directory] = true
+	# Read scene dependencies here. Read saved regions only for the selected map.
+	for map_id: String in candidates:
+		if scene_directory == MAP_SCENE_DIRECTORY and map_id in EmberMapTransition.RETIRED_MAP_IDS:
+			continue
+		var path := EmberMapTransition.scene_path(map_id, scene_directory)
+		if ResourceLoader.exists(path, "PackedScene") and has_map_source(path, sources, []):
 			result.append(map_id)
 	result.sort()
 	return result
 
 
-static func _has_map_source(path: String, sources: Dictionary, ancestry: Array[String]) -> bool:
+static func has_map_source(path: String, sources: Dictionary, ancestry: Array[String]) -> bool:
 	if sources.has(path): return sources[path]
 	if path in ancestry: return false
 	var next := ancestry.duplicate()
@@ -111,7 +116,7 @@ static func _has_map_source(path: String, sources: Dictionary, ancestry: Array[S
 		if source.get_extension() == "gd" and _script_extends(ResourceLoader.load(source, "Script"), "res://scripts/ember_map_loader.gd"):
 			sources[path] = true
 			return true
-		if source.get_extension() in ["tscn", "scn"] and _has_map_source(source, sources, next):
+		if source.get_extension() in ["tscn", "scn"] and has_map_source(source, sources, next):
 			sources[path] = true
 			return true
 	sources[path] = false
@@ -150,7 +155,7 @@ static func map_snapshot(map_id: String, scene_directory := MAP_SCENE_DIRECTORY)
 		if not (character >= 48 and character <= 57 or character >= 65 and character <= 90
 			or character >= 97 and character <= 122 or character in [45, 95]):
 			return {}
-	var path := scene_directory.path_join(clean + ".tscn")
+	var path := EmberMapTransition.scene_path(clean, scene_directory)
 	if not ResourceLoader.exists(path, "PackedScene"):
 		_map_snapshots.erase(path)
 		return {}
@@ -237,7 +242,7 @@ static func _script_extends(raw: Variant, path: String) -> bool:
 
 static func _saved_scene_nodes(state: SceneState, prefix: String, nodes: Dictionary, signatures: Dictionary, ancestry: Array) -> void:
 	if state == null: return
-	var identity: Variant = state.get_path() if not state.get_path().is_empty() else state
+	var identity: Variant = (state.get_path() as Variant) if not state.get_path().is_empty() else state
 	if identity in ancestry: return
 	var next := ancestry.duplicate()
 	next.append(identity)

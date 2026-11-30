@@ -13,6 +13,7 @@ var detail_release_m := 32.0
 var object_prepare_m := 36.0
 var object_release_m := 44.0
 var anchor := Vector2.ZERO # Projection/source units, not world metres.
+var cover_lead := Vector2.ZERO # Streaming only. Rendering keeps the live anchor.
 var cells_per_m := 16.0
 
 ## Conservative bounds of the same world XZ rectangle in source space.
@@ -25,19 +26,39 @@ static func local_area(area: Rect2, inverse: Transform3D, world_y: float) -> Rec
 	return Rect2(Vector2(local.position.x, local.position.z), Vector2(local.size.x, local.size.z))
 
 func distance_m(area: Rect2) -> float:
-	var closest := anchor.clamp(area.position, area.end)
-	return anchor.distance_to(closest) / maxf(cells_per_m, 0.001)
+	return _distance_from(area,anchor)
+
+func _distance_from(area: Rect2, point: Vector2) -> float:
+	return point.distance_to(point.clamp(area.position,area.end)) / maxf(cells_per_m,0.001)
 
 func ground_full(area: Rect2, retained: bool, protected := false) -> bool:
 	return not enabled or protected or distance_m(area) <= (ground_release_m if retained else ground_near_m)
 
 func detail_resident(area: Rect2, retained: bool) -> bool:
-	return not enabled or distance_m(area) <= (detail_release_m if retained else detail_prepare_m)
+	var radius := detail_release_m if retained else detail_prepare_m
+	return not enabled or distance_m(area)<=radius or (cover_lead!=Vector2.ZERO and _distance_from(area,anchor+cover_lead)<=radius)
+
+func fast_cover_stream()->bool:
+	return enabled and cover_lead.length_squared()>(18.0*cells_per_m)*(18.0*cells_per_m)
 
 func preparation_band(area:Rect2)->int:
 	# One painted patch per band. Preserve fairness within the visible band,
 	# rather than partially preparing the entire distant reserve first.
-	return floori(distance_m(area)/4.0) if enabled else 0
+	if not enabled:return 0
+	var distance:=distance_m(area)
+	if fast_cover_stream():
+		# First serve the next part of the fade ring along the swept direction.
+		# Retain rear patches normally while prioritizing those about to enter.
+		var along:=cover_lead.dot(area.get_center()-anchor)/cover_lead.length()
+		if along>0.0 or distance<detail_fade_begin_m:
+			var time_fraction:=clampf(along/cover_lead.length(),0.0,1.0)
+			var cross_distance:=_distance_from(area,anchor+cover_lead*time_fraction)
+			if cross_distance<=detail_fade_end_m:
+				return floori(maxf(0.0,distance-detail_fade_end_m)/6.0) + floori(cross_distance/12.0)
+		return 12+floori(distance/4.0)
+	if distance>detail_fade_end_m and cover_lead!=Vector2.ZERO:
+		distance=minf(distance,detail_fade_end_m+_distance_from(area,anchor+cover_lead)*0.25)
+	return floori(distance/4.0)
 
 func object_resident(area: Rect2, retained: bool, protected := false) -> bool:
 	return not enabled or protected or distance_m(area)<=(object_release_m if retained else object_prepare_m)
@@ -49,7 +70,7 @@ func material_depth_required(nearest_m:float,fade_end_m:float,far_retained:bool)
 
 func ground_candidates(extent:Vector2i,tile_cells:int,column_budget:int,retained:Dictionary,protected:Dictionary)->Dictionary:
 	# Budget is for prepared fine tiles, never for the authored world's area.
-	var capacity:=maxi(1,column_budget/(tile_cells*tile_cells))
+	var capacity:=maxi(1,int(float(column_budget)/(tile_cells*tile_cells)))
 	var half:=maxi(1,floori((sqrt(float(capacity))-1.0)*0.5))
 	# A retained four-metre painted patch extends beyond its nearest edge.
 	# Keep a full tile of ground ahead of the old circle so its far corners

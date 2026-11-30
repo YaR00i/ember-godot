@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://dqqt71p2u48us"]
+
+[ext_resource type="PackedScene" uid="uid://jc4qmm8q5bbu" path="res://content/mesh_models/facade_display_example/source.glb" id="1_curu5"]
+
+[node name="facade_display_example" type="Node3D" unique_id=799350445]
+metadata/ember_import_source = "res://content/mesh_models/facade_display_example/source.glb"
+metadata/ember_facade_slot = "wall"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_display_example/authoring/detail.blend",
+"half_depth": 0.1875,
+"size": Vector2(4, 3.15),
+"start": -2.0,
+&"title": "Прямая деревянная витрина"
+}
+
+[node name="Source" parent="." unique_id=119000925 instance=ExtResource("1_curu5")]
+
+[editable path="Source"]

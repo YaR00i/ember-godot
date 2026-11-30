@@ -10,19 +10,19 @@ const MAX_SELECTION_AXIS := 4
 
 
 static func plan(source: Terrain, area: Rect2i) -> Dictionary:
-	if source == null: return {"error": "РћС‚РєСЂРѕР№С‚Рµ РєРѕРјРїР°РєС‚РЅСѓСЋ РєР°СЂС‚Сѓ."}
+	if source == null: return {"error": "Откройте компактную карту."}
 	if not area.has_area() or area.size.x > MAX_SELECTION_AXIS or area.size.y > MAX_SELECTION_AXIS:
-		return {"error": "Р’С‹Р±РµСЂРёС‚Рµ РґРѕ 4Г—4 СѓС‡Р°СЃС‚РєРѕРІ Р·Р° РѕРґРёРЅ СЂР°Р· (96Г—96 Рј)."}
+		return {"error": "Выберите до 4×4 участков за один раз (96×96 м)."}
 	var offset := Vector2i(maxi(0, -area.position.x), maxi(0, -area.position.y))
 	var extent := Vector2i(ceili(float(source.width) / Terrain.Sections.CELLS), ceili(float(source.depth) / Terrain.Sections.CELLS))
 	extent = (extent + offset).max(area.end + offset)
 	if extent.x > Terrain.Sections.MAX_AXIS or extent.y > Terrain.Sections.MAX_AXIS:
-		return {"error": "Р’С‹РґРµР»РµРЅРёРµ РїСЂРµРІС‹С€Р°РµС‚ РґРѕСЃС‚СѓРїРЅС‹Р№ СЂР°Р·РјРµСЂ РєР°СЂС‚С‹ (528 Рј РїРѕ РѕСЃРё)."}
+		return {"error": "Выделение превышает доступный размер карты (%d м по оси)." % (Terrain.Sections.MAX_AXIS * BLOCKS)}
 	var new_keys: Array[Vector2i] = []
 	for z in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			if not complete(source, Vector2i(x, z)): new_keys.append(Vector2i(x, z) + offset)
-	if new_keys.is_empty(): return {"error": "Р—РґРµСЃСЊ СѓР¶Рµ РµСЃС‚СЊ Р·РµРјР»СЏ. Р’С‹РґРµР»РёС‚Рµ РїСѓСЃС‚РѕРµ РјРµСЃС‚Рѕ СЂСЏРґРѕРј СЃ РєР°СЂС‚РѕР№."}
+	if new_keys.is_empty(): return {"error": "Здесь уже есть земля. Выделите пустое место рядом с картой."}
 	return {"error": "", "offset": offset, "extent": extent, "keys": new_keys,
 		"area": Rect2i((area.position + offset) * BLOCKS, area.size * BLOCKS)}
 

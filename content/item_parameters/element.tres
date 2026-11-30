@@ -1,0 +1,24 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_parameter_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+parameter_id = "element"
+display_name = "Стихия"
+values = Array[Dictionary]([{
+"id": "neutral",
+"label": "Нейтральная"
+}, {
+"id": "ice",
+"label": "Лёд"
+}, {
+"id": "fire",
+"label": "Огонь"
+}, {
+"id": "water",
+"label": "Вода"
+}, {
+"id": "lightning",
+"label": "Молния"
+}])

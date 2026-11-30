@@ -527,6 +527,12 @@ func _run_and_quit() -> void:
 			errors.append("choosing a valid target did not immediately commit the selected action")
 		elif int(state.get("turn", 0)) < 3:
 			errors.append("immediate target commit did not resolve deterministic enemy turns")
+		var journal := lab.find_child("CombatLog", true, false) as RichTextLabel
+		if journal == null or not journal.text.contains("РЕШЕНИЕ ПРОТИВНИКА"):
+			errors.append("lab journal did not show the enemy decision")
+		elif "capture-ai" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("user://combat-lab-decision.png")
 	if mode_picker != null:
 		mode_picker.select(2)
 		mode_picker.item_selected.emit(2)

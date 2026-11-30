@@ -20,6 +20,8 @@ func _run() -> int:
 	_test_target_and_reaction_priority(errors)
 	_test_low_hp_defense(errors)
 	_test_grid_positioning(errors)
+	_test_tactical_roles(errors)
+	_test_defender_barrier(errors)
 	_test_inspector_and_assignment(errors)
 	if not errors.is_empty():
 		printerr("FAIL combat AI profile Resource")
@@ -34,21 +36,28 @@ func _run() -> int:
 
 
 func _test_catalog(errors: Array[String]) -> void:
-	var expected := PackedStringArray(["guardian", "opportunist", "relentless"])
-	if ProfileCatalog.ids() != expected:
-		errors.append("AI profile catalog does not expose the three authored fixtures")
+	var ids := ProfileCatalog.ids()
+	for required in ["guardian", "opportunist", "relentless", "lake_marksman", "forest_hunter"]:
+		if required not in ids: errors.append("AI profile missing from catalog: " + required)
 	for profile in ProfileCatalog.resources():
 		var validation := profile.validation_errors()
 		if not validation.is_empty():
 			errors.append("AI profile %s is invalid: %s" % [profile.profile_id, " | ".join(validation)])
-	var source := ProfileCatalog.resource("guardian")
+	var source := ProfileCatalog.resource("lake_marksman")
 	var path := "user://combat_ai_profile_roundtrip.tres"
-	if source == null or ResourceSaver.save(source, path) != OK:
+	if source == null or not source.to_definition().get("avoidAllyChains", false) or ResourceSaver.save(source, path) != OK:
 		errors.append("AI profile Resource could not be saved")
 	else:
 		var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as EmberCombatAiProfileResource
 		if reopened == null or reopened.content_signature() != source.content_signature():
 			errors.append("AI profile Resource changed after save/reopen")
+	var hunter := ProfileCatalog.resource("forest_hunter")
+	if hunter == null or hunter.target_priority_id() != "isolated" or ResourceSaver.save(hunter, path) != OK:
+		errors.append("isolated target priority could not be saved")
+	else:
+		var reopened_hunter := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as EmberCombatAiProfileResource
+		if reopened_hunter == null or reopened_hunter.target_priority_id() != "isolated":
+			errors.append("isolated target priority changed after save/reopen")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
@@ -136,6 +145,136 @@ func _test_grid_positioning(errors: Array[String]) -> void:
 		errors.append("pursuit fallback ignored occupancy or shared reachability")
 	if not str(command.get("summary", "")).contains("без атаки"):
 		errors.append("movement-only enemy turn is not explained in the combat log")
+
+
+func _test_tactical_roles(errors: Array[String]) -> void:
+	var field := preload("res://content/combat/battlefields/lake_beetle_pass.tres")
+	var state := Grid.initial_state(field)
+	_keep_alive(state, PackedStringArray(["mira", "wisp", "raider"]))
+	_set_cell(state, "mira", Vector2i(1, 2))
+	_set_cell(state, "wisp", Vector2i(4, 3))
+	_set_cell(state, "raider", Vector2i(5, 2))
+	_force_turn(state, "wisp")
+	state.units.wisp.aiProfileId = "reed_guard"
+	state.units.wisp.moveRange = 1
+	state.units.wisp.actions = ["enemy_strike", "defend"]
+	var command := Grid.enemy_command(state, true)
+	if command.get("moves", {}).get("wisp") != Vector2i(4, 2) or command.aiDecision.tacticalRole != "defender":
+		errors.append("defender did not move into the open screen lane: " + str(command.get("summary", "")))
+	if command != Grid.enemy_command(state, true):
+		errors.append("defender choice changed on identical state")
+	var committed := Combat.commit(state, command)
+	if committed.units.wisp.cell != Vector2i(4, 2):
+		errors.append("shared commit did not apply the defender's legal move")
+	var blocked := state.duplicate(true)
+	blocked.grid.cells["4:2"].blocked = true
+	command = Grid.enemy_command(blocked, true)
+	if command.get("moves", {}).get("wisp") == Vector2i(4, 2) or not command.get("ok", false):
+		errors.append("defender did not adapt when its preferred cell was blocked")
+	var flanked := state.duplicate(true)
+	_set_cell(flanked, "mira", Vector2i(5, 4))
+	command = Grid.enemy_command(flanked, true)
+	if command.get("moves", {}).get("wisp") != Vector2i(5, 3):
+		errors.append("defender did not turn toward the alternate approach: " + str(command.get("summary", "")))
+
+	var pushed := committed.duplicate(true)
+	_set_cell(pushed, "mira", Vector2i(4, 1))
+	# Open the target cell for the same shove that the player previews.
+	pushed.grid.cells["4:1"].blocked = false
+	_force_turn(pushed, "mira")
+	_lock_hit_seed(pushed, "gust", "wisp")
+	var shove := Combat.preview(pushed, "gust", "wisp")
+	if shove.get("moves", {}).get("wisp") != Vector2i(4, 3):
+		errors.append("player could not displace the screening defender using the normal shove")
+	else:
+		var after_shove := Combat.commit(pushed, shove)
+		if after_shove.units.wisp.cell != Vector2i(4, 3):
+			errors.append("shove did not open the original lane on commit")
+
+	var assault := state.duplicate(true)
+	assault.units.wisp.aiProfileId = "shore_charge"
+	assault.units.wisp.actions = ["enemy_strike"]
+	assault.units.wisp.moveRange = 2
+	command = Grid.enemy_command(assault)
+	if not command.get("movementOnly", false) or command.get("moves", {}).get("wisp", Vector2i(4, 3)).distance_to(Vector2i(1, 2)) >= Vector2i(4, 3).distance_to(Vector2i(1, 2)):
+		errors.append("assault did not close distance without its special attack")
+
+	var flank := state.duplicate(true)
+	_set_cell(flank, "mira", Vector2i(3, 2))
+	_set_cell(flank, "raider", Vector2i(2, 2))
+	flank.units.wisp.aiProfileId = "forest_hunter"
+	flank.units.wisp.actions = ["enemy_strike"]
+	flank.units.wisp.moveRange = 1
+	command = Grid.enemy_command(flank, true)
+	if command.get("moves", {}).get("wisp") != Vector2i(4, 2):
+		errors.append("flanker did not choose the opposite side from its ally: " + str(command.get("summary", "")))
+
+	var guard_profile := ProfileCatalog.resource("reed_guard")
+	var path := "user://combat_ai_tactical_role.tres"
+	if guard_profile == null or ResourceSaver.save(guard_profile, path) != OK:
+		errors.append("tactical role Resource could not be saved")
+	else:
+		var reopened := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as EmberCombatAiProfileResource
+		if reopened == null or reopened.tactical_role_id() != "defender":
+			errors.append("tactical role did not survive reopen")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _test_defender_barrier(errors: Array[String]) -> void:
+	var field := preload("res://content/combat/battlefields/lake_beetle_pass.tres")
+	var state := Grid.initial_state(field)
+	_keep_alive(state, PackedStringArray(["mira", "wisp", "raider"]))
+	_set_cell(state, "mira", Vector2i(2, 2))
+	_set_cell(state, "wisp", Vector2i(5, 3))
+	_set_cell(state, "raider", Vector2i(6, 2))
+	_force_turn(state, "wisp")
+	state.units.wisp.aiProfileId = "reed_guard"
+	state.units.wisp.moveRange = 0
+	state.units.wisp.actions = ["reed_barricade", "defend"]
+	state.units.wisp.mp = 4
+	state.units.wisp.maxMp = 4
+	var barrier := Grid.enemy_command(state, true)
+	if barrier.get("actionId") != "reed_barricade" or barrier.get("aiDecision", {}).get("alternatives", [{}])[0].get("barrierDetour", 0) <= 0:
+		errors.append("defender did not place a useful authored barrier: " + str(barrier.get("summary", "")))
+		return
+	var cell: Vector2i = barrier.targetCell
+	var placed := Combat.commit(state, barrier)
+	if not Grid.is_blocked(placed, cell) or Grid.is_blocked(state, cell):
+		errors.append("barrier did not commit through the existing cell patch preview")
+	var no_mana := state.duplicate(true)
+	no_mana.units.wisp.mp = 0
+	if Grid.enemy_command(no_mana).get("actionId") == "reed_barricade":
+		errors.append("defender used a barrier without MP")
+	var no_cast := state.duplicate(true)
+	no_cast.units.wisp.actions = ["defend"]
+	if Grid.enemy_command(no_cast).get("actionId") == "reed_barricade":
+		errors.append("defender used a barrier absent from its card")
+	var adjacent := state.duplicate(true)
+	_set_cell(adjacent, "mira", Vector2i(5, 2))
+	if Grid.enemy_command(adjacent).get("actionId") == "reed_barricade":
+		errors.append("defender built when a hero already reached the protected ally")
+	var corridor := state.duplicate(true)
+	for y in int(corridor.grid.height):
+		if y == 2: continue
+		for x in int(corridor.grid.width):
+			var key := Grid.cell_key(Vector2i(x, y))
+			if Vector2i(x, y) != corridor.units.wisp.cell:
+				corridor.grid.cells[key].blocked = true
+	if Grid.enemy_command(corridor).get("actionId") == "reed_barricade":
+		errors.append("defender sealed the only route")
+	_force_turn(placed, "mira")
+	var cleared := Grid.approach_cell_command_preview(placed, "break_barrier", cell)
+	if not cleared.get("ok", false):
+		errors.append("player could not reach a neighboring cell to break the barrier")
+	else:
+		var after_break := Combat.commit(placed, cleared)
+		if Grid.is_blocked(after_break, cell) or "breakable_barrier" in Grid.cell_definition(after_break, cell).get("tags", []):
+			errors.append("breaking the barrier did not restore the grid cell")
+	var static_wall := placed.duplicate(true)
+	static_wall["fieldGeometry"] = {"blocked": {cell: true}}
+	_force_turn(static_wall, "mira")
+	if cell in Combat.eligible_target_cells(static_wall, "break_barrier"):
+		errors.append("break command offered for a physical wall")
 
 
 func _test_inspector_and_assignment(errors: Array[String]) -> void:

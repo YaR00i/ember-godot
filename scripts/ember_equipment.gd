@@ -53,7 +53,7 @@ static func normalize(raw: Variant) -> Dictionary:
 	for slot in SLOTS:
 		var value: Variant = raw.get(slot, null)
 		var item_id := str(value).strip_edges() if value != null else ""
-		result[slot] = item_id if not item_id.is_empty() else null
+		result[slot] = (item_id as Variant) if not item_id.is_empty() else null
 	return result
 
 
@@ -189,7 +189,7 @@ static func unequip(
 	inventory: Dictionary,
 	equipment: Dictionary,
 	slot: String,
-	items: Dictionary,
+	_items: Dictionary,
 ) -> Dictionary:
 	var inv := EmberEconomy.compact_counts(inventory)
 	var eq := normalize(equipment)

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_fair_fish_accept_talk"
+document = {
+  "id": "chapter1_fair_fish_accept_talk",
+  "nameRu": "Рыба для повара · принять",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Повар",
+      "textRu": "На ярмарку обещал окуня запечь. Принесёте три полосатых? Их ловят у камней на дальнем берегу.",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "У полосатого поклёвка резче. Поглядим у воды.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

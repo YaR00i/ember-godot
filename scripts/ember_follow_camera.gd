@@ -1,12 +1,43 @@
 class_name EmberFollowCamera
 extends Node3D
 ## Play follow camera. Same fields as JOI `emberCamera.ts` (iso JRPG).
+const CameraTuning := preload("res://scripts/ember_camera_tuning.gd")
+const CameraOcclusion := preload("res://scripts/ember_camera_occlusion.gd")
 const GrassProfile = preload("res://scripts/ember_grass_profile.gd")
+const WHEEL_ZOOM_STEP := 1.14
+const WHEEL_ZOOM_MIN := 0.68
+const WHEEL_ZOOM_MAX := 1.60
+const CLOSE_ZOOM_DISTANCE_M := 0.58
+const CLOSE_ZOOM_START_M := 3.4
+const PRESET_ZOOM_STEP := 1.22
+const SHOULDER_OFFSET_LIMIT := 1.2
+const SHOULDER_OFFSET_STEP := 0.1
 static var comparison_enabled := false
+enum View { AUTO = -1, ISO, REAR, SIDE, SHOT }
+const CAMERA_KEYS := {KEY_5: View.AUTO, KEY_6: View.ISO, KEY_7: View.REAR, KEY_8: View.SIDE}
+const VIEW_NAMES := {View.AUTO: "Авто", View.ISO: "Изометрия", View.REAR: "Сзади", View.SIDE: "Сбоку", View.SHOT: "Кадр сцены"}
+
+var camera_test_keys := false
+var _manual_view := View.AUTO
+var _close_test_yaw := 0.0
+var _camera_zones: Array[Area3D] = []
+var _camera_zone: Area3D
+var _camera_heading := Vector3.FORWARD
+var _camera_view := View.AUTO
+var _camera_blend_clock := 0.0
+var _camera_blend_duration := 0.0
+var _camera_from_local := Transform3D.IDENTITY
+var _camera_from_fixed := false
+var _camera_from_fov := 40.0
+var _replay_camera_transition := false
+var _camera_test_label: Label
+var _tuning_panel: Control
+var _preview_zone: Area3D
 
 @export var fov := 40.0
 @export var follow_distance := 120.0
 @export var polar_angle := 0.95
+@export var close_polar_angle := 0.0
 @export var yaw := 0.785398
 @export var look_height := 6.0
 @export var pitch_lock := true
@@ -18,14 +49,46 @@ static var comparison_enabled := false
 ## Only upward height changes lag; horizontal follow and descent stay direct.
 @export var ascent_response := 8.0
 
+var authored_camera: Camera3D
+var occlusion_map: Node3D
+var _occlusion := CameraOcclusion.new()
+var authored_anchor: Vector3
+var _authored_offset: Vector3
+var _authored_basis: Basis
+var _authored_yaw: float
+var _authored_fov: float
+var _authored_size: float
+var _authored_projection: Camera3D.ProjectionType
+var _authored_near: float
+var _authored_depth := 0.0
+var _zoom_step := 0
+var _zoom_scale := 1.0
+var _interior_distance := 0.0
+var _interior_polar := 0.38
+var _interior_weight := 0.0
+var _interior_active := false
 var target: Node3D
 var _cam: Camera3D
 var _applied_fov := -1.0
 var _applied_near := -1.0
 var _applied_far := -1.0
 var _height_initialized := false
+var _exploration_zoom_enabled := false
+var _exploration_zoom := 1.0
+var _min_exploration_zoom := WHEEL_ZOOM_MIN
+var _exploration_units_per_metre := 1.0
+var _preset_zoom_targets := {View.AUTO: 1.0, View.ISO: 1.0, View.REAR: 1.0, View.SIDE: 1.0}
+var _preset_zoom := 1.0
+var _leader_change_pending := false
+var _leader_blend_offset := Vector3.ZERO
+var _leader_blend_duration := 0.0
+var _leader_blend_elapsed := 0.0
 
-func apply_exploration_framing(base_fov: float, distance: float, polar: float, units_per_metre: float) -> void:
+func apply_exploration_framing(base_fov: float, distance: float, polar: float, units_per_metre: float, min_zoom := WHEEL_ZOOM_MIN) -> void:
+	_exploration_zoom_enabled = true
+	_exploration_units_per_metre = units_per_metre
+	_min_exploration_zoom = clampf(min_zoom, 0.05, 1.0)
+	_exploration_zoom = maxf(_exploration_zoom, _min_exploration_zoom)
 	fov = base_fov
 	follow_distance = distance
 	polar_angle = polar
@@ -86,17 +149,111 @@ func configure_flight(values: Dictionary) -> void:
 
 
 
+func view_camera() -> Camera3D:
+	return _cam
+
+
+func has_exploration_test_presets() -> bool:
+	return camera_test_keys and _exploration_zoom_enabled
+
+
+func movement_yaw() -> float:
+	if _close_test_view():
+		return _close_test_yaw + PI * 0.5 if _manual_view == View.SIDE else _close_test_yaw
+	return yaw
+
+
+func _close_test_view() -> bool:
+	return has_exploration_test_presets() and _manual_view in [View.REAR, View.SIDE]
+
+
+func shoulder_offset_metres() -> float:
+	return look_offset.x / _exploration_units_per_metre
+
+
+func set_shoulder_offset_metres(metres: float) -> void:
+	look_offset.x = clampf(metres, -SHOULDER_OFFSET_LIMIT, SHOULDER_OFFSET_LIMIT) * _exploration_units_per_metre
+	_update_camera_test_label()
+
+
+func set_interior_view(distance: float, polar: float) -> void:
+	_interior_active = distance > 0.0
+	if _interior_active:
+		_interior_distance = distance
+		_interior_polar = polar
+
+
 func _ready() -> void:
+	if is_instance_valid(authored_camera):
+		_cam = authored_camera
+		_authored_fov = _cam.fov
+		_authored_size = _cam.size
+		_authored_projection = _cam.projection
+		_authored_near = _cam.near
+		_authored_basis = _cam.global_basis
+		var back := _authored_basis.z.normalized()
+		_authored_offset = _cam.global_position - authored_anchor
+		_authored_depth = maxf(back.dot(_authored_offset), _cam.near + 0.01)
+		if _authored_projection != Camera3D.PROJECTION_FRUSTUM:
+			# Preserve the authored depth and aim through the live actor.
+			_authored_offset = back * _authored_depth + Vector3.UP * look_height
+		_cam.global_position = target.global_position + _authored_offset
+		_authored_yaw = atan2(back.x, back.z)
+		yaw = _authored_yaw
+		_cam.make_current()
+		add_to_group("ember_follow_camera")
+		_install_camera_test_label()
+		return
 	_cam = Camera3D.new()
 	_cam.name = "Camera3D"
 	_cam.current = true
 	add_to_group("ember_follow_camera")
 	add_child(_cam)
 	_apply_lens()
+	_camera_heading = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	_install_camera_test_label()
+
+
+func _install_camera_test_label() -> void:
+	if camera_test_keys:
+		var overlay := CanvasLayer.new()
+		add_child(overlay)
+		_camera_test_label = Label.new()
+		_camera_test_label.position = Vector2(16, 124)
+		_camera_test_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_camera_test_label.add_theme_constant_override("outline_size", 5)
+		overlay.add_child(_camera_test_label)
+		_update_camera_test_label()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not pipe_forward.is_zero_approx() or is_instance_valid(_pipe_approach):
+	if camera_test_keys and event is InputEventKey and event.pressed and not event.echo:
+		var focus_control := get_viewport().gui_get_focus_owner()
+		if focus_control is LineEdit:
+			return
+		if event.physical_keycode == KEY_9 and _can_use_camera_keys():
+			if not is_instance_valid(_tuning_panel):
+				_tuning_panel = CameraTuning.new()
+				_tuning_panel.setup(self)
+			_tuning_panel.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if CAMERA_KEYS.has(event.physical_keycode) and _can_use_camera_keys():
+			_preview_zone = null
+			_manual_view = CAMERA_KEYS[event.physical_keycode]
+			if _close_test_view():
+				var behind := -(target as EmberPlayer).view_facing()
+				_close_test_yaw = atan2(behind.x, behind.z)
+			_update_camera_test_label()
+			get_viewport().set_input_as_handled()
+			return
+		if has_exploration_test_presets() and _manual_view == View.REAR and _can_use_camera_keys() \
+				and event.physical_keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+			var step := -SHOULDER_OFFSET_STEP if event.physical_keycode == KEY_BRACKETLEFT else SHOULDER_OFFSET_STEP
+			set_shoulder_offset_metres(shoulder_offset_metres() + step)
+			get_viewport().set_input_as_handled()
+			return
+	if current_camera_view() == View.AUTO and (not pipe_forward.is_zero_approx() or is_instance_valid(_pipe_approach)):
 		return
 	if wing_flight_view:
 		if target is EmberPlayer and target.is_physics_processing() and event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -104,9 +261,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			var limit := Vector2(deg_to_rad(flight_tuning.look_angle_deg), deg_to_rad(55.0))
 			_flight_mouse_orbit = _flight_mouse_orbit.clamp(-limit, limit)
 		return
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		yaw -= event.relative.x * 0.005 * mouse_sensitivity
-		if not pitch_lock:
+	var view := current_camera_view()
+	var preset_zoom := _uses_preset_zoom(view)
+	if _exploration_zoom_enabled and (preset_zoom or (view == View.AUTO and not is_instance_valid(authored_camera))) \
+			and _cam == get_viewport().get_camera_3d() and _can_use_camera_keys() and event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+			var steps: float = event.factor if event.factor > 0.0 else 1.0
+			if preset_zoom:
+				var min_zoom := CLOSE_ZOOM_DISTANCE_M * _exploration_units_per_metre / _preset_base_distance(view)
+				var current_zoom := maxf(_preset_zoom_targets[view], min_zoom)
+				_preset_zoom_targets[view] = clampf(current_zoom * pow(PRESET_ZOOM_STEP, direction * steps), min_zoom, WHEEL_ZOOM_MAX)
+			else:
+				_exploration_zoom = clampf(_exploration_zoom * pow(WHEEL_ZOOM_STEP, direction * steps), _min_exploration_zoom, WHEEL_ZOOM_MAX)
+			get_viewport().set_input_as_handled()
+			return
+	var zoom_in := event.is_action_pressed(&"camera_zoom_in")
+	if (zoom_in or event.is_action_pressed(&"camera_zoom_out")) and current_camera_view() == View.AUTO \
+			and _can_use_camera_keys() and _cam.projection != Camera3D.PROJECTION_FRUSTUM:
+		_zoom_step = clampi(_zoom_step + (1 if zoom_in else -1), -3, 3)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+		var turn: float = event.relative.x * 0.005 * mouse_sensitivity
+		if _close_test_view():
+			_close_test_yaw -= turn
+			return
+		yaw -= turn
+		if not pitch_lock and not is_instance_valid(authored_camera):
 			polar_angle = clampf(
 				polar_angle + event.relative.y * 0.005 * mouse_sensitivity,
 				polar_min,
@@ -116,17 +298,25 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(target) or _cam == null:
+		_occlusion.restore()
 		return
+	var framing_weight := 1.0 - exp(-10.0 * maxf(dt, 0.0))
+	_zoom_scale = lerpf(_zoom_scale, pow(0.86, _zoom_step), framing_weight)
+	_interior_weight = lerpf(_interior_weight, 1.0 if _interior_active else 0.0, framing_weight)
+	if has_exploration_test_presets():
+		_preset_zoom = lerpf(_preset_zoom, _preset_zoom_targets[_manual_view], framing_weight)
 	if _flight_lens_active and not wing_flight_view:
 		_applied_fov = -1.0
 		_flight_lens_active = false
-	_apply_lens()
 	if wing_flight_view:
+		_occlusion.restore()
+		_apply_lens()
 		_update_wing_flight(dt, _read_flight_look())
 		return
 	_flight_initialized = false
 	var look := target.global_position + Vector3(0.0, look_height + look_offset.y, 0.0)
-	look += Vector3(cos(yaw), 0.0, -sin(yaw)) * look_offset.x
+	if not has_exploration_test_presets():
+		look += Vector3(cos(yaw), 0.0, -sin(yaw)) * look_offset.x
 	var moved_down := _height_initialized and target.global_position.y < _last_target_position.y - 0.0001
 	var teleported := _height_initialized and target.global_position.distance_to(_last_target_position) > follow_distance * 0.25
 	if not _height_initialized or target != _height_target or teleported:
@@ -145,19 +335,63 @@ func _process(dt: float) -> void:
 	_height_target = target
 	_last_target_position = target.global_position
 	look.y = _follow_height
-	var polar := clampf(polar_angle, polar_min, polar_max)
+	var view := current_camera_view()
+	var preset_auto := view == View.AUTO and _uses_preset_zoom(view)
+	if is_instance_valid(authored_camera) and _manual_view == View.AUTO and _interior_weight < 0.001:
+		var orbit := Basis(Vector3.UP, yaw - _authored_yaw)
+		var pose := Transform3D(orbit * _authored_basis, target.global_position + orbit * _authored_offset)
+		if preset_auto:
+			pose.origin += pose.basis.z * (_preset_distance(View.AUTO) - _authored_depth)
+		var lens := _authored_fov
+		if preset_auto and _authored_projection == Camera3D.PROJECTION_ORTHOGONAL:
+			lens = rad_to_deg(2.0 * atan(_authored_size / (2.0 * _authored_depth)))
+		_render_camera_view(pose, lens, dt, pose)
+		return
+	var outdoor_polar := polar_angle
+	if close_polar_angle > 0.0 and view == View.AUTO and not comparison_enabled:
+		var ratio := _preset_zoom if preset_auto else _exploration_zoom
+		var close_weight := 1.0 - smoothstep(0.77, 1.0, ratio)
+		outdoor_polar = lerpf(outdoor_polar, close_polar_angle, close_weight)
+	var polar := lerpf(clampf(outdoor_polar, polar_min, polar_max), _interior_polar, _interior_weight)
+	var distance := lerpf(follow_distance, _interior_distance, _interior_weight)
 	var dir := Vector3(
 		sin(polar) * sin(yaw),
 		cos(polar),
 		sin(polar) * cos(yaw),
 	)
-	var walk_pose := Transform3D(Basis.IDENTITY, look + dir * follow_distance).looking_at(look)
+	distance = _preset_distance(View.AUTO) if preset_auto else distance * lerpf(_exploration_zoom, 1.0, _interior_weight)
+	var walk_pose := Transform3D(Basis.IDENTITY, look + dir * distance).looking_at(look)
 	_update_pipe_blend(walk_pose, dt)
 
 
 func reset_follow_height() -> void:
 	_height_initialized = false
 	_flight_initialized = false
+	_leader_change_pending = false
+	_leader_blend_duration = 0.0
+
+
+func follow_new_leader(distance_in_blocks: float) -> void:
+	reset_follow_height()
+	# Long cuts avoid an unreadable flyover and give terrain streaming the new focus.
+	if distance_in_blocks > 8.0:
+		return
+	_leader_change_pending = true
+	_leader_blend_duration = lerpf(0.28, 0.5, clampf(distance_in_blocks / 5.0, 0.0, 1.0))
+
+
+func _blend_leader_change(pose: Transform3D, dt: float) -> Transform3D:
+	if _leader_change_pending:
+		_leader_blend_offset = _cam.global_position - pose.origin
+		_leader_blend_elapsed = 0.0
+		_leader_change_pending = false
+	if _leader_blend_duration > 0.0:
+		var progress := smoothstep(0.0, _leader_blend_duration, _leader_blend_elapsed)
+		pose.origin += _leader_blend_offset * (1.0 - progress)
+		_leader_blend_elapsed += dt
+		if progress >= 1.0:
+			_leader_blend_duration = 0.0
+	return pose
 
 
 func set_pipe_view(route: Node3D, anchor: Node3D = null) -> void:
@@ -189,8 +423,279 @@ func _update_pipe_blend(walk_pose: Transform3D, dt: float) -> void:
 			var origin: Vector3 = route.ride_camera_origin(_pipe_elapsed if riding else 0.0, torso)
 			var desired := Transform3D(Basis.IDENTITY, origin).looking_at(route.ride_camera_target(_pipe_elapsed if riding else 0.0, torso))
 			_pipe_pose = desired if previous_weight == 0.0 else _pipe_pose.interpolate_with(desired, 1.0 - exp(-12.0 * dt))
-	_cam.global_transform = walk_pose.interpolate_with(_pipe_pose, smoothstep(0.0, 1.0, _pipe_weight))
-	_apply_lens()
+	var pose := walk_pose.interpolate_with(_pipe_pose, smoothstep(0.0, 1.0, _pipe_weight))
+	var default_fov := lerpf(fov, maxf(fov, 58.0), smoothstep(0.0, 1.0, _pipe_weight))
+	_render_camera_view(walk_pose, default_fov, dt, pose)
+
+
+func set_camera_zone(zone: Area3D, inside: bool) -> void:
+	_camera_zones.erase(zone)
+	if inside:
+		_camera_zones.append(zone)
+	_update_camera_test_label()
+
+
+func current_camera_zone() -> Area3D:
+	var best: Area3D = null
+	for zone in _camera_zones:
+		if is_instance_valid(zone) and (best == null or zone.view_priority >= best.view_priority):
+			best = zone
+	return best
+
+
+func set_camera_preview(zone: Area3D) -> void:
+	_preview_zone = zone
+	_manual_view = View.AUTO
+	_update_camera_test_label()
+
+
+
+func is_close_follow_view() -> bool:
+	return current_camera_view() in [View.REAR, View.SIDE]
+
+
+func current_camera_view() -> int:
+	if _manual_view != View.AUTO:
+		return _manual_view
+	if is_instance_valid(_preview_zone):
+		return _preview_zone.view_mode
+	var zone := current_camera_zone()
+	return int(zone.view_mode) if zone != null else View.AUTO
+
+
+func _can_use_camera_keys() -> bool:
+	if not target is EmberPlayer or target.is_defeated():
+		return false
+	var progress := target.progress_state as EmberExploreState
+	if progress != null and progress.combat_party_locked:
+		return false
+	for ui in [target.pause_ui, target.interaction_ui, target.inventory_ui, target.quest_journal_ui]:
+		if is_instance_valid(ui) and ui.blocks_movement():
+			return false
+	return true
+
+
+func _update_camera_test_label() -> void:
+	if not is_instance_valid(_camera_test_label):
+		return
+	var view := current_camera_view()
+	var name_ru: String = VIEW_NAMES[view]
+	if _manual_view == View.AUTO and view != View.AUTO:
+		name_ru = "Авто · " + name_ru
+	_camera_test_label.text = "Камера %s   |   5 Авто   6 Изометрия   7 Сзади   8 Сбоку   9 Настройка" % name_ru
+	if has_exploration_test_presets() and _manual_view == View.REAR:
+		_camera_test_label.text += "\n[ / ]  Смещение кадра  %+.1f м" % shoulder_offset_metres()
+
+
+func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
+		pipe_pose := Transform3D.IDENTITY) -> void:
+	var zone: Area3D
+	if _manual_view == View.AUTO:
+		zone = _preview_zone if is_instance_valid(_preview_zone) else current_camera_zone()
+	var view := _manual_view
+	if zone != null:
+		view = zone.view_mode
+	var focus := target.global_position
+	if view != _camera_view or zone != _camera_zone or _replay_camera_transition:
+		_camera_from_fixed = _camera_view == View.SHOT and not _replay_camera_transition
+		_camera_from_local = _cam.global_transform
+		if not _camera_from_fixed:
+			_camera_from_local.origin -= focus
+		_camera_from_fov = _cam.fov
+		if _replay_camera_transition:
+			_camera_from_local = walk_pose
+			_camera_from_local.origin -= focus
+			_camera_from_fov = fov if not is_instance_valid(authored_camera) else _authored_fov
+			_replay_camera_transition = false
+		_camera_blend_clock = 0.0
+		_camera_blend_duration = zone.transition_seconds if zone != null else 0.45
+		if zone == null and is_instance_valid(_camera_zone) and _manual_view == View.AUTO:
+			_camera_blend_duration = (_camera_zone.return_seconds if _camera_zone.return_seconds >= 0.0
+				else _camera_zone.transition_seconds)
+		_camera_view = view
+		_camera_zone = zone
+	var desired := walk_pose
+	var lens := default_fov
+	if view != View.AUTO: lens = _authored_fov if is_instance_valid(authored_camera) else fov
+	if view == View.AUTO and (not is_instance_valid(authored_camera) or _interior_weight >= 0.001):
+		desired = pipe_pose
+		lens = default_fov
+	elif has_exploration_test_presets() and _manual_view != View.AUTO:
+		desired = _exploration_test_pose(view)
+		lens = 56.0 if view == View.REAR else 48.0 if view == View.SIDE else fov
+	elif view == View.ISO and zone != null:
+		var look := focus + Vector3.UP * look_height
+		var offset := (walk_pose.origin - look).rotated(Vector3.UP, deg_to_rad(float(zone.view_angle)))
+		if zone.view_distance > 0.0:
+			offset = offset.normalized() * zone.view_distance
+		offset.y += zone.view_height
+		if offset.length_squared() > 0.1:
+			desired = Transform3D(Basis.IDENTITY, look + offset).looking_at(look, Vector3.FORWARD if absf(offset.normalized().y) > 0.999 else Vector3.UP)
+	elif view == View.SHOT and zone != null:
+		var shot := zone.shot_camera() as Camera3D
+		if shot != null:
+			desired = shot.global_transform
+			lens = shot.fov
+			if zone.view_angle != 0.0 or zone.view_height != 0.0 or zone.view_distance > 0.0:
+				var aim := zone.global_position
+				var offset := (desired.origin - aim).rotated(Vector3.UP, deg_to_rad(float(zone.view_angle)))
+				if zone.view_distance > 0.0:
+					offset = offset.normalized() * zone.view_distance
+				offset.y += zone.view_height
+				if offset.length_squared() > 0.01:
+					desired = Transform3D(Basis.IDENTITY, aim + offset).looking_at(aim,
+						Vector3.FORWARD if absf(offset.normalized().y) > 0.999 else Vector3.UP)
+	elif view in [View.REAR, View.SIDE]:
+		desired = _ride_camera_pose(view, zone, dt)
+		lens = 58.0 if view == View.REAR else 48.0
+	if zone != null and zone.view_fov >= 1.0:
+		lens = zone.view_fov
+	var preset := zone == null and _pipe_weight < 0.001 and _uses_preset_zoom(view)
+	var level := 0.0
+	if preset:
+		var distance := _preset_distance(view)
+		level = 1.0 - smoothstep(CLOSE_ZOOM_DISTANCE_M, CLOSE_ZOOM_START_M, distance / _exploration_units_per_metre)
+		if level > 0.0:
+			desired = _level_zoom_pose(desired, distance, level)
+	if _camera_blend_clock < _camera_blend_duration:
+		_camera_blend_clock += dt
+		var blend := smoothstep(0.0, _camera_blend_duration, _camera_blend_clock)
+		var from := _camera_from_local
+		if not _camera_from_fixed:
+			from.origin += focus
+		desired = from.interpolate_with(desired, blend)
+		lens = lerpf(_camera_from_fov, lens, blend)
+	var zoom := _zoom_scale if view == View.AUTO and _pipe_weight < 0.001 else 1.0
+	var near_limit := 0.10 * _exploration_units_per_metre
+	if is_instance_valid(authored_camera) and has_exploration_test_presets():
+		var keep_projection := _manual_view == View.AUTO and _interior_weight < 0.001 and level <= 0.0
+		var projection := _authored_projection if keep_projection else Camera3D.PROJECTION_PERSPECTIVE
+		var near := minf(_authored_near, near_limit) if level > 0.0 else _authored_near
+		if _cam.projection != projection: _cam.projection = projection
+		if not is_equal_approx(_cam.near, near): _cam.near = near
+	if _cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
+		lens = rad_to_deg(2.0 * atan(tan(deg_to_rad(lens) * 0.5) * zoom))
+	elif is_instance_valid(authored_camera) and _cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		_cam.size = _authored_size * zoom * (_preset_zoom if preset else 1.0)
+	# Presets and zones can replace the walk pose, so blend the pose we actually render.
+	_cam.global_transform = _blend_leader_change(desired, dt)
+	if is_instance_valid(authored_camera):
+		if not is_equal_approx(_cam.fov, lens):
+			_cam.fov = lens
+	else:
+		_apply_lens(lens, minf(cam_near, near_limit) if level > 0.0 else cam_near)
+	if target is EmberPlayer:
+		var walking := view in [View.AUTO, View.ISO] and _pipe_weight < 0.001 and _interior_weight < 0.001
+		_occlusion.update(_cam, target, occlusion_map, dt, walking and _cam.is_current() and not target.is_defeated())
+
+
+func _exit_tree() -> void:
+	_occlusion.restore()
+
+
+func _uses_preset_zoom(view: int) -> bool:
+	return has_exploration_test_presets() and _preset_zoom_targets.has(view) and view == _manual_view \
+		and not (view == View.AUTO and comparison_enabled)
+
+
+func _preset_base_distance(view: int) -> float:
+	match view:
+		View.REAR: return 4.2 * _exploration_units_per_metre
+		View.SIDE: return 5.2 * _exploration_units_per_metre
+		View.ISO: return lerpf(minf(follow_distance, 24.0 * _exploration_units_per_metre), _interior_distance, _interior_weight)
+	var outdoor := _authored_depth if is_instance_valid(authored_camera) else follow_distance
+	return lerpf(outdoor, _interior_distance, _interior_weight)
+
+
+func _preset_distance(view: int) -> float:
+	return maxf(CLOSE_ZOOM_DISTANCE_M * _exploration_units_per_metre, _preset_base_distance(view) * _preset_zoom)
+
+
+func _level_zoom_pose(pose: Transform3D, distance: float, weight: float) -> Transform3D:
+	# Level the camera in its current vertical plane so movement and RMB use the same yaw at every zoom.
+	var back := pose.basis.z
+	var horizontal_back := Vector3(back.x, 0.0, back.z).normalized()
+	var level_back := back.slerp(horizontal_back, weight)
+	var aim := pose.origin - back * distance
+	var center := target.global_position
+	center.y = _follow_height
+	if target is EmberPlayer:
+		center.y += target.view_height() * 0.89 - look_height
+	var focus := aim.lerp(center, weight)
+	var origin := _clear_camera_origin(focus, focus + level_back * distance)
+	return Transform3D(Basis.looking_at(-level_back), origin)
+
+
+func _clear_camera_origin(focus: Vector3, origin: Vector3) -> Vector3:
+	var ray := PhysicsRayQueryParameters3D.create(focus, origin, 1)
+	var collision := get_world_3d().direct_space_state.intersect_ray(ray)
+	if not collision.is_empty():
+		var clearance := minf(0.15 * _exploration_units_per_metre, focus.distance_to(collision.position) * 0.4)
+		return collision.position.move_toward(focus, clearance)
+	return origin
+
+
+func _exploration_test_pose(view: int) -> Transform3D:
+	var unit := _exploration_units_per_metre
+	var focus := target.global_position
+	focus.y = _follow_height
+	var orbit := movement_yaw()
+	var back := Vector3(sin(orbit), 0.0, cos(orbit))
+	if view == View.ISO:
+		var angle := lerpf(0.73, _interior_polar, _interior_weight)
+		var offset := (back * sin(angle) + Vector3.UP * cos(angle)) * _preset_distance(view)
+		return Transform3D(Basis.IDENTITY, focus + offset).looking_at(focus)
+	var rear := view == View.REAR
+	focus.y += (0.45 if rear else 0.35) * unit
+	var shoulder := Vector3.UP.cross(back) * look_offset.x if rear else Vector3.ZERO
+	var distance := _preset_distance(view)
+	var origin := focus + shoulder + back * distance + Vector3.UP * (0.72 if rear else 0.45) * unit * _preset_zoom
+	if distance >= CLOSE_ZOOM_START_M * unit:
+		origin = _clear_camera_origin(focus, origin)
+	return Transform3D(Basis.IDENTITY, origin).looking_at(focus + shoulder)
+
+
+func _ride_camera_pose(view: int, zone: Area3D, dt: float) -> Transform3D:
+	var heading := Vector3.ZERO
+	if target is EmberPlayer:
+		if is_instance_valid(target.zipline) and not target._route_airborne:
+			heading = target.zipline.pipe_forward(target._zipline_elapsed)
+		else:
+			heading = target.velocity
+	heading.y = 0.0
+	if heading.length_squared() > 1.0:
+		var yaw_from := atan2(_camera_heading.x, _camera_heading.z)
+		var yaw_to := atan2(heading.x, heading.z)
+		var angle := lerp_angle(yaw_from, yaw_to, 1.0 - exp(-12.0 * dt))
+		_camera_heading = Vector3(sin(angle), 0.0, cos(angle))
+	var angle_offset := deg_to_rad(float(zone.view_angle)) if zone != null else 0.0
+	var height_offset := float(zone.view_height) if zone != null else 0.0
+	var focus := target.global_position + Vector3.UP * look_height
+	var rear := view == View.REAR
+	var distance := follow_distance * (0.40 if rear else 0.62)
+	if zone != null and zone.view_distance > 0.0:
+		distance = zone.view_distance
+	var axis := (-_camera_heading if rear else _camera_heading.cross(Vector3.UP)).rotated(Vector3.UP, angle_offset)
+	if not rear and zone != null and zone.opposite_side:
+		axis = -axis
+	if rear and is_instance_valid(_pipe_route) and (zone == null or (zone.view_distance <= 0.0 and angle_offset == 0.0 and height_offset == 0.0)):
+		var torso := _pipe_anchor.global_position if is_instance_valid(_pipe_anchor) else focus
+		var origin: Vector3 = _pipe_route.ride_camera_origin(_pipe_elapsed, torso)
+		return Transform3D(Basis.IDENTITY, origin).looking_at(_pipe_route.ride_camera_target(_pipe_elapsed, torso))
+	var desired := focus + axis * distance + Vector3.UP * distance * (0.36 if rear else 0.20) + Vector3.UP * height_offset
+	var ray := PhysicsRayQueryParameters3D.create(focus, desired, 1)
+	var collision := get_world_3d().direct_space_state.intersect_ray(ray)
+	if not collision.is_empty() and focus.distance_to(collision.position) > 3.0:
+		desired = collision.position.move_toward(focus, 2.0)
+	var lead := _camera_heading * distance * (0.27 if rear else 0.14)
+	return Transform3D(Basis.IDENTITY, desired).looking_at(focus + lead)
+
+
+func replay_zone_transition() -> void:
+	_manual_view = View.AUTO
+	_replay_camera_transition = true
+	_update_camera_test_label()
+
 
 
 func _read_flight_look() -> Vector2:
@@ -239,17 +744,18 @@ func _update_wing_flight(dt: float, look: Vector2 = Vector2.ZERO) -> void:
 		_flight_mouse_orbit = Vector2.ZERO
 	var orbit_target := Vector2(-look.x * deg_to_rad(flight_tuning.look_angle_deg), -look.y * deg_to_rad(55.0)) - _flight_mouse_orbit
 	_flight_orbit = _flight_orbit.lerp(orbit_target, 1.0 - exp(-7.0 * maxf(dt, 0.0)))
-	var basis := Basis(_flight_orientation * Quaternion(Vector3.UP, _flight_orbit.x) * Quaternion(Vector3.RIGHT, _flight_orbit.y))
-	_cam.global_transform = Transform3D(basis, target.global_position + basis * _flight_offset * flight_framing_scale)
+	var local_basis := Basis(_flight_orientation * Quaternion(Vector3.UP, _flight_orbit.x) * Quaternion(Vector3.RIGHT, _flight_orbit.y))
+	_cam.global_transform = Transform3D(local_basis, target.global_position + local_basis * _flight_offset * flight_framing_scale)
 
 
-func _apply_lens() -> void:
-	var active_fov := lerpf(fov, maxf(fov, 58.0), smoothstep(0.0, 1.0, _pipe_weight))
-	if is_equal_approx(_applied_fov, active_fov) and is_equal_approx(_applied_near, cam_near) and is_equal_approx(_applied_far, cam_far):
+func _apply_lens(override_fov := -1.0, override_near := -1.0) -> void:
+	var active_fov := override_fov if override_fov > 0.0 else lerpf(fov, maxf(fov, 58.0), smoothstep(0.0, 1.0, _pipe_weight))
+	var active_near := override_near if override_near > 0.0 else cam_near
+	if is_equal_approx(_applied_fov, active_fov) and is_equal_approx(_applied_near, active_near) and is_equal_approx(_applied_far, cam_far):
 		return
 	_applied_fov = active_fov
-	_applied_near = cam_near
+	_applied_near = active_near
 	_applied_far = cam_far
 	_cam.fov = active_fov
-	_cam.near = cam_near
+	_cam.near = active_near
 	_cam.far = cam_far

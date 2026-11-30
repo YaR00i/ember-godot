@@ -25,7 +25,7 @@ func run() -> void:
 	assert(is_equal_approx(lookup.get_pixel(1,0).r,0.7) and is_equal_approx(lookup.get_pixel(2,0).r,0.78))
 	var path:="user://ember-tests/grass-light-workflow.tres";DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	assert(ResourceSaver.save(legacy.duplicate(true),path)==OK)
-	var projection=TerrainProjection.new();projection.document=load("res://content/world_terrains/material_depth_study.res").working_copy()
+	var projection=TerrainProjection.new();projection.document=preload("res://scripts/prototypes/ember_material_depth_fixture.gd").source()
 	projection.document.palette_surface_roles=PackedStringArray(["","grass","grass","grass"])
 	projection.document.palette_material_ids=PackedStringArray(["","first","second","legacy"])
 	projection._ground_material=material

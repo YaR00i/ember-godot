@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "mint_drops"
+definition = {
+  "combatRange": 3,
+  "iconId": "potion",
+  "id": "mint_drops",
+  "kind": "consumable",
+  "mpRestore": 7,
+  "name": "Mint drops",
+  "nameRu": "Мятные капли",
+  "notesRu": "В бою восстанавливают MP на расстоянии до трёх клеток.",
+  "rarity": "common",
+  "sellPrice": 2,
+  "slot": "none",
+  "stackMax": 10,
+  "useIn": "arena"
+}

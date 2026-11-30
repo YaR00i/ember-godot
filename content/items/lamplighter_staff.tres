@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "lamplighter_staff"
+definition = {
+  "allowedHeroIds": [
+    "mira"
+  ],
+  "animationItemId": "staff",
+  "iconId": "staff",
+  "id": "lamplighter_staff",
+  "kind": "weapon_jrpg",
+  "mpBonus": 5,
+  "name": "Lamplighter's staff",
+  "nameRu": "Посох фонарщика",
+  "notesRu": "Посох для Миры. Увеличивает запас MP.",
+  "rarity": "uncommon",
+  "sellPrice": 5,
+  "slot": "weapon",
+  "stackMax": 1,
+  "useIn": "both"
+}

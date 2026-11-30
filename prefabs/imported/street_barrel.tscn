@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/street_barrel.tscn" id="1_vajxp"]
+
+[node name="street_barrel" type="Node3D" unique_id=608719925]
+metadata/ember_import_source = "res://prefabs/construction_parts/street_barrel.tscn"
+metadata/ember_warehouse_provenance = {
+"credit": "barrel-aadc94 by Polyfork, CC BY 4.0. Scaled, centered and given a collision shape in Ember.",
+"file": "barrel-aadc94.glb",
+"key": "street_barrel",
+"license": "CC BY 4.0",
+"pack": "Polyfork Medieval Village",
+"source": "https://polyfork.dev/asset/barrel-aadc94"
+}
+
+[node name="Source" parent="." unique_id=414786914 instance=ExtResource("1_vajxp")]
+
+[editable path="Source"]

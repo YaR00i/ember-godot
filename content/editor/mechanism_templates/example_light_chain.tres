@@ -1,0 +1,32 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_mechanism_template.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "Плиты, мост и приёмник"
+document = {
+"nodes": [
+{"id": "left", "kind": "plate", "label": "Левая плита", "position": Vector2(40, 40)},
+{"id": "middle", "kind": "plate", "label": "Средняя плита", "position": Vector2(40, 205)},
+{"id": "right", "kind": "plate", "label": "Правая плита", "position": Vector2(40, 370)},
+{"id": "three", "kind": "threshold", "label": "Все три плиты", "position": Vector2(330, 170), "input_count": 3, "active_required": 3},
+{"id": "bridge", "kind": "drive", "label": "Мост", "position": Vector2(620, 170), "seconds": 1.0, "template_requirements": {"stop": 1}},
+{"id": "door", "kind": "door", "label": "Дверь", "position": Vector2(910, 170), "seconds": 0.8, "start_closed": true, "template_requirements": {"clearance": 1}},
+{"id": "switch", "kind": "lever", "label": "Рычаг прожектора", "position": Vector2(620, 495)},
+{"id": "spot", "kind": "lamp", "label": "Прожектор", "position": Vector2(910, 495)},
+{"id": "receiver", "kind": "light_receiver", "label": "Приёмник", "position": Vector2(1200, 260)},
+{"id": "result", "kind": "lamp", "label": "Маяк", "position": Vector2(1550, 260)}
+],
+"links": [
+{"from": "left", "to": "three", "port": 0},
+{"from": "middle", "to": "three", "port": 1},
+{"from": "right", "to": "three", "port": 2},
+{"from": "three", "to": "bridge", "port": 0},
+{"from": "bridge", "to": "door", "port": 0},
+{"from": "door", "to": "receiver", "port": 0},
+{"from": "switch", "to": "spot", "port": 0},
+{"from": "spot", "to": "receiver", "port": 1},
+{"from": "receiver", "to": "result", "port": 0}
+]
+}

@@ -1,0 +1,14 @@
+[gd_resource type="Terrain3DMeshAsset" format=3]
+
+[ext_resource type="PackedScene" path="res://world_look/flowers.tscn" id="1"]
+
+[resource]
+name = "Луговые цветы"
+id = 1
+scene_file = ExtResource("1")
+density = 10.0
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0

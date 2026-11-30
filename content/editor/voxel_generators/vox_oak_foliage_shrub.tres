@@ -1,0 +1,37 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_tsjf7"]
+
+[resource]
+resource_name = "Кусты · Свободный куст · дубовая листва"
+script = ExtResource("1_tsjf7")
+generator_id = "bush"
+seed = 173
+parameters = {
+&"base_height": 2,
+&"bush_type": 0,
+"cluster_flatten": 20,
+"density": 16,
+"foliage_color": Color(0.44705883, 0.6392157, 0.28235295, 1),
+"foliage_density": 94,
+"foliage_detail": 60,
+"foliage_highlight_color": Color(0.5797647, 0.7258039, 0.45458823, 1),
+"foliage_pattern_strength": 60,
+"foliage_shadow_color": Color(0.3397647, 0.48580393, 0.21458824, 1),
+"foliage_shape": 0,
+&"foliage_style": 1,
+"generation_version": 9,
+"hedge_length": 76,
+"height": 19,
+"leaf_size": 100,
+"roughness": 35,
+"size_variation": 8,
+"spread_radius": 21,
+"stem_color": Color(0.45882353, 0.3137255, 0.22352941, 1),
+"stem_count": 5,
+"structure_diversity": 60,
+"variant_count": 4
+}
+family_id = "vox_oak_foliage_shrub"
+family_title = "Куст · дубовая листва"
+variation_name = "Карьер"

@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "lake_water_watch"
+definition = {
+  "id": "lake_water_watch",
+  "titleRu": "Вода у старой сваи",
+  "summaryRu": "Поговори с Ивой на берегу и узнай, что она заметила у воды.",
+  "statusFlagId": "lake_water_watch_status",
+  "showWhenAvailable": false,
+  "objectives": [
+    {
+      "id": "meet",
+      "textRu": "Поговорить с Ивой у стола со снастями",
+      "directionRu": "Ива разбирает снасти у береговой тропы, рядом с прохожим.",
+      "flagId": "lake_water_watch_met",
+      "requiredCount": 1,
+      "progressMode": "flag",
+      "requiresObjectiveIds": [],
+      "optional": false
+    },
+    {
+      "id": "check_water",
+      "textRu": "Найти Иву у старой сваи",
+      "directionRu": "От стола со снастями иди по тропе к табличке «Старая свая». Ива смотрит на воду.",
+      "flagId": "lake_water_watch_checked",
+      "requiredCount": 1,
+      "progressMode": "flag",
+      "requiresObjectiveIds": [
+        "meet"
+      ],
+      "optional": false
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3 uid="uid://dqvor8bidd472"]
+
+[ext_resource type="Script" uid="uid://dbdkvdng707gj" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1_fngxx"]
+
+[resource]
+script = ExtResource("1_fngxx")
+action_id = "reed_fox_splash"
+display_name = "Камышовый всплеск"
+hint = "Брызги сбивают огонь и оставляют цель мокрой."
+requirements_text = "Цель в пределах трёх клеток и в линии обзора."
+menu_group = 2
+element = 1
+effect = 1
+power = 3
+mp_cost = 3
+accuracy_modifier = 8
+scaling = 2
+delay = 93
+range_cells = 3
+actor_required_status_ids = PackedStringArray()
+actor_forbidden_status_ids = PackedStringArray()
+target_required_status_ids = PackedStringArray()
+target_forbidden_status_ids = PackedStringArray()

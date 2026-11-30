@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "mechanism_orb"
+definition = {
+"id": "mechanism_orb", "kind": "material", "nameRu": "Шар механизма",
+"notesRu": "Переносимый шар для зарядников и гнёзд.",
+"rarity": "common", "slot": "none", "stackMax": 1, "useIn": "explore",
+"worldScene": "res://prefabs/items/mechanism_orb.tscn", "worldCarryable": true
+}

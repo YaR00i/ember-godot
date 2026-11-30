@@ -47,7 +47,7 @@ func leaf_slice(source: EmberVoxelModelResource, y: int) -> int:
 	return result
 
 func _run() -> void:
-	var presets := Generator.creation_presets(Generator.BUSH)
+	var presets := Generator.creation_presets(Generator.BUSH, true)
 	check(presets[0].recipe.parameters.generation_version == 5 and presets[0].recipe.parameters.foliage_style == 3, "cloud base opts in explicitly")
 	var limits := Generator.normalized_parameters(Generator.BUSH, {"generation_version": 5, "base_height": 999, "stem_count": 0})
 	check(limits.base_height == 32 and limits.stem_count == 1, "new base and branch limits")
@@ -107,7 +107,7 @@ func _run() -> void:
 			for count in [1, 12]:
 				raised.parameters.stem_count = count
 				check(connected(build(raised)), "branch count extremes connected")
-	for entry in presets.slice(1):
+	for entry in presets.filter(func(entry: Dictionary) -> bool: return entry.recipe.parameters.generation_version == 6):
 		var maximum: Resource = entry.recipe.duplicate(true)
 		maximum.parameters.merge({"height": 96, "spread_radius": 30, "density": 32, "base_height": 32, "stem_count": 12}, true)
 		var large := build(maximum)

@@ -4,6 +4,22 @@
 
 [resource]
 script = ExtResource("1_start")
+hero_equipment = {
+"mira": {
+"accessory1": null,
+"accessory2": null,
+"armor": null,
+"shoes": null,
+"weapon": "staff"
+},
+"protagonist": {
+"accessory1": null,
+"accessory2": null,
+"armor": null,
+"shoes": null,
+"weapon": "sword"
+}
+}
 inventory = {
 "coin": 20
 }

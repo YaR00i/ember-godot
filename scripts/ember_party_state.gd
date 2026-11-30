@@ -6,6 +6,7 @@ extends RefCounted
 const UnitCatalog := preload("res://scripts/prototypes/ember_combat_unit_catalog.gd")
 
 const LEADER_ID := "protagonist"
+const STARTING_HERO_IDS: Array[String] = [LEADER_ID, "mira"]
 const HERO_IDS: Array[String] = [LEADER_ID, "mira", "orik", "sena"]
 const DEFAULT_BATTLE_STRATEGY: Array[String] = ["mira", "orik", "sena", LEADER_ID]
 const MAX_LEVEL := 99
@@ -31,6 +32,20 @@ static func normalize_active_hero_ids(raw: Variant) -> Array[String]:
 	var result: Array[String] = []
 	result.assign(raw if valid_active_hero_ids(raw) else HERO_IDS)
 	return result
+
+
+static func normalize_slot_order(raw: Variant, active_ids: Array[String]) -> Array[String]:
+	# Keep bench positions while matching the active order of scripted parties
+	# and older saves that only stored activeHeroIds.
+	var order := HERO_IDS.duplicate()
+	if valid_active_hero_ids(raw) and raw.size() == HERO_IDS.size():
+		order.assign(raw)
+	var active_slot := 0
+	for slot in order.size():
+		if order[slot] in active_ids:
+			order[slot] = active_ids[active_slot]
+			active_slot += 1
+	return order
 
 
 static func active_strategy(raw: Variant, active_ids: Array[String]) -> Array[String]:
@@ -125,6 +140,11 @@ static func member_view(raw: Variant, hero_id: String, items: Dictionary = {}) -
 static func unit_definition(hero_id: String) -> Dictionary:
 	var unit := _unit_resource(hero_id)
 	return unit.to_definition() if unit != null else {}
+
+
+static func hero_display_name(hero_id: String) -> String:
+	var unit := _unit_resource(hero_id)
+	return unit.display_name if unit != null else hero_id
 
 
 static func _member_view_from_normalized(

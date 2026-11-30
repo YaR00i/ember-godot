@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://da6lybofnpemh"]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/island_trial_door.tscn" id="1_p7fuh"]
+
+[node name="island_trial_door" type="Node3D" unique_id=486462105]
+metadata/ember_import_source = "res://prefabs/construction_parts/island_trial_door.tscn"
+metadata/ember_facade_slot = "door"
+
+[node name="Source" parent="." unique_id=709870155 instance=ExtResource("1_p7fuh")]
+
+[editable path="Source"]

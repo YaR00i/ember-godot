@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://d2d4d7lpvid7y"]
+
+[ext_resource type="Texture2D" uid="uid://bc072wwo7t8qh" path="res://ember_assets/rock-painted-calm-v2-albedo-height.png" id="rock"]
+[ext_resource type="Shader" uid="uid://y4fpfxkldogd" path="res://pieces/materials/location_piece.gdshader" id="shader"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("shader")
+shader_parameter/top_albedo = ExtResource("rock")
+shader_parameter/side_albedo = ExtResource("rock")
+shader_parameter/top_uv_scale = 0.4166667
+shader_parameter/side_uv_scale = 0.4166667
+shader_parameter/sides = Color(0.92, 0.97, 1, 1)
+shader_parameter/top = Color(0.99, 1, 1, 1)

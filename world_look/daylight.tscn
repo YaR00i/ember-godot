@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="Environment" path="res://world_look/day_environment.tres" id="1_gqfqv"]
+
+[node name="Lighting" type="Node3D" unique_id=1034927612]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=498221312]
+environment = ExtResource("1_gqfqv")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=793728858]
+transform = Transform3D(0.8480481, 0.3545852, -0.39380676, 0, 0.7431448, 0.6691306, 0.52991927, -0.56745493, 0.63022256, 0, 0, 0)
+light_color = Color(1, 0.945, 0.85, 1)
+light_energy = 1.12
+shadow_enabled = true

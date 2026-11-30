@@ -25,14 +25,14 @@ static func painted_density_at(map: Node3D, unit: float, point: Vector3) -> floa
 	return float(patch.density_cells.get(cell, 0)) / DETAIL.MAX_DENSITY
 
 
-static func paint_texture(cells: Dictionary, seed: int, leaf_scale: float) -> ImageTexture:
+static func paint_texture(cells: Dictionary, random_seed: int, leaf_scale: float) -> ImageTexture:
 	if _leaves.is_empty():
 		var atlas := preset.albedo_texture
 		var source := atlas.get_image()
 		if source.is_compressed():
 			source.decompress()
 		source.convert(Image.FORMAT_RGBA8)
-		var half := source.get_size() / 2
+		var half := Vector2i(Vector2(source.get_size()) * 0.5)
 		for y in 2:
 			for x in 2:
 				var leaf := source.get_region(Rect2i(Vector2i(x, y) * half, half))
@@ -44,7 +44,7 @@ static func paint_texture(cells: Dictionary, seed: int, leaf_scale: float) -> Im
 	ordered.sort()
 	for cell: Vector2i in ordered:
 		var random := RandomNumberGenerator.new()
-		random.seed = hash(Vector3i(cell.x, cell.y, seed))
+		random.seed = hash(Vector3i(cell.x, cell.y, random_seed))
 		var coverage := float(cells[cell]) / DETAIL.MAX_DENSITY
 		if random.randf() >= coverage:
 			continue
@@ -65,7 +65,7 @@ static func paint_texture(cells: Dictionary, seed: int, leaf_scale: float) -> Im
 					shade.set_pixel(x, y, Color(0.18, 0.10, 0.05, alpha * 0.28))
 			_stamps[key] = [stamp, shade]
 		var center := cell * PIXELS_PER_CELL + Vector2i(random.randi_range(2, 14), random.randi_range(2, 14))
-		var destination := center - Vector2i.ONE * (pixels / 2)
+		var destination := center - Vector2i.ONE * (int(float(pixels) / 2))
 		_blend_stamp(result, _stamps[key][1], destination + Vector2i.ONE)
 		_blend_stamp(result, _stamps[key][0], destination)
 	result.fix_alpha_edges()
@@ -80,13 +80,13 @@ static func _blend_stamp(target: Image, stamp: Image, destination: Vector2i) -> 
 
 
 static func folded_mesh(cells: Dictionary, world_from_patch: Transform3D, floor_sample: Callable,
-		unit: float, seed: int, leaf_scale: float, density := 1.0) -> ArrayMesh:
+		unit: float, random_seed: int, leaf_scale: float, density := 1.0) -> ArrayMesh:
 	var limit := roundi(MAX_FOLDED_LEAVES * density)
 	if limit <= 0: return null
 	var ordered := cells.keys()
 	ordered.sort()
 	var random := RandomNumberGenerator.new()
-	random.seed = seed
+	random.seed = random_seed
 	# Shuffle with the tile seed so full patches don't concentrate geometry at one edge.
 	for i in range(ordered.size() - 1, 0, -1):
 		var j := random.randi_range(0, i)

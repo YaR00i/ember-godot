@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1_source"]
+
+[resource]
+script = ExtResource("1_source")
+item_id = "lamp_oil"
+definition = {
+  "combatActionId": "lamp_oil_spill",
+  "iconId": "potion",
+  "id": "lamp_oil",
+  "kind": "consumable",
+  "name": "Lamp oil",
+  "nameRu": "Ламповое масло",
+  "notesRu": "Оставляет масло на сухой клетке. Подожги его командой огня.",
+  "rarity": "uncommon",
+  "sellPrice": 3,
+  "slot": "none",
+  "stackMax": 5,
+  "useIn": "arena"
+}

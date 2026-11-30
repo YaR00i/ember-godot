@@ -48,11 +48,13 @@ var _heal: SpinBox
 var _mana: SpinBox
 var _revive: SpinBox
 var _combat_range: SpinBox
+var _combat_action: OptionButton
 var _combat_delay: SpinBox
 var _hp_bonus: SpinBox
 var _mp_bonus: SpinBox
 var _shoe_fields := {}
 var _allowed_heroes: LineEdit
+var _animation_item: LineEdit
 var _type_hint: Label
 var _equipment_fields: VBoxContainer
 var _use_fields: VBoxContainer
@@ -140,6 +142,10 @@ func _build() -> void:
 	_allowed_heroes = _line_row("ItemAllowedHeroes", "Герои", "ID через запятую. Пусто — всем героям. Неизвестные ID сохраняются.")
 	_allowed_heroes.text = ", ".join(_string_array(_base.get("allowedHeroIds", [])))
 	_move_row(_allowed_heroes, _equipment_fields)
+	_animation_item = _line_row("ItemAnimationSource", "Модель и хват", "ID базового оружия, например sword или staff")
+	_animation_item.text = str(_base.get("animationItemId", ""))
+	_animation_item.tooltip_text = "Пустое поле использует ID этой карточки. Укажите базовое оружие, чтобы взять его модель, хват и анимации."
+	_move_row(_animation_item, _equipment_fields)
 	var hero_hint := Label.new()
 	hero_hint.name = "ItemHeroHint"
 	hero_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -153,6 +159,17 @@ func _build() -> void:
 	_use_fields = _section("ItemUseFields", "ПРИМЕНЕНИЕ РАСХОДНИКА")
 	_use_in = _option_row("ItemUseIn", "Режим", Store.USE_TARGETS, str(_base.get("useIn", "explore")), editable)
 	_move_row(_use_in, _use_fields)
+	var action_names := Store.combat_action_options()
+	var current_action := str(_base.get("combatActionId", ""))
+	if not current_action.is_empty() and not action_names.has(current_action):
+		action_names[current_action] = "%s (недоступен)" % current_action
+	_combat_action = _option_row("ItemCombatAction", "Боевой приём", action_names.keys(), current_action, editable, true)
+	for index in range(1, _combat_action.item_count):
+		var id := str(_combat_action.get_item_metadata(index))
+		_combat_action.set_item_text(index, "%s · %s" % [action_names[id], id])
+	_combat_action.tooltip_text = "Приём задаёт цель, дальность, область и эффекты. Для поверхности добавьте в приём шаг «Изменить клетку»."
+	_combat_action.item_selected.connect(func(_index: int) -> void: _refresh_type_fields())
+	_move_row(_combat_action, _use_fields)
 	_heal = _number_row("ItemHpRestore", "Лечение", float(_base.get("hpRestore", 0)), 0.0, 9999.0, editable)
 	_move_row(_heal, _use_fields)
 	_mana = _number_row("ItemMpRestore", "Восстановление MP", float(_base.get("mpRestore", 0)), 0.0, 9999.0, editable)
@@ -160,6 +177,7 @@ func _build() -> void:
 	_revive = _number_row("ItemReviveHp", "HP при воскрешении", float(_base.get("reviveHp", 0)), 0.0, 9999.0, editable)
 	_move_row(_revive, _use_fields)
 	_combat_range = _number_row("ItemCombatRange", "Дальность в бою", float(_base.get("combatRange", 1)), 0.0, 99.0, editable)
+	_combat_range.tooltip_text = "Дальность 0 применяет предмет только на себя."
 	_move_row(_combat_range, _use_fields)
 	_combat_delay = _number_row("ItemCombatDelay", "Задержка в бою", float(_base.get("combatDelay", 100)), 1.0, 9999.0, editable)
 	_move_row(_combat_delay, _use_fields)
@@ -300,16 +318,20 @@ func _refresh_type_fields() -> void:
 	_defense.get_parent().visible = kind in ["armor", "shoes", "accessory"]
 	for number in _shoe_fields.values(): number.get_parent().visible = kind == "shoes"
 	_allowed_heroes.get_parent().visible = kind != "accessory"
+	_animation_item.get_parent().visible = kind == "weapon_jrpg"
 	(find_child("ItemHeroHint", true, false) as Label).visible = kind != "accessory"
 	# Exploration already supports healing fields irrespective of kind. Retain access
 	# to these legacy authored values rather than hiding a working use operation.
 	_use_fields.visible = kind == "consumable" or _heal.value > 0 or _mana.value > 0 or _revive.value > 0
 	var battle_use := _selected(_use_in) in ["arena", "both"] and kind == "consumable"
-	_combat_range.get_parent().visible = battle_use
-	_combat_delay.get_parent().visible = battle_use
+	var linked_combat_action := not _selected(_combat_action).is_empty()
+	_combat_action.get_parent().visible = kind == "consumable"
+	_combat_range.get_parent().visible = battle_use and not linked_combat_action
+	_combat_delay.get_parent().visible = battle_use and not linked_combat_action
 	_type_hint.text = "Материал хранится в сумке; применение задаётся связанными игровыми действиями."
 	if kind == "key": _type_hint.text = "Ключевой предмет хранится в сумке; его роль задаётся игровыми действиями и диалогами."
-	elif kind == "consumable": _type_hint.text = "Восстанавливает HP/MP или воскрешает. Для боя ниже задаются дальность и задержка."
+	elif kind == "consumable":
+		_type_hint.text = "Расходник может восстанавливать HP/MP, воскрешать или выполнять приём в бою."
 	elif gear:
 		var slot := Equipment.slot_for_item({"kind": kind, "slot": _selected(_slot)})
 		_type_hint.text = "Слот: %s. Бонусы HP/MP меняют максимум; отрицательные значения уменьшают его." % Equipment.SLOT_LABELS.get(slot, "выберите слот брони")
@@ -532,6 +554,16 @@ func _document() -> Dictionary:
 	for key in optional_numbers:
 		var value: int = optional_numbers[key]
 		if _base.has(key) or value != (100 if key == "combatDelay" else 0): result[key] = value
+	var combat_action_id := _selected(_combat_action)
+	if combat_action_id.is_empty():
+		result.erase("combatActionId")
+	else:
+		result["combatActionId"] = combat_action_id
+	var animation_item_id := _animation_item.text.strip_edges()
+	if animation_item_id.is_empty():
+		result.erase("animationItemId")
+	else:
+		result["animationItemId"] = animation_item_id
 	var allowed := _allowed_heroes.text.split(",", false)
 	if _base.has("allowedHeroIds") or not allowed.is_empty(): result["allowedHeroIds"] = allowed
 	var contents: Dictionary = _contents_rows.value()

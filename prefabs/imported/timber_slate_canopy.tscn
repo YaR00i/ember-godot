@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/timber_slate_canopy.tscn" id="1_svho2"]
+
+[node name="timber_slate_canopy" type="Node3D" unique_id=1952263475]
+metadata/ember_import_source = "res://prefabs/construction_parts/timber_slate_canopy.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=1285951593 instance=ExtResource("1_svho2")]
+
+[node name="Ledger" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.137, 0.04)
+
+[node name="Roof" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 0.971338, -0.23770262, 0, 0.23770262, 0.971338, 0, 0.075, 0.364)
+
+[node name="FrontTrim" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.006, 0.709)
+
+[node name="Flashing" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.162, 0.029)
+
+[node name="WallBracket" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, -0.037, 0.031)
+
+[node name="Brace" parent="Source" index="5"]
+transform = Transform3D(1, 0, 0, 0, 0.94923544, 0.31456655, 0, -0.31456655, 0.94923544, -0.42, -0.084, 0.282)
+
+[node name="WallBracket2" parent="Source" index="6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.42, -0.037, 0.031)
+
+[node name="Brace2" parent="Source" index="7"]
+transform = Transform3D(1, 0, 0, 0, 0.94923544, 0.31456655, 0, -0.31456655, 0.94923544, 0.42, -0.084, 0.282)
+
+[editable path="Source"]

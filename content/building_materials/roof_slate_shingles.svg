@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <path id="slate" d="M1 0H63V53L54 61H10L1 53Z"/>
+    <g id="course">
+      <use xlink:href="#slate" fill="#74828d"/>
+      <use xlink:href="#slate" x="64" fill="#6d7c86"/>
+      <use xlink:href="#slate" x="128" fill="#79848e"/>
+      <use xlink:href="#slate" x="192" fill="#687682"/>
+      <path d="M4 52L11 58H53L60 52" fill="none" stroke="#a7b0b5" stroke-width="2.4" opacity=".57" id="bevel"/>
+      <use xlink:href="#bevel" x="64"/><use xlink:href="#bevel" x="128"/><use xlink:href="#bevel" x="192"/>
+    </g>
+  </defs>
+  <path fill="#515d68" d="M0 0h256v256H0z"/>
+  <use xlink:href="#course"/>
+  <use xlink:href="#course" x="64" y="64"/><use xlink:href="#course" x="-192" y="64"/>
+  <use xlink:href="#course" x="192" y="128"/><use xlink:href="#course" x="-64" y="128"/>
+  <use xlink:href="#course" x="128" y="192"/><use xlink:href="#course" x="-128" y="192"/>
+</svg>

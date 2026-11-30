@@ -5,6 +5,7 @@ extends Control
 ## and quest documents while reusing their existing stores and safe editors.
 
 const ActionStore = preload("res://addons/ember_import/ember_action_script_store.gd")
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
 const DialogueStore = preload("res://addons/ember_import/ember_dialogue_store.gd")
 const DialogueGraphModel = preload("res://addons/ember_import/ember_dialogue_graph_model.gd")
 const ActionEditor = preload("res://addons/ember_import/ember_action_chain_editor.gd")
@@ -47,14 +48,25 @@ signal quest_event_bind_requested(
 	quest_document: Dictionary,
 )
 signal quest_event_unbind_requested(scene_path: NodePath, event_entry: Dictionary)
+signal quest_conversation_transfer_requested(source_path: NodePath, target_path: NodePath, quest_id: String)
 signal quest_conversation_bind_requested(scene_path: NodePath, event_token: String, dialogue_id: String, quest_document: Dictionary, handover_costs: Dictionary, choice_outcome: Dictionary, conversation_options: Dictionary)
 signal quest_conversation_create_requested(anchor_path: NodePath, display_name: String, event_token: String, dialogue_id: String, quest_document: Dictionary, handover_costs: Dictionary, choice_outcome: Dictionary, conversation_options: Dictionary)
 signal quest_object_placement_requested(anchor_path: NodePath, objective_id: String, quest_document: Dictionary)
 signal quest_reach_zone_requested(anchor_path: NodePath, objective_id: String, quest_document: Dictionary)
+signal quest_reach_point_requested(objective_id: String, quest_document: Dictionary)
 signal quest_event_remove_requested(event_entry: Dictionary)
 
 var _kind: OptionButton
 var _resource: OptionButton
+var _workspace_content: VBoxContainer
+var _document_toolbar: HBoxContainer
+var _tool_row: HBoxContainer
+var _status_row: HBoxContainer
+var _workspace_title: Label
+var _systems_home_button: Button
+var _story_button: Button
+var _reload_button: Button
+var _workspace_layout_queued := false
 var _editor_interface: EditorInterface
 var _editor_undo_redo: Object
 var _graph_split: HSplitContainer
@@ -77,6 +89,12 @@ var _dialogue_add_type: OptionButton
 var _dialogue_add_button: Button
 var _quest_new_button: Button
 var _quest_add_objective_button: Button
+var _quest_tools: VBoxContainer
+var _graph_body: HBoxContainer
+var _quest_next_objective_button: Button
+var _quest_place_button: Button
+var _quest_properties_button: Button
+var _quest_properties_open := false
 var _quest_overview_button: Button
 var _quest_all_links_button: Button
 var _quest_focus_label: Label
@@ -203,6 +221,18 @@ func open_resource(kind: String, resource_id: String) -> void:
 	_request_navigation(target_kind, resource_id, false)
 
 
+func open_fighter(unit_id: String, path: String) -> void:
+	open_game_system_record("unit", unit_id, path)
+
+
+func open_game_system_record(module: String, id: String, path: String) -> void:
+	open_resource("systems", "systems_library")
+	if not _pending_navigation.is_empty():
+		_pending_navigation["game_system_record"] = [module, id, path]
+	elif _current_kind == "systems":
+		_game_systems_workspace.select_module(module, id, "", path)
+
+
 func open_voxel_surface(
 	surface: EmberVoxelModelResource,
 	resource_path: String,
@@ -239,6 +269,7 @@ func set_scene_root(scene_root: Node) -> void:
 		and not _quest_draft.is_empty()
 	):
 		_render_document(_quest_draft)
+	if is_instance_valid(_quest_tools): _refresh_quest_tools()
 
 
 func _scene_root() -> Node:
@@ -272,6 +303,7 @@ func refresh_quest_scene_projection(message := "") -> void:
 	if _current_kind != "quest" or _quest_draft.is_empty():
 		return
 	_render_document(_quest_draft)
+	_refresh_quest_tools()
 	if not message.is_empty():
 		_status.text = message
 
@@ -296,23 +328,31 @@ func _build() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	var root_box := VBoxContainer.new()
-	root_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_workspace_content = root_box; root_box.name = "GraphWorkspaceContent"
 	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_theme_constant_override("separation", 5)
 	add_child(root_box)
+	resized.connect(_queue_workspace_layout)
+	visibility_changed.connect(_queue_workspace_layout)
+	get_viewport().size_changed.connect(_queue_workspace_layout)
 	var document_toolbar := HBoxContainer.new()
+	_document_toolbar = document_toolbar
 	document_toolbar.name = "GraphDocumentToolbar"
 	document_toolbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	document_toolbar.add_theme_constant_override("separation", 6)
 	root_box.add_child(document_toolbar)
 	var systems_button := Button.new()
+	_systems_home_button = systems_button
 	systems_button.name = "GameSystemsHome"
 	systems_button.text = "Игровые системы"
+	systems_button.tooltip_text = "Открыть общую библиотеку игровых данных. Несохранённый черновик защищён подтверждением перехода."
 	systems_button.pressed.connect(open_resource.bind("systems", "systems_library"))
 	document_toolbar.add_child(systems_button)
 	var story_button := Button.new()
+	_story_button = story_button
 	story_button.name = "CreateStoryScene"
 	var mechanism_button := Button.new()
 	mechanism_button.name = "CreatePressureGate"
@@ -323,11 +363,14 @@ func _build() -> void:
 	story_button.pressed.connect(func(): story_authoring_requested.emit())
 	document_toolbar.add_child(story_button)
 	var title := Label.new()
-	title.text = "EMBER GRAPH"
-	title.modulate = Color(0.96, 0.72, 0.32)
+	_workspace_title = title
+	title.text = "ИСТОРИЯ"
+	title.modulate = WorkshopTheme.MUTED
 	title.add_theme_font_size_override("font_size", 14)
 	document_toolbar.add_child(title)
 	_kind = OptionButton.new()
+	_kind.fit_to_longest_item = false; _kind.clip_text = true; _kind.custom_minimum_size.x = 160
+	_kind.tooltip_text = "Раздел редактора: история, боевые библиотеки или общие игровые данные."
 	_kind.name = "GraphKind"
 	_kind.add_item("Цепочки действий")
 	_kind.set_item_metadata(0, "action")
@@ -344,22 +387,27 @@ func _build() -> void:
 	_kind.item_selected.connect(_on_kind_selected)
 	document_toolbar.add_child(_kind)
 	_resource = OptionButton.new()
+	_resource.fit_to_longest_item = false; _resource.clip_text = true
 	_resource.name = "GraphResource"
 	_resource.custom_minimum_size.x = 220.0
 	_resource.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_resource.item_selected.connect(_on_resource_selected)
 	document_toolbar.add_child(_resource)
 	var reload := Button.new()
+	_reload_button = reload
+	reload.tooltip_text = "Перечитать текущий раздел. Несохранённый черновик требует подтверждения."
 	reload.text = "Обновить"
 	reload.pressed.connect(_request_reload)
 	document_toolbar.add_child(reload)
 	_graph_save_button = Button.new()
 	_graph_save_button.name = "SaveDialogueGraph"
+	_graph_save_button.theme_type_variation = &"WorkshopPrimaryButton"
 	_graph_save_button.text = "Сохранить"
-	_graph_save_button.tooltip_text = "Проверяет текущий документ и сохраняет canonical owner одной Undo/Redo operation."
+	_graph_save_button.tooltip_text = "Проверить и сохранить текущий документ. Структурные изменения черновика отменяются отдельными кнопками ↶ / ↷."
 	_graph_save_button.pressed.connect(_save_current_graph)
 	document_toolbar.add_child(_graph_save_button)
 	var tool_row := HBoxContainer.new()
+	_tool_row = tool_row
 	tool_row.name = "GraphToolRow"
 	tool_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tool_row.add_theme_constant_override("separation", 4)
@@ -368,7 +416,7 @@ func _build() -> void:
 	_secondary_tools_button = Button.new()
 	_secondary_tools_button.name = "GraphSecondaryTools"
 	_secondary_tools_button.text = "Ещё…"
-	_secondary_tools_button.tooltip_text = "Раскладка, буфер обмена, дублирование, группы и диагностические режимы."
+	_secondary_tools_button.tooltip_text = "Дополнительные команды графа: механизмы, раскладка, буфер обмена, группы и диагностика. В компактном окне — создание сценки."
 	_secondary_tools_button.pressed.connect(_show_secondary_tools)
 	_secondary_tools_popup = PopupPanel.new()
 	_secondary_tools_popup.name = "GraphSecondaryToolsPopup"
@@ -384,6 +432,7 @@ func _build() -> void:
 	secondary_box.custom_minimum_size.x = 260.0
 	secondary_box.add_theme_constant_override("separation", 4)
 	secondary_margin.add_child(secondary_box)
+	mechanism_button.reparent(secondary_box)
 	_arrange_button = Button.new()
 	_arrange_button.text = "Упорядочить"
 	_arrange_button.tooltip_text = "Штатная автоматическая раскладка GraphEdit. Позиции являются editor view и не меняют gameplay."
@@ -433,21 +482,29 @@ func _build() -> void:
 	tool_row.add_child(_dialogue_add_button)
 	_quest_new_button = Button.new()
 	_quest_new_button.name = "GraphNewQuest"
-	_quest_new_button.text = "+ Задание"
+	_quest_new_button.text = "Новое задание"
 	_quest_new_button.tooltip_text = "Создаёт локальный черновик нового EmberQuestResource. На диск он попадёт только после «Сохранить задание»."
 	_quest_new_button.pressed.connect(_create_quest_draft)
-	tool_row.add_child(_quest_new_button)
 	_quest_add_objective_button = Button.new()
 	_quest_add_objective_button.name = "GraphAddQuestObjective"
-	_quest_add_objective_button.text = "+ Отдельная цель"
+	_quest_add_objective_button.text = "Отдельная цель"
 	_quest_add_objective_button.tooltip_text = "Добавляет независимую цель. Для последовательного прохождения используйте «Следующая цель» внутри карточки."
 	_quest_add_objective_button.pressed.connect(_add_quest_objective)
-	tool_row.add_child(_quest_add_objective_button)
 	_quest_overview_button = Button.new()
 	_quest_overview_button.name = "GraphQuestOverview"
 	_quest_overview_button.text = "Задание"
 	_quest_overview_button.tooltip_text = "Хлебная крошка: вернуться к компактному обзору задания."
 	_quest_overview_button.pressed.connect(_open_quest_overview)
+	_quest_properties_button = Button.new()
+	_quest_properties_button.name = "QuestToolProperties"
+	_quest_properties_button.text = "Свойства"
+	_quest_properties_button.tooltip_text = "Переключить граф и свойства в узком окне."
+	_quest_properties_button.pressed.connect(func() -> void:
+		_quest_properties_open = not _quest_properties_open
+		_fit_workspace_layout()
+	)
+	_quest_properties_button.hide()
+	tool_row.add_child(_quest_properties_button)
 	tool_row.add_child(_quest_overview_button)
 	_quest_all_links_button = Button.new()
 	_quest_all_links_button.name = "GraphQuestAllLinks"
@@ -539,6 +596,7 @@ func _build() -> void:
 	tool_row.add_child(_vn_preview_button)
 	tool_row.add_child(_secondary_tools_button)
 	var status_row := HBoxContainer.new()
+	_status_row = status_row
 	status_row.name = "GraphStatusRow"
 	status_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_box.add_child(status_row)
@@ -565,7 +623,28 @@ func _build() -> void:
 	_graph_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_graph_split.split_offset = 780
 	_graph_split.dragged.connect(_on_graph_split_dragged)
-	root_box.add_child(_graph_split)
+	_graph_body = HBoxContainer.new()
+	_graph_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_graph_body.add_theme_constant_override("separation", 8)
+	root_box.add_child(_graph_body)
+	_quest_tools = VBoxContainer.new()
+	_quest_tools.name = "QuestTools"
+	_quest_tools.add_theme_constant_override("separation", 6)
+	_quest_tools.hide()
+	_graph_body.add_child(_quest_tools)
+	_add_quest_tool(_quest_new_button, "Add")
+	_add_quest_tool(_quest_add_objective_button, "GraphNode")
+	_quest_next_objective_button = Button.new()
+	_quest_next_objective_button.name = "QuestToolNextObjective"
+	_quest_next_objective_button.text = "Следующая цель"
+	_quest_next_objective_button.tooltip_text = "Добавить цель, которая откроется после выбранной."
+	_quest_next_objective_button.pressed.connect(_add_next_quest_objective)
+	_add_quest_tool(_quest_next_objective_button, "Forward")
+	_quest_place_button = Button.new()
+	_quest_place_button.name = "QuestToolPlaceReach"
+	_quest_place_button.pressed.connect(_use_quest_place_tool)
+	_add_quest_tool(_quest_place_button, "Marker3D")
+	_graph_body.add_child(_graph_split)
 	_graph = GraphEdit.new()
 	_graph.name = "EmberGraphEdit"
 	_graph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -638,9 +717,48 @@ func _build() -> void:
 	root_box.add_child(_voxel_sculpt_workspace)
 	_build_node_palette()
 	_build_discard_draft_dialog()
+	_queue_workspace_layout()
+
+
+func _queue_workspace_layout() -> void:
+	if _workspace_layout_queued: return
+	_workspace_layout_queued = true; _fit_workspace_layout.call_deferred()
+
+
+func _fit_workspace_layout() -> void:
+	_workspace_layout_queued = false
+	if not is_instance_valid(_workspace_content) or not is_inside_tree(): return
+	var room := size.min((get_viewport_rect().end - global_position).max(Vector2.ZERO))
+	var compact := room.x < 1250
+	var quest_compact := _current_kind == "quest" and room.x < 1100
+	var graph_inspector := _graph_split.get_node("GraphEditorScroll") as ScrollContainer
+	_quest_properties_button.visible = quest_compact
+	_quest_properties_button.text = "Граф" if _quest_properties_open else "Свойства"
+	_graph.visible = not quest_compact or not _quest_properties_open
+	graph_inspector.visible = not quest_compact or _quest_properties_open
+	var graph_room := room.x - _quest_tools.get_combined_minimum_size().x - 12.0
+	_graph.custom_minimum_size.x = clampf(graph_room, 300.0, 520.0) if quest_compact else 520.0
+	_workspace_title.visible = not compact
+	_systems_home_button.text = "Данные" if compact else "Игровые системы"
+	_resource.custom_minimum_size.x = 100 if compact else 220
+	_kind.custom_minimum_size.x = 145 if compact else 240
+	_reload_button.text = "↻" if compact else "Обновить"
+	_quest_event_button.text = "+ Событие" if compact else "+ Событие задания"
+	_vn_preview_button.text = "▶ Просмотр" if compact else "▶ Превью сцены"
+	_quest_focus_label.custom_minimum_size.x = 60 if compact else 150
+	for picker in [_graph_add_type, _dialogue_add_type]:
+		picker.fit_to_longest_item = false; picker.clip_text = true
+		picker.custom_minimum_size.x = 140 if compact else 180
+	var story_parent: Node = _secondary_tools_popup.find_child("GraphSecondaryToolsContent", true, false) if compact else _document_toolbar
+	if _story_button.get_parent() != story_parent:
+		_story_button.reparent(story_parent)
+		story_parent.move_child(_story_button, mini(1, story_parent.get_child_count()-1))
+	_workspace_content.size = room
+	_apply_graph_split_ratio()
 
 
 func _show_secondary_tools() -> void:
+	if _current_kind not in ["action", "dialogue", "quest"]: return
 	if _secondary_tools_popup == null or _secondary_tools_button == null:
 		return
 	var popup_position := Vector2i(
@@ -673,6 +791,7 @@ func _apply_graph_split_ratio() -> void:
 	if _graph_split == null or _graph_split.size.x <= 1.0:
 		return
 	var editor_scroll := _graph_split.get_node_or_null("GraphEditorScroll") as ScrollContainer
+	if editor_scroll == null or not editor_scroll.visible or not _graph.visible: return
 	var minimum_left := int(_graph.custom_minimum_size.x) if _graph != null else 520
 	var minimum_right := int(editor_scroll.custom_minimum_size.x) if editor_scroll != null else 340
 	var maximum_offset := maxi(minimum_left, int(_graph_split.size.x) - minimum_right)
@@ -911,6 +1030,9 @@ func _confirm_discard_navigation() -> void:
 	if _current_kind == "systems" and _game_systems_workspace != null:
 		_game_systems_workspace.call("discard_changes")
 	_apply_navigation(str(pending.get("kind", "action")), str(pending.get("id", "")))
+	if _current_kind == "systems" and pending.has("game_system_record"):
+		var record: Array = pending.game_system_record
+		_game_systems_workspace.select_module(record[0], record[1], "", record[2])
 
 
 func _cancel_discard_navigation() -> void:
@@ -929,6 +1051,8 @@ func _cancel_discard_navigation() -> void:
 
 
 func _apply_navigation(kind: String, resource_id: String) -> void:
+	_hide_secondary_tools()
+	if is_instance_valid(_node_palette): _node_palette.hide()
 	_capture_view_state()
 	var next_kind := _normalized_kind(kind)
 	if next_kind != _current_kind or resource_id != _current_id:
@@ -1358,6 +1482,69 @@ func _add_quest_objective(after_id: String = "") -> void:
 		_quest_focus_target = objective_id
 	_push_quest_draft(document)
 	_select_quest_objective(objectives.size() - 1)
+
+
+func _add_quest_tool(button: Button, icon_name: StringName) -> void:
+	button.theme_type_variation = &"WorkshopToolButton"
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var icons := EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme()
+	if icons.has_icon(icon_name, &"EditorIcons"):
+		button.icon = icons.get_icon(icon_name, &"EditorIcons")
+	_quest_tools.add_child(button)
+
+
+func _quest_tool_objective() -> Dictionary:
+	var objectives: Array = _quest_draft.get("objectives", [])
+	if not _has_selected_quest_objective() or _selected_editor_index < 0 or _selected_editor_index >= objectives.size():
+		return {}
+	return objectives[_selected_editor_index]
+
+
+func _refresh_quest_tools() -> void:
+	var objective := _quest_tool_objective() if _current_kind == "quest" else {}
+	_quest_next_objective_button.disabled = objective.is_empty()
+	var can_place: bool = not objective.is_empty() and objective.get("progressMode", "flag") == "flag" and _scene_root() != null
+	var zone := EmberObjectInspectorModel.quest_reach_zone(_scene_root(), str(objective.get("flagId", ""))) if can_place else null
+	_quest_place_button.disabled = not can_place
+	_quest_place_button.text = "Показать место" if is_instance_valid(zone) else "Место на карте"
+	_quest_place_button.tooltip_text = "Выберите в графе цель типа «Флаг» и откройте сцену карты." if not can_place else (
+		"Выбрать существующую зону цели в 3D." if is_instance_valid(zone)
+		else "Поставить место цели на земле. Создание зоны также сохраняет задание."
+	)
+
+
+func _add_next_quest_objective() -> void:
+	var objective := _quest_tool_objective()
+	if not objective.is_empty():
+		_add_quest_objective(str(objective.id))
+
+
+func _use_quest_place_tool() -> void:
+	var objective := _quest_tool_objective()
+	var scene := _scene_root()
+	if scene == null or objective.is_empty() or objective.get("progressMode", "flag") != "flag":
+		return
+	var zone := EmberObjectInspectorModel.quest_reach_zone(scene, str(objective.get("flagId", "")))
+	if is_instance_valid(zone):
+		_request_scene_node(scene.get_path_to(zone))
+	else:
+		quest_reach_point_requested.emit(str(objective.id), _current_quest_document())
+
+
+func select_quest_tool_objective(objective_id: String) -> void:
+	if _current_kind != "quest":
+		return
+	for index in _quest_draft.get("objectives", []).size():
+		if str(_quest_draft.objectives[index].id) == objective_id:
+			_select_quest_objective(index)
+			return
+
+
+func accept_quest_point(objective_id: String) -> void:
+	accept_quest_binding_save()
+	select_quest_tool_objective(objective_id)
+	_status.text = "Место создано · Ctrl+S сохранить сцену"
 
 
 func _open_quest_event_library() -> void:
@@ -2004,15 +2191,24 @@ func _update_mutation_controls() -> void:
 	var action_mode := _current_kind == "action"
 	var dialogue_mode := _current_kind == "dialogue"
 	var quest_mode := _current_kind == "quest"
-	var loot_mode := _current_kind == "loot"
 	var sculpt_mode := _current_kind == "voxel_sculpt"
 	var systems_mode := _current_kind == "systems"
+	var graph_mode := action_mode or dialogue_mode or quest_mode
+	if _tool_row != null: _tool_row.visible = graph_mode
+	if _graph_body != null: _graph_body.visible = graph_mode
+	if _status_row != null: _status_row.visible = graph_mode or sculpt_mode
+	if _story_button != null: _story_button.visible = graph_mode
+	if _systems_home_button != null: _systems_home_button.visible = not systems_mode
+	if _reload_button != null: _reload_button.visible = not systems_mode
+	if _workspace_title != null:
+		_workspace_title.text = "ИСТОРИЯ" if graph_mode else "ДАННЫЕ" if systems_mode else "БОЙ" if _current_kind in ["combat_content", "loot"] else "ОБЪЕКТ"
+	_queue_workspace_layout()
 	if _resource != null:
-		_resource.visible = not loot_mode
+		_resource.visible = graph_mode or sculpt_mode
 	if _arrange_button != null:
-		_arrange_button.visible = not loot_mode and not sculpt_mode
+		_arrange_button.visible = graph_mode
 	if _secondary_tools_button != null:
-		_secondary_tools_button.visible = not loot_mode and not sculpt_mode
+		_secondary_tools_button.visible = graph_mode
 	for control in [_graph_add_type, _graph_add_button]:
 		if control != null:
 			control.visible = action_mode
@@ -2033,25 +2229,28 @@ func _update_mutation_controls() -> void:
 		_quest_focus_label.text = _quest_focus_title()
 		_quest_focus_label.tooltip_text = _quest_focus_label.text
 	if _quest_event_button != null:
-		_quest_event_button.visible = not quest_mode and not loot_mode and not sculpt_mode
+		_quest_event_button.visible = action_mode or dialogue_mode
 		_quest_event_button.disabled = (
 			(action_mode and _action_draft.is_empty())
 			or (dialogue_mode and _dialogue_draft.is_empty())
 		)
 	if _quest_add_objective_button != null:
 		_quest_add_objective_button.disabled = not quest_mode or _quest_draft.is_empty()
+	if _quest_tools != null:
+		_quest_tools.visible = quest_mode
+		_refresh_quest_tools()
 	if _graph_delete_button != null:
-		_graph_delete_button.visible = not loot_mode and not sculpt_mode
+		_graph_delete_button.visible = graph_mode
 		_graph_delete_button.disabled = (
 			not _has_selected_quest_objective()
 			if quest_mode
 			else not _has_selected_graph_node()
 		)
 	if _duplicate_button != null:
-		_duplicate_button.visible = not quest_mode and not loot_mode and not sculpt_mode
+		_duplicate_button.visible = action_mode or dialogue_mode
 		_duplicate_button.disabled = quest_mode or not _has_selected_step_node()
 	if _clipboard_menu != null:
-		_clipboard_menu.visible = not quest_mode and not loot_mode and not sculpt_mode
+		_clipboard_menu.visible = action_mode or dialogue_mode
 		var popup := _clipboard_menu.get_popup()
 		popup.set_item_disabled(CLIPBOARD_COPY, not _has_selected_step_node())
 		popup.set_item_disabled(CLIPBOARD_CUT, not _has_selected_step_node())
@@ -2074,7 +2273,7 @@ func _update_mutation_controls() -> void:
 		_ungroup_button.disabled = not dialogue_mode or (_selected_group_id.is_empty() and not _selection_has_group_member())
 		_ungroup_button.text = "Удалить группу" if not _selected_group_id.is_empty() else "Убрать из группы"
 	if _draft_undo_button != null:
-		_draft_undo_button.visible = not loot_mode and not sculpt_mode
+		_draft_undo_button.visible = graph_mode
 		_draft_undo_button.disabled = (
 			_quest_cursor <= 0
 			if quest_mode
@@ -2083,7 +2282,7 @@ func _update_mutation_controls() -> void:
 			else _dialogue_cursor <= 0
 		)
 	if _draft_redo_button != null:
-		_draft_redo_button.visible = not loot_mode and not sculpt_mode
+		_draft_redo_button.visible = graph_mode
 		_draft_redo_button.disabled = (
 			_quest_cursor + 1 >= _quest_history.size()
 			if quest_mode
@@ -2092,7 +2291,7 @@ func _update_mutation_controls() -> void:
 			else _dialogue_cursor + 1 >= _dialogue_history.size()
 		)
 	if _graph_save_button != null:
-		_graph_save_button.visible = not loot_mode and not sculpt_mode
+		_graph_save_button.visible = graph_mode
 		_graph_save_button.text = (
 			"Сохранить цепочку"
 			if action_mode
@@ -2110,9 +2309,6 @@ func _update_mutation_controls() -> void:
 	if _vn_preview_button != null:
 		_vn_preview_button.visible = dialogue_mode
 		_vn_preview_button.disabled = not dialogue_mode or _dialogue_draft.is_empty()
-	if systems_mode:
-		for control in [_resource, _arrange_button, _secondary_tools_button, _quest_event_button, _graph_delete_button, _duplicate_button, _clipboard_menu, _draft_undo_button, _draft_redo_button, _graph_save_button]:
-			if control != null: control.visible = false
 
 
 func _quest_focus_title() -> String:
@@ -2322,8 +2518,10 @@ func _open_selected() -> void:
 		if _diagnostic_focus_button != null:
 			_diagnostic_focus_button.visible = false
 		_status.text = "Контент не найден"
+		_update_mutation_controls()
 		return
 	_current_id = str(_resource.get_item_metadata(_resource.selected))
+	_resource.tooltip_text = _resource.get_item_text(_resource.selected)
 	_selected_editor_index = -1
 	_selected_step_id = ""
 	_selected_group_id = ""
@@ -2573,6 +2771,12 @@ func _render_quest(document: Dictionary) -> void:
 		bool(document.get("showWhenAvailable", false)),
 	)
 	var root_advanced := _quest_advanced_fields(root_body, "QuestAdvanced", root_node)
+	_add_quest_inline_toggle(
+		root_advanced,
+		"Начинать только через событие задания",
+		"startExplicitly",
+		bool(document.get("startExplicitly", false)),
+	)
 	_add_quest_inline_line(
 		root_advanced, "ID", "id", str(document.get("id", "")), _quest_is_new,
 		"Создаётся автоматически. После первого сохранения не переименовывается."
@@ -2593,6 +2797,7 @@ func _render_quest(document: Dictionary) -> void:
 			"token": QuestStore.event_token(str(document.get("id", "")), "complete"),
 		},
 	])
+	_add_quest_transfer_controls(root_body, str(document.get("id", "")))
 	if overview_mode:
 		_add_quest_event_summary(
 			root_body, "quest_root", usage_entries, scene_entries, "OpenQuestRootEvents"
@@ -3112,6 +3317,34 @@ func _render_selected_scene_candidate(
 
 func _request_scene_node(node_path: NodePath) -> void:
 	scene_node_requested.emit(node_path)
+
+
+func _add_quest_transfer_controls(parent: Container, quest_id: String) -> void:
+	var scene := _scene_root()
+	var target := _selected_quest_giver()
+	if scene == null or target == null or not target.quest_id.is_empty():
+		return
+	var sources := EmberObjectInspectorModel.quest_conversation_sources(scene, quest_id, target)
+	if sources.is_empty():
+		return
+	var picker := OptionButton.new()
+	picker.name = "QuestTransferSource"
+	picker.clip_text = true
+	for source in sources:
+		var label := str(source.get("display_name"))
+		var path := scene.get_path_to(source)
+		picker.add_item("%s · %s" % [label, str(path).get_base_dir().get_file()])
+		picker.set_item_metadata(picker.item_count - 1, path)
+	parent.add_child(picker)
+	var transfer := Button.new()
+	transfer.name = "TransferQuestConversation"
+	transfer.text = "Перенести задание к выбранному NPC"
+	transfer.tooltip_text = "Передаёт вступление, разговоры целей и финал. Прежний NPC перестаёт выдавать это задание. Сохраните сцену через Ctrl+S."
+	var target_path := scene.get_path_to(target)
+	transfer.pressed.connect(func() -> void:
+		quest_conversation_transfer_requested.emit(picker.get_selected_metadata(), target_path, quest_id)
+	)
+	parent.add_child(transfer)
 
 
 func _selected_quest_giver() -> EmberInteract:

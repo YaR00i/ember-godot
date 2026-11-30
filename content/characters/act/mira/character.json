@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "mira",
+  "name": "Мира",
+  "rig": "vroid",
+  "kind": "hero",
+  "model": "res://assets/local_characters/hoshi/mira_avatar.scn",
+  "stock": "res://assets/local_characters/hoshi/mira_motion_editable.tres",
+  "definition": "res://content/combat/units/mira.tres",
+  "appearance_parts": {}
+}

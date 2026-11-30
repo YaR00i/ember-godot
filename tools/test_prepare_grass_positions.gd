@@ -27,13 +27,16 @@ func save_fixture(height: int, second_cell: bool, rock_x: float, patch_count := 
 			for z in range(24,42):
 				for x in range(24,42): values[x+z*terrain.width]=height
 		terrain.set(channel,values)
-	var scene:=Node3D.new()
+	var scene:=Node3D.new();scene.name="GrassPreparationFixture"
 	var map:=EmberMapLoader.new();map.name="Map";scene.add_child(map);map.owner=scene
 	map.compact_terrain=terrain.sectioned_copy();map.compact_ground_style=1;map.world_look=0
 	var props:=Node3D.new();props.name="Props";map.add_child(props);props.owner=scene
 	for i in patch_count:
 		var patch:=Patch.new();patch.name="Grass%d"%i;props.add_child(patch);patch.owner=scene
 		patch.position.x=i*192;patch.painted_only=true
+		if i==2:
+			patch.detail_kind=3
+			patch.cover_pattern=load("res://content/terrain_materials/meadow_daisy_cover.tres")
 		patch.density_cells={Vector2i(8,8):200}
 		if i==0 and second_cell:patch.density_cells={Vector2i(8,8):200,Vector2i(9,8):200}
 	var rock:=EmberVoxelProp.new();rock.name="Rock";props.add_child(rock);rock.owner=scene
@@ -95,7 +98,18 @@ func check_play(keys: Dictionary) -> void:
 		check(patch.detail_disk_hits==1 and patch.detail_generations==0,"runtime reads shipped positions")
 		check(patch._detail_transform_cache==looks(keys[str(map.get_path_to(patch))]),"runtime matches baked roots")
 		if DisplayServer.get_name()!="headless":
-			check(patch._visual.multimesh.get_instance_transform(0).is_equal_approx(patch._detail_transform_cache[0][0]),"Forward+ uploaded root matches package")
+			var scatter:MultiMesh=patch._visual.multimesh
+			var roots:Array=patch._detail_transform_cache[0]
+			# The shared author grass profile may select fewer roots and scale the
+			# blades. It must preserve every selected root's prepared position.
+			var roots_match:=scatter.instance_count>0 and scatter.instance_count<=roots.size()
+			for i in scatter.instance_count:
+				var position:=scatter.get_instance_transform(i).origin
+				var found:=false
+				for transform:Transform3D in roots:
+					if transform.origin.is_equal_approx(position):found=true;break
+				roots_match=roots_match and found
+			check(roots_match,"Forward+ selected roots retain baked positions under author profile")
 	var a:Patch=patches[0];var b:Patch=patches[1]
 	var initial:=a._detail_transform_cache.duplicate(true)
 	a.density_cells={Vector2i(8,8):200,Vector2i(9,8):200}

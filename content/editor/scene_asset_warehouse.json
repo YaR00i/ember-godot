@@ -1,0 +1,196 @@
+{
+  "models": [
+    {
+      "key": "polyfork_wooden_bridge",
+      "title": "Деревянный мост",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wooden-bridge-9d2308.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/wooden-bridge-9d2308",
+      "credit": "wooden-bridge-9d2308 by Polyfork (https://polyfork.dev/asset/wooden-bridge-9d2308), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_thatched_cottage",
+      "title": "Дом с соломенной крышей",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/thatched-cottage-0e63f5.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/thatched-cottage-0e63f5",
+      "credit": "thatched-cottage-0e63f5 by Polyfork (https://polyfork.dev/asset/thatched-cottage-0e63f5), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_two_story_house",
+      "title": "Двухэтажный дом",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/two-story-house-40f6dc.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/two-story-house-40f6dc",
+      "credit": "two-story-house-40f6dc by Polyfork (https://polyfork.dev/asset/two-story-house-40f6dc), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_market_stall",
+      "title": "Рыночный прилавок",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/market-stall-94937d.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/market-stall-94937d",
+      "credit": "market-stall-94937d by Polyfork (https://polyfork.dev/asset/market-stall-94937d), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_wooden_crate",
+      "title": "Деревянный ящик",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wooden-crate-b9c96a.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/wooden-crate-b9c96a",
+      "credit": "wooden-crate-b9c96a by Polyfork (https://polyfork.dev/asset/wooden-crate-b9c96a), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_village_well",
+      "title": "Колодец",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/village-well-f8e361.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/village-well-f8e361",
+      "credit": "village-well-f8e361 by Polyfork (https://polyfork.dev/asset/village-well-f8e361), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_wooden_fence",
+      "title": "Деревянный забор",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wooden-fence-3d8ee7.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/wooden-fence-3d8ee7",
+      "credit": "wooden-fence-3d8ee7 by Polyfork (https://polyfork.dev/asset/wooden-fence-3d8ee7), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_wooden_gate",
+      "title": "Деревянные ворота",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wooden-gate-0e001c.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/wooden-gate-0e001c",
+      "credit": "wooden-gate-0e001c by Polyfork (https://polyfork.dev/asset/wooden-gate-0e001c), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_timber_barn",
+      "title": "Деревянный амбар",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/timber-barn-90b3ce.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/timber-barn-90b3ce",
+      "credit": "timber-barn-90b3ce by Polyfork (https://polyfork.dev/asset/timber-barn-90b3ce), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_lamp_post",
+      "title": "Уличный фонарь",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/lamp-post-c9e409.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/lamp-post-c9e409",
+      "credit": "lamp-post-c9e409 by Polyfork (https://polyfork.dev/asset/lamp-post-c9e409), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_wheelbarrow",
+      "title": "Тачка",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/wheelbarrow-13f422.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/wheelbarrow-13f422",
+      "credit": "wheelbarrow-13f422 by Polyfork (https://polyfork.dev/asset/wheelbarrow-13f422), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_windmill",
+      "title": "Ветряная мельница",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-expansion/windmill-3aad49.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/windmill-3aad49",
+      "credit": "windmill-3aad49 by Polyfork (https://polyfork.dev/asset/windmill-3aad49), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_anvil",
+      "title": "Наковальня",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-selection/anvil-1286cb.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/anvil-1286cb",
+      "credit": "anvil-1286cb by Polyfork (https://polyfork.dev/asset/anvil-1286cb), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_barrel",
+      "title": "Бочка",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-selection/barrel-aadc94.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/barrel-aadc94",
+      "credit": "barrel-aadc94 by Polyfork (https://polyfork.dev/asset/barrel-aadc94), CC BY 4.0"
+    },
+    {
+      "key": "polyfork_four_wheel_wagon",
+      "title": "Четырёхколёсная повозка",
+      "pack": "Polyfork · Деревня",
+      "file": "Окружение-и-предметы/Polyfork/Medieval-Village-selection/four-wheel-wagon-adb946.glb",
+      "license": "CC BY 4.0",
+      "source": "https://polyfork.dev/asset/four-wheel-wagon-adb946",
+      "credit": "four-wheel-wagon-adb946 by Polyfork (https://polyfork.dev/asset/four-wheel-wagon-adb946), CC BY 4.0"
+    }
+  ],
+  "archives": [
+    {
+      "key": "kenney_furniture",
+      "pack": "Kenney · Мебель",
+      "file": "Окружение-и-предметы/Kenney/Furniture-Kit/furniture-kit.zip",
+      "folder": "Models/GLTF format",
+      "format": "glb",
+      "license": "CC0",
+      "source": "https://kenney.nl/assets/furniture-kit",
+      "credit": "Furniture Kit 2.0 by Kenney, CC0",
+      "titles": {
+        "table": "Стол",
+        "tableRound": "Круглый стол",
+        "tableCoffee": "Журнальный столик",
+        "sideTable": "Приставной столик",
+        "chair": "Стул",
+        "chairDesk": "Офисный стул",
+        "chairModern": "Современный стул",
+        "bench": "Скамья",
+        "stool": "Табурет",
+        "bedSingle": "Односпальная кровать",
+        "bedDouble": "Двуспальная кровать",
+        "bookcaseOpen": "Открытый книжный шкаф",
+        "bookcaseClosed": "Закрытый книжный шкаф",
+        "lampRoundFloor": "Торшер",
+        "lampRoundTable": "Настольная лампа",
+        "bathroomMirror": "Зеркало"
+      }
+    },
+    {
+      "key": "kenney_castle",
+      "pack": "Kenney · Замок",
+      "file": "Окружение-и-предметы/Kenney/Castle-Kit/castle-kit.zip",
+      "folder": "Models/GLB format",
+      "format": "glb",
+      "license": "CC0",
+      "source": "https://kenney.nl/assets/castle-kit",
+      "credit": "Castle Kit 2.0 by Kenney, CC0",
+      "titles": {
+        "bridge-draw": "Подъёмный мост",
+        "door": "Замковая дверь"
+      }
+    },
+    {
+      "key": "kaykit_dungeon",
+      "pack": "KayKit · Подземелье",
+      "file": "Окружение-и-предметы/KayKit/Dungeon-Pack-Free-1.1/dungeon-free-1.1.zip",
+      "folder": "KayKit_Dungeon_Pack_1.1_FREE/Assets/gltf",
+      "format": "gltf",
+      "license": "CC0",
+      "source": "https://kaylousberg.itch.io/kaykit-dungeon-pack",
+      "credit": "KayKit Dungeon Pack Free 1.1 by Kay Lousberg, CC0",
+      "titles": {
+        "stairs": "Каменная лестница"
+      }
+    }
+  ]
+}

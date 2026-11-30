@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://t2ka4gtsxs7v"]
+
+[ext_resource type="PackedScene" uid="uid://ckesp0br2y7jh" path="res://content/mesh_models/facade_window_example_rect/source.glb" id="1_6r3nu"]
+
+[node name="facade_window_example_rect" type="Node3D" unique_id=855254301]
+metadata/ember_import_source = "res://content/mesh_models/facade_window_example_rect/source.glb"
+metadata/ember_facade_slot = "window"
+metadata/ember_facade_authoring = {
+&"blend": "res://content/mesh_models/facade_window_example_rect/authoring/detail.blend",
+"origin": Vector2(0, 0),
+"outline": PackedVector2Array(-0.625, 0, 0.625, 0, 0.625, 1.12, -0.625, 1.12),
+"size": Vector2(1.25, 1.12),
+&"title": "Окно прямоугольное · пример"
+}
+
+[node name="Source" parent="." unique_id=837947155 instance=ExtResource("1_6r3nu")]
+
+[editable path="Source"]

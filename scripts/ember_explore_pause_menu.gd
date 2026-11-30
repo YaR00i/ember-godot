@@ -9,12 +9,16 @@ var player: EmberPlayer
 var map_loader: EmberMapLoader
 var map_display_name := "Локация"
 var blockers: Array[Control] = []
+var reset_mechanisms: Callable
 
 var _overlay: ColorRect
 var _resume_button: Button
 var _quit_button: Button
 var _save_title: Label
 var _feedback: Label
+var _party_row: HBoxContainer
+var _party_toggles: Array[CheckButton] = []
+var _party_heroes: Array[OptionButton] = []
 var _slot_labels: Array[Label] = []
 var _slot_load_buttons: Array[Button] = []
 var _slot_delete_buttons: Array[Button] = []
@@ -25,6 +29,9 @@ var _armed_delete_until_ms := 0
 var _mira_model: OptionButton
 var _test_panel: VBoxContainer
 var _test_destinations: OptionButton
+var _test_note: Label
+var _return_from_dungeon_button: Button
+var _restart_test_button: Button
 
 
 func _ready() -> void:
@@ -56,9 +63,16 @@ func open_menu() -> void:
 	_overlay.visible = true
 	_feedback.text = ""
 	_test_panel.visible = EmberMapTransition.test_mode(_progress())
+	var in_dungeon := map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
+	_return_from_dungeon_button.visible = in_dungeon and EmberMapTransition.has_dungeon_return(get_tree())
+	_restart_test_button.visible = not in_dungeon
+	_refresh_location_test_note()
+	if _test_panel.visible and _test_destinations.item_count == 1:
+		_fill_test_destinations()
 	if is_instance_valid(player):
 		_mira_model.select(0 if player.mira_outfit_selected() and player.mira_outfit_available() else 1)
 		_mira_model.set_item_disabled(0, not player.mira_outfit_available())
+	_refresh_party()
 	_refresh_save_metadata()
 	get_tree().paused = true
 	_focus_resume.call_deferred()
@@ -133,6 +147,14 @@ func _load_game(slot: int) -> void:
 	previous.free()
 	tree.paused = false
 	_overlay.visible = false
+
+
+func _reset_scene_mechanisms() -> void:
+	var result: Error = reset_mechanisms.call()
+	if result == ERR_CANT_ACQUIRE_RESOURCE:
+		_feedback.text = "Освободи место в рюкзаке для предметов из гнёзд."
+	elif result != OK:
+		_feedback.text = "Не удалось сбросить механизмы."
 
 
 func _request_delete_slot(slot: int) -> void:
@@ -254,6 +276,7 @@ func _build_overlay() -> void:
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_color_override("font_color", Color("a9b8d0"))
 	content.add_child(controls)
+	_build_party_row(content)
 	_save_title = Label.new()
 	_save_title.text = "РУЧНЫЕ СОХРАНЕНИЯ"
 	_save_title.add_theme_color_override("font_color", Color("ffc85a"))
@@ -302,10 +325,10 @@ func _build_overlay() -> void:
 	var appearance := HBoxContainer.new()
 	content.add_child(appearance)
 	var appearance_label := Label.new()
-	appearance_label.text = "Модель Миры"
+	appearance_label.text = "Облик Миры на этой карте"
 	appearance.add_child(appearance_label)
 	_mira_model = OptionButton.new()
-	_mira_model.add_item("Камира · текущий костюм")
+	_mira_model.add_item("Мира · основной костюм")
 	_mira_model.add_item("Хоши · пробный облик")
 	_mira_model.item_selected.connect(func(index: int) -> void:
 		if is_instance_valid(player):
@@ -317,12 +340,24 @@ func _build_overlay() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(spacer)
 
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	content.add_child(actions)
 	_resume_button = Button.new()
+	_resume_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_resume_button.name = "ExplorePauseResume"
 	_resume_button.text = "Продолжить"
 	_resume_button.custom_minimum_size = Vector2(0, 50)
 	_resume_button.pressed.connect(close_menu)
-	content.add_child(_resume_button)
+	actions.add_child(_resume_button)
+	if reset_mechanisms.is_valid():
+		var reset_button := Button.new()
+		reset_button.name = "ExploreResetMechanisms"
+		reset_button.text = "Сбросить механизмы"
+		reset_button.tooltip_text = "Вернуть механизмы в исходное состояние и начать от входа на карту."
+		reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		reset_button.pressed.connect(_reset_scene_mechanisms)
+		actions.add_child(reset_button)
 	_quit_button = Button.new()
 	_quit_button.name = "ExplorePauseQuit"
 	_quit_button.custom_minimum_size = Vector2(0, 50)
@@ -335,18 +370,106 @@ func _build_overlay() -> void:
 	content.add_child(_feedback)
 	_refresh_save_metadata()
 
+func _build_party_row(content: VBoxContainer) -> void:
+	_party_row = HBoxContainer.new()
+	_party_row.add_theme_constant_override("separation", 12)
+	content.add_child(_party_row)
+	var heading := Label.new()
+	heading.text = "Отряд"
+	heading.add_theme_color_override("font_color", Color("ffc85a"))
+	_party_row.add_child(heading)
+	for slot in EmberPartyState.HERO_IDS.size():
+		var pair := HBoxContainer.new()
+		pair.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_party_row.add_child(pair)
+		var toggle := CheckButton.new()
+		toggle.name = "ExplorePartySlot%dEnabled" % (slot + 1)
+		toggle.text = str(slot + 1)
+		toggle.tooltip_text = "Участие слота %d в прогулках и боях" % (slot + 1)
+		toggle.toggled.connect(_on_party_slot_toggled)
+		pair.add_child(toggle)
+		_party_toggles.append(toggle)
+		var heroes := OptionButton.new()
+		heroes.name = "ExplorePartySlot%dHero" % (slot + 1)
+		heroes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		heroes.tooltip_text = "Выбрать героя для слота %d. Занятые слоты поменяются героями." % (slot + 1)
+		heroes.item_selected.connect(_on_party_hero_selected.bind(slot))
+		pair.add_child(heroes)
+		_party_heroes.append(heroes)
+
+
+func _refresh_party() -> void:
+	var state := _progress()
+	_party_row.visible = state != null
+	if state == null:
+		return
+	var can_change := not state.combat_party_locked and state.can_interrupt_companion_hold()
+	var hero_ids := EmberPartyState.HERO_IDS
+	var names := PackedStringArray()
+	for hero_id in hero_ids:
+		names.append(str(state.party_member_view(hero_id).get("nameRu", hero_id)))
+	for slot in state.party_slot_order.size():
+		var hero_id := state.party_slot_order[slot]
+		var toggle := _party_toggles[slot]
+		var active := hero_id in state.active_hero_ids
+		toggle.set_pressed_no_signal(active)
+		toggle.disabled = not can_change or (active and state.active_hero_ids.size() == 1)
+		var heroes := _party_heroes[slot]
+		if heroes.item_count == 0:
+			for hero_name in names:
+				heroes.add_item(hero_name)
+		heroes.select(hero_ids.find(hero_id))
+		heroes.disabled = not can_change
+
+
+func _on_party_slot_toggled(_enabled: bool) -> void:
+	var state := _progress()
+	if state != null:
+		_apply_party_slots(state, state.party_slot_order)
+
+
+func _on_party_hero_selected(index: int, slot: int) -> void:
+	var state := _progress()
+	if state == null:
+		return
+	var order := state.party_slot_order.duplicate()
+	var hero_id := EmberPartyState.HERO_IDS[index]
+	var other := order.find(hero_id)
+	order[other] = order[slot]
+	order[slot] = hero_id
+	_apply_party_slots(state, order)
+
+
+func _apply_party_slots(state: EmberExploreState, order: Array[String]) -> void:
+	var roster: Array[String] = []
+	for slot in order.size():
+		if _party_toggles[slot].button_pressed:
+			roster.append(order[slot])
+	if not state.set_party_slots(order, roster, false):
+		_feedback.text = "Сейчас состав отряда изменить нельзя."
+	elif not state.save_autosave():
+		_feedback.text = "Состав изменён. Не удалось записать автосейв."
+	else:
+		_feedback.text = ""
+		_refresh_save_metadata()
+	_refresh_party()
+
+
 func _build_location_test(content: VBoxContainer) -> void:
 	var toggle := Button.new()
-	toggle.text = "Проверка локаций"
+	toggle.name = "ExploreMaps"
+	toggle.text = "Карты"
 	content.add_child(toggle)
 	_test_panel = VBoxContainer.new()
 	_test_panel.visible = false
 	content.add_child(_test_panel)
-	toggle.pressed.connect(func() -> void: _test_panel.visible = not _test_panel.visible)
-	var note := Label.new()
-	note.text = "После перехода сохранения отключены до выхода из игры."
-	note.add_theme_color_override("font_color", Color("a9b8d0"))
-	_test_panel.add_child(note)
+	toggle.pressed.connect(func() -> void:
+		if not _test_panel.visible and _test_destinations.item_count == 1:
+			_fill_test_destinations()
+		_test_panel.visible = not _test_panel.visible)
+	_test_note = Label.new()
+	_test_note.add_theme_color_override("font_color", Color("a9b8d0"))
+	_test_panel.add_child(_test_note)
 	var row := HBoxContainer.new()
 	_test_panel.add_child(row)
 	_test_destinations = OptionButton.new()
@@ -354,21 +477,21 @@ func _build_location_test(content: VBoxContainer) -> void:
 	_test_destinations.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_test_destinations)
 	_test_destinations.add_item("Выбери локацию")
-	for category: String in EmberMapTransition.TEST_DESTINATIONS:
-		_test_destinations.add_separator(category)
-		var locations: Dictionary = EmberMapTransition.TEST_DESTINATIONS[category]
-		for map_id: String in locations:
-			_test_destinations.add_item(locations[map_id])
-			var index := _test_destinations.item_count - 1
-			_test_destinations.set_item_metadata(index, map_id)
-			_test_destinations.set_item_disabled(index, not ResourceLoader.exists(EmberMapTransition.scene_path(map_id)))
 	var visit := Button.new()
 	visit.name = "ExploreVisitTestLocation"
 	visit.text = "Перейти"
 	visit.disabled = true
-	_test_destinations.item_selected.connect(func(index: int) -> void: visit.disabled = index == 0)
+	_test_destinations.item_selected.connect(func(index: int) -> void:
+		visit.disabled = index <= 0 or _test_destinations.is_item_disabled(index)
+		_refresh_location_test_note())
 	visit.pressed.connect(_visit_test_location)
 	row.add_child(visit)
+	_return_from_dungeon_button = Button.new()
+	_return_from_dungeon_button.name = "ExploreReturnFromDungeon"
+	_return_from_dungeon_button.text = "Вернуться в игру"
+	_return_from_dungeon_button.hide()
+	_return_from_dungeon_button.pressed.connect(_return_from_dungeon)
+	_test_panel.add_child(_return_from_dungeon_button)
 	var compare := CheckButton.new()
 	compare.text = "Камера сравнения из общего пресета"
 	compare.button_pressed = EmberFollowCamera.comparison_enabled
@@ -377,10 +500,32 @@ func _build_location_test(content: VBoxContainer) -> void:
 		if is_instance_valid(player) and is_instance_valid(player.camera_rig) and is_instance_valid(map_loader):
 			player.camera_rig.apply_exploration_framing(map_loader.camera_fov, map_loader.camera_distance, map_loader.camera_polar, map_loader.imported_tile_size))
 	_test_panel.add_child(compare)
+	if is_instance_valid(map_loader) and map_loader.supports_world_light():
+		var light_row := HBoxContainer.new()
+		_test_panel.add_child(light_row)
+		var label := Label.new()
+		label.text = "Освещение"
+		light_row.add_child(label)
+		var light := OptionButton.new()
+		light.name = "ExploreTestWorldLight"
+		light.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		light_row.add_child(light)
+		light.add_item("Свет карты")
+		light.set_item_metadata(0, EmberLights.MAP_LIGHT)
+		for preset: int in EmberLights.WORLD_LIGHT_ORDER:
+			var index := light.item_count
+			light.add_item(EmberLights.MATERIAL_LIGHT_PRESETS[preset].name)
+			light.set_item_metadata(index, preset)
+			if preset == EmberMapTransition.test_world_light:
+				light.select(index)
+		light.item_selected.connect(func(index: int) -> void:
+			EmberMapTransition.test_world_light = light.get_item_metadata(index)
+			map_loader.apply_world_light(EmberMapTransition.test_world_light))
 	var reset := Button.new()
 	reset.name = "ExploreResetNotSave"
 	reset.text = "Reset · начать заново без сохранения"
 	_test_panel.add_child(reset)
+	_restart_test_button = reset
 	var confirmation := ConfirmationDialog.new()
 	confirmation.title = "Начать тест заново"
 	confirmation.dialog_text = "Сбросить задания, сумку и состояние мира и вернуться ко входу в текущую локацию? Обычные сохранения останутся на диске."
@@ -388,6 +533,27 @@ func _build_location_test(content: VBoxContainer) -> void:
 	add_child(confirmation)
 	reset.pressed.connect(func() -> void: confirmation.popup_centered())
 	confirmation.confirmed.connect(_restart_test_session)
+
+func _refresh_location_test_note() -> void:
+	var selected := _test_destinations.selected
+	var dungeon := map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
+	if selected > 0:
+		dungeon = dungeon or _test_destinations.get_item_metadata(selected) == EmberMapTransition.DUNGEON_MAP_ID
+	_test_note.text = "Прогресс забега действует до выхода из подземелья." if dungeon \
+		else "После перехода сохранения отключены до выхода из игры."
+
+
+func _fill_test_destinations() -> void:
+	var groups := EmberMapTransition.test_destinations()
+	for category: String in groups:
+		_test_destinations.add_separator(category)
+		var locations: Dictionary = groups[category]
+		for map_id: String in locations:
+			_test_destinations.add_item(locations[map_id])
+			var index := _test_destinations.item_count - 1
+			_test_destinations.set_item_metadata(index, map_id)
+			_test_destinations.set_item_disabled(index, not ResourceLoader.exists(EmberMapTransition.scene_path(map_id)))
+
 
 func _visit_test_location() -> void:
 	var index := _test_destinations.selected
@@ -399,6 +565,14 @@ func _visit_test_location() -> void:
 		tree.paused = false
 	else:
 		_feedback.text = "Не удалось открыть тестовую локацию."
+
+func _return_from_dungeon() -> void:
+	var tree := get_tree()
+	if EmberMapTransition.return_from_dungeon(tree, _progress()) == OK:
+		tree.paused = false
+	else:
+		_feedback.text = "Не удалось вернуться на исходную карту."
+
 
 func _restart_test_session() -> void:
 	var tree := get_tree()

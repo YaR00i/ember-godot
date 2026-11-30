@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberQuestResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_quest_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+quest_id = "chapter1_fair_flowers"
+definition = {
+  "id": "chapter1_fair_flowers",
+  "titleRu": "Цветы для оформления",
+  "summaryRu": "Собрать три золотых цветка на склонах и отнести их оформителю.",
+  "statusFlagId": "chapter1_fair_flowers_status",
+  "startExplicitly": true,
+  "objectives": [
+    {
+      "id": "deliver",
+      "flagId": "chapter1_fair_flowers_decor",
+      "progressMode": "handover",
+      "handoverItemId": "chapter1_fair_flower",
+      "requiredCount": 3,
+      "textRu": "Собрать три золотых цветка на склонах и отнести их оформителю",
+      "directionRu": "Смотри по краям тропы на склонах, в том числе у верхнего обхода. Оформитель ждёт у восточного прилавка."
+    }
+  ]
+}

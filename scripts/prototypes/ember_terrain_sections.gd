@@ -11,17 +11,17 @@ const CHANNELS := ["heights", "top_materials", "base_materials", "cap_depths", "
 static func has_cell(source, x: int, z: int) -> bool:
 	if x < 0 or z < 0 or x >= source.width or z >= source.depth: return false
 	if not source.is_sectioned(): return true
-	var part = source.sections.get(Vector2i(x / CELLS, z / CELLS))
+	var part = source.sections.get(Vector2i(int(float(x) / CELLS), int(float(z) / CELLS)))
 	return part != null and x % CELLS < part.width and z % CELLS < part.depth
 
 
 static func read(source, channel: String, index: int) -> int:
 	if index < 0 or source.width <= 0: return 0
 	var x := index % int(source.width)
-	var z := index / int(source.width)
+	var z := int(float(index) / int(source.width))
 	if not has_cell(source, x, z): return 0
 	if not source.is_sectioned(): return source.get(channel)[index]
-	var part = source.sections[Vector2i(x / CELLS, z / CELLS)]
+	var part = source.sections[Vector2i(int(float(x) / CELLS), int(float(z) / CELLS))]
 	return part.get(channel)[x % CELLS + (z % CELLS) * int(part.width)]
 
 
@@ -30,8 +30,8 @@ static func overlapping_sections(source,bounds:Rect2i)->Dictionary:
 	var clipped:=bounds.intersection(Rect2i(0,0,source.width,source.depth))
 	var result:Dictionary={}
 	if not clipped.has_area():return result
-	var begin:=Vector2i(clipped.position.x/CELLS,clipped.position.y/CELLS)
-	var end:=Vector2i((clipped.end.x-1)/CELLS,(clipped.end.y-1)/CELLS)
+	var begin:=Vector2i(int(float(clipped.position.x)/CELLS),int(float(clipped.position.y)/CELLS))
+	var end:=Vector2i(int(float((clipped.end.x-1))/CELLS),int(float((clipped.end.y-1))/CELLS))
 	for z in range(begin.y,end.y+1):
 		for x in range(begin.x,end.x+1):
 			var key:=Vector2i(x,z)
@@ -78,12 +78,12 @@ static func window(source, bounds: Rect2i):
 		spans.append({"part": part, "start": start, "overlap": overlap})
 		for raw_index in part.column_material_overrides:
 			var index := int(raw_index)
-			var point := start + Vector2i(index % int(part.width), index / int(part.width))
+			var point := start + Vector2i(index % int(part.width), int(float(index) / int(part.width)))
 			if bounds.has_point(point):
 				view.column_material_overrides[point.x - bounds.position.x + (point.y - bounds.position.y) * int(view.width)] = part.column_material_overrides[raw_index].duplicate(true)
 	spans.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.overlap.position.x < b.overlap.position.x)
 	for channel in CHANNELS:
-		var values = PackedInt32Array() if channel in ["heights", "water_levels"] else PackedByteArray()
+		var values = (PackedInt32Array() as Variant) if channel in ["heights", "water_levels"] else PackedByteArray()
 		for span: Dictionary in spans: span["values"] = span.part.get(channel)
 		# Copy complete row spans in native PackedArray code. Meshing reads a
 		# tile plus a small halo, not one GDScript assignment per column/channel.
@@ -119,7 +119,7 @@ static func convert(source):
 			result.sections[key] = window(source, Rect2i(key * CELLS, Vector2i(mini(CELLS, source.width - x * CELLS), mini(CELLS, source.depth - z * CELLS))))
 			result.sections[key].surface_rules={}
 	for channel in CHANNELS:
-		result.set(channel, PackedInt32Array() if channel in ["heights", "water_levels"] else PackedByteArray())
+		result.set(channel, (PackedInt32Array() as Variant) if channel in ["heights", "water_levels"] else PackedByteArray())
 	result.water_flow = PackedVector2Array()
 	result.column_material_overrides = {}
 	return result
@@ -132,9 +132,9 @@ static func write(source, indices: PackedInt32Array, heights: PackedInt32Array, 
 	for i in indices.size():
 		var index := indices[i]
 		var x := index % width
-		var z := index / width
+		var z := int(float(index) / width)
 		if index < 0 or not has_cell(source, x, z): continue
-		var key := Vector2i(x / CELLS, z / CELLS)
+		var key := Vector2i(int(float(x) / CELLS), int(float(z) / CELLS))
 		if not grouped.has(key): grouped[key] = []
 		grouped[key].append(i)
 	for key: Vector2i in grouped:
@@ -153,7 +153,7 @@ static func write(source, indices: PackedInt32Array, heights: PackedInt32Array, 
 		var part_colors: PackedByteArray = part.water_materials
 		for i: int in grouped[key]:
 			var index := indices[i]
-			var local := (index % width) % CELLS + ((index / width) % CELLS) * part_width
+			var local := (index % width) % CELLS + ((int(float(index) / width)) % CELLS) * part_width
 			part_heights[local] = clampi(heights[i], 0, limit)
 			part_caps[local] = mini(part_caps[local], part_heights[local])
 			part_tops[local] = tops[i]
@@ -173,7 +173,7 @@ static func tile_keys(source, size: int) -> Array[Vector2i]:
 		for key: Vector2i in source.sections:
 			var part = source.sections[key]
 			for z in ceili(float(part.depth) / size):
-				for x in ceili(float(part.width) / size): result.append(key * (CELLS / size) + Vector2i(x, z))
+				for x in ceili(float(part.width) / size): result.append(key * (int(float(CELLS) / size)) + Vector2i(x, z))
 	else:
 		for z in ceili(float(source.depth) / size):
 			for x in ceili(float(source.width) / size): result.append(Vector2i(x, z))

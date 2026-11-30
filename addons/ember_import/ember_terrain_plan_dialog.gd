@@ -246,12 +246,19 @@ func _ready() -> void:
 	box.add_child(_plot_tools)
 	_house = OptionButton.new()
 	_house.fit_to_longest_item = false
+	_house.get_popup().about_to_popup.connect(_refresh_houses)
 	_plot_tools.add_child(_house)
 	var house := Button.new()
-	house.text = "Поставить дом в 3D"
+	house.text = "Примерить дом в 3D"
 	house.pressed.connect(func(): action_requested.emit("plot_house", selected_id(), str(_house.get_selected_metadata())))
 	_plot_tools.add_child(house)
 	_buttons.plot_house = house
+	var editable_house := Button.new()
+	editable_house.text = "Собрать редактируемый дом"
+	editable_house.tooltip_text = "Одноэтажная прямоугольная сборка из обычных стен, проёмов и крыши. Детали можно менять после установки."
+	editable_house.pressed.connect(func(): action_requested.emit("plot_house_editable", selected_id(), str(_house.get_selected_metadata())))
+	_plot_tools.add_child(editable_house)
+	_buttons.plot_house_editable = editable_house
 	var fence := Button.new()
 	fence.text = "Провести ограду с проходом"
 	fence.pressed.connect(func(): action_requested.emit("plot_fence", selected_id(), ""))
@@ -517,6 +524,46 @@ func _ready() -> void:
 	roof_color.color = Plot.ROOF_COLOR
 	roof_section.add_child(roof_color)
 	_buttons.roof_color = roof_color
+	var roof_solid_tiles := CheckButton.new()
+	roof_solid_tiles.text = "Объёмные ряды черепицы"
+	roof_solid_tiles.tooltip_text = "Дополнительная геометрия вблизи. Требует больше памяти и времени GPU. По умолчанию выключено."
+	roof_section.add_child(roof_solid_tiles)
+	_buttons.roof_solid_tiles = roof_solid_tiles
+	var gable_fields := VBoxContainer.new()
+	roof_section.add_child(gable_fields)
+	gable_fields.hide()
+	_buttons.roof_gable_fields = gable_fields
+	for spec: Array in [["overhang", "Свес ", 0.125, 0.5, 0.0625],
+			["thickness", "Толщина скатов ", 0.125, 0.375, 0.0625],
+			["trim_width", "Ширина балок фронтона ", 0.08, 0.30, 0.01]]:
+		var field := SpinBox.new()
+		field.prefix = spec[1]
+		field.min_value = spec[2]
+		field.max_value = spec[3]
+		field.step = spec[4]
+		field.suffix = "м"
+		gable_fields.add_child(field)
+		_buttons["roof_" + spec[0]] = field
+	var gable_trim := CheckButton.new()
+	gable_trim.text = "Деревянный фронтон"
+	gable_fields.add_child(gable_trim)
+	_buttons.roof_trim = gable_trim
+	var gable_timber := ColorPickerButton.new()
+	gable_timber.text = "Цвет балок фронтона"
+	gable_timber.edit_alpha = false
+	gable_fields.add_child(gable_timber)
+	_buttons.roof_timber = gable_timber
+	for spec in [["chimney", "Каменный дымоход"], ["braces", "Раскосы фронтона"]]:
+		var feature := CheckButton.new()
+		feature.text = spec[1]
+		gable_fields.add_child(feature)
+		_buttons["roof_" + spec[0]] = feature
+	var dormer := OptionButton.new()
+	for label in ["Без слухового окна", "Слуховое окно справа", "Слуховое окно слева"]:
+		dormer.add_item(label)
+	dormer.tooltip_text = "Сторона ската по виду на передний фронтон. Нужна высота крыши от 1 м."
+	gable_fields.add_child(dormer)
+	_buttons.roof_dormer = dormer
 	var bay := CheckButton.new()
 	bay.text = "С выступом фасада"
 	roof_section.add_child(bay)
@@ -582,9 +629,41 @@ func _ready() -> void:
 	_add_opening_size("opening_bottom", "От пола", 0.25, 1.75)
 	_add_opening_choice("opening_top", "Верх", ["Прямой", "Арка", "Треугольник"])
 	_add_opening_choice("opening_leaves", "Створки", ["Одна створка", "Две створки"])
-	_add_opening_choice("opening_grid", "Переплёт", ["Цельный", "4 секции", "8 секций"])
+	_add_opening_choice("opening_grid", "Переплёт", ["Цельный", "4 секции", "8 секций", "9 секций", "12 секций"])
 	_add_opening_choice("opening_sill", "Подоконник", ["Нет", "Выступ справа"])
+	_add_opening_choice("opening_flower_box", "Цветы под окном", ["Нет", "Подвесной ящик"])
+	var plants: Array[String] = []
+	for flower_set in Plot.Flowers.SETS:
+		plants.append(flower_set[0])
+	_add_opening_choice("opening_flower_kind", "Растение в ящике", plants)
+	_add_opening_choice("opening_flower_growth", "Форма посадки", ["Луговые стебли", "Цветочная подушка"])
 	_add_opening_choice("opening_shutters", "Ставни", ["Нет", "Открыты", "Закрыты"])
+	_add_opening_size("opening_shutter_gap", "Зазор ставней", 0.015, 0.25)
+	_buttons.opening_shutter_gap.step = 0.005
+	_buttons.opening_shutter_gap.value = Plot.SHUTTER_CLEARANCE
+	_buttons.opening_shutter_gap.tooltip_text = "Зазор закрытой створки от рамы. Открытое положение рассчитано вокруг той же петли."
+	_add_opening_choice("opening_glass_optics", "Стекло", ["Лёгкое", "Неровное · оптика"])
+	_buttons.opening_glass_optics.tooltip_text = "Прежний общий материал crystal_rough. Дополнительная стоимость экранного преломления; по умолчанию выключен."
+	var glass_label := Label.new()
+	glass_label.text = "Оттенок стекла"
+	_opening_fields.add_child(glass_label)
+	_buttons.opening_glass_tint_label = glass_label
+	var glass_tint := ColorPickerButton.new()
+	glass_tint.color = Plot.GLASS_TINT
+	glass_tint.edit_alpha = false
+	_opening_fields.add_child(glass_tint)
+	_buttons.opening_glass_tint = glass_tint
+	_add_opening_size("opening_glass_opacity", "Плотность стекла", 0.0, 1.0)
+	_add_opening_size("opening_glass_roughness", "Матовая поверхность", 0.0, 1.0)
+	for field in ["opening_glass_opacity", "opening_glass_roughness"]:
+		_buttons[field].step = 0.01
+		_buttons[field].suffix = ""
+	_buttons.opening_glass_opacity.value = Plot.GLASS_OPACITY
+	_buttons.opening_glass_roughness.value = Plot.SurfaceProfiles.PROFILES.glass.y
+	_buttons.opening_glass_optics.item_selected.connect(func(index: int):
+		var profile: Dictionary = Plot.SurfaceProfiles.FINISH_PROFILES.crystal_rough
+		_buttons.opening_glass_opacity.value = profile.body_opacity if index == 1 else Plot.GLASS_OPACITY
+		_buttons.opening_glass_roughness.value = profile.surface_roughness if index == 1 else Plot.SurfaceProfiles.PROFILES.glass.y)
 	_add_opening_choice("opening_casing", "Наличник", ["Нет", "Выступ справа"])
 	_buttons.opening_sill.tooltip_text = "Наружная сторона справа по направлению от первой точки стены ко второй."
 	_buttons.opening_shutters.tooltip_text = _buttons.opening_sill.tooltip_text
@@ -607,11 +686,18 @@ func _ready() -> void:
 	paint.add_child(wall_color)
 	_buttons.wall_color = wall_color
 	var finish := OptionButton.new()
-	for label in Plot.WALL_FINISHES:
-		finish.add_item(label)
+	for index in Plot.WALL_FINISHES.size():
+		var material_option: Dictionary = Plot.WALL_FINISHES[index]
+		if not material_option.get("opening_only", false) and not material_option.get("roof_only", false):
+			finish.add_item(material_option.title, index)
 	finish.tooltip_text = "Материал новой стены. Цвет из поля выше тонирует текстуру."
 	_plot_tools.add_child(finish)
 	_buttons.wall_finish = finish
+	var house_wall_override := CheckBox.new()
+	house_wall_override.text = "Использовать этот материал при сборке дома"
+	house_wall_override.tooltip_text = "Применяет выбранные материал и оттенок к стенам и фронтонам редактируемого дома."
+	_plot_tools.add_child(house_wall_override)
+	_buttons.house_wall_override = house_wall_override
 	var wall := Button.new()
 	wall.text = "Провести стену"
 	wall.pressed.connect(func(): action_requested.emit("plot_wall", selected_id(), str(opening.selected)))
@@ -695,7 +781,7 @@ func _ready() -> void:
 	var finish_texture := OptionButton.new()
 	finish_texture.add_item("Без текстуры")
 	for index in range(1, Plot.WALL_FINISHES.size()):
-		finish_texture.add_item(Plot.WALL_FINISHES[index])
+		finish_texture.add_item(Plot.WALL_FINISHES[index].title)
 	finish_edit.add_child(finish_texture)
 	_buttons.finish_texture = finish_texture
 	var finish_color := ColorPickerButton.new()
@@ -703,6 +789,14 @@ func _ready() -> void:
 	finish_color.edit_alpha = false
 	finish_edit.add_child(finish_color)
 	_buttons.finish_color = finish_color
+	var trim_width := SpinBox.new()
+	trim_width.prefix = "Ширина балки "
+	trim_width.suffix = "м"
+	trim_width.min_value = 0.08
+	trim_width.max_value = 0.30
+	trim_width.step = 0.01
+	finish_edit.add_child(trim_width)
+	_buttons.finish_trim_width = trim_width
 	var finish_scale := SpinBox.new()
 	finish_scale.min_value = 0.25
 	finish_scale.max_value = 4.0
@@ -768,7 +862,7 @@ func _opening_selected(kind: int) -> void:
 	_buttons.opening_height.value = defaults.height
 	if window:
 		_buttons.opening_bottom.value = defaults.bottom
-	for key in ["opening_bottom", "opening_sill", "opening_shutters"]:
+	for key in ["opening_bottom", "opening_sill", "opening_shutters", "opening_shutter_gap", "opening_glass_optics", "opening_glass_tint", "opening_glass_opacity", "opening_glass_roughness", "opening_flower_box", "opening_flower_kind", "opening_flower_growth"]:
 		_buttons[key].visible = window
 		_buttons[key + "_label"].visible = window
 	_update_opening_leaves()
@@ -813,7 +907,15 @@ func opening_options(kind: int) -> Dictionary:
 		"top_shape": _buttons.opening_top.selected,
 		"grid": _buttons.opening_grid.selected,
 		"sill": kind == Plot.WALL_WINDOW and _buttons.opening_sill.selected == 1,
+		"flower_box": kind == Plot.WALL_WINDOW and _buttons.opening_flower_box.selected == 1,
+		"flower_kind": _buttons.opening_flower_kind.selected,
+		"flower_growth": _buttons.opening_flower_growth.selected,
 		"shutters": _buttons.opening_shutters.selected if kind == Plot.WALL_WINDOW else 0,
+		"shutter_gap": _buttons.opening_shutter_gap.value,
+		"glass_tint": _buttons.opening_glass_tint.color,
+		"glass_opacity": _buttons.opening_glass_opacity.value,
+		"glass_roughness": _buttons.opening_glass_roughness.value,
+		"glass_optics": _buttons.opening_glass_optics.selected == 1,
 		"casing": _buttons.opening_casing.selected == 1,
 		"double_leaf": kind == Plot.WALL_DOOR and _buttons.opening_leaves.selected == 1,
 	}
@@ -829,7 +931,8 @@ func roof_options() -> Dictionary:
 	if _buttons.roof_bay.button_pressed:
 		bay = {"side": _buttons.roof_bay_side.selected, "width": _buttons.roof_bay_width.value,
 			"depth": _buttons.roof_bay_depth.value, "offset": _buttons.roof_bay_offset.value}
-	return {"shape": _buttons.roof_form.selected, "height": _buttons.roof_height.value, "color": _buttons.roof_color.color, "bay": bay}
+	return {"shape": _buttons.roof_form.selected, "height": _buttons.roof_height.value, "color": _buttons.roof_color.color, "bay": bay,
+		"solid_tiles": _buttons.roof_solid_tiles.button_pressed}
 
 
 func show_window(options: Dictionary, finish: Dictionary, span: float) -> void:
@@ -850,32 +953,49 @@ func show_window(options: Dictionary, finish: Dictionary, span: float) -> void:
 	_buttons.opening_top.select(options.get("top_shape", 0))
 	_buttons.opening_grid.select(options.get("grid", 0))
 	_buttons.opening_sill.select(1 if options.get("sill", false) else 0)
+	_buttons.opening_flower_box.select(1 if options.get("flower_box", false) else 0)
+	_buttons.opening_flower_kind.select(clampi(options.get("flower_kind", 0), 0, Plot.Flowers.SETS.size() - 1))
+	_buttons.opening_flower_growth.select(clampi(options.get("flower_growth", 1), 0, 1))
 	_buttons.opening_shutters.select(options.get("shutters", 0))
+	_buttons.opening_shutter_gap.value = options.get("shutter_gap", Plot.SHUTTER_CLEARANCE)
+	_buttons.opening_glass_tint.color = options.get("glass_tint", Plot.GLASS_TINT)
+	_buttons.opening_glass_opacity.value = options.get("glass_opacity", Plot.GLASS_OPACITY)
+	_buttons.opening_glass_roughness.value = options.get("glass_roughness", Plot.SurfaceProfiles.PROFILES.glass.y)
+	_buttons.opening_glass_optics.select(1 if options.get("glass_optics", false) else 0)
 	_buttons.opening_casing.select(1 if options.get("casing", false) else 0)
 	_buttons.opening_leaves.select(1 if options.get("double_leaf", false) else 0)
 	_update_opening_leaves()
 	_buttons.wall_color.color = finish.color
-	_buttons.wall_finish.select(maxi(0, finish.finish))
+	_buttons.wall_finish.select(maxi(0, _buttons.wall_finish.get_item_index(finish.finish)))
 	_buttons.window_center.visible = options.kind == Plot.WALL_WINDOW
 	_buttons.window_recenter.visible = options.kind == Plot.WALL_WINDOW
 	_buttons.window_center.max_value = span
 	_buttons.window_center.value = options.center
 
 
-func show_piece_finish(piece: String, settings: Dictionary) -> void:
+func show_piece_finish(piece: String, settings: Dictionary, role := "") -> void:
 	_buttons.finish_edit.visible = not settings.is_empty()
 	if settings.is_empty():
 		_selected_finish_settings.clear()
 		return
-	var state := settings.merged({"piece": piece})
+	var state := settings.merged({"piece": piece, "role": role})
 	if _selected_finish_settings == state:
 		return
 	_selected_finish_settings = state
 	_buttons.finish_target.text = piece
+	var finishes: OptionButton = _buttons.finish_texture
+	finishes.set_item_text(0, Plot.WALL_FINISHES[0].title if role == "wall" else "Без текстуры")
+	for index in range(1, finishes.item_count):
+		var entry: Dictionary = Plot.WALL_FINISHES[index]
+		var limited := bool(entry.get("wall_only", false) or entry.get("opening_only", false) or entry.get("roof_only", false))
+		finishes.set_item_disabled(index, limited and not entry.get(role + "_only", false) and settings.finish != index)
 	_buttons.finish_texture.select(settings.finish)
 	_buttons.finish_color.color = settings.color
 	_buttons.finish_scale.set_value_no_signal(settings.scale)
 	_buttons.finish_scale.editable = settings.finish != 0
+	_buttons.finish_trim_width.visible = settings.has("trim_width")
+	if settings.has("trim_width"):
+		_buttons.finish_trim_width.set_value_no_signal(settings.trim_width)
 
 
 func set_roof_options(settings: Dictionary) -> void:
@@ -883,6 +1003,18 @@ func set_roof_options(settings: Dictionary) -> void:
 	_buttons.roof_form.select(settings.shape)
 	_buttons.roof_height.value = settings.height
 	_buttons.roof_color.color = settings.color
+	_buttons.roof_solid_tiles.button_pressed = bool(settings.get("solid_tiles", false))
+	_buttons.roof_gable_fields.visible = settings.has("gable")
+	if settings.has("gable"):
+		var gable: Dictionary = settings.gable
+		_buttons.roof_overhang.value = settings.get("overhang", Plot.ROOF_OVERHANG)
+		_buttons.roof_thickness.value = gable.get("thickness", Plot.GABLE_SLAB_THICKNESS)
+		_buttons.roof_trim_width.value = gable.get("trim_width", Plot.GABLE_TRIM_WIDTH)
+		_buttons.roof_trim.button_pressed = gable.trim
+		_buttons.roof_timber.color = gable.timber
+		_buttons.roof_chimney.button_pressed = gable.get("chimney", false)
+		_buttons.roof_braces.button_pressed = gable.get("braces", false)
+		_buttons.roof_dormer.select(gable.get("dormer", 0))
 	var bay: Dictionary = settings.get("bay", {})
 	_buttons.roof_bay.button_pressed = not bay.is_empty()
 	if not bay.is_empty():
@@ -918,6 +1050,7 @@ func show_roofs(members: Array[Node3D]) -> void:
 	_buttons.plot_roof_apply.disabled = index == 0
 	if current.is_empty():
 		_selected_roof_settings.clear()
+		_buttons.roof_gable_fields.hide()
 	elif current != _selected_roof_settings:
 		set_roof_options(current)
 
@@ -944,10 +1077,7 @@ func _refresh_selection() -> void:
 	_plot_tools.visible = construction
 	_buttons.generate.visible = not construction
 	if construction and _house.item_count == 0:
-		for house in Plot.house_choices():
-			_house.add_item(house.name)
-			_house.set_item_metadata(_house.item_count - 1, house.id)
-		_buttons.plot_house.disabled = _house.item_count == 0
+		_refresh_houses()
 	for key in ["bounds", "delete", "name", "generate"]: _buttons[key].disabled = id.is_empty()
 	var river: bool = not id.is_empty() and _plan.regions[_plan.index_of(id)].get("kind") == "river"
 	var road: bool = not id.is_empty() and _plan.regions[_plan.index_of(id)].get("kind") == "road"
@@ -1023,6 +1153,18 @@ func bridge_options() -> Dictionary:
 		"rail": _buttons.street_bridge_rail.get_selected_metadata(),
 		"snap": _buttons.street_bridge_snap.get_selected_metadata(),
 	}
+
+
+func _refresh_houses() -> void:
+	var previous := str(_house.get_selected_metadata()) if _house.selected >= 0 else ""
+	_house.clear()
+	for house in Plot.house_choices():
+		_house.add_item(house.name)
+		_house.set_item_metadata(_house.item_count - 1, house.id)
+		if house.id == previous:
+			_house.select(_house.item_count - 1)
+	_buttons.plot_house.disabled = _house.item_count == 0
+	_buttons.plot_house_editable.disabled = _house.item_count == 0
 
 
 func set_compact(value: bool)->void:

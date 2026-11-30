@@ -13,7 +13,7 @@ func build(model: Dictionary, voxel_size: float) -> ArrayMesh:
 	var transparency := PackedByteArray(model.get("transparency", []))
 	var colors := VoxMesher._model_colors(model)
 	var plane := size.x * size.z
-	var height := maxi(1, mini(8, 65536 / maxi(1, plane)))
+	var height := maxi(1, mini(8, int(float(65536) / maxi(1, plane))))
 	var parameters := VoxMesher.MaterialProfiles.palette_parameters(model.get("material", {}), colors.size())
 	var key: Array = [size, voxel_size, colors, height, parameters]
 	if key != _key:
@@ -23,7 +23,7 @@ func build(model: Dictionary, voxel_size: float) -> ArrayMesh:
 	reused = 0
 	var dirty: Array[int] = []
 	for y in range(0, size.y, height):
-		var index := y / height
+		var index := int(float(y) / height)
 		var end := mini(size.y, y + height)
 		var lower := maxi(0, y - 1) * plane
 		var upper := mini(size.y, end + 1) * plane

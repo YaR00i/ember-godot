@@ -3,6 +3,7 @@ extends RefCounted
 ## One explicit generation -> one canonical object asset and scene placement.
 
 const Generator = preload("res://addons/ember_import/ember_voxel_generator.gd")
+const BuildingProvider = preload("res://addons/ember_import/ember_voxel_building_generator.gd")
 const Store = preload("res://addons/ember_import/ember_voxel_model_store.gd")
 signal asset_changed(model_id: String)
 signal library_state_changed(published: bool)
@@ -322,8 +323,7 @@ func update_variation(model_id: String, context: Dictionary) -> bool:
 	if old_source == null or old_recipe == null:
 		error = "Исходная вариация больше недоступна."
 		return false
-	var expected := Generator.build(old_recipe, Color.WHITE, {}, old_source.display_name, model_id)
-	if expected.has("error") or not _same_generated_source(expected.geometry,old_source):
+	if not matches_saved_generated_source(old_recipe, old_source):
 		error = "В исходнике есть ручные изменения или рецепт не совпадает. Сохраните новую вариацию; исходник не перезаписан."
 		return false
 	var scene: Node = context.root
@@ -376,6 +376,18 @@ func update_variation(model_id: String, context: Dictionary) -> bool:
 	undo.add_do_reference(self)
 	undo.commit_action(false)
 	return true
+
+
+static func matches_saved_generated_source(saved_recipe: Resource, saved_source: EmberVoxelModelResource) -> bool:
+	var expected: Dictionary
+	if saved_recipe.generator_id == Generator.BUILDING and not saved_source.solid_surface.has("convex_facade"):
+		# Reproduce the applicable old baseline only to protect hand-edited assets.
+		var legacy := not saved_source.solid_surface.has("topology")
+		expected = BuildingProvider.build(saved_recipe.parameters, saved_recipe.seed, Color.WHITE, {},
+			saved_source.display_name, saved_source.model_id, saved_recipe.structure, legacy, not legacy)
+	else:
+		expected = Generator.build(saved_recipe, Color.WHITE, {}, saved_source.display_name, saved_source.model_id)
+	return not expected.has("error") and _same_generated_source(expected.geometry, saved_source)
 
 
 static func _same_generated_source(a: EmberVoxelModelResource,b: EmberVoxelModelResource) -> bool:

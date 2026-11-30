@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/oak_dining_table.tscn" id="1_hqlf6"]
+
+[node name="oak_dining_table" type="Node3D" unique_id=1398076458]
+metadata/ember_import_source = "res://prefabs/construction_parts/oak_dining_table.tscn"
+metadata/ember_facade_slot = "furnish"
+
+[node name="Source" parent="." unique_id=1574637015 instance=ExtResource("1_hqlf6")]
+
+[editable path="Source"]

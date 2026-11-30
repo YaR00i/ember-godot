@@ -11,6 +11,7 @@ const STEP_TYPES := [
 	"exchange_items",
 	"handover_quest_items",
 	"set_flag",
+	"set_active_party",
 	"wait",
 	"play_cutscene",
 	"open_shop",
@@ -73,6 +74,7 @@ static func default_step(step_type: String) -> Dictionary:
 		"handover_quest_items": return {"type": step_type, "questId": "", "objectiveId": "", "rewards": {}}
 		"exchange_items": return {"type":step_type,"costs":{},"rewards":{}}
 		"set_flag": return {"type": step_type, "flag": "", "value": true}
+		"set_active_party": return {"type": step_type, "heroIds": ["protagonist"]}
 		"wait": return {"type": step_type, "sec": 0.0}
 		"play_cutscene": return {"type": step_type, "presentationId": ""}
 		"open_shop": return {"type": step_type, "shopId": ""}
@@ -160,6 +162,9 @@ static func validation_diagnostics(raw: Dictionary, pending_dialogue_ids: Array[
 						if str(id) not in EmberInteractionContent.item_ids() or typeof(count) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(count)) or count < 1 or count > 999 or count != floor(float(count)):
 							_add_diagnostic(diagnostics,"Шаг %d: выберите предмет и целое количество от1 до999." % [index+1],index)
 				if not any: _add_diagnostic(diagnostics,"Шаг %d: добавьте отдаваемые или получаемые предметы." % [index+1],index)
+			"set_active_party":
+				if not EmberPartyState.valid_active_hero_ids(step.get("heroIds", [])):
+					_add_diagnostic(diagnostics, "Шаг %d: выберите от одного до четырёх разных героев." % (index + 1), index)
 			"set_flag":
 				if str(step.get("flag", "")).is_empty():
 					_add_diagnostic(diagnostics, "Шаг %d: укажите флаг." % [index + 1], index)
@@ -237,6 +242,8 @@ static func _normalized_step(raw: Dictionary) -> Dictionary:
 				"itemId": str(raw.get("itemId", "")).strip_edges(),
 				"count": maxi(1, roundi(float(raw.get("count", 1)))),
 			}
+		"set_active_party":
+			return {"type": step_type, "heroIds": raw.get("heroIds", [])}
 		"set_flag":
 			var value: Variant = raw.get("value", true)
 			if typeof(value) not in [TYPE_BOOL, TYPE_STRING, TYPE_INT, TYPE_FLOAT]:

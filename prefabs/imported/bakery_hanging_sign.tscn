@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/bakery_hanging_sign.tscn" id="1_wcdbk"]
+
+[node name="bakery_hanging_sign" type="Node3D" unique_id=1357250097]
+metadata/ember_import_source = "res://prefabs/construction_parts/bakery_hanging_sign.tscn"
+metadata/ember_facade_slot = "decor"
+
+[node name="Source" parent="." unique_id=864061155 instance=ExtResource("1_wcdbk")]
+
+[node name="Bracket" parent="Source" index="0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.29, 0.29)
+
+[node name="Plate" parent="Source" index="1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.21, 0.015)
+
+[node name="Brace" parent="Source" index="2"]
+transform = Transform3D(1, 0, 0, 0, 0.8678192, 0.4968801, 0, -0.4968801, 0.8678192, 0, 0.176, 0.205)
+
+[node name="Border" parent="Source" index="3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.005, 0.409)
+
+[node name="Face" parent="Source" index="4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.005, 0.409)
+
+[node name="Hanger" parent="Source" index="9"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.232, 0.258)
+
+[node name="Hanger2" parent="Source" index="10"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.232, 0.56)
+
+[editable path="Source"]

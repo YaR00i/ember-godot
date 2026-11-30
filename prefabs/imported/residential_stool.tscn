@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://content/mesh_models/residential_stool/source.glb" id="1_ds00f"]
+
+[node name="residential_stool" type="Node3D" unique_id=1312909912]
+metadata/ember_import_source = "res://content/mesh_models/residential_stool/source.glb"
+metadata/ember_facade_slot = "furnish"
+metadata/ember_facade_authoring = {
+"room_role": "stool",
+"title": "Деревянный табурет"
+}
+
+[node name="Source" parent="." unique_id=234482068 instance=ExtResource("1_ds00f")]
+
+[editable path="Source"]

@@ -1,0 +1,348 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_region.gd" id="1_region"]
+
+[sub_resource type="StandardMaterial3D" id="Oak"]
+albedo_color = Color(0.44, 0.215, 0.092, 1)
+metallic = 0
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="OakLight"]
+albedo_color = Color(0.52, 0.28, 0.129, 1)
+metallic = 0
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="OakDark"]
+albedo_color = Color(0.34, 0.155, 0.068, 1)
+metallic = 0
+roughness = 0.86
+
+[sub_resource type="StandardMaterial3D" id="Interior"]
+albedo_color = Color(0.21, 0.105, 0.052, 1)
+metallic = 0
+roughness = 1.0
+
+[sub_resource type="StandardMaterial3D" id="Brass"]
+albedo_color = Color(0.73, 0.49, 0.22, 1)
+metallic = 0.56
+roughness = 0.41
+
+[sub_resource type="StandardMaterial3D" id="Patina"]
+albedo_color = Color(0.23, 0.23, 0.17, 1)
+metallic = 0.33
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Inlay"]
+albedo_color = Color(0.1, 0.42, 0.38, 1)
+metallic = 0.25
+roughness = 0.52
+
+[sub_resource type="BoxMesh" id="Floor"]
+material = SubResource("OakDark")
+size = Vector3(0.99, 0.09, 0.62)
+
+[sub_resource type="BoxMesh" id="Inside"]
+material = SubResource("Interior")
+size = Vector3(0.91, 0.03, 0.53)
+
+[sub_resource type="BoxMesh" id="Board"]
+material = SubResource("Oak")
+size = Vector3(0.95, 0.138, 0.066)
+
+[sub_resource type="BoxMesh" id="BoardLight"]
+material = SubResource("OakLight")
+size = Vector3(0.95, 0.138, 0.066)
+
+[sub_resource type="BoxMesh" id="SideBoard"]
+material = SubResource("OakDark")
+size = Vector3(0.062, 0.138, 0.57)
+
+[sub_resource type="BoxMesh" id="Foot"]
+material = SubResource("Patina")
+size = Vector3(0.15, 0.095, 0.16)
+
+[sub_resource type="BoxMesh" id="RailFront"]
+material = SubResource("Brass")
+size = Vector3(1.02, 0.062, 0.065)
+
+[sub_resource type="BoxMesh" id="RailSide"]
+material = SubResource("Brass")
+size = Vector3(0.063, 0.062, 0.59)
+
+[sub_resource type="BoxMesh" id="FrontStrap"]
+material = SubResource("Brass")
+size = Vector3(0.082, 0.405, 0.046)
+
+[sub_resource type="BoxMesh" id="LockPlate"]
+material = SubResource("Brass")
+size = Vector3(0.225, 0.19, 0.037)
+
+[sub_resource type="BoxMesh" id="Keyhole"]
+material = SubResource("Interior")
+size = Vector3(0.036, 0.069, 0.02)
+
+[sub_resource type="BoxMesh" id="Gem"]
+material = SubResource("Inlay")
+size = Vector3(0.098, 0.098, 0.03)
+
+[sub_resource type="BoxMesh" id="Clasp"]
+material = SubResource("Patina")
+size = Vector3(0.116, 0.11, 0.036)
+
+[sub_resource type="BoxMesh" id="ClaspInlay"]
+material = SubResource("Brass")
+size = Vector3(0.053, 0.054, 0.016)
+
+[sub_resource type="SphereMesh" id="Stud"]
+material = SubResource("Brass")
+radius = 0.019
+height = 0.038
+radial_segments = 8
+rings = 4
+
+[sub_resource type="BoxShape3D" id="BodyShape"]
+size = Vector3(0.99, 0.48, 0.61)
+
+[sub_resource type="BoxShape3D" id="UseShape"]
+size = Vector3(0.98, 0.55, 0.72)
+
+[sub_resource type="Animation" id="Reset"]
+length = 0.001
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Hinge:rotation:x")
+tracks/0/interp = 1
+tracks/0/loop_wrap = false
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [0.0]
+}
+
+[sub_resource type="Animation" id="Open"]
+resource_name = "open"
+length = 0.86
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Hinge:rotation:x")
+tracks/0/interp = 1
+tracks/0/loop_wrap = false
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.09, 0.18, 0.58, 0.7, 0.86),
+"transitions": PackedFloat32Array(1, 1.25, 0.44, 1, 1.4, 1),
+"update": 0,
+"values": [0.0, 0.0, -0.16, -1.89, -1.75, -1.8]
+}
+
+[sub_resource type="AnimationLibrary" id="Clips"]
+_data = {
+"RESET": SubResource("Reset"),
+"open": SubResource("Open")
+}
+
+[node name="TreasureChest" type="Area3D"]
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+script = ExtResource("1_region")
+kind = "chest"
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.27, 0)
+shape = SubResource("UseShape")
+
+[node name="Body" type="StaticBody3D" parent="."]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Body"]
+position = Vector3(0, 0.24, 0)
+shape = SubResource("BodyShape")
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.102, 0)
+mesh = SubResource("Floor")
+
+[node name="Interior" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.154, 0)
+mesh = SubResource("Inside")
+
+[node name="FrontBoard0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.214, 0.277)
+mesh = SubResource("Board")
+
+[node name="RearBoard0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.214, -0.277)
+mesh = SubResource("BoardLight")
+
+[node name="SideBoard00" type="MeshInstance3D" parent="."]
+position = Vector3(-0.462, 0.214, 0)
+mesh = SubResource("SideBoard")
+
+[node name="SideBoard10" type="MeshInstance3D" parent="."]
+position = Vector3(0.462, 0.214, 0)
+mesh = SubResource("SideBoard")
+
+[node name="FrontBoard1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.353, 0.277)
+mesh = SubResource("BoardLight")
+
+[node name="RearBoard1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.353, -0.277)
+mesh = SubResource("Board")
+
+[node name="SideBoard01" type="MeshInstance3D" parent="."]
+position = Vector3(-0.462, 0.353, 0)
+mesh = SubResource("SideBoard")
+
+[node name="SideBoard11" type="MeshInstance3D" parent="."]
+position = Vector3(0.462, 0.353, 0)
+mesh = SubResource("SideBoard")
+
+[node name="Foot00" type="MeshInstance3D" parent="."]
+position = Vector3(-0.416, 0.048, -0.232)
+mesh = SubResource("Foot")
+
+[node name="Foot01" type="MeshInstance3D" parent="."]
+position = Vector3(-0.416, 0.048, 0.232)
+mesh = SubResource("Foot")
+
+[node name="Foot10" type="MeshInstance3D" parent="."]
+position = Vector3(0.416, 0.048, -0.232)
+mesh = SubResource("Foot")
+
+[node name="Foot11" type="MeshInstance3D" parent="."]
+position = Vector3(0.416, 0.048, 0.232)
+mesh = SubResource("Foot")
+
+[node name="Rim00" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.118, -0.285)
+mesh = SubResource("RailFront")
+
+[node name="Rim01" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.118, 0.285)
+mesh = SubResource("RailFront")
+
+[node name="Edge00" type="MeshInstance3D" parent="."]
+position = Vector3(-0.473, 0.118, 0)
+mesh = SubResource("RailSide")
+
+[node name="Edge01" type="MeshInstance3D" parent="."]
+position = Vector3(0.473, 0.118, 0)
+mesh = SubResource("RailSide")
+
+[node name="Rim10" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.431, -0.285)
+mesh = SubResource("RailFront")
+
+[node name="Rim11" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.431, 0.285)
+mesh = SubResource("RailFront")
+
+[node name="Edge10" type="MeshInstance3D" parent="."]
+position = Vector3(-0.473, 0.431, 0)
+mesh = SubResource("RailSide")
+
+[node name="Edge11" type="MeshInstance3D" parent="."]
+position = Vector3(0.473, 0.431, 0)
+mesh = SubResource("RailSide")
+
+[node name="Strap0" type="MeshInstance3D" parent="."]
+position = Vector3(-0.348, 0.275, 0.31)
+mesh = SubResource("FrontStrap")
+
+[node name="Rivet00" type="MeshInstance3D" parent="."]
+position = Vector3(-0.348, 0.15, 0.34)
+mesh = SubResource("Stud")
+
+[node name="Rivet01" type="MeshInstance3D" parent="."]
+position = Vector3(-0.348, 0.296, 0.34)
+mesh = SubResource("Stud")
+
+[node name="Rivet02" type="MeshInstance3D" parent="."]
+position = Vector3(-0.348, 0.415, 0.34)
+mesh = SubResource("Stud")
+
+[node name="Strap1" type="MeshInstance3D" parent="."]
+position = Vector3(0.348, 0.275, 0.31)
+mesh = SubResource("FrontStrap")
+
+[node name="Rivet10" type="MeshInstance3D" parent="."]
+position = Vector3(0.348, 0.15, 0.34)
+mesh = SubResource("Stud")
+
+[node name="Rivet11" type="MeshInstance3D" parent="."]
+position = Vector3(0.348, 0.296, 0.34)
+mesh = SubResource("Stud")
+
+[node name="Rivet12" type="MeshInstance3D" parent="."]
+position = Vector3(0.348, 0.415, 0.34)
+mesh = SubResource("Stud")
+
+[node name="LockPlate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.35, 0.326)
+mesh = SubResource("LockPlate")
+rotation = Vector3(0, 0, 0.785398)
+
+[node name="Enamel" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.35, 0.35)
+mesh = SubResource("Gem")
+rotation = Vector3(0, 0, 0.785398)
+
+[node name="Keyway" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.343, 0.37)
+mesh = SubResource("Keyhole")
+
+[node name="Hinge" type="Node3D" parent="."]
+position = Vector3(0, 0.45, -0.318)
+
+[node name="OakLid" type="CSGPolygon3D" parent="Hinge"]
+position = Vector3(-0.4775, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
+polygon = PackedVector2Array(0, 0, 0.636, 0, 0.636, 0.043, 0.611794, 0.118771, 0.54286, 0.183007, 0.439693, 0.225928, 0.318, 0.241, 0.196307, 0.225928, 0.09314, 0.183007, 0.0242063, 0.118771, 0, 0.043)
+depth = 0.955
+material = SubResource("OakLight")
+
+[node name="Band0" type="CSGPolygon3D" parent="Hinge"]
+position = Vector3(-0.388, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
+polygon = PackedVector2Array(0.647, 0.047, 0.622, 0.125, 0.551, 0.191, 0.444, 0.237, 0.318, 0.253, 0.318, 0.229, 0.435, 0.216, 0.537, 0.174, 0.604, 0.113, 0.628, 0.042)
+depth = 0.083
+material = SubResource("Brass")
+
+[node name="RearBand0" type="CSGPolygon3D" parent="Hinge"]
+position = Vector3(-0.388, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
+polygon = PackedVector2Array(0.318, 0.253, 0.192, 0.237, 0.085, 0.191, 0.014, 0.125, -0.011, 0.047, 0.008, 0.042, 0.032, 0.113, 0.099, 0.174, 0.201, 0.216, 0.318, 0.229)
+depth = 0.083
+material = SubResource("Brass")
+
+[node name="Band1" type="CSGPolygon3D" parent="Hinge"]
+position = Vector3(0.306, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
+polygon = PackedVector2Array(0.647, 0.047, 0.622, 0.125, 0.551, 0.191, 0.444, 0.237, 0.318, 0.253, 0.318, 0.229, 0.435, 0.216, 0.537, 0.174, 0.604, 0.113, 0.628, 0.042)
+depth = 0.083
+material = SubResource("Brass")
+
+[node name="RearBand1" type="CSGPolygon3D" parent="Hinge"]
+position = Vector3(0.306, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
+polygon = PackedVector2Array(0.318, 0.253, 0.192, 0.237, 0.085, 0.191, 0.014, 0.125, -0.011, 0.047, 0.008, 0.042, 0.032, 0.113, 0.099, 0.174, 0.201, 0.216, 0.318, 0.229)
+depth = 0.083
+material = SubResource("Brass")
+
+[node name="Catch" type="MeshInstance3D" parent="Hinge"]
+position = Vector3(0, 0.028, 0.648)
+mesh = SubResource("Clasp")
+
+[node name="CatchInlay" type="MeshInstance3D" parent="Hinge"]
+position = Vector3(0, 0.025, 0.672)
+mesh = SubResource("ClaspInlay")
+
+[node name="ChestAnimation" type="AnimationPlayer" parent="."]
+libraries = {
+"": SubResource("Clips")
+}

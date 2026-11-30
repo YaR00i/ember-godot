@@ -87,7 +87,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 	for block in source.water_flow.size():
 		if source.water_flow[block].length_squared() <= 0.0001: continue
 		var bx := (block % blocks_x) * 16
-		var bz := (block / blocks_x) * 16
+		var bz := (int(float(block) / blocks_x)) * 16
 		for z in range(maxi(0, bz - 2), mini(source.depth, bz + 18)):
 			for x in range(maxi(0, bx - 2), mini(source.width, bx + 18)):
 					river_guard[x + z * source.width] = 1
@@ -108,7 +108,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 		if ocean_cursor % 1024 == 0 and cancelled.is_valid() and cancelled.call(): return
 		var index := ocean_queue[ocean_cursor]
 		ocean_cursor += 1
-		var cell := Vector2i(index % source.width, index / source.width)
+		var cell := Vector2i(index % source.width, int(float(index) / source.width))
 		for direction in NEIGHBOURS:
 			var neighbour: Vector2i = cell + direction
 			if not _inside(neighbour): continue
@@ -131,7 +131,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 				if not _inside(p): continue
 				var n := p.x + p.y * source.width
 				if not present.is_empty() and present[n] == 0: continue
-				if _wet(n) or river_guard[n] != 0 or source.heights[n] > source.water_levels[i] + HEIGHT_LIMIT: continue
+				if _wet(n) or river_guard[n] != 0 or source.water_floor_value(n) > source.water_levels[i] + HEIGHT_LIMIT: continue
 				if _slots[i] < 0:
 					_slots[i] = queue.size()
 					queue.append(Vector4(x, z, -0.5, source.water_levels[i]))
@@ -154,7 +154,7 @@ func build(source: EmberTerrainPilotResource, ocean_mask := PackedByteArray(),
 			if _slots[i] >= 0 or _wet(i) == dry: continue
 			if not dry and ocean[i] == 0: continue
 			if dry and river_guard[i] != 0: continue
-			if dry and source.heights[i] > item.w + HEIGHT_LIMIT: continue
+			if dry and source.water_floor_value(i) > item.w + HEIGHT_LIMIT: continue
 			_slots[i] = queue.size()
 			queue.append(Vector4(p.x, p.y, distance if dry else -distance, item.w))
 	records = queue
@@ -195,10 +195,10 @@ func _prepare_records(source: EmberTerrainPilotResource, origin: Vector2i,
 		low = Vector2i(mini(low.x, p.x), mini(low.y, p.y))
 		high = Vector2i(maxi(high.x, p.x), maxi(high.y, p.y))
 		if item.z > 0.0 and (not core.has_area() or core.has_point(p + origin)):
-			var tile := Vector2i((p.x + origin.x) / TILE_SIZE, (p.y + origin.y) / TILE_SIZE)
+			var tile := Vector2i(int(float((p.x + origin.x)) / TILE_SIZE), int(float((p.y + origin.y)) / TILE_SIZE))
 			if not dry_tiles.has(tile): dry_tiles[tile] = PackedVector4Array()
 			var cells: PackedVector4Array = dry_tiles[tile]
-			cells.append(Vector4(p.x + origin.x, p.y + origin.y, source.origin_y + source.heights[p.x + p.y * source.width], item.w))
+			cells.append(Vector4(p.x + origin.x, p.y + origin.y, source.origin_y + source.water_floor_value(p.x + p.y * source.width), item.w))
 			dry_tiles[tile] = cells
 	bounds = Rect2i(low, high - low + Vector2i.ONE)
 	_info.resize(bounds.size.x * bounds.size.y * 4)
@@ -228,7 +228,7 @@ func _prepare_records(source: EmberTerrainPilotResource, origin: Vector2i,
 		_grain_sin[index] = sin(grain_angle)
 		_grain_cos[index] = cos(grain_angle)
 		_info[slot] = item.z
-		_info[slot + 1] = source.origin_y + source.heights[p.x + p.y * source.width]
+		_info[slot + 1] = source.origin_y + source.water_floor_value(p.x + p.y * source.width)
 		_info[slot + 2] = source.origin_y + item.w
 		_info[slot + 3] = 1.0
 	_pack_static_records()
@@ -264,7 +264,7 @@ func _pack_static_records() -> void:
 	for index in records.size():
 		var slot := _record_pixels[index]
 		var at := index * 8
-		_static_records[at] = slot / 4
+		_static_records[at] = int(float(slot) / 4)
 		_static_records[at + 1] = _phase_groups[index]
 		_static_records[at + 2] = _grain_sin[index]
 		_static_records[at + 3] = _grain_cos[index]
@@ -336,7 +336,7 @@ func _dispatch_gpu(table: PackedByteArray, border_dt: float, reset: bool, full: 
 	var dt := clampf(_last_time - _last_gpu_full_time, 0.0, 0.25) if _last_gpu_full_time >= 0.0 and not reset else 0.0
 	var p := _last_parameters
 	var cycle := p[0] / maxf(p[2], 4.0)
-	var count := records.size() if full else _border_records.size() / 8
+	var count := records.size() if full else int(float(_border_records.size()) / 8)
 	var constants := PackedFloat32Array([dt, dt / maxf(p[5], 1.0), p[4], p[1],
 		cos(cycle * TAU), sin(cycle * TAU), 1.0 if reset else 0.0, count,
 		border_dt, border_dt / maxf(p[5], 1.0), 0.0, 0.0])
@@ -382,13 +382,13 @@ func _update_cpu(profiles: PackedVector2Array, incoming: PackedByteArray, crest_
 		# Shore-distance bends the front along the actual coast; phase drift is smooth.
 		var profile := profiles[_phase_groups[index] * 40 + _distance_groups[index]]
 		var surface := sea_y + profile.x
-		_surface[slot / 4] = surface
+		_surface[int(float(slot) / 4)] = surface
 		var depth := surface - floor_y
 		var coverage := smoothstep(0.02, 0.20, depth) if distance > 0.0 else 1.0
 		if height <= 0.001 and distance > 0.0: coverage = 0.0
 		var edge := 1.0 - smoothstep(0.05, 0.75, maxf(depth, 0.0))
 		var grain := 0.80 + 0.20 * (_grain_sin[index] * grain_cosine + _grain_cos[index] * grain_sine)
-		_foam_detail[slot / 4] = Vector2(profile.y, grain)
+		_foam_detail[int(float(slot) / 4)] = Vector2(profile.y, grain)
 		var foam := (edge * 0.75 + profile.y) * coverage * grain if height > 0.001 else 0.0
 		_state[slot] = maxf(surface, floor_y + 0.025) if distance > 0.0 else surface
 		_state[slot + 1] = clampf(foam, 0.0, 1.0)
@@ -396,7 +396,7 @@ func _update_cpu(profiles: PackedVector2Array, incoming: PackedByteArray, crest_
 		_state[slot + 3] = coverage
 		# Foam is born from the same incoming crest/contact edge, then ages in
 		# place behind it. Retreat never continually repaints a fresh white web.
-		var pixel := slot / 4
+		var pixel := int(float(slot) / 4)
 		_foam_age[pixel] = minf(_foam_age[pixel] + dt, 8.0)
 		if incoming[_phase_groups[index]] != 0 and distance <= crest_fronts[_phase_groups[index]] + 0.5 and profile.x > 0.12 and foam > 0.07:
 			_foam_age[pixel] = 0.0
@@ -457,7 +457,7 @@ func _query_state(index: int) -> PackedFloat32Array:
 
 func _query_baseline(index: int) -> PackedFloat32Array:
 	var slot := _record_pixels[index]
-	return PackedFloat32Array([_state[slot], _state[slot + 1], _state[slot + 2], _state[slot + 3], _foam_age[slot / 4]])
+	return PackedFloat32Array([_state[slot], _state[slot + 1], _state[slot + 2], _state[slot + 3], _foam_age[int(float(slot) / 4)]])
 
 
 func _query_current(index: int) -> PackedFloat32Array:
@@ -508,7 +508,7 @@ func sample(cell: Vector2i, with_history := true) -> Dictionary:
 			"foam_age": state[4], "dry_bank": _info[slot] > 0.0, "distance": _info[slot]}
 	return {"height": _state[slot], "coverage": _state[slot + 3], "wetness": _state[slot + 2],
 		"dry_bank": _info[slot] > 0.0, "distance": _info[slot], "foam": _state[slot + 1],
-		"foam_age": _foam_age[slot / 4]}
+		"foam_age": _foam_age[int(float(slot) / 4)]}
 
 
 static func coastal_influence(distance: float) -> float:
@@ -540,7 +540,7 @@ func surface_height(point: Vector2, unclamped := false) -> float:
 
 
 func _wet(index: int) -> bool:
-	return _source.water_materials[index] > 0 and _source.water_levels[index] > _source.heights[index]
+	return _source.water_materials[index] > 0 and _source.water_levels[index] > _source.water_floor_value(index)
 
 
 func _inside(p: Vector2i) -> bool:

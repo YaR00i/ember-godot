@@ -21,6 +21,7 @@ const ACTIONS := {
 	"push": &"crate_push",
 }
 const CHANNELS := ^"MotionControls"
+const NATIVE_PREVIEW_CLIP := &"ember_native_preview_clip"
 
 @export var lowering := 0.0
 @export var side_exit := 0.0
@@ -32,6 +33,53 @@ const CHANNELS := ^"MotionControls"
 @export var crate_travel := 0.0
 @export var aim_forward := 0.0
 @export var hang_tuck := 0.34
+
+static func install_grip_rig(avatar: Node3D, skeleton: Skeleton3D, staff: Node3D) -> void:
+	var bones: Dictionary = avatar.get_meta("hoshi_bones")
+	for side in ["Right", "Left"]:
+		var prefix: String = side.to_lower()
+		var wrist := staff.get_node("RightGrip/Wrist" if side == "Right" else "LeftGripFrame/LeftGrip/Wrist")
+		var hint := Marker3D.new()
+		hint.name = side + "ElbowHint"
+		avatar.add_child(hint)
+		var ik := TwoBoneIK3D.new()
+		ik.name = side + "GripIK"
+		ik.influence = 1.0 if side == "Right" else 0.0
+		ik.setting_count = 1
+		skeleton.add_child(ik)
+		ik.set_root_bone_name(0, skeleton.get_bone_name(bones[prefix + "UpperArm"]))
+		ik.set_middle_bone_name(0, skeleton.get_bone_name(bones[prefix + "LowerArm"]))
+		ik.set_end_bone_name(0, skeleton.get_bone_name(bones[prefix + "Hand"]))
+		ik.set_extend_end_bone(0, false)
+		ik.set_target_node(0, ik.get_path_to(wrist))
+		ik.set_pole_node(0, ik.get_path_to(hint))
+		var rotation := CopyTransformModifier3D.new()
+		rotation.name = side + "GripRotation"
+		rotation.influence = ik.influence
+		rotation.setting_count = 1
+		skeleton.add_child(rotation)
+		rotation.set_apply_bone_name(0, skeleton.get_bone_name(bones[prefix + "Hand"]))
+		rotation.set_reference_type(0, BoneConstraint3D.REFERENCE_TYPE_NODE)
+		rotation.set_reference_node(0, rotation.get_path_to(wrist))
+		rotation.set_copy_flags(0, CopyTransformModifier3D.TRANSFORM_FLAG_ROTATION)
+		rotation.set_axis_flags(0, CopyTransformModifier3D.AXIS_FLAG_ALL)
+		rotation.set_amount(0, 1.0)
+		rotation.set_relative(0, false)
+		rotation.set_additive(0, false)
+
+static func set_right_grip_target(skeleton: Skeleton3D, target: Node3D) -> void:
+	var ik := skeleton.get_node("RightGripIK") as TwoBoneIK3D
+	var rotation := skeleton.get_node("RightGripRotation") as CopyTransformModifier3D
+	var path := ik.get_path_to(target)
+	if ik.get_target_node(0) != path: ik.set_target_node(0, path)
+	var reference := rotation.get_path_to(target)
+	if rotation.get_reference_node(0) != reference: rotation.set_reference_node(0, reference)
+
+
+static func draw_lock_weight(clip: Animation, phase: float) -> float:
+	var contact := clip.get_marker_time(&"grip") if clip.has_marker(&"grip") else clip.length * 0.27
+	return smoothstep(maxf(0.0, contact - 0.14), maxf(0.001, contact), phase * clip.length)
+
 
 static func add_missing(library: AnimationLibrary) -> bool:
 	var added := false
@@ -53,8 +101,8 @@ static func add_missing(library: AnimationLibrary) -> bool:
 		library.add_animation(DRAW, draw)
 		added = true
 	for action: String in ACTIONS:
-		var name: StringName = ACTIONS[action]
-		if library.has_animation(name):
+		var local_name: StringName = ACTIONS[action]
+		if library.has_animation(local_name):
 			continue
 		var seconds := 0.42 if action == "throw" else (0.95 if action == "push" else 0.55)
 		var clip := _clip(seconds)
@@ -69,7 +117,7 @@ static func add_missing(library: AnimationLibrary) -> bool:
 				_curve(clip, &"aim_forward", [[0.0, 0.0], [0.15, 0.0], [0.80, 1.0], [1.0, 1.0]])
 			"push":
 				_curve(clip, &"crate_travel", [[0.0, 0.0], [0.18, 0.0], [0.24, 1.0], [1.0, 1.0]])
-		library.add_animation(name, clip)
+		library.add_animation(local_name, clip)
 		added = true
 	if not library.has_animation(DOOR):
 		var door := _clip(0.34)
@@ -89,11 +137,11 @@ static func add_contact_markers(library: AnimationLibrary) -> void:
 		var strike := library.get_animation(&"staff_strike")
 		if not strike.has_marker(&"impact"):
 			strike.add_marker(&"impact", minf(0.38, strike.length))
-	for name: StringName in library.get_animation_list():
-		var base := String(name).trim_suffix("_stowed")
+	for local_name: StringName in library.get_animation_list():
+		var base := String(local_name).trim_suffix("_stowed")
 		if base not in ["walk", "walk_adventure", "jog", "run"]:
 			continue
-		var clip := library.get_animation(name)
+		var clip := library.get_animation(local_name)
 		if not clip.has_marker(&"left_contact"):
 			var phase := 0.0 if base.begins_with("walk") else 1.0 / 24.0
 			clip.add_marker(&"left_contact", phase * clip.length)
@@ -119,12 +167,12 @@ static func sample(clip: Animation, channel: StringName, phase: float, fallback:
 static func weight(clip: Animation, channel: StringName, phase: float, fallback: float) -> float:
 	return clampf(float(sample(clip, channel, phase, fallback)), 0.0, 1.0)
 
-static func draw_pose(clip: Animation, phase: float, holstered: Transform3D, ready: Transform3D) -> Transform3D:
+static func draw_pose(clip: Animation, phase: float, holstered: Transform3D, completed_job: Transform3D) -> Transform3D:
 	var lowered := holstered
 	lowered.origin += Vector3(-0.19, -0.27, -0.04) * weight(clip, &"lowering", phase, 0.0)
 	var hip_at: Vector3 = sample(clip, &"hip_position", phase, Vector3(-0.36, 0.78, 0.06))
-	var hip_direction: Vector3 = sample(clip, &"hip_direction", phase, Vector3(-0.30, 0.93, 0.20))
-	var aim := hip_direction.normalized() if hip_direction.length_squared() > 0.001 else Vector3.UP
+	var sampled_hip_direction: Vector3 = sample(clip, &"hip_direction", phase, Vector3(-0.30, 0.93, 0.20))
+	var aim := sampled_hip_direction.normalized() if sampled_hip_direction.length_squared() > 0.001 else Vector3.UP
 	var up := Vector3.UP if absf(aim.y) < 0.95 else Vector3.BACK
 	var hip := Transform3D(Basis.looking_at(aim, up, true), hip_at)
-	return lowered.interpolate_with(hip, weight(clip, &"side_exit", phase, 0.0)).interpolate_with(ready, weight(clip, &"ready_blend", phase, phase))
+	return lowered.interpolate_with(hip, weight(clip, &"side_exit", phase, 0.0)).interpolate_with(completed_job, weight(clip, &"ready_blend", phase, phase))

@@ -21,18 +21,25 @@ float moss_noise(vec3 p) {
 	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 
-void ember_object_moss(vec3 local, inout vec3 color, inout float roughness, inout float specular) {
-	if (!object_moss_enabled) { return; }
+float ember_moss_coverage(vec3 local, out vec3 moss_color) {
+	moss_color = vec3(0.0);
+	if (!object_moss_enabled) { return 0.0; }
 	vec3 uv = (local - object_moss_origin) / object_moss_extent;
 	float mask = texture(object_moss_mask, uv).r;
-	if (mask <= 0.001) { return; }
+	if (mask <= 0.001) { return 0.0; }
 	// Broad brushwork carries the tone. Small strokes only break up the solid fill.
 	float wash = moss_noise(local * 5.5);
 	float stroke = moss_noise(local * vec3(24.0, 14.0, 23.0));
 	float brushwork = smoothstep(0.43, 0.72, stroke);
-	float moss = smoothstep(0.08, 0.78, mask * mix(0.73, 1.26, wash) + mask * (brushwork - 0.5) * 0.13);
-	vec3 moss_color = mix(object_moss_shadow, object_moss_light,
+	moss_color = mix(object_moss_shadow, object_moss_light,
 		wash * 0.70 + brushwork * 0.30);
+	return smoothstep(0.08, 0.78, mask * mix(0.73, 1.26, wash) + mask * (brushwork - 0.5) * 0.13);
+}
+
+void ember_object_moss(vec3 local, inout vec3 color, inout float roughness, inout float specular) {
+	vec3 moss_color;
+	float moss = ember_moss_coverage(local, moss_color);
+	if (moss <= 0.0) { return; }
 	color = mix(color, moss_color, moss * 0.95);
 	roughness = mix(roughness, 0.94, moss);
 	specular = mix(specular, 0.13, moss);

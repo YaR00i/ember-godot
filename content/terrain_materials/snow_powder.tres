@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="EmberCompactTerrainPattern" format=4]
+
+[ext_resource type="Script" path="res://scripts/ember_compact_terrain_pattern.gd" id="1"]
+[ext_resource type="Texture2D" path="res://content/terrain_materials/textures/snow-powder-grain.res" id="2"]
+
+[resource]
+resource_name = "Снег · рыхлый"
+script = ExtResource("1")
+role_id = "soil"
+base_color = Color(0.94, 0.96, 0.985, 1)
+light_color = Color(0.99, 0.995, 1, 1)
+shadow_color = Color(0.78, 0.84, 0.91, 1)
+albedo_texture = ExtResource("2")
+albedo_periodic = true
+albedo_relief_enabled = false
+pixels = PackedByteArray("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")
+pattern_size_m = 1.6
+cover_depth_m = 0.20
+cover_grain_m = 0.018
+gloss = 0.06
+micro_relief = 0.012
+micro_size_m = 0.06
+micro_roughness = 0.05
+depth_mm = 0.7
+depth_softness = 4.0
+depth_sharpness = 0.02

@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://bhcphe2mjb446"]
+
+[ext_resource type="Script" path="res://scripts/ember_voxel_prop.gd" id="1_mdegq"]
+[ext_resource type="ArrayMesh" path="res://content/mesh_models/earthen_ledge/prepared/936c2f4680738c62/voxel-boundary.res" id="2_4s76y"]
+[ext_resource type="Shape3D" path="res://content/mesh_models/earthen_ledge/prepared/936c2f4680738c62/collision.res" id="3_jjlk7"]
+
+[node name="vox_external_earthen_ledge" type="Node3D" unique_id=421757520]
+script = ExtResource("1_mdegq")
+model_id = "vox_external_earthen_ledge"
+moss_mask = PackedByteArray()
+metadata/ember_solid_source = true
+metadata/ember_external_source = true
+metadata/ember_source_signature = "33101c0178b963ea408660abc906728c220e7299b09b404325b6831d087c9611"
+
+[node name="Mesh" type="MeshInstance3D" parent="." unique_id=1077685930]
+transform = Transform3D(16, 0, 0, 0, 16, 0, 0, 0, 16, -40, 0, -24)
+mesh = ExtResource("2_4s76y")
+metadata/ember_block_position = Vector3(-2.5, 0, -1.5)
+
+[node name="Collision" type="StaticBody3D" parent="." unique_id=574126998]
+collision_mask = 0
+
+[node name="Shape" type="CollisionShape3D" parent="Collision" unique_id=1671408612]
+transform = Transform3D(16, 0, 0, 0, 16, 0, 0, 0, 16, -40, 0, -24)
+shape = ExtResource("3_jjlk7")
+metadata/ember_block_position = Vector3(-2.5, 0, -1.5)

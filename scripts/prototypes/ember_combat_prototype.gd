@@ -5,7 +5,9 @@ extends RefCounted
 ## preview and commit all call the same resolver so the tested rules cannot drift.
 
 const Terrain = preload("res://scripts/prototypes/ember_combat_terrain.gd")
+const Area = preload("res://scripts/prototypes/ember_combat_area.gd")
 const UnitCatalog = preload("res://scripts/prototypes/ember_combat_unit_catalog.gd")
+const ItemCatalog = preload("res://scripts/ember_item_catalog.gd")
 const ActionCatalog = preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
 const AiProfileCatalog = preload("res://scripts/prototypes/ember_combat_ai_profile_catalog.gd")
 const StatusRules = preload("res://scripts/prototypes/ember_combat_status_rules.gd")
@@ -13,8 +15,10 @@ const ActionConditions = preload("res://scripts/prototypes/ember_combat_action_c
 const DamageRules = preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
 const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
 const StateSchema = preload("res://scripts/prototypes/ember_combat_state_schema.gd")
+const Mechanisms = preload("res://scripts/ember_combat_mechanisms.gd")
 const INVALID_CELL := Vector2i(-999999, -999999)
 const ITEM_COMMAND_PREFIX := "item:"
+const SURFACE_SPARK := "spark_surface"
 const HELD_THROW_COMMAND := "__held_throw"
 const HELD_LOWER_COMMAND := "__held_lower"
 const HELD_GUARD_COMMAND := "__held_guard"
@@ -54,6 +58,7 @@ static func initial_state(rng_seed: int = 1, roster_ids: PackedStringArray = Pac
 		"turn": 1,
 		"rngSeed": rng_seed,
 		"units": units,
+		"itemDefinitions": _carried_item_definitions(units),
 		"holds": {},
 		"zones": ZONES.duplicate(true),
 		"log": ["E1 · Мокрый проводник: подготовьте Wet и используйте реакцию."],
@@ -65,6 +70,33 @@ static func action_definition(action_id: String) -> Dictionary:
 
 
 static func command_definition(state: Dictionary, command_id: String) -> Dictionary:
+	# Draft previews supply local definitions without publishing them to the catalog.
+	var draft: Dictionary = state.get("authoringActions", {}).get(command_id, {})
+	if not draft.is_empty():
+		return draft
+	if command_id.begins_with(Mechanisms.CHARGE_PREFIX):
+		return Mechanisms.charge_commands(state, current_unit_id(state)).get(command_id, {})
+	if command_id == "freeze_surface":
+		var actor := unit_definition(state, current_unit_id(state))
+		if "chill" not in actor.get("actions", []) or not held_target_id(state, str(actor.id)).is_empty():
+			return {}
+		var action := action_definition("chill").duplicate(true)
+		action.merge({"id": command_id, "name": "Заморозить поверхность", "target": "cell",
+			"effect": command_id, "power": 0, "surfaceTag": "wet", "baseActionId": "chill",
+			"hint": "Связанный мокрый участок покроется льдом.",
+			"requirements": "Нужна видимая мокрая клетка в пределах досягаемости."}, true)
+		return action
+	if command_id == SURFACE_SPARK:
+		var id := current_unit_id(state)
+		var actor := unit_definition(state, id)
+		if "spark" not in actor.get("actions", []) or not held_target_id(state, id).is_empty():
+			return {}
+		var action := action_definition("spark").duplicate(true)
+		action.merge({"id": command_id, "name": "Искра по поверхности", "target": "cell",
+			"surfaceTag": "wet", "baseActionId": "spark",
+			"hint": "Пускает разряд по связанной воде. Он задевает всех бойцов в луже.",
+			"requirements": "Нужна видимая мокрая клетка в пределах досягаемости."}, true)
+		return action
 	if command_id in ["ignite_leaves", "quench_leaves"]:
 		var ignite := command_id == "ignite_leaves"
 		var base_id := "kindle" if ignite else "douse"
@@ -72,13 +104,13 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		if base_id not in actor.get("actions", []) or not held_target_id(state, str(actor.id)).is_empty():
 			return {}
 		var action := action_definition(base_id).duplicate(true)
-		action.merge({"id": command_id, "name": "Поджечь листья" if ignite else "Потушить листья",
+		action.merge({"id": command_id, "name": "Нагреть поверхность" if ignite else "Потушить огонь",
 			"target": "cell", "effect": command_id, "power": 0,
-			"surfaceTag": "dry_leaves" if ignite else "burning_leaves",
-			"hint": "Клетка загорится. Боец на ней теряет 2 HP в конце своего хода." if ignite
+			"surfaceTag": "dry_leaves" if ignite else "burning_leaves", "baseActionId": base_id,
+			"hint": "Превращает связанный лёд в проводящую лужу или поджигает сухие листья и масло." if ignite
 				else "Огонь погаснет, на клетке останется мокрая поверхность.",
-			"requirements": "Нужны сухие листья в пределах досягаемости." if ignite
-				else "Нужны горящие листья в пределах досягаемости."}, true)
+			"requirements": "Нужны видимая клетка льда, сухие листья или масло в пределах досягаемости." if ignite
+				else "Нужен горящий участок в пределах досягаемости."}, true)
 		return action
 	if command_id == "push_world_item":
 		return {"id": command_id, "name": "Толкнуть", "element": "physical",
@@ -117,6 +149,18 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 	var item := combat_item_definition(state, item_id)
 	if item.is_empty():
 		return {}
+	var linked_action: Dictionary = item.get("linkedAction", {})
+	if not linked_action.is_empty():
+		linked_action.merge({
+			"id": command_id,
+			"itemId": item_id,
+			"name": str(item.get("nameRu", linked_action.name)),
+			"mpCost": 0,
+			"menuGroup": "item",
+			"menuGroupLabel": "Предмет",
+			"iconId": str(item.get("iconId", "")),
+		}, true)
+		return linked_action
 	var effects: Array[String] = []
 	if int(item.get("hpRestore", 0)) > 0:
 		effects.append("HP +%d" % int(item.get("hpRestore", 0)))
@@ -124,22 +168,24 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		effects.append("MP +%d" % int(item.get("mpRestore", 0)))
 	if int(item.get("reviveHp", 0)) > 0:
 		effects.append("воскрешение с %d HP" % int(item.get("reviveHp", 0)))
+	var item_range := maxi(0, int(item.get("combatRange", 1)))
 	return {
 		"id": command_id,
 		"itemId": item_id,
 		"name": str(item.get("nameRu", item.get("name", item_id))),
 		"element": "support",
-		"target": "ally",
+		"target": "self" if item_range == 0 else "ally",
 		"effect": "item_use",
 		"power": 0,
 		"mpCost": 0,
 		"delay": maxi(1, int(item.get("combatDelay", 100))),
-		"range": maxi(0, int(item.get("combatRange", 1))),
+		"range": item_range,
 		"hint": ", ".join(effects),
 		"requirements": (
 			"Только павший союзник; предмет расходуется и завершает действие."
 			if int(item.get("reviveHp", 0)) > 0
-			else "Живой союзник с неполными HP или MP; предмет расходуется и завершает действие."
+			else ("На себя" if item_range == 0 else "Живой союзник") \
+				+ " с неполными HP или MP; предмет расходуется и завершает действие."
 		),
 		"menuGroup": "item",
 		"menuGroupLabel": "Предмет",
@@ -159,29 +205,66 @@ static func item_id_from_command(command_id: String) -> String:
 	return command_id.trim_prefix(ITEM_COMMAND_PREFIX).strip_edges()
 
 
+static func _item_cost(action_id: String) -> Dictionary:
+	return {"itemId": item_id_from_command(action_id), "count": 1} if is_item_command(action_id) else {}
+
+
+static func supports_item_action(action: Dictionary) -> bool:
+	if action.is_empty() or not str(action.get("partnerId", "")).is_empty():
+		return false
+	if action.get("target", "") == "cell":
+		return action.get("effect", "") in ["damage", "effect_chain", "spark", "freeze_surface"]
+	return action.get("target", "") in ["enemy", "ally", "self", "unit"] \
+		and action.get("effect", "") in ["damage", "effect_chain", "douse", "chill",
+			"spark", "kindle", "gust", "guard", "defend", "steam_breach"]
+
+
+static func item_restores_resources(item: Dictionary) -> bool:
+	return int(item.get("hpRestore", 0)) > 0 or int(item.get("mpRestore", 0)) > 0 \
+		or int(item.get("reviveHp", 0)) > 0
+
+
 static func combat_item_definition(state: Dictionary, item_id: String) -> Dictionary:
-	var item := ((state.get("itemDefinitions", {}) as Dictionary).get(item_id, {}) as Dictionary)
-	if (
-		item.is_empty()
-		or str(item.get("useIn", "explore")) not in ["arena", "both"]
-		or str(item.get("kind", "")) != "consumable"
-		or (
-			int(item.get("hpRestore", 0)) <= 0
-			and int(item.get("mpRestore", 0)) <= 0
-			and int(item.get("reviveHp", 0)) <= 0
-		)
-	):
+	var item: Dictionary = state.get("itemDefinitions", {}).get(item_id, {})
+	var use_in := str(item.get("useIn", "explore"))
+	if str(item.get("kind", "")) != "consumable" or use_in not in ["arena", "both"]:
 		return {}
-	return item.duplicate(true)
+	var linked_id := str(item.get("combatActionId", "")).strip_edges()
+	if linked_id.is_empty():
+		return item.duplicate(true) if item_restores_resources(item) else {}
+	if use_in != "arena" or item_restores_resources(item):
+		return {}
+	var action := action_definition(linked_id)
+	if not supports_item_action(action):
+		return {}
+	var result := item.duplicate(true)
+	result["linkedAction"] = action
+	return result
+
+
+static func _item_inventory(state: Dictionary, actor: Dictionary) -> Dictionary:
+	match str(actor.get("team", "")):
+		"hero": return state.get("inventory", {})
+		"enemy": return actor.get("carriedItems", {})
+	return {}
+
+
+static func _can_use_item(state: Dictionary, actor: Dictionary, action: Dictionary) -> bool:
+	var item_id := str(action.get("itemId", ""))
+	if int(_item_inventory(state, actor).get(item_id, 0)) <= 0:
+		return false
+	return actor.get("team") == "hero" or EffectRules.supports_enemy_consumable(
+		state.get("itemDefinitions", {}).get(item_id, {}), action,
+	)
 
 
 static func combat_item_ids(state: Dictionary) -> Array[String]:
 	var result: Array[String] = []
-	var inventory: Dictionary = state.get("inventory", {})
-	for raw_id in inventory:
-		var item_id := str(raw_id)
-		if int(inventory.get(raw_id, 0)) > 0 and not combat_item_definition(state, item_id).is_empty():
-			result.append("%s%s" % [ITEM_COMMAND_PREFIX, item_id])
+	var actor := unit_definition(state, current_unit_id(state))
+	for raw_id in _item_inventory(state, actor):
+		var command := ITEM_COMMAND_PREFIX + str(raw_id)
+		if _can_use_item(state, actor, command_definition(state, command)):
+			result.append(command)
 	result.sort_custom(func(a: String, b: String) -> bool:
 		return str(command_definition(state, a).get("name", a)).naturalnocasecmp_to(
 			str(command_definition(state, b).get("name", b))
@@ -195,16 +278,21 @@ static func command_ids_for_current_actor(state: Dictionary, include_items := tr
 	if actor_id.is_empty():
 		return []
 	if not held_target_id(state, actor_id).is_empty():
-		return [HELD_THROW_COMMAND, HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]
+		var held_commands: Array[String] = [HELD_THROW_COMMAND, HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]
+		for id: String in Mechanisms.charge_commands(state, actor_id):
+			held_commands.append(id)
+		return held_commands
 	var result: Array[String] = []
 	for raw_id in unit_definition(state, actor_id).get("actions", []):
 		result.append(str(raw_id))
 	if not eligible_target_ids(state, "push_world_item").is_empty():
 		result.append("push_world_item")
-	for action_id in ["ignite_leaves", "quench_leaves"]:
+	for action_id in ["ignite_leaves", "quench_leaves", "freeze_surface", SURFACE_SPARK]:
 		if not eligible_target_cells(state, action_id).is_empty():
 			result.append(action_id)
-	if include_items and str(unit_definition(state, actor_id).get("team", "")) == "hero":
+	if not eligible_target_cells(state, "break_barrier").is_empty():
+		result.append("break_barrier")
+	if include_items:
 		result.append_array(combat_item_ids(state))
 	return result
 
@@ -225,6 +313,15 @@ static func is_held(state: Dictionary, unit_id: String) -> bool:
 	return not carrier_id_for(state, unit_id).is_empty()
 
 
+static func _carried_item_definitions(units: Dictionary) -> Dictionary:
+	var definitions := {}
+	for unit: Dictionary in units.values():
+		for item_id: String in unit.get("carriedItems", {}):
+			if not definitions.has(item_id):
+				definitions[item_id] = ItemCatalog.definition(item_id)
+	return definitions
+
+
 static func with_inventory(
 	state: Dictionary,
 	inventory: Dictionary,
@@ -232,7 +329,7 @@ static func with_inventory(
 ) -> Dictionary:
 	var result := state.duplicate(true)
 	var counts := {}
-	var definitions := {}
+	var definitions := _carried_item_definitions(result.get("units", {}))
 	for raw_id in inventory:
 		var item_id := str(raw_id).strip_edges()
 		var count := maxi(0, int(inventory.get(raw_id, 0)))
@@ -292,6 +389,11 @@ static func current_unit_id(state: Dictionary) -> String:
 static func timeline(state: Dictionary, count: int = 8, pending_action_id: String = "") -> Array[Dictionary]:
 	var times := {}
 	var speeds := {}
+	var releases := {}
+	for id in state.get("charges", {}):
+		var intent: Dictionary = state.charges[id]
+		if intent.has("preparedAction"):
+			releases[id] = command_definition(state, intent.preparedAction)
 	var units: Dictionary = state.get("units", {})
 	for raw_id in units:
 		var unit_id := str(raw_id)
@@ -307,9 +409,12 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 			not pending.is_empty()
 			and duo_partner_unavailable_reason(state, pending_action_id).is_empty()
 		):
-			times[active_id] = float(times[active_id]) + _delay_for(pending, int(speeds[active_id]))
+			var timing := {"delay": int(pending.windup)} if int(pending.get("windup", 0)) > 0 else pending
+			times[active_id] = float(times[active_id]) + _delay_for(timing, int(speeds[active_id]))
+			if int(pending.get("windup", 0)) > 0:
+				releases[active_id] = pending
 			var partner_id := str(pending.get("partnerId", ""))
-			if times.has(partner_id):
+			if times.has(partner_id) and int(pending.get("windup", 0)) == 0:
 				times[partner_id] = float(times[partner_id]) + _delay_for(
 					{"delay": int(pending.get("partnerDelay", 0))},
 					int(speeds[partner_id]),
@@ -319,9 +424,19 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 		if times.is_empty():
 			break
 		var next_id := _earliest_id(times)
-		result.append({"unitId": next_id, "at": float(times[next_id])})
+		var entry := {"unitId": next_id, "at": float(times[next_id])}
+		var release: Dictionary = releases.get(next_id, {})
+		if not release.is_empty():
+			entry["preparedName"] = release.name
+			var partner_id := str(release.get("partnerId", ""))
+			if times.has(partner_id):
+				times[partner_id] = float(times[partner_id]) + _delay_for(
+					{"delay": int(release.get("partnerDelay", 0))}, int(speeds[partner_id]),
+				)
+			releases.erase(next_id)
+		result.append(entry)
 		times[next_id] = float(times[next_id]) + _delay_for(
-			{"delay": 100}, int(speeds[next_id])
+			release if not release.is_empty() else {"delay": 100}, int(speeds[next_id])
 		)
 	return result
 
@@ -342,26 +457,25 @@ static func _unit_target_ids(
 	action_id: String,
 	check_position: bool,
 	check_conditions := true,
+	paid := false,
 ) -> Array[String]:
 	var result: Array[String] = []
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	var action := command_definition(state, action_id)
 	var item_command := is_item_command(action_id)
-	var synthetic_command := action_id in [HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]
+	var synthetic_command := action_id in [HELD_LOWER_COMMAND, HELD_GUARD_COMMAND] or action_id.begins_with(Mechanisms.CHARGE_PREFIX)
 	if (
 		actor.is_empty()
 		or action.is_empty()
 		or (not item_command and not synthetic_command and action_id != "push_world_item" and action_id not in actor.get("actions", []))
-		or (item_command and str(actor.get("team", "")) != "hero")
+		or (item_command and not paid and not _can_use_item(state, actor, action))
 		or (not held_target_id(state, actor_id).is_empty() and not synthetic_command)
 	):
 		return result
-	if item_command:
-		var item_id := item_id_from_command(action_id)
-		if int((state.get("inventory", {}) as Dictionary).get(item_id, 0)) <= 0:
-			return result
-	if int(actor.get("mp", 0)) < int(action.get("mpCost", 0)):
+	if _has_authored_area(action) and not state.has("grid"):
+		return result
+	if not paid and int(actor.get("mp", 0)) < int(action.get("mpCost", 0)):
 		return result
 	if not duo_partner_unavailable_reason(state, action_id).is_empty():
 		return result
@@ -390,7 +504,9 @@ static func _unit_target_ids(
 				if EffectRules.push_destination(state, actor.cell, target.cell) == INVALID_CELL:
 					continue
 		var same_team := str(target.get("team", "")) == str(actor.get("team", ""))
-		if item_command:
+		if item_command and target.has("worldItemId"):
+			continue
+		if item_command and effect_id == "item_use":
 			if not same_team or not _item_has_effect_for_target(action, target):
 				continue
 		elif int(target.get("hp", 0)) <= 0:
@@ -417,7 +533,7 @@ static func _unit_target_ids(
 			var distance := Terrain.action_distance(state, actor_cell, target_cell)
 			if distance > int(action.get("range", 1)):
 				continue
-			if target_team != "self" and not Terrain.has_line_of_sight(state, actor_cell, target_cell):
+			if target_team != "self" and not Area.aim_is_visible(state, action, actor_cell, target_cell):
 				continue
 		if str(action.get("effect", "")) == "duo_pulse" and not _is_wet(state, target):
 			continue
@@ -442,50 +558,85 @@ static func eligible_target_cells(state: Dictionary, action_id: String) -> Array
 	return _target_cells(state, action_id, false)
 
 
-static func _target_cells(state: Dictionary, action_id: String, check_position: bool) -> Array[Vector2i]:
+static func _target_cells(
+	state: Dictionary, action_id: String, check_position: bool, candidates: Array[Vector2i] = [], paid := false,
+) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	var action := command_definition(state, action_id)
 	var synthetic_throw := action_id == HELD_THROW_COMMAND
+	var item_command := is_item_command(action_id)
 	if (
 		actor.is_empty()
 		or action.is_empty()
 		or str(action.get("target", "")) != "cell"
 		or not state.has("grid")
-		or (not synthetic_throw and not action.has("surfaceTag") and action_id not in actor.get("actions", []))
+		or (action_id == "break_barrier" and actor.get("team") != "hero")
+		or (not item_command and not synthetic_throw and not action.has("surfaceTag")
+			and action_id != "break_barrier" and action_id not in actor.get("actions", []))
+		or (item_command and not paid and not _can_use_item(state, actor, action))
 		or (not held_target_id(state, actor_id).is_empty() and not synthetic_throw)
-		or int(actor.get("mp", 0)) < int(action.get("mpCost", 0))
+		or (not paid and int(actor.get("mp", 0)) < int(action.get("mpCost", 0)))
 		or not duo_partner_unavailable_reason(state, action_id).is_empty()
 	):
 		return result
 	if not action_condition_reason(state, action_id).is_empty(): return result
 	var actor_cell: Vector2i = actor.get("cell", INVALID_CELL)
 	var grid: Dictionary = state.get("grid", {})
-	for y in int(grid.get("height", 0)):
-		for x in int(grid.get("width", 0)):
-			var cell := Vector2i(x, y)
-			if synthetic_throw:
-				if _release_cell_available(state, actor_id, cell) and (
-					not check_position or Terrain.action_distance(state, actor_cell, cell) <= int(action.get("range", 0))
-				):
-					result.append(cell)
-				continue
-			if (
-				(check_position and Terrain.action_distance(state, actor_cell, cell) > int(action.get("range", 0)))
-				or (check_position and not Terrain.has_line_of_sight(state, actor_cell, cell))
-			or not _cell_accepts_action(state, action, cell)
+	var width := int(grid.get("width", 0))
+	var height := int(grid.get("height", 0))
+	if candidates.is_empty():
+		candidates = []
+		for y in height:
+			for x in width:
+				candidates.append(Vector2i(x, y))
+	for cell in candidates:
+		if cell.x < 0 or cell.x >= width or cell.y < 0 or cell.y >= height:
+			continue
+		if synthetic_throw:
+			if _release_cell_available(state, actor_id, cell) and (
+				not check_position or Terrain.action_distance(state, actor_cell, cell) <= int(action.get("range", 0))
 			):
-				continue
-			result.append(cell)
+				result.append(cell)
+			continue
+		if (
+			(check_position and Terrain.action_distance(state, actor_cell, cell) > int(action.get("range", 0)))
+			or (check_position and not Area.aim_is_visible(state, action, actor_cell, cell))
+			or (check_position and action.get("areaShape") == "line" and cell == actor_cell)
+			or not _cell_accepts_action(state, action, cell)
+		):
+			continue
+		result.append(cell)
 	return result
 
 
 static func _cell_accepts_action(state: Dictionary, action: Dictionary, cell: Vector2i) -> bool:
+	if action.get("id") == "break_barrier":
+		var entry_definition := Terrain.cell_definition(state, cell)
+		if not entry_definition.get("tags", []).has("breakable_barrier") or state.get("fieldGeometry", {}).get("blocked", {}).has(cell):
+			return false
+	if action.get("effect", "") == "spark":
+		var target := unit_definition(state, _grid_occupant(state, cell))
+		var wet_surface := _spark_uses_surface(state, action, cell)
+		if action.get("id") == SURFACE_SPARK:
+			return wet_surface and not _grid_cell_definition(state, cell).get("blocked", true)
+		var wet_enemy: bool = int(target.get("hp", 0)) > 0 and target.get("team", "") == "enemy" \
+			and not is_held(state, str(target.get("id", ""))) and _has_status(target, "wet")
+		return not _grid_cell_definition(state, cell).get("blocked", false) and (wet_surface or wet_enemy)
+	if _has_authored_area(action):
+		return not is_item_command(str(action.get("id", ""))) or action.get("areaWalls", "") == "break" \
+			or not _grid_cell_definition(state, cell).get("blocked", false)
 	if not action.has("surfaceTag"):
 		return _effect_steps_apply_to_cell(state, action, cell)
 	var definition := Terrain.cell_definition(state, cell)
-	return not definition.get("blocked", true) and action.surfaceTag in definition.get("tags", [])
+	if definition.get("blocked", true):
+		return false
+	var tags: Array = definition.get("tags", [])
+	match str(action.get("effect", "")):
+		"ignite_leaves": return "frozen" in tags or "dry_leaves" in tags or "oil" in tags
+		"quench_leaves": return EffectRules.burning_surface(tags)
+	return action.surfaceTag in tags
 
 
 static func action_condition_reason(state: Dictionary, action_id: String, target_id := "") -> String:
@@ -607,28 +758,35 @@ static func preview(
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	var action := command_definition(state, action_id)
+	if state.get("charges", {}).get(actor_id, {}).has("preparedAction"):
+		return _invalid_preview("Сейчас срабатывает подготовленный приём.")
 	var cell_target := str(action.get("target", "")) == "cell"
+	var cell_is_valid := cell_target and not _target_cells(state, action_id, true, [target_cell]).is_empty()
 	var resolved_target_id := target_id
-	if cell_target and not action.has("surfaceTag") and target_cell in valid_target_cells(state, action_id):
-		resolved_target_id = _grid_occupant(state, target_cell)
+	if cell_target:
+		if action.has("surfaceTag") or _spark_uses_surface(state, action, target_cell):
+			resolved_target_id = ""
+		elif cell_is_valid:
+			resolved_target_id = _grid_occupant(state, target_cell)
 	var target := unit_definition(state, resolved_target_id)
 	if actor.is_empty() or action.is_empty() or (not cell_target and target.is_empty()):
 		return _invalid_preview("Не выбраны действие или цель.")
 	var condition_reason := action_condition_reason(state, action_id, resolved_target_id)
 	if not condition_reason.is_empty(): return _invalid_preview(condition_reason)
-	var synthetic_command := action_id in [HELD_THROW_COMMAND, HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]
+	var synthetic_command := (action_id in [HELD_THROW_COMMAND, HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]
+		or action_id.begins_with(Mechanisms.CHARGE_PREFIX))
 	if (
 		(
 			not is_item_command(action_id)
 			and not synthetic_command
-			and action_id != "push_world_item"
+			and action_id not in ["push_world_item", "break_barrier"]
 			and not action.has("surfaceTag")
 			and action_id not in actor.get("actions", [])
 		)
 		or (not held_target_id(state, actor_id).is_empty() and not synthetic_command)
 		or (
 			cell_target
-			and target_cell not in valid_target_cells(state, action_id)
+			and not cell_is_valid
 		)
 		or (
 			not cell_target
@@ -643,17 +801,220 @@ static func preview(
 		and not _secondary_cell_available(state, action, target, secondary_cell)
 	):
 		return _invalid_preview("Выберите допустимую клетку приземления.")
+	var aim: Vector2i = target_cell if cell_target else target.get("cell", INVALID_CELL)
+	var projection := {}
+	if _has_authored_area(action):
+		projection = Area.project(state, action, actor.get("cell", INVALID_CELL), aim)
+		if projection.cells.is_empty() and projection.barriers.is_empty():
+			return _invalid_preview("Зона не достигает ни одной клетки.")
+	if int(action.get("windup", 0)) > 0:
+		var selection := {"targetId": "" if cell_target else target_id, "aim": aim,
+			"secondaryCell": secondary_cell, "liftChoice": lift_choice}
+		return _prepare_action(state, action, actor, selection, projection)
+	if not projection.is_empty():
+		var area_result := _apply_area(state, action, actor, aim, projection)
+		if not cell_target: area_result["targetId"] = target_id
+		return area_result
+	return _preview_application(state, action, actor, target, target_cell, secondary_cell, lift_choice)
+
+
+static func _has_authored_area(action: Dictionary) -> bool:
+	return action.get("areaShape", "legacy") != "legacy"
+
+
+static func _prepare_action(
+	state: Dictionary, action: Dictionary, actor: Dictionary, selection: Dictionary, projection: Dictionary,
+) -> Dictionary:
+	var area := _has_authored_area(action)
+	var result := _area_result(
+		state, action, actor, selection.aim, projection if area else {"cells": [], "barriers": []},
+	)
+	var intent := selection.duplicate()
+	intent.merge({
+		"preparedAction": str(action.id),
+		"origin": actor.get("cell", INVALID_CELL),
+		"followId": selection.targetId if not area or action.get("areaAnchor") == "target" else "",
+		"name": action.name,
+		"hint": "Сработает на отмеченном месте в очереди",
+	})
+	if not area:
+		result.areaCells = _prepared_direct_cells(state, action, intent, selection.aim)
+	intent["cells"] = result.areaCells.duplicate()
+	result["targetId"] = selection.targetId
+	result["prepareCharge"] = intent
+	result["summary"] = describe_preview(state, result)
+	return result
+
+
+static func _area_result(
+	state: Dictionary, action: Dictionary, actor: Dictionary, aim: Vector2i, projection: Dictionary,
+) -> Dictionary:
+	var result := _ai_idle_preview(state, actor, "", [])
+	var mp_cost := int(action.get("mpCost", 0))
+	var mp_before := int(actor.get("mp", 0))
+	result.merge({
+		"actionId": str(action.id), "targetCell": aim,
+		"mpBefore": mp_before, "mpCost": mp_cost, "mpAfter": maxi(0, mp_before - mp_cost),
+		"areaCells": projection.cells + projection.barriers,
+		"areaBarriers": projection.barriers.duplicate(),
+		"inventoryCost": _item_cost(str(action.id)),
+		"actionConditionsHash": hash(action.get("applicationConditions", {})),
+		"effectConditionsHash": EffectRules.conditions_hash(action),
+	}, true)
+	result.notes.clear()
+	var targets: Array[String] = []
+	for cell: Vector2i in projection.cells:
+		var target := _area_target(state, action, actor, cell)
+		if not target.is_empty(): targets.append(str(target.id))
+	result["areaTargets"] = targets
+	return result
+
+
+static func _area_target(state: Dictionary, action: Dictionary, actor: Dictionary, cell: Vector2i) -> Dictionary:
+	var target := unit_definition(state, _grid_occupant(state, cell))
+	if target.is_empty() or int(target.get("hp", 0)) <= 0:
+		return {}
+	var same_team: bool = target.team == actor.team
+	var teams := str(action.get("areaTeams", "all"))
+	if (teams == "enemies" and (same_team or target.team == "object")) or (teams == "allies" and not same_team):
+		return {}
+	if not ActionConditions.pair_reason(actor, target, action.get("applicationConditions", {})).is_empty():
+		return {}
+	return target
+
+
+static func _apply_area(
+	state: Dictionary, action: Dictionary, actor: Dictionary, aim: Vector2i, projection: Dictionary,
+) -> Dictionary:
+	var result := _area_result(state, action, actor, aim, projection)
+	var terrain_steps: Array = action.get("effects", []).filter(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
+	var terrain_item := is_item_command(str(action.id)) and not terrain_steps.is_empty()
+	var ice_slides := {}
+	for cell: Vector2i in projection.cells:
+		var target := _area_target(state, action, actor, cell)
+		if target.is_empty() and terrain_steps.is_empty():
+			continue
+		var contact := _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw", true)
+		if terrain_item and not contact.get("hit", true):
+			# An occupied tile still receives the surface when the direct hit misses.
+			EffectRules.apply_authored_effects(state, contact, actor, target, {"effects": terrain_steps}, cell, true)
+		for key in ["damage", "fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp"]:
+			result[key].merge(contact.get(key, {}), true)
+		for id in contact.get("moves", {}):
+			var destination: Variant = contact.moves[id]
+			if destination not in result.moves.values():
+				result.moves[id] = destination
+				if contact.get("iceSlides", {}).has(id):
+					ice_slides[id] = contact.iceSlides[id]
+		if not target.is_empty() and not contact.get("hit", true):
+			result.notes.append("%s: промах." % target.name)
+	if not ice_slides.is_empty():
+		result["iceSlides"] = ice_slides
+	var breach := action_definition("break_barrier")
+	for barrier: Vector2i in projection.barriers:
+		EffectRules.apply_authored_effects(state, result, actor, {}, breach, barrier)
+	result["summary"] = describe_preview(state, result)
+	return result
+
+
+static func prepared_action(state: Dictionary) -> Dictionary:
+	var actor_id := current_unit_id(state)
+	var intent: Dictionary = state.get("charges", {}).get(actor_id, {})
+	if not intent.has("preparedAction"):
+		return {}
+	var action := command_definition(state, intent.preparedAction)
+	var actor := unit_definition(state, actor_id)
+	if action.is_empty():
+		action = {"id": intent.preparedAction, "name": intent.name}
+	var aim := _prepared_aim(state, intent)
+	var result: Dictionary
+	if _has_authored_area(action):
+		result = _apply_area(state, action, actor, aim, _prepared_projection(state, action, actor.cell, aim))
+		if result.areaCells.is_empty():
+			result.notes.append("Зона перекрыта.")
+	elif _prepared_direct_available(state, action, intent):
+		var target_cell := aim if action.get("target") == "cell" else INVALID_CELL
+		var target_id := str(intent.get("targetId", ""))
+		if target_cell != INVALID_CELL and not action.has("surfaceTag") and not _spark_uses_surface(state, action, target_cell):
+			target_id = _grid_occupant(state, target_cell)
+		result = _preview_application(
+			state, action, actor, unit_definition(state, target_id), target_cell,
+			intent.get("secondaryCell", INVALID_CELL), intent.get("liftChoice", "throw"),
+		)
+		result["areaCells"] = _prepared_direct_cells(state, action, intent, aim)
+	else:
+		result = _area_result(state, action, actor, aim, {"cells": [], "barriers": []})
+		result.notes.append("Цель подготовленного приёма недоступна.")
+	result["mpCost"] = 0
+	result["mpAfter"] = result.mpBefore
+	result["inventoryCost"] = {}
+	result["releaseCharge"] = true
+	result["releaseAuthored"] = true
+	result["summary"] = describe_preview(state, result)
+	return result
+
+
+static func _prepared_direct_available(state: Dictionary, action: Dictionary, intent: Dictionary) -> bool:
+	if action.get("target") == "cell":
+		return not _target_cells(state, intent.preparedAction, true, [intent.aim], true).is_empty()
+	var id := str(intent.get("targetId", ""))
+	if id not in _unit_target_ids(state, intent.preparedAction, true, true, true):
+		return false
+	if action.get("effect") == "lift_throw" and intent.get("liftChoice", "throw") == "throw":
+		return _secondary_cell_available(state, action, unit_definition(state, id), intent.get("secondaryCell", INVALID_CELL))
+	return true
+
+
+static func _prepared_direct_cells(
+	state: Dictionary, action: Dictionary, intent: Dictionary, aim: Vector2i,
+) -> Array[Vector2i]:
+	var cells := action_footprint(state, intent.preparedAction, aim)
+	var landing: Vector2i = intent.get("secondaryCell", INVALID_CELL)
+	if action.get("effect") == "lift_throw" and intent.get("liftChoice", "throw") == "throw" \
+			and _grid_inside(state, landing) and landing not in cells:
+		cells.append(landing)
+	return cells
+
+
+static func _prepared_aim(state: Dictionary, intent: Dictionary) -> Vector2i:
+	var follow := str(intent.get("followId", ""))
+	if follow.is_empty():
+		return intent.aim
+	var target := unit_definition(state, follow)
+	if int(target.get("hp", 0)) <= 0:
+		return INVALID_CELL
+	return target.get("cell", INVALID_CELL)
+
+
+static func _prepared_projection(state: Dictionary, action: Dictionary, origin: Vector2i, aim: Vector2i) -> Dictionary:
+	if aim == INVALID_CELL:
+		return {"cells": [], "barriers": []}
+	if action.get("areaShape") != "line" and not Area.aim_is_visible(state, action, origin, aim):
+		return {"cells": [], "barriers": []}
+	return Area.project(state, action, origin, aim)
+
+
+static func _preview_application(
+	state: Dictionary, action: Dictionary, actor: Dictionary, target: Dictionary,
+	target_cell: Vector2i, secondary_cell: Vector2i, lift_choice: String, area_contact := false,
+) -> Dictionary:
+	var actor_id := str(actor.id)
+	var action_id := str(action.id)
+	var target_id := str(target.get("id", ""))
+	var resolved_target_id := target_id
+	var effect_id := str(action.get("effect", "damage"))
 	var partner_id := str(action.get("partnerId", ""))
 	var partner := unit_definition(state, partner_id)
 	var partner_mp_cost := int(action.get("partnerMpCost", 0))
 	var partner_context := duo_partner_context(state, action_id)
+	var item_cost := _item_cost(action_id)
 	var result := {
 		"ok": true,
 		"stateTurn": int(state.get("turn", 1)),
-		"stateHash": hash(state),
-		"statusRulesHash": StatusRules.content_hash(),
-		"actionConditionsHash": hash(action.get("applicationConditions", {})),
-		"effectConditionsHash": EffectRules.conditions_hash(action),
+		"stateHash": 0 if area_contact else hash(state),
+		"statusRulesHash": 0 if area_contact else StatusRules.content_hash(),
+		"actionConditionsHash": 0 if area_contact else hash(action.get("applicationConditions", {})),
+		"effectConditionsHash": 0 if area_contact else EffectRules.conditions_hash(action),
 		"actorId": actor_id,
 		"actionId": action_id,
 		"targetId": resolved_target_id,
@@ -676,7 +1037,7 @@ static func preview(
 		"cellChanges": {},
 		"restoreHp": {},
 		"restoreMp": {},
-		"inventoryCost": {},
+		"inventoryCost": item_cost,
 		"reaction": "",
 		"notes": [],
 		"secondaryCell": secondary_cell,
@@ -686,7 +1047,12 @@ static func preview(
 			"%s участвует в технике и задерживается в очереди." % str(partner.get("name", partner_id))
 		)
 	var world_throw := effect_id=="held_throw" and unit_definition(state,held_target_id(state,actor_id)).has("worldItemId")
-	var hostile := not target.is_empty() and not target.has("worldItemId") and str(actor.get("team", "")) != str(target.get("team", ""))
+	var steps: Array = action.get("effects", [])
+	var terrain_item: bool = not item_cost.is_empty() and action.get("target", "") == "cell" \
+		and str(action.get("effect", "")) == "effect_chain" and int(action.get("power", 0)) == 0 \
+		and not steps.is_empty() and steps.all(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
+	var hostile: bool = not terrain_item and not target.is_empty() and not target.has("worldItemId") \
+		and str(actor.get("team", "")) != str(target.get("team", ""))
 	result["hostile"] = hostile
 	result["hitChance"] = 100
 	result["hitRoll"] = 0
@@ -706,9 +1072,10 @@ static func preview(
 		result["critRoll"] = critical_roll
 		result["critical"] = bool(result["hit"]) and critical_chance > 0 and critical_roll <= critical_chance
 		if not bool(result["hit"]):
-			(result["notes"] as Array).append("Атака не попадает; MP и ход всё равно расходуются.")
+			(result["notes"] as Array).append("Промах. Предмет расходуется и действие заканчивается."
+				if not item_cost.is_empty() else "Атака не попадает; MP и ход всё равно расходуются.")
 			if not world_throw:
-				result["summary"] = describe_preview(state, result)
+				if not area_contact: result["summary"] = describe_preview(state, result)
 				return result
 	var power := maxi(0, int(action.get("power", 0)))
 	var element_id := str(action.get("element", ""))
@@ -726,15 +1093,28 @@ static func preview(
 	if power > 0 and effect_id != "lift_throw" and not world_throw and not resolved_target_id.is_empty():
 		_set_damage(result, resolved_target_id, power)
 	match effect_id:
+		"mechanism_charge":
+			(result["notes"] as Array).append("Параметр предмета после хода · " + str(action.hint))
+		"freeze_surface":
+			_freeze_linked_water(state, result, target_cell)
+			result["reaction"] = "Мокрая поверхность замерзает"
 		"ignite_leaves":
-			_set_cell_tags(state, result, target_cell, ["burning_leaves"], ["dry_leaves"])
-			result["reaction"] = "Листья загорятся"
+			if EffectRules.thaw_surface(state, result, target_cell):
+				result["reaction"] = "Лёд тает, образуется проводящая лужа"
+			elif not EffectRules.ignite_oil(state, result, target_cell):
+				_set_cell_tags(state, result, target_cell, ["burning_leaves"], ["dry_leaves"])
+				result["reaction"] = "Листья загорятся"
 		"quench_leaves":
-			_set_cell_tags(state, result, target_cell, ["wet"], ["burning_leaves"])
-			result["reaction"] = "Листья погаснут"
+			if _grid_cell_has_tag(state, target_cell, "burning_oil"):
+				_change_linked_surface(state, result, target_cell, ["wet"], ["burning_oil"])
+				result["reaction"] = "Горящее масло погаснет"
+			elif str(_grid_cell_definition(state, target_cell).get("group", "")).begins_with("painted_burning_leaves_"):
+				_change_linked_surface(state, result, target_cell, ["wet"], ["burning_leaves"])
+				result["reaction"] = "Огонь погаснет"
+			else:
+				_set_cell_tags(state, result, target_cell, ["wet"], ["burning_leaves"])
+				result["reaction"] = "Листья погаснут"
 		"item_use":
-			var item_id := item_id_from_command(action_id)
-			result["inventoryCost"] = {"itemId": item_id, "count": 1}
 			var hp_restore := int(action.get("hpRestore", 0))
 			var mp_restore := int(action.get("mpRestore", 0))
 			var revive_hp := int(action.get("reviveHp", 0))
@@ -758,9 +1138,11 @@ static func preview(
 				result["reaction"] = "Тушение"
 			_set_hostile_status(result, target, "wet", 2)
 			if state.has("grid") and target.has("cell"):
-				_set_cell_tags(
-					state, result, target.get("cell", Vector2i.ZERO), ["wet"], ["frozen"]
-				)
+				var cell: Vector2i = target.cell
+				if _grid_cell_has_tag(state, cell, "burning_oil"):
+					_change_linked_surface(state, result, cell, ["wet"], ["burning_oil"])
+				else:
+					_set_cell_tags(state, result, cell, ["wet"], ["frozen", "oil"])
 				(result["notes"] as Array).append(
 					"Клетка %s становится Wet." % _cell_label(target.get("cell", Vector2i.ZERO))
 				)
@@ -780,14 +1162,17 @@ static func preview(
 						"Связанные мокрые панели замерзают."
 					)
 		"spark":
-			if _is_wet(state, target):
+			var ground_spark := _spark_uses_surface(state, action, target_cell)
+			var source := {"id": "", "cell": target_cell} if ground_spark else target
+			if ground_spark or _is_wet(state, target):
 				result["reaction"] = "Проводящая цепь"
 				for raw_id in state.get("units", {}):
 					var chained_id := str(raw_id)
 					var chained := unit_definition(state, chained_id)
-					if not _can_chain_spark(state, target, chained):
+					if not _can_chain_spark(state, source, chained, ground_spark):
 						continue
-					_set_damage(result, chained_id, maxi(1, power - 1))
+					var is_center: bool = ground_spark and chained.get("cell", INVALID_CELL) == target_cell
+					_set_damage(result, chained_id, power if is_center else maxi(1, power - 1))
 				(result["notes"] as Array).append("Цепь проходит по мокрой области.")
 		"kindle":
 			var frozen_field := (
@@ -809,12 +1194,12 @@ static func preview(
 			else:
 				_set_hostile_status(result, target, "burning", 2)
 			if frozen_field:
-				_change_linked_surface(
-					state, result, target.get("cell", Vector2i.ZERO), ["wet"], ["frozen"]
-				)
+				EffectRules.thaw_surface(state, result, target.cell)
 				(result["notes"] as Array).append(
 					"Нагрев возвращает связанным панелям Wet."
 				)
+			if target.has("cell"):
+				EffectRules.ignite_oil(state, result, target.cell)
 		"gust":
 			_set_push(state, result, actor, target, int(action.get("force", 0)))
 		"guard":
@@ -875,12 +1260,7 @@ static func preview(
 			_add_damage(result, target_id, 3)
 			_remove_status(result, target_id, "frozen")
 			_set_push(state, result, actor, target, int(action.get("force", 0)))
-			if state.has("grid") and target.has("cell") and _grid_cell_has_tag(
-				state, target.get("cell", Vector2i.ZERO), "frozen"
-			):
-				_change_linked_surface(
-					state, result, target.get("cell", Vector2i.ZERO), ["wet"], ["frozen"]
-				)
+			if target.has("cell") and EffectRules.thaw_surface(state, result, target.cell):
 				(result["notes"] as Array).append("Пар возвращает связанным панелям Wet.")
 		"lift_throw":
 			var target_origin: Vector2i = target.get("cell", INVALID_CELL)
@@ -914,13 +1294,13 @@ static func preview(
 				(result["notes"] as Array).append(
 					"Приземление: %s." % _cell_label(secondary_cell)
 				)
-	_apply_authored_effects(state, result, actor, target, action, target_cell)
+	EffectRules.apply_authored_effects(state, result, actor, target, action, target_cell, area_contact)
 	if action_id not in [HELD_THROW_COMMAND, HELD_LOWER_COMMAND]:
 		_strip_held_effects(state, result)
 	_finalize_action_damage(state, result, actor, action)
 	_filter_world_item_effects(state,result)
 	_apply_guard_preview(state, result)
-	result["summary"] = describe_preview(state, result)
+	if not area_contact: result["summary"] = describe_preview(state, result)
 	return result
 
 
@@ -935,7 +1315,7 @@ static func _apply_unit_effects(unit: Dictionary, resolved: Dictionary) -> void:
 	if resolved.get("removeStatuses", {}).has(id) or resolved.get("setStatuses", {}).has(id):
 		var statuses: Dictionary = unit.get("statuses", {}).duplicate()
 		for status in resolved.get("removeStatuses", {}).get(id, []): statuses.erase(str(status))
-		for status in resolved.get("setStatuses", {}).get(id, {}): statuses[str(status)] = (resolved.setStatuses[id][status] as Array).duplicate() if resolved.setStatuses[id][status] is Array else int(resolved.setStatuses[id][status])
+		for status in resolved.get("setStatuses", {}).get(id, {}): statuses[str(status)] = ((resolved.setStatuses[id][status] as Array).duplicate() as Variant) if resolved.setStatuses[id][status] is Array else int(resolved.setStatuses[id][status])
 		unit.statuses = statuses
 	if resolved.get("restoreHp", {}).has(id): unit.hp = clampi(int(resolved.restoreHp[id]), 0, int(unit.get("maxHp", 1)))
 	if resolved.get("restoreMp", {}).has(id): unit.mp = clampi(int(resolved.restoreMp[id]), 0, int(unit.get("maxMp", 0)))
@@ -985,7 +1365,13 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 	var condition_action := command_definition(state, str(resolved.get("actionId", "")))
 	if resolved.has("actionConditionsHash") and int(resolved.actionConditionsHash) != hash(condition_action.get("applicationConditions", {})): return state.duplicate(true)
 	if resolved.has("effectConditionsHash") and int(resolved.effectConditionsHash) != EffectRules.conditions_hash(condition_action): return state.duplicate(true)
-	if not action_condition_reason(state, str(resolved.get("actionId", "")), str(resolved.get("targetId", ""))).is_empty(): return state.duplicate(true)
+	var releases_area := bool(resolved.get("releaseAuthored", false))
+	if releases_area:
+		var intent: Dictionary = state.get("charges", {}).get(resolved.get("actorId", ""), {})
+		if resolved.actorId != current_unit_id(state) or intent.get("preparedAction", "") != resolved.actionId:
+			return state.duplicate(true)
+	elif not action_condition_reason(state, str(resolved.get("actionId", "")), str(resolved.get("targetId", ""))).is_empty():
+		return state.duplicate(true)
 	var partner_id := str(resolved.get("partnerId", ""))
 	if not partner_id.is_empty():
 		var partner_before := unit_definition(state, partner_id)
@@ -1001,13 +1387,32 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		):
 			return state.duplicate(true)
 	var inventory_cost := resolved.get("inventoryCost", {}) as Dictionary
+	var actor_id := str(resolved.get("actorId", ""))
 	if not inventory_cost.is_empty():
+		var actor_before := unit_definition(state, actor_id)
 		var cost_item_id := str(inventory_cost.get("itemId", ""))
 		var cost_count := maxi(1, int(inventory_cost.get("count", 1)))
-		if int((state.get("inventory", {}) as Dictionary).get(cost_item_id, 0)) < cost_count:
+		if actor_id != current_unit_id(state) or cost_item_id != condition_action.get("itemId", "") \
+				or not _can_use_item(state, actor_before, condition_action) \
+				or int(_item_inventory(state, actor_before).get(cost_item_id, 0)) < cost_count:
 			return state.duplicate(true)
 	var result := state.duplicate(true)
 	var units: Dictionary = result.get("units", {})
+	if str(resolved.get("actionId", "")).begins_with(Mechanisms.CHARGE_PREFIX):
+		var charging_actor := current_unit_id(state)
+		if resolved.get("actorId") != charging_actor or resolved.get("targetId") != charging_actor:
+			return state.duplicate(true)
+		var destination: Vector2i = resolved.get("moves", {}).get(charging_actor, units[charging_actor].cell)
+		var charge_state := state
+		if destination != units[charging_actor].cell:
+			charge_state = state.duplicate(true)
+			charge_state.units[charging_actor].cell = destination
+			Mechanisms.advance(charge_state, 0.0)
+		var charge := command_definition(charge_state, resolved.actionId)
+		if charge.is_empty():
+			return state.duplicate(true)
+		var item: Dictionary = units[charge.heldItemId]
+		item.worldItemProperties = Mechanisms.Parameters.with_assignment(item.get("worldItemProperties", {}), charge.propertyRule)
 	for unit in units.values():
 		_apply_unit_effects(unit, resolved)
 	for raw_id in resolved.get("moves", {}):
@@ -1037,7 +1442,8 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		holds.erase(str(release_hold.get("carrierId", "")))
 	result = Terrain.apply_cell_changes(result, resolved.get("cellChanges", {}))
 	if not inventory_cost.is_empty():
-		var inventory := (result.get("inventory", {}) as Dictionary).duplicate(true)
+		var user: Dictionary = units[actor_id]
+		var inventory := _item_inventory(result, user).duplicate()
 		var cost_item_id := str(inventory_cost.get("itemId", ""))
 		var next_count := int(inventory.get(cost_item_id, 0)) - maxi(
 			1, int(inventory_cost.get("count", 1))
@@ -1046,8 +1452,10 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 			inventory[cost_item_id] = next_count
 		else:
 			inventory.erase(cost_item_id)
-		result["inventory"] = inventory
-	var actor_id := str(resolved.get("actorId", ""))
+		if user.team == "enemy":
+			user["carriedItems"] = inventory
+		else:
+			result["inventory"] = inventory
 	var ending_copy := ""
 	if units.has(actor_id):
 		var actor: Dictionary = units[actor_id]
@@ -1056,13 +1464,33 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		actor["nextAt"] = float(actor.get("nextAt", 0.0)) + _delay_for(
 			action, maxi(1, int(actor.get("speed", 10)))
 		)
-		var ending := StatusRules.turn_end(actor)
-		ending_copy = _turn_end_copy(actor, ending)
-		actor["hp"] = ending.hp
-		if _on_burning_leaves(result, actor.get("cell", INVALID_CELL)):
-			actor["hp"] = maxi(0, int(actor.hp) - 2)
-			ending_copy += " Конец хода на горящих листьях: −2 HP."
-		actor["statuses"] = ending.statuses
+		if resolved.get("prepareCharge", {}).has("preparedAction"):
+			actor.nextAt = float(state.units[actor_id].nextAt) + _delay_for(
+				{"delay": int(action.get("windup", 0))}, maxi(1, int(actor.get("speed", 10))))
+		elif resolved.has("prepareCharge"):
+			# A targeted warning leaves the threatened hero a turn. Other charges
+			# keep their usual timing after the first living, free hero.
+			var response_at := INF
+			var threatened_id := str(resolved.prepareCharge.get("responseUnitId", ""))
+			for unit: Dictionary in units.values():
+				if unit.get("team") != "hero" or int(unit.get("hp", 0)) <= 0 or is_held(state, str(unit.id)):
+					continue
+				if unit.id == threatened_id:
+					response_at = float(unit.nextAt)
+					break
+				response_at = minf(response_at, float(unit.nextAt))
+			if is_finite(response_at): actor.nextAt = maxf(float(actor.nextAt), response_at + 0.01)
+		if resolved.has("chargeDelay"):
+			actor.nextAt = float(state.units[actor_id].nextAt) + _delay_for(
+				{"delay": int(resolved.chargeDelay)}, maxi(1, int(actor.get("speed", 10))))
+		if not releases_area:
+			var ending := StatusRules.turn_end(actor)
+			ending_copy = _turn_end_copy(actor, ending)
+			actor["hp"] = ending.hp
+			if _on_burning_surface(result, actor.get("cell", INVALID_CELL)):
+				actor["hp"] = maxi(0, int(actor.hp) - 2)
+				ending_copy += " Конец хода на горящей поверхности: −2 HP."
+			actor["statuses"] = ending.statuses
 		units[actor_id] = actor
 	if not partner_id.is_empty() and units.has(partner_id):
 		var partner: Dictionary = units[partner_id]
@@ -1093,23 +1521,43 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		holds.erase(carrier_id)
 	result["holds"] = holds
 	result["units"] = units
+	if resolved.get("passageSwitched", false):
+		result["passageSwitched"] = true
+	if resolved.has("prepareCharge"):
+		if not result.has("charges"): result["charges"] = {}
+		result.charges[actor_id] = resolved.prepareCharge.duplicate(true)
+	if result.has("mechanisms"):
+		var next_actor := unit_definition(result, current_unit_id(result))
+		var previous_time := float(state.units.get(actor_id, {}).get("nextAt", 0.0))
+		var elapsed := maxf(0.0, float(next_actor.get("nextAt", previous_time)) - previous_time)
+		Mechanisms.advance(result, elapsed / 100.0)
+	if result.has("charges"):
+		_update_charges(result, actor_id if resolved.get("releaseCharge", false) else "")
 	result["turn"] = int(result.get("turn", 1)) + 1
-	var log: Array = result.get("log", []).duplicate()
+	var log_entries: Array = result.get("log", []).duplicate()
 	var summary := str(resolved.get("summary", "Действие выполнено."))
 	if not ending_copy.is_empty() and not summary.contains(ending_copy): summary += "\n" + ending_copy
-	log.append(summary)
-	result["log"] = log
+	log_entries.append(summary)
+	result["log"] = log_entries
 	return result
 
 
 static func enemy_command(
 	state: Dictionary,
 	position_options: Array[Dictionary] = [],
+	pursuit_routes: Callable = Callable(),
+	explain := false,
+	barrier_detour: Callable = Callable(),
+	choose_passages: Callable = Callable(),
+	movement_options: Callable = Callable(),
 ) -> Dictionary:
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	if str(actor.get("team", "")) != "enemy":
 		return _invalid_preview("Сейчас ход не врага.")
+	var prepared := prepared_action(state)
+	if not prepared.is_empty():
+		return prepared
 	var profile_id := str(actor.get("aiProfileId", "")).strip_edges()
 	var profile := AiProfileCatalog.definition(profile_id)
 	if profile.is_empty():
@@ -1119,6 +1567,17 @@ static func enemy_command(
 			"lowHpThresholdPercent": 0, "lowHpBehavior": "keep_fighting",
 			"positioningBehavior": "move_to_action",
 		}
+	var charge := _ai_charge_preview(state, actor, profile)
+	if charge.is_empty():
+		charge = _ai_passage_preview(state, actor, choose_passages)
+	if not charge.is_empty():
+		charge["aiProfileId"] = profile_id
+		if explain:
+			charge["aiDecision"] = {"reason": "charge", "summary": charge.summary}
+			if charge.has("passageChoice"):
+				charge.aiDecision.summary += "
+Подход героев: %+d шагов. Выигрыш союзников: %+d шагов." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
+		return charge
 	var low_hp_command := (
 		{}
 		if not held_target_id(state, actor_id).is_empty()
@@ -1126,6 +1585,7 @@ static func enemy_command(
 	)
 	if bool(low_hp_command.get("ok", false)):
 		low_hp_command["aiProfileId"] = profile_id
+		if explain: low_hp_command["aiDecision"] = {"reason": "low_hp", "alternatives": []}
 		return low_hp_command
 	var positions: Array[Dictionary] = [{
 		"state": state,
@@ -1133,30 +1593,93 @@ static func enemy_command(
 		"movementCost": 0,
 	}]
 	if (
-		str(profile.get("positioningBehavior", "move_to_action")) == "move_to_action"
+		str(profile.get("positioningBehavior", "move_to_action")) != "hold_position"
 		and not position_options.is_empty()
 	):
 		positions = position_options
+	var ally_chain_targets: Array[Dictionary] = []
+	if profile.get("avoidAllyChains", false):
+		ally_chain_targets = _ai_ally_chain_targets(state, actor)
+	var ally_charge_lane := _ai_ally_charge_lane(state, actor)
 	var candidates: Array[Dictionary] = []
-	var actions: Array[String] = command_ids_for_current_actor(state, false)
+	var role := str(profile.get("tacticalRole", "standard"))
+	var screen := _ai_guard_line(state, actor) if role == "defender" and state.has("grid") else {}
+	var actions: Array[String] = command_ids_for_current_actor(state, state.has("grid"))
 	var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
+	var origin_screen := _ai_guard_score(origin, screen)
+	var has_ice_chain := false
 	for option in positions:
 		var positioned_state: Dictionary = option.get("state", state)
 		var positioned_actor := unit_definition(positioned_state, actor_id)
 		var destination: Vector2i = option.get("destination", origin)
 		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
+		var blocks_ally_chain: bool = not ally_chain_targets.is_empty()
+		for primary: Dictionary in ally_chain_targets:
+			if not _can_chain_spark(positioned_state, primary, positioned_actor, str(primary.id).is_empty()):
+				blocks_ally_chain = false
+				break
+		var position_cost := movement_cost * 10 + int(option.get("fallDamage", 0)) * 1000
+		var screen_score := _ai_guard_score(destination, screen)
+		# Keep an open chain when choosing between otherwise comparable attacks.
+		if blocks_ally_chain:
+			position_cost += 180
+		var blocks_ally_charge := ally_charge_lane.has(destination)
+		if blocks_ally_charge:
+			position_cost += 180
+		if screen_score > origin_screen and screen_score > position_cost:
+			var path: Array[Vector2i] = []
+			path.assign(option.get("movementPath", []))
+			if path.size() > 1:
+				var reposition := _ai_idle_preview(state, actor, "", path)
+				_compose_movement_preview(reposition, actor_id, path, int(option.get("fallDamage", 0)))
+				reposition["movementOnly"] = true
+				reposition["summary"] = "%s прикрывает союзника: %s → %s." % [actor.name, _cell_label(origin), _cell_label(destination)]
+				candidates.append({
+					"score": screen_score - position_cost, "reacts": false, "movementCost": movement_cost,
+					"tactics": {"friendlyRisk": 0, "distance": 0}, "roleScore": screen_score,
+					"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
+					"key": "%04d|guard|%d:%d" % [movement_cost, destination.x, destination.y],
+					"resolved": reposition,
+				})
+		# Movement options start at the origin. Keep the first viable setup and
+		# still rank ordinary attacks and two-action reactions from every position.
+		var ready_surfaces := {"skip_long_ice": has_ice_chain}
+		var freeze_gains: Dictionary = {}
 		for action_index in actions.size():
 			var action_id := str(actions[action_index])
 			var action := command_definition(positioned_state, action_id)
 			if action.is_empty():
 				continue
 			if str(action.get("target", "")) == "cell":
+				var builds_barrier: bool = role == "defender" and action.get("effects", []).any(func(effect: Dictionary) -> bool: return effect.get("blockMode") == "block")
+				if builds_barrier and (screen.is_empty() or not barrier_detour.is_valid()):
+					continue
+				var item_command := is_item_command(action_id)
+				var patches := _ai_item_terrain_steps(action) if item_command else {}
 				for target_cell in valid_target_cells(positioned_state, action_id):
+					var surface_score := 0
+					var projected_item := {}
+					if not patches.is_empty():
+						projected_item = _ai_item_surface_preview(positioned_state, positioned_actor, action, patches, target_cell)
+						surface_score = _ai_item_surface_score(
+							positioned_state, positioned_actor, action, projected_item, ready_surfaces, movement_options,
+						)
+						if surface_score <= 0:
+							continue
 					var resolved := preview(
 						positioned_state, action_id, "", INVALID_CELL, target_cell
 					)
 					if not bool(resolved.get("ok", false)):
 						continue
+					var prepares: bool = resolved.get("prepareCharge", {}).has("preparedAction")
+					var effects := resolved
+					if prepares and (builds_barrier or action.has("surfaceTag") or (item_command and patches.is_empty())):
+						effects = _ai_cell_application(positioned_state, positioned_actor, action, target_cell)
+					var detour := 0
+					if builds_barrier:
+						detour = int(barrier_detour.call(positioned_state, screen.ally, effects.cellChanges))
+						if detour <= 0:
+							continue
 					if destination != origin:
 						var path: Array[Vector2i] = []
 						for raw_cell in option.get("movementPath", [origin, destination]):
@@ -1169,18 +1692,45 @@ static func enemy_command(
 							_cell_label(origin), _cell_label(destination),
 							describe_preview(positioned_state, resolved),
 						]
-					var score := _ai_action_score(action, action_index, actions.size(), profile)
-					var occupant := unit_definition(
-						positioned_state, _grid_occupant(positioned_state, target_cell)
-					)
-					if not occupant.is_empty():
-						score += _ai_target_score(
-							positioned_state, positioned_actor, occupant, profile
+					var occupant := unit_definition(positioned_state, _grid_occupant(positioned_state, target_cell))
+					var ground_spark := _spark_uses_surface(positioned_state, action, target_cell)
+					var primary := {"id": "", "cell": target_cell} if ground_spark else occupant
+					if action_id == "ignite_leaves":
+						surface_score = _ai_heat_score(positioned_state, positioned_actor, effects, ready_surfaces)
+					elif action_id == "freeze_surface":
+						if not freeze_gains.has(target_cell):
+							var freeze_gain := _ai_ice_setup_gain(positioned_state, positioned_actor, effects, ready_surfaces, movement_options)
+							for patch: Dictionary in effects.cellChanges.values():
+								freeze_gains[patch.cell] = freeze_gain
+						var gain := int(freeze_gains.get(target_cell, 0))
+						if gain > 0:
+							# A prepared strike still outranks spending a turn to set up ice.
+							surface_score = (
+								mini(8000, 4000 + gain * 700) if profile.get("preferReactions", false)
+								else 46000 + gain * 1500
+							)
+					elif item_command and (not prepares or patches.is_empty()) \
+							and projected_item.get("cellChanges") != effects.cellChanges:
+						surface_score = _ai_item_surface_score(
+							positioned_state, positioned_actor, action, effects, ready_surfaces, movement_options,
 						)
-					score -= movement_cost * 10
-					score -= int(option.get("fallDamage", 0)) * 1000
+					if (action_id == "ignite_leaves" or item_command) and surface_score <= 0:
+						continue
+					var reacts: bool = bool(profile.get("preferReactions", false)) and (
+						ground_spark or (action.has("surfaceTag") and not effects.get("cellChanges", {}).is_empty())
+						or (not occupant.is_empty() and _has_reaction_setup(positioned_state, occupant, action)))
+					var tactics := _ai_tactical_score(positioned_state, positioned_actor, primary, action, profile, reacts, ground_spark)
+					if tactics.friendlyRisk > 0 or (ground_spark and tactics.chainFoes == 0):
+						continue
+					var base_index := actions.find(str(action.get("baseActionId", action_id)))
+					var score := _ai_action_score(action, base_index if base_index >= 0 else action_index, actions.size(), profile) + surface_score
+					if not occupant.is_empty() and occupant.team != positioned_actor.team:
+						score += _ai_target_score(positioned_state, positioned_actor, occupant, profile)
+					var role_score := mini(detour, 6) * 6000 + screen_score + _ai_role_attack_score(positioned_state, positioned_actor, occupant, role)
+					score += int(tactics.score) - position_cost + role_score + _ai_area_score(positioned_state, positioned_actor, resolved)
 					candidates.append({
-						"score": score,
+						"score": score, "reacts": reacts, "movementCost": movement_cost, "tactics": tactics, "roleScore": role_score, "barrierDetour": detour,
+						"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
 						"key": "%04d|%s|cell:%d:%d|%d:%d" % [
 							movement_cost, action_id, target_cell.x, target_cell.y,
 							destination.x, destination.y,
@@ -1195,6 +1745,10 @@ static func enemy_command(
 					and str(target.get("team", "")) == str(positioned_actor.get("team", ""))
 				):
 					continue
+				if action.get("effect") == "kindle" and target.has("cell") and _grid_cell_has_tag(positioned_state, target.cell, "oil"):
+					var fire_cells := linked_surface_cells(positioned_state, target.cell)
+					if _ai_fire_pressure(positioned_state, positioned_actor, fire_cells) < 0:
+						continue
 				var secondary_cells: Array[Vector2i] = [INVALID_CELL]
 				if str(action.get("effect", "")) == "lift_throw":
 					secondary_cells = valid_secondary_cells(positioned_state, action_id, target_id)
@@ -1218,26 +1772,38 @@ static func enemy_command(
 					score += _ai_target_score(
 						positioned_state, positioned_actor, target, profile,
 					)
-					score -= movement_cost * 10
-					score -= int(option.get("fallDamage", 0)) * 1000
-					if bool(profile.get("preferReactions", false)) and _has_reaction_setup(
-						positioned_state, target, action
-					):
-						score += 1000000
+					var reacts := bool(profile.get("preferReactions", false)) and _has_reaction_setup(positioned_state, target, action)
+					var tactics := _ai_tactical_score(positioned_state, positioned_actor, target, action, profile, reacts)
+					if tactics.friendlyRisk > 0:
+						continue
+					var role_score := screen_score + _ai_role_attack_score(positioned_state, positioned_actor, target, role)
+					var slide := _ai_ice_push_length(positioned_state, positioned_actor, target, action)
+					if slide > 0:
+						score += 48000 + slide * 1500
+					score += int(tactics.score) - position_cost + role_score + _ai_area_score(positioned_state, positioned_actor, resolved)
 					candidates.append({
-						"score": score,
+						"score": score, "reacts": reacts, "movementCost": movement_cost, "tactics": tactics, "roleScore": role_score,
+						"blocksAllyChain": blocks_ally_chain, "blocksAllyCharge": blocks_ally_charge,
 						"key": "%04d|%s|%s|%d:%d|%d:%d" % [
 							movement_cost, action_id, target_id, destination.x, destination.y,
 							secondary_cell.x, secondary_cell.y,
 						],
 						"resolved": resolved,
 					})
+		has_ice_chain = has_ice_chain or ready_surfaces.get("found_long_ice", false)
 	if candidates.is_empty():
-		var pursuit := _ai_pursuit_preview(state, actor, profile, positions)
-		if bool(pursuit.get("ok", false)):
-			pursuit["aiProfileId"] = profile_id
-			return pursuit
-		return _invalid_preview("У врага нет доступного действия или клетки сближения.")
+		var pursuit := _ai_pursuit_preview(state, actor, profile, positions, pursuit_routes)
+		if not bool(pursuit.get("ok", false)):
+			pursuit = _ai_idle_preview(state, actor, "", [])
+			pursuit["summary"] = "%s пропускает ход: нет доступного действия или пути к цели." % actor.get("name", actor_id)
+			if explain: pursuit["aiDecision"] = {"reason": "wait", "alternatives": []}
+		elif explain:
+			pursuit["aiDecision"] = {
+				"reason": "pursuit", "alternatives": [],
+				"targetId": pursuit.get("approachTargetId", pursuit.get("targetId", "")),
+			}
+		pursuit["aiProfileId"] = profile_id
+		return pursuit
 	candidates.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
 		if int(left.get("score", 0)) != int(right.get("score", 0)):
 			return int(left.get("score", 0)) > int(right.get("score", 0))
@@ -1245,7 +1811,96 @@ static func enemy_command(
 	)
 	var selected := (candidates[0].get("resolved", {}) as Dictionary).duplicate(true)
 	selected["aiProfileId"] = profile_id
+	if explain:
+		var alternatives: Array[Dictionary] = []
+		for index in mini(3, candidates.size()):
+			var candidate := candidates[index]
+			var resolved: Dictionary = candidate.resolved
+			alternatives.append({
+				"actionId": resolved.get("actionId", ""), "targetId": resolved.get("targetId", ""),
+				"targetCell": resolved.get("targetCell", INVALID_CELL),
+				"destination": resolved.get("moves", {}).get(actor_id, origin),
+				"score": candidate.score, "movementCost": candidate.movementCost, "roleScore": candidate.roleScore, "barrierDetour": candidate.get("barrierDetour", 0),
+			"reactionPreferred": candidate.reacts and int(candidate.tactics.friendlyRisk) == 0,
+			"friendlyRisk": candidate.tactics.friendlyRisk, "distance": candidate.tactics.distance,
+				"blocksAllyChain": candidate.blocksAllyChain, "blocksAllyCharge": candidate.blocksAllyCharge,
+			})
+		selected["aiDecision"] = {
+			"reason": "action", "alternatives": alternatives, "tacticalRole": role,
+			"allyChainAvailable": not ally_chain_targets.is_empty(),
+			"allyChargeAvailable": not ally_charge_lane.is_empty(),
+			"targetPriority": profile.get("targetPriority", ""), "actionPriority": profile.get("actionPriority", ""),
+		}
 	return selected
+
+
+static func _ai_guard_line(state: Dictionary, actor: Dictionary) -> Dictionary:
+	var allies: Array[Dictionary] = []
+	var threats: Array[Dictionary] = []
+	for unit: Dictionary in state.units.values():
+		if unit.id == actor.id or int(unit.get("hp", 0)) <= 0 or not unit.has("cell") or is_held(state, unit.id):
+			continue
+		if unit.team == actor.team:
+			allies.append(unit)
+		elif unit.team == "hero":
+			threats.append(unit)
+	# Every defender uses its nearest ally under pressure. The ID tie-break
+	# makes the result independent of instance insertion order.
+	var nearest := {}
+	var best := 1000000
+	var key := ""
+	for ally in allies:
+		for threat in threats:
+			var score := _ai_distance(state, ally, threat) * 4 + _ai_distance(state, actor, ally)
+			var pair := "%s|%s" % [ally.id, threat.id]
+			if score < best or (score == best and pair < key):
+				nearest = {"ally": ally.cell, "threat": threat.cell}
+				best = score
+				key = pair
+	return nearest
+
+
+static func _ai_guard_score(cell: Vector2i, screen: Dictionary) -> int:
+	if screen.is_empty():
+		return 0
+	var ally: Vector2i = screen.ally
+	var threat: Vector2i = screen.threat
+	var axis := Vector2(threat - ally)
+	if axis.length_squared() < 4.0:
+		return 0
+	var forward := axis.normalized()
+	var offset := Vector2(cell - ally)
+	var depth := clampf(axis.length() - 1.0, 1.0, 2.0)
+	var intercept := forward * depth
+	# Allow progress toward the lane over several turns. The destination and
+	# every step toward it still come from shared movement rules.
+	var miss := (offset - intercept).length()
+	return maxi(1, roundi(13000.0 / (1.0 + miss * miss)))
+
+
+static func _ai_role_attack_score(state: Dictionary, actor: Dictionary, target: Dictionary, role: String) -> int:
+	if role not in ["assault", "flanker"] or not actor.has("cell") or not target.has("cell") or target.team == actor.team:
+		return 0
+	if role == "assault":
+		return maxi(0, 4 - _ai_distance(state, actor, target)) * 65
+	var approach := Vector2(actor.cell - target.cell).normalized()
+	var best := 0
+	var has_ally := false
+	for ally: Dictionary in state.units.values():
+		if ally.team != actor.team or ally.id == actor.id or int(ally.hp) <= 0 or not ally.has("cell") or is_held(state, ally.id):
+			continue
+		var offset := Vector2(ally.cell - target.cell)
+		if offset.length_squared() > 16.0:
+			continue
+		has_ally = true
+		best = maxi(best, roundi((1.0 - approach.dot(offset.normalized())) * 320.0))
+	if has_ally:
+		return best
+	# A solitary flanker prefers the side with less immediate retaliation.
+	for other: Dictionary in state.units.values():
+		if other.id != target.id and other.team == target.team and int(other.hp) > 0 and other.has("cell") and not is_held(state, other.id):
+			best -= maxi(0, 3 - _ai_distance(state, actor, other)) * 180
+	return best
 
 
 static func _ai_pursuit_preview(
@@ -1253,15 +1908,16 @@ static func _ai_pursuit_preview(
 	actor: Dictionary,
 	profile: Dictionary,
 	positions: Array[Dictionary],
+	pursuit_routes: Callable,
 ) -> Dictionary:
-	if str(profile.get("positioningBehavior", "move_to_action")) != "move_to_action":
+	if str(profile.get("positioningBehavior", "move_to_action")) == "hold_position":
 		return {}
 	var actor_id := str(actor.get("id", ""))
 	var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
 	var targets: Array[Dictionary] = []
 	for raw_id in state.get("units", {}):
-		var target_id := str(raw_id)
-		var target := unit_definition(state, target_id)
+		var resolved_target_id := str(raw_id)
+		var target := unit_definition(state, resolved_target_id)
 		if (
 			int(target.get("hp", 0)) <= 0
 			or str(target.get("team", "")) == str(actor.get("team", ""))
@@ -1269,7 +1925,7 @@ static func _ai_pursuit_preview(
 		):
 			continue
 		targets.append({
-			"id": target_id,
+			"id": resolved_target_id,
 			"score": _ai_target_score(state, actor, target, profile),
 		})
 	if targets.is_empty():
@@ -1279,9 +1935,19 @@ static func _ai_pursuit_preview(
 			return int(left.get("score", 0)) > int(right.get("score", 0))
 		return str(left.get("id", "")) < str(right.get("id", ""))
 	)
-	var target_id := str(targets[0].get("id", ""))
+	var target_id := str(targets[0].id)
+	var route: Dictionary = {}
+	if pursuit_routes.is_valid():
+		var routes: Dictionary = pursuit_routes.call()
+		target_id = ""
+		for target in targets:
+			route = routes.get(str(target.id), {})
+			if route.has(origin):
+				target_id = str(target.id)
+				break
+		if target_id.is_empty(): return {}
 	var best_destination := origin
-	var best_distance := _ai_distance(state, actor, unit_definition(state, target_id))
+	var best_distance := int(route[origin]) if not route.is_empty() else _ai_distance(state, actor, unit_definition(state, target_id))
 	var best_cost := 0
 	var best_path: Array[Vector2i] = []
 	var best_fall := 0
@@ -1290,19 +1956,11 @@ static func _ai_pursuit_preview(
 		var positioned_state: Dictionary = option.get("state", state)
 		var destination: Vector2i = option.get("destination", origin)
 		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
-		var distance := _ai_distance(
-			positioned_state,
-			unit_definition(positioned_state, actor_id),
-			unit_definition(positioned_state, target_id),
-		)
-		if (
-			distance < best_distance
-			or (
-				distance == best_distance
-				and destination != origin
-				and (best_destination == origin or movement_cost < best_cost)
-			)
-		):
+		var distance := int(route.get(destination, 1000000)) if not route.is_empty() else _ai_distance(
+			positioned_state, unit_definition(positioned_state, actor_id), unit_definition(positioned_state, target_id))
+		var tied := distance == best_distance and best_destination != origin and (
+			movement_cost < best_cost or (movement_cost == best_cost and destination < best_destination))
+		if distance < best_distance or tied:
 			best_destination = destination
 			best_distance = distance
 			best_cost = movement_cost
@@ -1337,38 +1995,236 @@ static func _ai_pursuit_preview(
 		if best_fall > 0:
 			defended["summary"] += "\nПадение по пути наносит %d HP." % best_fall
 		return defended
-	var result := {
-		"ok": true,
-		"stateTurn": int(state.get("turn", 1)),
-		"stateHash": hash(state),
-		"actorId": actor_id,
-		"actionId": "",
-		"statusRulesHash": StatusRules.content_hash(),
-		"targetId": target_id,
-		"mpCost": 0,
-		"mpBefore": int(actor.get("mp", 0)),
-		"mpAfter": int(actor.get("mp", 0)),
-		"damage": {},
-		"fixedDamage": {},
-		"setStatuses": {},
-		"removeStatuses": {},
-		"moves": {},
-		"movementPath": best_path,
-		"cellChanges": {},
-		"restoreHp": {},
-		"restoreMp": {},
-		"inventoryCost": {},
-		"reaction": "Сближение",
-		"notes": ["Ход завершается без атаки."],
-		"movementOnly": true,
-		"summary": "%s приближается к %s: %s → %s.\nХод завершается без атаки." % [
-			actor_name, target_name, _cell_label(origin), _cell_label(best_destination),
-		],
-	}
+	var result := _ai_idle_preview(state, actor, target_id, best_path)
+	result["movementOnly"] = true
+	result["summary"] = "%s приближается к %s: %s → %s. Ход завершается без атаки." % [
+		actor_name, target_name, _cell_label(origin), _cell_label(best_destination),
+	]
 	_compose_movement_preview(result, actor_id, best_path, best_fall)
 	if best_fall > 0:
 		result["summary"] += "\nПадение по пути наносит %d HP." % best_fall
 	return result
+
+
+static func _ai_passage_preview(state: Dictionary, actor: Dictionary, choose_passages: Callable) -> Dictionary:
+	var rule: Dictionary = state.get("passageRule", {})
+	if rule.is_empty() or not actor.has("cell") or not state.has("grid") 		or str(actor.get("templateId", actor.id)) != str(rule.templateId) or state.get("passageSwitched", false):
+		return {}
+	var origin: Vector2i = actor.cell
+	var pending: Dictionary = state.get("charges", {}).get(actor.id, {})
+	if pending.is_empty():
+		for intent: Dictionary in state.get("charges", {}).values():
+			if intent.has("openCell"):
+				return {}
+		if _charge_interrupted(state, actor, origin):
+			return {}
+		var pair := _passage_pair(state, rule, origin, choose_passages)
+		if pair.is_empty():
+			return {}
+		var result := _ai_idle_preview(state, actor, "", [])
+		result["prepareCharge"] = {
+			"cells": [pair.closeCell], "openCell": pair.openCell, "origin": origin, "name": rule.name,
+			"hint": "красный закроется, бирюзовый откроется · сдвинь врага или займи красную клетку",
+		}
+		if pair.has("heroDelay"):
+			result["passageChoice"] = pair
+		result["summary"] = "%s · %s закроется, %s откроется. Сдвиньте запрудника или займите красную клетку." % [
+			rule.name, _cell_label(pair.closeCell), _cell_label(pair.openCell),
+		]
+		return result
+	if not pending.has("openCell"):
+		return {}
+	var close_cell: Vector2i = pending.cells[0]
+	var open_cell: Vector2i = pending.openCell
+	var resolved := _ai_idle_preview(state, actor, "", [])
+	resolved["releaseCharge"] = true
+	resolved["chargeDelay"] = int(rule.delay)
+	if not _passages_can_switch(state, rule, close_cell, open_cell):
+		resolved["summary"] = "%s: подготовка сорвана. Проходы не изменились." % rule.name
+		return resolved
+	_apply_authored_effects(state, resolved, actor, {}, {"effects": [rule.closeEffect]}, close_cell)
+	_apply_authored_effects(state, resolved, actor, {}, {"effects": [rule.openEffect]}, open_cell)
+	resolved["chargeTargetCell"] = close_cell
+	resolved["passageSwitched"] = true
+	resolved["summary"] = "Проход %s закрыт, %s открыт." % [_cell_label(close_cell), _cell_label(open_cell)]
+	return resolved
+
+
+static func _passage_pair(state: Dictionary, rule: Dictionary, origin: Vector2i, choose_passages: Callable) -> Dictionary:
+	var candidates: Array = rule.get("candidates", []).duplicate()
+	var fixed := candidates.is_empty()
+	if fixed:
+		candidates = [rule.closeCell, rule.openCell]
+	else:
+		candidates.sort()
+	var pairs: Array[Dictionary] = []
+	for close_cell: Vector2i in candidates:
+		if (fixed and close_cell != rule.closeCell) or Terrain.action_distance(state, origin, close_cell) > int(rule.range):
+			continue
+		for open_cell: Vector2i in candidates:
+			if (fixed and open_cell != rule.openCell) or Terrain.action_distance(state, origin, open_cell) > int(rule.range):
+				continue
+			if _passages_can_switch(state, rule, close_cell, open_cell):
+				pairs.append({"closeCell": close_cell, "openCell": open_cell})
+	if pairs.is_empty():
+		return {}
+	if fixed:
+		return pairs[0]
+	return choose_passages.call(state, pairs) if choose_passages.is_valid() else {}
+
+
+static func _passages_can_switch(state: Dictionary, rule: Dictionary, close_cell: Vector2i, open_cell: Vector2i) -> bool:
+	var field_blocks: Dictionary = state.get("fieldGeometry", {}).get("blocked", {})
+	var passages: Dictionary = state.get("mechanismPassages", {})
+	var close_definition := Terrain.cell_definition(state, close_cell)
+	return (not rule.closeEffect.is_empty() and not rule.openEffect.is_empty()
+		and not passages.has(close_cell) and not passages.has(open_cell)
+		and not close_definition.is_empty() and not close_definition.get("blocked", true)
+		and Terrain.cell_definition(state, open_cell).get("blocked", false)
+		and not field_blocks.has(open_cell) and _grid_occupant(state, close_cell).is_empty())
+
+
+static func _ai_charge_preview(state: Dictionary, actor: Dictionary, profile: Dictionary) -> Dictionary:
+	var rule: Dictionary = state.get("chargeRule", {})
+	if rule.is_empty() or not actor.has("cell") or not state.has("grid") \
+		or str(actor.get("templateId", actor.id)) != str(rule.get("templateId", "")):
+		return {}
+	var actor_id := str(actor.id)
+	var action: Dictionary = rule.action
+	var origin: Vector2i = actor.cell
+	var pending: Dictionary = state.get("charges", {}).get(actor_id, {})
+	var result := _ai_idle_preview(state, actor, "", [])
+	var action_name := str(action.name)
+	if not pending.is_empty():
+		result["releaseCharge"] = true
+		result["chargeTargetCell"] = pending.cells[-1]
+		result["chargeDelay"] = int(action.delay)
+		var path := _open_charge_path(state, actor, pending.cells)
+		var target_id := ""
+		if not path.is_empty():
+			target_id = _grid_occupant(state, path[-1])
+		if not target_id.is_empty():
+			var target := unit_definition(state, target_id)
+			path.pop_back()
+			if target.team != actor.team and not target.has("worldItemId"):
+				var hit := _locked_roll(state, actor, action, target, target.cell, "hit") <= _hit_chance(actor, target, action)
+				if hit:
+					result["critical"] = _locked_roll(state, actor, action, target, target.cell, "crit") <= _critical_chance(actor, action)
+					result.damage[target_id] = int(action.power)
+					var impact_actor := actor.duplicate()
+					impact_actor.cell = path[-1]
+					_apply_authored_effects(state, result, impact_actor, target, action, target.cell)
+					_finalize_action_damage(state, result, actor, action)
+					_apply_guard_preview(state, result)
+				result["targetId"] = target_id
+				result["summary"] = "%s · %s: %s" % [action_name, target.name, "−%d HP" % result.damage.get(target_id, 0) if hit else "промах"]
+				if result.moves.has(target_id):
+					result.summary += " · отброшен на %s" % _cell_label(result.moves[target_id])
+			else:
+				result["summary"] = "%s остановлен препятствием." % action_name
+		else:
+			result["summary"] = "%s: %s" % [action_name, "путь перекрыт" if path.size() <= 1 else "полоса пуста"]
+		if path.size() > 1:
+			_compose_movement_preview(result, actor_id, path, Terrain.path_fall_damage(state, path))
+		return result
+	if _charge_interrupted(state, actor, origin):
+		return {}
+	var aim := _charge_target(state, actor, int(action.range), profile)
+	if not aim.is_empty():
+		result["prepareCharge"] = {"cells": aim.cells, "origin": origin, "name": action_name}
+		if profile.get("targetPriority") == "isolated":
+			result.prepareCharge["responseUnitId"] = aim.target.id
+			result["summary"] = "%s · цель: %s. Покиньте отмеченную полосу." % [action_name, aim.target.name]
+		else:
+			result["summary"] = "%s готовится. Покиньте отмеченную полосу." % action_name
+		return result
+	return {}
+
+
+static func _open_charge_path(state: Dictionary, actor: Dictionary, cells: Array) -> Array[Vector2i]:
+	var path: Array[Vector2i] = [actor.cell]
+	for cell: Vector2i in cells:
+		var ground := Terrain.cell_definition(state, cell)
+		if ground.is_empty() or ground.get("blocked", false) \
+			or cell == state.grid.get("focus", {}).get("cell", INVALID_CELL) \
+			or not Terrain.can_step(state, path[-1], cell, int(actor.get("jumpHeight", 0))):
+			break
+		path.append(cell)
+		if not _grid_occupant(state, cell).is_empty(): break
+	return path
+
+
+static func _charge_target(state: Dictionary, actor: Dictionary, reach: int, profile: Dictionary) -> Dictionary:
+	var origin: Vector2i = actor.cell
+	var best := {}
+	var best_score := -INF
+	var prefer_isolated := str(profile.get("targetPriority", "")) == "isolated"
+	for axis: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var line: Array[Vector2i] = []
+		for step in range(1, reach + 1):
+			line.append(origin + axis * step)
+		var path := _open_charge_path(state, actor, line)
+		var distance := path.size() - 1
+		if distance < 2: continue
+		var target := unit_definition(state, _grid_occupant(state, path[-1]))
+		if target.get("team") != "hero": continue
+		var score := _ai_target_score(state, actor, target, profile) if prefer_isolated else -distance
+		if score > best_score:
+			best = {"cells": path.slice(1), "target": target}
+			best_score = score
+	return best
+
+
+static func _charge_interrupted(state: Dictionary, actor: Dictionary, origin: Vector2i) -> bool:
+	return int(actor.get("hp", 0)) <= 0 or actor.get("cell", INVALID_CELL) != origin \
+		or is_held(state, str(actor.id)) or not held_target_id(state, str(actor.id)).is_empty() \
+		or _has_status(actor, "frozen")
+
+
+static func _update_charges(state: Dictionary, consumed: String) -> void:
+	var charges: Dictionary = state.charges
+	charges.erase(consumed)
+	for id: String in charges.keys():
+		var intent: Dictionary = charges[id]
+		var actor := unit_definition(state, id)
+		var authored := intent.has("preparedAction")
+		var action := command_definition(state, intent.preparedAction) if authored else {}
+		var aim := _prepared_aim(state, intent) if authored else INVALID_CELL
+		var area := authored and _has_authored_area(action)
+		if _charge_interrupted(state, actor, intent.origin) or (area and aim == INVALID_CELL):
+			state.log.append("%s: подготовка сорвана." % intent.name)
+			charges.erase(id)
+		elif authored:
+			if area:
+				var projection := _prepared_projection(state, action, actor.cell, aim)
+				intent["cells"] = projection.cells + projection.barriers
+				intent["hint"] = "Зона перекрыта" if intent.cells.is_empty() else "Сработает на отмеченном месте в очереди"
+			else:
+				var view := _ai_turn_view(state, actor)
+				var available := _prepared_direct_available(view, action, intent)
+				intent["cells"] = _prepared_direct_cells(view, action, intent, aim) if available else []
+				intent["hint"] = "Сработает на отмеченном месте в очереди" if available else "Цель сейчас недоступна"
+	if charges.is_empty(): state.erase("charges")
+
+
+static func charge_cells(state: Dictionary) -> Dictionary:
+	var cells := {}
+	for charge: Dictionary in state.get("charges", {}).values():
+		for cell: Vector2i in charge.cells: cells[cell] = true
+	return cells
+
+
+static func _ai_idle_preview(state: Dictionary, actor: Dictionary, target_id: String, path: Array[Vector2i]) -> Dictionary:
+	return {
+		"ok": true, "stateTurn": int(state.get("turn", 1)), "stateHash": hash(state),
+		"actorId": str(actor.get("id", "")), "actionId": "", "targetId": target_id,
+		"statusRulesHash": StatusRules.content_hash(),
+		"mpCost": 0, "mpBefore": int(actor.get("mp", 0)), "mpAfter": int(actor.get("mp", 0)),
+		"damage": {}, "fixedDamage": {}, "setStatuses": {}, "removeStatuses": {},
+		"moves": {}, "movementPath": path, "cellChanges": {},
+		"restoreHp": {}, "restoreMp": {}, "inventoryCost": {},
+		"notes": ["Ход завершается без атаки."],
+	}
 
 
 static func _ai_low_hp_command(
@@ -1390,6 +2246,479 @@ static func _ai_low_hp_command(
 		if not targets.is_empty():
 			return preview(state, action_id, targets[0])
 	return {}
+
+
+static func _ai_ally_charge_lane(state: Dictionary, actor: Dictionary) -> Dictionary:
+	var lane := {}
+	for id: String in state.get("charges", {}):
+		if id != actor.id and unit_definition(state, id).get("team") == actor.team:
+			for cell: Vector2i in state.charges[id].cells:
+				lane[cell] = true
+	return lane
+
+
+static func _ai_surface_units(state: Dictionary) -> Array[Dictionary]:
+	var units: Array[Dictionary] = []
+	for unit: Dictionary in state.get("units", {}).values():
+		if int(unit.get("hp", 0)) > 0 and not unit.has("worldItemId") and not is_held(state, unit.id) \
+				and (not state.has("grid") or unit.has("cell")):
+			units.append(unit)
+	return units
+
+
+static func _ai_spark_chain(
+	state: Dictionary, actor: Dictionary, primary: Dictionary, ground: bool, ignored_id := "",
+) -> Vector2i:
+	var count := Vector2i.ZERO
+	for unit in _ai_surface_units(state):
+		if unit.id == ignored_id or not _can_chain_spark(state, primary, unit, ground):
+			continue
+		if unit.team == actor.team:
+			count.y += 1
+		else:
+			count.x += 1
+	return count
+
+
+static func _ai_turn_view(state: Dictionary, caster: Dictionary) -> Dictionary:
+	var view := state.duplicate()
+	view.units = (state.units as Dictionary).duplicate()
+	var ready := caster.duplicate()
+	ready.nextAt = float(state.units.get(current_unit_id(state), {}).get("nextAt", 0.0)) - 1.0
+	view.units[caster.id] = ready
+	return view
+
+
+static func _ai_ally_chain_targets(state: Dictionary, actor: Dictionary) -> Array[Dictionary]:
+	var primaries: Array[Dictionary] = []
+	if not state.has("grid"):
+		return primaries
+	for caster in _ai_surface_units(state):
+		if caster.id == actor.id or caster.team != actor.team or _has_status(caster, "frozen"):
+			continue
+		var spark_actions: Array = caster.get("actions", []).filter(
+			func(action_id: String) -> bool: return action_definition(action_id).get("effect") == "spark",
+		)
+		if spark_actions.is_empty():
+			continue
+		var view := _ai_turn_view(state, caster)
+		for action_id: String in spark_actions:
+			for target_id in valid_target_ids(view, action_id):
+				var primary: Dictionary = state.units[target_id]
+				if not _is_wet(state, primary):
+					continue
+				var count := _ai_spark_chain(state, caster, primary, false, actor.id)
+				if count.x > 0 and count.y == 0:
+					primaries.append(primary)
+		var checked := {}
+		for cell in valid_target_cells(view, SURFACE_SPARK):
+			if checked.has(cell):
+				continue
+			for wet_cell in linked_surface_cells(state, cell):
+				checked[wet_cell] = true
+			var primary := {"id": "", "cell": cell}
+			var count := _ai_spark_chain(state, caster, primary, true, actor.id)
+			if count.x > 1 and count.y == 0:
+				primaries.append(primary)
+	return primaries
+
+
+static func _ai_cell_application(
+	state: Dictionary, actor: Dictionary, action: Dictionary, cell: Vector2i,
+) -> Dictionary:
+	if _has_authored_area(action):
+		return _apply_area(state, action, actor, cell, Area.project(state, action, actor.cell, cell))
+	var target := {}
+	if not action.has("surfaceTag") and not _spark_uses_surface(state, action, cell):
+		target = unit_definition(state, _grid_occupant(state, cell))
+	return _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw")
+
+
+static func _ai_item_terrain_steps(action: Dictionary) -> Dictionary:
+	var steps: Array = action.get("effects", [])
+	var terrain := steps.filter(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
+	if _has_authored_area(action):
+		# Use the full resolver for actions with extra ways to change the field.
+		if action.get("areaWalls") == "break" or not steps.all(func(step: Dictionary) -> bool:
+			return step.get("operation") in ["cell_patch", "apply_status", "remove_status"]):
+			return {}
+	elif terrain.size() != steps.size() or int(action.get("power", 0)) != 0:
+		return {}
+	return {"effects": terrain}
+
+
+static func _ai_item_surface_preview(
+	state: Dictionary, actor: Dictionary, action: Dictionary, patches: Dictionary, aim: Vector2i,
+) -> Dictionary:
+	var result := {"cellChanges": {}, "notes": []}
+	if _has_authored_area(action):
+		var projection := Area.project(state, action, actor.cell, aim)
+		for cell: Vector2i in projection.cells:
+			var target := _area_target(state, action, actor, cell)
+			EffectRules.apply_authored_effects(state, result, actor, target, patches, cell, true)
+	else:
+		var target := unit_definition(state, _grid_occupant(state, aim))
+		EffectRules.apply_authored_effects(state, result, actor, target, patches, aim)
+	return result
+
+
+static func _ai_item_surface_score(
+	state: Dictionary, actor: Dictionary, action: Dictionary, resolved: Dictionary,
+	ready_surfaces: Dictionary, movement_options: Callable,
+) -> int:
+	var score := _ai_surface_followup_score(state, actor, resolved, 1, ready_surfaces)
+	if score > 0 or ready_surfaces.get("skip_long_ice", false):
+		return score
+	var slide := _ai_water_to_ice_gain(state, actor, action, resolved.cellChanges, ready_surfaces, movement_options)
+	if slide <= 0:
+		return 0
+	ready_surfaces["found_long_ice"] = true
+	return 32000 + mini(slide, 3) * 900
+
+
+static func _ai_water_to_ice_gain(
+	state: Dictionary, actor: Dictionary, action: Dictionary, patches: Dictionary,
+	ready_surfaces: Dictionary, movement_options: Callable,
+) -> int:
+	var water: Array[Vector2i] = []
+	for patch: Dictionary in patches.values():
+		if "wet" in patch.get("tags", []) and not _grid_cell_has_tag(state, patch.cell, "wet"):
+			water.append(patch.cell)
+	if water.is_empty():
+		return 0
+	if not ready_surfaces.has("push_commands"):
+		ready_surfaces["push_commands"] = _ai_ice_push_commands(state, actor)
+	var commands: Dictionary = ready_surfaces.push_commands
+	if commands.is_empty():
+		return 0
+
+	# The same enemy has to take its next turn to push after the throw.
+	var pusher := actor.duplicate()
+	var speed := int(actor.speed)
+	pusher.nextAt = float(actor.nextAt) + _delay_for(action, speed)
+	var windup := int(action.get("windup", 0))
+	if windup > 0:
+		pusher.nextAt += _delay_for({"delay": windup}, speed)
+	var units := _ai_surface_units(state)
+	var changes_geometry := patches.values().any(func(patch: Dictionary) -> bool:
+		return patch.has("blocked") or patch.has("elevation")
+	)
+	var exposed := false
+	for unit in units:
+		if unit.team != "hero" or not _ai_acts_before(pusher, unit):
+			continue
+		for entry in water:
+			var direction: Vector2i = entry - unit.cell
+			if absi(direction.x) + absi(direction.y) != 1:
+				continue
+			var next := entry + direction
+			if changes_geometry or _ai_can_enter_ice_lane(state, unit.cell, entry, next):
+				exposed = true
+				break
+		if exposed:
+			break
+	if not exposed:
+		return 0
+	var projected := Terrain.project_cell_changes(state, patches)
+	projected.units = (state.units as Dictionary).duplicate()
+	projected.units[pusher.id] = pusher
+	var best := 0
+	for freezer in units:
+		if not _ai_can_follow(state, freezer, actor) or "chill" not in freezer.actions \
+				or not _ai_acts_before(freezer, pusher):
+			continue
+		var view := _ai_turn_view(projected, freezer)
+		var slide := _ai_freeze_for_push(view, pusher, commands, water, movement_options)
+		if slide == 0:
+			for option in _ai_followup_positions(view, freezer, movement_options):
+				if option.get("destination", freezer.cell) == freezer.cell or int(option.get("fallDamage", 0)) >= int(freezer.hp):
+					continue
+				slide = _ai_freeze_for_push(option.state, pusher, commands, water, movement_options)
+				if slide > 0:
+					break
+		best = maxi(best, slide)
+	return best
+
+
+static func _ai_can_enter_ice_lane(state: Dictionary, start: Vector2i, entry: Vector2i, next: Vector2i) -> bool:
+	return not Terrain.cell_definition(state, entry).get("blocked", true) \
+		and not Terrain.cell_definition(state, next).get("blocked", true) \
+		and Terrain.can_force_move(state, start, entry) and Terrain.can_force_move(state, entry, next)
+
+
+static func _ai_freeze_for_push(
+	state: Dictionary, pusher: Dictionary, commands: Dictionary,
+	water: Array[Vector2i], movement_options: Callable,
+) -> int:
+	var checked := {}
+	var best := 0
+	for aim in _target_cells(state, "freeze_surface", true, water):
+		if checked.has(aim):
+			continue
+		var frozen := {"cellChanges": {}, "notes": []}
+		_freeze_linked_water(state, frozen, aim)
+		for patch: Dictionary in frozen.cellChanges.values():
+			checked[patch.cell] = true
+		var ice := Terrain.project_cell_changes(state, frozen.cellChanges)
+		best = maxi(best, _ai_ice_push_from_positions(ice, pusher, commands, movement_options, true))
+	return best
+
+
+static func _ai_ice_setup_gain(
+	state: Dictionary, actor: Dictionary, resolved: Dictionary, ready_surfaces: Dictionary,
+	movement_options: Callable,
+) -> int:
+	var patches: Dictionary = resolved.cellChanges
+	if patches.is_empty():
+		return 0
+	var projected := Terrain.project_cell_changes(state, patches)
+	var slide := _ai_best_ally_ice_push(projected, actor, movement_options)
+	if slide <= 0:
+		return 0
+	if not ready_surfaces.has("ice_push"):
+		var cells: Dictionary = state.grid.cells
+		var has_ice := cells.values().any(func(cell: Dictionary) -> bool: return "frozen" in cell.get("tags", []))
+		ready_surfaces["ice_push"] = _ai_best_ally_ice_push(state, actor, movement_options) if has_ice else 0
+	return maxi(0, slide - int(ready_surfaces.ice_push))
+
+
+static func _ai_best_ally_ice_push(state: Dictionary, actor: Dictionary, movement_options: Callable) -> int:
+	var best := 0
+	for ally in _ai_surface_units(state):
+		if not _ai_can_follow(state, ally, actor):
+			continue
+		var commands := _ai_ice_push_commands(state, ally)
+		if not commands.is_empty():
+			best = maxi(best, _ai_ice_push_from_positions(state, ally, commands, movement_options))
+	return best
+
+
+static func _ai_can_follow(state: Dictionary, ally: Dictionary, actor: Dictionary) -> bool:
+	return ally.id != actor.id and ally.team == actor.team and not _has_status(ally, "frozen") \
+		and held_target_id(state, ally.id).is_empty() and not state.get("charges", {}).has(ally.id)
+
+
+static func _ai_ice_push_commands(state: Dictionary, pusher: Dictionary) -> Dictionary:
+	var commands := {}
+	for id: String in pusher.actions:
+		var action := command_definition(state, id)
+		if str(action.get("target", "")) not in ["enemy", "unit"] or _has_authored_area(action) \
+				or int(action.get("windup", 0)) > 0 or int(action.get("mpCost", 0)) > int(pusher.mp):
+			continue
+		if action.get("effect") in ["gust", "kindle", "steam_breach"] or action.get("effects", []).any(
+			func(step: Dictionary) -> bool: return step.get("operation") == "push"
+		):
+			commands[id] = action
+	return commands
+
+
+static func _ai_acts_before(first: Dictionary, second: Dictionary) -> bool:
+	var first_at := float(first.nextAt)
+	var second_at := float(second.nextAt)
+	return first_at < second_at or (is_equal_approx(first_at, second_at) and str(first.id) < str(second.id))
+
+
+static func _ai_followup_positions(view: Dictionary, ally: Dictionary, movement_options: Callable) -> Array[Dictionary]:
+	var profile := AiProfileCatalog.definition(str(ally.get("aiProfileId", "")))
+	if movement_options.is_valid() and int(ally.get("moveRange", 0)) > 0 and profile.get("positioningBehavior", "") != "hold_position":
+		return movement_options.call(view, ally)
+	return [{"state": view}]
+
+
+static func _ai_ice_push_from_positions(
+	state: Dictionary, ally: Dictionary, commands: Dictionary, movement_options: Callable, prefer_stationary := false,
+) -> int:
+	var view := _ai_turn_view(state, ally)
+	var best := _ai_ice_push_at_position(view, ally, commands)
+	if (prefer_stationary and best > 0) or not movement_options.is_valid() or int(ally.get("moveRange", 0)) <= 0:
+		return best
+	for option in _ai_followup_positions(view, ally, movement_options):
+		if option.get("destination", ally.cell) == ally.cell or int(option.get("fallDamage", 0)) >= int(ally.hp):
+			continue
+		best = maxi(best, _ai_ice_push_at_position(option.state, ally, commands))
+		if prefer_stationary and best >= 3:
+			break # The flask score is capped at three cells of extra travel.
+	return best
+
+
+static func _ai_ice_push_at_position(state: Dictionary, ally: Dictionary, commands: Dictionary) -> int:
+	var pusher: Dictionary = state.units[ally.id]
+	var best := 0
+	for id: String in commands:
+		var eligible: Array[String] = []
+		var checked := false
+		for target: Dictionary in state.units.values():
+			if target.get("team") != "hero" or int(target.hp) <= 0 or not _ai_acts_before(ally, target):
+				continue
+			var slide := _ai_ice_push_length(state, pusher, target, commands[id])
+			if slide <= best:
+				continue
+			if not checked:
+				eligible = valid_target_ids(state, id)
+				checked = true
+			if target.id in eligible:
+				best = slide
+	return best
+
+
+static func _ai_ice_push_length(
+	state: Dictionary, actor: Dictionary, target: Dictionary, action: Dictionary,
+) -> int:
+	if target.get("team") != "hero" or not target.has("cell") or not actor.has("cell") or _has_authored_area(action):
+		return 0
+	var force := 0
+	if action.get("effect") in ["gust", "steam_breach"] \
+			or (action.get("effect") == "kindle" and _has_status(target, "frozen")):
+		force = int(action.get("force", 0))
+	for step: Dictionary in action.get("effects", []):
+		if step.get("operation") == "push" and EffectRules.target_conditions_met(step, target):
+			force = maxi(force, int(step.get("force", 0)))
+	if force <= 0:
+		return 0
+	return EffectRules.ice_push_length(state, actor.cell, target, force)
+
+
+static func _ai_heat_score(
+	state: Dictionary, actor: Dictionary, resolved: Dictionary, ready_surfaces: Dictionary,
+) -> int:
+	var fire: Array[Vector2i] = []
+	for patch: Dictionary in resolved.get("cellChanges", {}).values():
+		if EffectRules.burning_surface(patch.get("tags", [])):
+			fire.append(patch.cell)
+	if not fire.is_empty():
+		var pressure := _ai_fire_pressure(state, actor, fire)
+		# A ready ignition has value on this turn; spilling oil needs another actor.
+		return pressure + 7000 if pressure > 0 else pressure
+	return 23000 if _ai_surface_followup_score(state, actor, resolved, 2, ready_surfaces) > 0 else 0
+
+
+static func _ai_surface_followup_score(
+	state: Dictionary, actor: Dictionary, resolved: Dictionary, min_chain_targets: int,
+	ready_surfaces: Dictionary,
+) -> int:
+	var wet: Array[Vector2i] = []
+	var oil: Array[Vector2i] = []
+	for patch: Dictionary in resolved.get("cellChanges", {}).values():
+		var tags: Array = patch.get("tags", [])
+		if "wet" in tags and not _grid_cell_has_tag(state, patch.cell, "wet"):
+			wet.append(patch.cell)
+		if "oil" in tags and not _grid_cell_has_tag(state, patch.cell, "oil"):
+			oil.append(patch.cell)
+	if wet.is_empty() and oil.is_empty():
+		return 0
+	var units := _ai_surface_units(state)
+	var wet_foes := 0
+	if not wet.is_empty():
+		for unit in units:
+			if unit.team != actor.team:
+				var patch: Dictionary = resolved.cellChanges.get(Terrain.cell_key(unit.cell), {})
+				var is_wet: bool = "wet" in patch.tags if patch.has("tags") else _grid_cell_has_tag(state, unit.cell, "wet")
+				if is_wet:
+					wet_foes += 1
+	var projected: Dictionary = {}
+	var score := 0
+	for caster in units:
+		if caster.id == actor.id or caster.team != actor.team or _has_status(caster, "frozen"):
+			continue
+		var actions: Array = caster.get("actions", [])
+		var sparks := wet_foes >= min_chain_targets and "spark" in actions
+		var heats := not oil.is_empty() and "kindle" in actions
+		if not sparks and not heats:
+			continue
+		if projected.is_empty():
+			projected = Terrain.project_cell_changes(state, resolved.cellChanges)
+		var view := _ai_turn_view(projected, caster)
+		if sparks:
+			var ready_targets := _ai_ready_surface_score(state, caster, SURFACE_SPARK, ready_surfaces)
+			if ready_targets < wet_foes:
+				for cell in _target_cells(view, SURFACE_SPARK, true, wet):
+					var count := _ai_spark_chain(projected, caster, {"id": "", "cell": cell}, true)
+					if count.x >= min_chain_targets and count.x > ready_targets and count.y == 0:
+						score = maxi(score, 27000 + (count.x - ready_targets) * 4500)
+						if count.x == wet_foes:
+							break
+		if heats:
+			var ready_heat := _ai_ready_surface_score(state, caster, "ignite_leaves", ready_surfaces)
+			for cell in _target_cells(view, "ignite_leaves", true, oil):
+				var pressure := _ai_fire_pressure(projected, caster, linked_surface_cells(projected, cell))
+				if pressure > ready_heat:
+					score = maxi(score, mini(45000, 17000 + pressure - ready_heat))
+	return score
+
+
+static func _ai_ready_surface_score(
+	state: Dictionary, caster: Dictionary, command: String, ready_surfaces: Dictionary,
+) -> int:
+	var cache_key := "%s:%s" % [caster.id, command]
+	if ready_surfaces.has(cache_key):
+		return int(ready_surfaces[cache_key])
+	var ready_score := 0
+	var checked := {}
+	for cell in valid_target_cells(_ai_turn_view(state, caster), command):
+		if cell in checked:
+			continue
+		if command != SURFACE_SPARK and not _grid_cell_has_tag(state, cell, "oil"):
+			continue
+		var linked := linked_surface_cells(state, cell)
+		for linked_cell in linked:
+			checked[linked_cell] = true
+		if command == SURFACE_SPARK:
+			var chain := _ai_spark_chain(state, caster, {"id": "", "cell": cell}, true)
+			if chain.y == 0:
+				ready_score = maxi(ready_score, chain.x)
+		else:
+			ready_score = maxi(ready_score, _ai_fire_pressure(state, caster, linked))
+	ready_surfaces[cache_key] = ready_score
+	return ready_score
+
+
+static func _ai_fire_pressure(state: Dictionary, actor: Dictionary, cells: Array[Vector2i]) -> int:
+	var pressure := 0
+	for unit in _ai_surface_units(state):
+		if unit.cell in cells:
+			if unit.team == actor.team:
+				return -1
+			pressure += 30000
+		elif unit.team != actor.team:
+			for cell in cells:
+				var gap: Vector2i = (cell - unit.cell).abs()
+				if gap.x + gap.y == 1 and Terrain.can_step(state, unit.cell, cell, int(unit.get("jumpHeight", 0))):
+					pressure += 22000
+					break
+	return pressure
+
+
+static func _ai_tactical_score(
+	state: Dictionary, actor: Dictionary, target: Dictionary, action: Dictionary, profile: Dictionary, reacts: bool,
+	ground_spark := false,
+) -> Dictionary:
+	var score := 1000000 if reacts else 0
+	var distance_bonus := 0
+	var chain := Vector2i.ZERO
+	if not target.is_empty() and action.get("effect") == "spark" and (ground_spark or _is_wet(state, target)):
+		chain = _ai_spark_chain(state, actor, target, ground_spark)
+		if reacts:
+			score += chain.x * 1500
+	if str(profile.get("positioningBehavior", "")) == "keep_distance" and state.has("grid"):
+		var nearest := 1000
+		for other in _ai_surface_units(state):
+			if other.team != actor.team:
+				nearest = mini(nearest, _ai_distance(state, actor, other))
+		if nearest < 1000:
+			distance_bonus = mini(nearest, int(action.get("range", 1)))
+			score += distance_bonus * 40
+	return {"score": score, "friendlyRisk": chain.y, "chainFoes": chain.x, "distance": distance_bonus}
+
+
+static func _ai_area_score(state: Dictionary, actor: Dictionary, resolved: Dictionary) -> int:
+	var score := 0
+	for id: String in resolved.get("areaTargets", []):
+		var target := unit_definition(state, id)
+		if target.team == actor.team:
+			score += 160 if resolved.get("restoreHp", {}).has(id) else -320
+		elif target.team != "object":
+			score += 220
+	return score
 
 
 static func _ai_action_score(
@@ -1422,6 +2751,16 @@ static func _ai_target_score(
 			return 1000 - distance
 		"farthest":
 			return distance
+		"isolated":
+			var nearest_ally := -1
+			for ally: Dictionary in state.get("units", {}).values():
+				if ally.id == target.id or ally.team != target.team or int(ally.hp) <= 0 \
+					or ally.has("worldItemId") or is_held(state, ally.id) \
+					or (state.has("grid") and not ally.has("cell")):
+					continue
+				var gap := _ai_distance(state, target, ally)
+				nearest_ally = gap if nearest_ally < 0 else mini(nearest_ally, gap)
+			return maxi(0, nearest_ally) * 100 - distance
 		_:
 			return 10000 - current_hp
 
@@ -1459,6 +2798,7 @@ static func describe_intent(
 	destination: Vector2i = INVALID_CELL,
 	pair_context_state: Dictionary = {},
 	target_cell: Vector2i = INVALID_CELL,
+	intent_plan: Dictionary = {},
 ) -> String:
 	## Player-facing information before commit. The resolver still locks the full
 	## result internally, but this copy deliberately never reveals hit/crit rolls
@@ -1473,6 +2813,32 @@ static func describe_intent(
 		subject_id = _grid_occupant(intent_state, target_cell)
 	var target := unit_definition(intent_state, subject_id)
 	var parts: Array[String] = [str(action.get("name", action_id))]
+	if action.get("effect") == "ignite_leaves" and Terrain.is_ice(intent_state, target_cell):
+		parts.append("Связанный лёд растает. По воде снова можно пустить разряд.")
+	if int(action.get("windup", 0)) > 0:
+		parts.append("Подготовка · отметка срабатывания в очереди")
+	if intent_plan.has("areaTargets"):
+		var affected := PackedStringArray()
+		for id: String in intent_plan.areaTargets:
+			affected.append(str(unit_definition(state, id).get("name", id)))
+		if not affected.is_empty(): parts.append("Сейчас в зоне: " + ", ".join(affected))
+		if not intent_plan.get("areaBarriers", []).is_empty(): parts.append("Разрушаемая преграда попадёт под удар.")
+	if str(action.get("effect", "")) == "gust" and not actor.is_empty() and not target.is_empty() \
+		and not intent_plan.get("approachFallbackDefend", false):
+		var actor_cell: Vector2i = destination if destination != INVALID_CELL else actor.get("cell", INVALID_CELL)
+		var push_state := intent_state
+		var staged_actor := unit_definition(intent_state, str(actor.id))
+		if staged_actor.has("cell") and staged_actor.cell != actor_cell:
+			push_state = intent_state.duplicate()
+			push_state["units"] = intent_state.units.duplicate()
+			staged_actor["cell"] = actor_cell
+			push_state.units[actor.id] = staged_actor
+		var push := {"moves": {}, "notes": []}
+		EffectRules.set_push(push_state, push, {"cell": actor_cell}, target, int(action.get("force", 0)))
+		if push.get("iceSlides", {}).has(subject_id):
+			parts.append("При попадании цель проскользит по льду до %s." % _cell_label(push.moves[subject_id]))
+		if push.moves.has(subject_id) and intent_state.get("charges", {}).has(subject_id):
+			parts.append("При попадании Порыв сдвинет цель и сорвёт подготовку.")
 	var effect_copy := EffectRules.conditional_intent(action, target, not subject_id.is_empty() or target_cell != INVALID_CELL)
 	if not effect_copy.is_empty(): parts.append(effect_copy)
 	parts.append("%s · %s · цель: %s · дальность: %d" % [
@@ -1519,13 +2885,13 @@ static func describe_intent(
 	var ending_hint := StatusRules.turn_end_hint(actor)
 	if not ending_hint.is_empty(): parts.append(ending_hint)
 	var end_cell: Vector2i = destination if destination != INVALID_CELL else actor.get("cell", INVALID_CELL)
-	if _on_burning_leaves(state, end_cell) and (action_id != "quench_leaves" or target_cell != end_cell):
+	if _on_burning_surface(state, end_cell) and (action_id != "quench_leaves" or end_cell not in action_footprint(state, action_id, target_cell)):
 		parts.append("Опасная клетка: −2 HP в конце хода.")
 	return "\n".join(parts)
 
 
-static func _on_burning_leaves(state: Dictionary, cell: Vector2i) -> bool:
-	return "burning_leaves" in Terrain.cell_definition(state, cell).get("tags", [])
+static func _on_burning_surface(state: Dictionary, cell: Vector2i) -> bool:
+	return EffectRules.burning_surface(Terrain.cell_definition(state, cell).get("tags", []))
 
 
 static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
@@ -1534,6 +2900,11 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 	var actor := unit_definition(state, str(resolved.get("actorId", "")))
 	var target := unit_definition(state, str(resolved.get("targetId", "")))
 	var action := command_definition(state, str(resolved.get("actionId", "")))
+	if resolved.get("prepareCharge", {}).has("preparedAction"):
+		var summary := "%s готовит «%s»." % [actor.name, action.name]
+		if not resolved.get("inventoryCost", {}).is_empty():
+			summary += "\nРасходуется 1 предмет."
+		return summary
 	var target_cell: Vector2i = resolved.get("targetCell", INVALID_CELL)
 	var heading := (
 		"%s → %s: %s" % [
@@ -1551,6 +2922,8 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 		)
 	)
 	var parts: Array[String] = [heading]
+	if not resolved.get("inventoryCost", {}).is_empty():
+		parts.append("Расходуется 1 предмет.")
 	if bool(resolved.get("hostile", false)):
 		var hit_copy := "Попадание %d%% · бросок %d → %s" % [
 			int(resolved.get("hitChance", 100)),
@@ -1620,9 +2993,9 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 			if destination is Vector2i
 			else zone_name(state, int(destination))
 		)
-		parts.append("%s перемещается: %s" % [
-			str(unit_definition(state, unit_id).get("name", unit_id)),
-			destination_name,
+		var movement := "скользит по льду до" if resolved.get("iceSlides", {}).has(unit_id) else "перемещается:"
+		parts.append("%s %s %s" % [
+			str(unit_definition(state, unit_id).get("name", unit_id)), movement, destination_name,
 		])
 	var changed_cells: Array[String] = []
 	for raw_key in resolved.get("cellChanges", {}):
@@ -1649,7 +3022,7 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 		parts.append("Поле: %s" % "; ".join(changed_cells))
 	for note in resolved.get("notes", []):
 		parts.append(str(note))
-	var ending_copy := _turn_end_copy(actor, turn_end_preview(state, resolved))
+	var ending_copy := "" if resolved.get("releaseAuthored", false) else _turn_end_copy(actor, turn_end_preview(state, resolved))
 	if not ending_copy.is_empty(): parts.append(ending_copy)
 	return "\n".join(parts)
 
@@ -1728,13 +3101,19 @@ static func _is_wet(state: Dictionary, unit: Dictionary) -> bool:
 	return _zone_has_tag(state, int(unit.get("zone", -1)), "wet")
 
 
-static func _can_chain_spark(state: Dictionary, primary: Dictionary, unit: Dictionary) -> bool:
+static func _spark_uses_surface(state: Dictionary, action: Dictionary, cell: Vector2i) -> bool:
+	return action.get("target", "") == "cell" and action.get("effect", "") == "spark" \
+		and "wet" in _grid_cell_definition(state, cell).get("tags", [])
+
+
+static func _can_chain_spark(state: Dictionary, primary: Dictionary, unit: Dictionary, ground_spark := false) -> bool:
+	var wet := _grid_cell_has_tag(state, unit.get("cell", INVALID_CELL), "wet") if ground_spark else _is_wet(state, unit)
 	return (
 		unit.id != primary.id
 		and int(unit.get("hp", 0)) > 0
 		and not unit.has("worldItemId")
 		and not is_held(state, unit.id)
-		and _is_wet(state, unit)
+		and wet
 		and _shares_conduction_area(state, primary, unit)
 	)
 
@@ -1758,7 +3137,7 @@ static func _has_reaction_setup(
 		"chill", "spark":
 			return _is_wet(state, target)
 		"kindle":
-			return _is_wet(state, target) or _has_status(target, "frozen")
+			return _is_wet(state, target) or _is_frozen(state, target)
 		"duo_pulse":
 			return _is_wet(state, target)
 		"steam_breach":
@@ -1877,6 +3256,10 @@ static func _grid_cell_definition(state: Dictionary, cell: Vector2i) -> Dictiona
 
 static func _grid_cell_has_tag(state: Dictionary, cell: Vector2i, tag: String) -> bool:
 	return tag in _grid_cell_definition(state, cell).get("tags", [])
+
+
+static func _freeze_linked_water(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> void:
+	_change_linked_surface(state, resolved, cell, ["frozen"], ["wet"])
 
 
 static func _change_linked_surface(
@@ -2010,7 +3393,7 @@ static func _apply_guard_preview(state: Dictionary, resolved: Dictionary) -> voi
 
 
 ## Geometric intent only: never read resolved damage, hit, crit or cell deltas.
-static func target_unavailable_reason(state: Dictionary, action_id: String, cell: Vector2i, target_id: String) -> String:
+static func target_unavailable_reason(state: Dictionary, action_id: String, _cell: Vector2i, target_id: String) -> String:
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
 	var action := command_definition(state, action_id)
@@ -2045,17 +3428,31 @@ static func action_footprint(state: Dictionary, action_id: String, center: Vecto
 		return result
 	result.append(center)
 	var action := command_definition(state, action_id)
+	if _has_authored_area(action):
+		var actor := unit_definition(state, current_unit_id(state))
+		var projection := Area.project(state, action, actor.get("cell", INVALID_CELL), center)
+		result.assign(projection.cells + projection.barriers)
+		return result
 	var preset := str(action.get("effect", ""))
 	var tags: Array = _grid_cell_definition(state, center).get("tags", [])
-	if (preset == "chill" and "wet" in tags) or (preset in ["kindle", "steam_breach"] and "frozen" in tags):
+	if (preset in ["chill", "freeze_surface"] and "wet" in tags) or (preset in ["ignite_leaves", "kindle", "steam_breach"] and "frozen" in tags):
+		result = linked_surface_cells(state, center)
+	if (preset in ["ignite_leaves", "kindle"] and "oil" in tags) \
+			or (preset == "quench_leaves" and ("burning_oil" in tags
+				or str(_grid_cell_definition(state, center).get("group", "")).begins_with("painted_burning_leaves_"))):
 		result = linked_surface_cells(state, center)
 	if preset in ["spark", "duo_pulse"]:
-		var target := unit_definition(state, _grid_occupant(state, center))
+		var ground_spark := _spark_uses_surface(state, action, center)
+		var target := {"id": "", "cell": center} if ground_spark else unit_definition(state, _grid_occupant(state, center))
+		if ground_spark:
+			for cell in linked_surface_cells(state, center):
+				if cell not in result and "wet" in _grid_cell_definition(state, cell).get("tags", []):
+					result.append(cell)
 		var actor := unit_definition(state, current_unit_id(state))
-		if not target.is_empty() and _is_wet(state, target):
+		if ground_spark or (not target.is_empty() and _is_wet(state, target)):
 			for raw_id in state.get("units", {}):
 				var unit := unit_definition(state, str(raw_id))
-				var chains: bool = _can_chain_spark(state, target, unit) if preset == "spark" else (
+				var chains: bool = _can_chain_spark(state, target, unit, ground_spark) if preset == "spark" else (
 					not is_held(state, str(raw_id)) and int(unit.get("hp", 0)) > 0
 					and unit.get("team") != actor.get("team")
 					and _shares_conduction_area(state, target, unit) and _is_wet(state, unit)
@@ -2117,9 +3514,9 @@ static func _release_cell_available(state: Dictionary, carrier_id: String, cell:
 
 static func _nearest_release_cell(state: Dictionary, carrier_id: String) -> Vector2i:
 	var held_id := held_target_id(state, carrier_id)
-	var preferred := INVALID_CELL
+	var preferred: Array[Vector2i] = []
 	if unit_definition(state, held_id).has("worldItemId"):
-		preferred = state.get("pressureGate", {}).get("plateCell", INVALID_CELL)
+		preferred = Mechanisms.plate_cells(state)
 	return _nearest_release_cell_for_units(
 		state, state.get("units", {}) as Dictionary, carrier_id, held_id, preferred
 	)
@@ -2130,7 +3527,7 @@ static func _nearest_release_cell_for_units(
 	units: Dictionary,
 	carrier_id: String,
 	held_id: String,
-	preferred: Vector2i = INVALID_CELL,
+	preferred: Array[Vector2i] = [],
 ) -> Vector2i:
 	if not units.has(carrier_id):
 		return INVALID_CELL
@@ -2156,8 +3553,10 @@ static func _nearest_release_cell_for_units(
 			var carrier_dead := int((units[carrier_id] as Dictionary).get("hp", 0)) <= 0
 			if not occupied and (cell != origin or carrier_dead):
 				candidates.append(cell)
-	if preferred in candidates and (preferred - origin).abs().x + (preferred - origin).abs().y == 1:
-		return preferred
+	for cell in preferred:
+		var offset := (cell - origin).abs()
+		if cell in candidates and offset.x + offset.y == 1:
+			return cell
 	candidates.sort_custom(func(left: Vector2i, right: Vector2i) -> bool:
 		var left_distance := absi(left.x - origin.x) + absi(left.y - origin.y)
 		var right_distance := absi(right.x - origin.x) + absi(right.y - origin.y)

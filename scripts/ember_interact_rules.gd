@@ -24,7 +24,7 @@ static func route(
 	var condition_key := condition_flag_id.strip_edges()
 	var condition_met := true
 	if not condition_key.is_empty():
-		var actual: Variant = flags.get(condition_key, false if typeof(condition_expected) == TYPE_BOOL else null)
+		var actual: Variant = flags.get(condition_key, (false as Variant) if typeof(condition_expected) == TYPE_BOOL else null)
 		condition_met = actual == condition_expected
 	if condition_met:
 		return {

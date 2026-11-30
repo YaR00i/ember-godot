@@ -16,6 +16,7 @@ static func base_map(id: String, title: String, size: Vector2i, role := "grass")
 	scene.set_script(Explore)
 	scene.set("map_id", id)
 	scene.set("sandbox_storage_root", STORAGE)
+	scene.set("preserve_active_party", true)
 	scene.set_meta("chapter1_blockout", true)
 	scene.set_meta("blockout_title", title)
 	var map := EmberMapLoader.new()
@@ -185,6 +186,16 @@ static func water_strip(scene: Node, centre_x: float, amplitude: float, half_wid
 			ground.water_levels[index] = water_level; ground.water_materials[index] = 5
 	ground.water_flow.resize((ground.width / 16) * (ground.depth / 16)); ground.water_flow.fill(Vector2(0, 0.25))
 
+static func tide_bridge_channel(scene: Node) -> void:
+	var ground := map_of(scene).compact_terrain
+	for z in range(240, 277):
+		for x in range(208, 240):
+			var index := z * ground.width + x
+			ground.heights[index] = 1
+			ground.cap_depths[index] = 1
+			ground.water_levels[index] = 5
+			ground.water_materials[index] = 5
+
 static func tree(scene: Node, id: String, xz: Vector2, scale_factor := 0.6) -> void:
 	var packed := load("res://prefabs/voxels/vox_painted_maple_autumn_palette.tscn") as PackedScene
 	if packed == null: return
@@ -211,6 +222,18 @@ static func crates(scene: Node, xz: Vector2, count := 3) -> void:
 
 static func save(scene: Node3D) -> Error:
 	var map := map_of(scene)
+	var scene_path := "res://scenes/%s.tscn" % map.map_id
+	if FileAccess.file_exists(scene_path):
+		var existing := load(scene_path) as PackedScene
+		if existing == null:
+			return ERR_FILE_CORRUPT
+		var instance := existing.instantiate()
+		var existing_map := instance.get_node_or_null("Map") as EmberMapLoader
+		var uses_terrain3d := existing_map != null and is_instance_valid(existing_map.authored_terrain3d)
+		instance.free()
+		if uses_terrain3d:
+			push_error("Chapter blockout builder cannot replace the Terrain3D scene: " + scene_path)
+			return ERR_ALREADY_EXISTS
 	if map.compact_terrain.water_materials.count(0) < map.compact_terrain.water_materials.size():
 		scene.add_child(preload("res://prefabs/items/shared_world_water.tscn").instantiate())
 	var regions := scene.get_node_or_null("Map/Regions")

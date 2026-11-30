@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberDialogueResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_dialogue_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dialogue_id = "chapter1_fair_flowers_accept_talk"
+document = {
+  "id": "chapter1_fair_flowers_accept_talk",
+  "nameRu": "Цветы для оформления · принять",
+  "startStepId": "line_0",
+  "steps": [
+    {
+      "id": "line_0",
+      "type": "dialogue",
+      "nameRu": "Оформитель",
+      "textRu": "На западной тропе растут золотые цветы. Принесите три, и я закончу гирлянду.",
+      "next": "line_1"
+    },
+    {
+      "id": "line_1",
+      "type": "dialogue",
+      "nameRu": "Мира",
+      "textRu": "Кай, смотри на верхушки. Они похожи на маленькие звёзды.",
+      "next": "end"
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3 uid="uid://c3rtch2cdwsqh"]
+
+[ext_resource type="Script" uid="uid://sctw08epm1a3" path="res://scripts/ember_action_resource.gd" id="1_0unry"]
+
+[resource]
+script = ExtResource("1_0unry")
+action_id = "workshop_start_lake_shore_walk"
+document = {
+"id": "workshop_start_lake_shore_walk",
+"nameRu": "Прочитать указатель · К камню у воды",
+"steps": [{
+"flag": "workshop_lake_shore_walk_sign",
+"type": "set_flag",
+"value": true
+}]
+}

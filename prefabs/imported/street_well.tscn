@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://prefabs/construction_parts/street_well.tscn" id="1_1sbi5"]
+
+[node name="street_well" type="Node3D" unique_id=74726305]
+metadata/ember_import_source = "res://prefabs/construction_parts/street_well.tscn"
+metadata/ember_warehouse_provenance = {
+"credit": "village-well-f8e361 by Polyfork, CC BY 4.0. Scaled, centered and given a collision shape in Ember.",
+"file": "village-well-f8e361.glb",
+"key": "street_well",
+"license": "CC BY 4.0",
+"pack": "Polyfork Medieval Village",
+"source": "https://polyfork.dev/asset/village-well-f8e361"
+}
+
+[node name="Source" parent="." unique_id=1288018122 instance=ExtResource("1_1sbi5")]
+
+[editable path="Source"]

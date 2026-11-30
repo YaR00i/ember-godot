@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="EmberActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/ember_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "chapter1_fair_cargo_accept"
+document = {
+  "id": "chapter1_fair_cargo_accept",
+  "nameRu": "Груз торговца · принять",
+  "steps": [
+    {
+      "type": "talk",
+      "dialogueId": "chapter1_fair_cargo_accept_talk"
+    },
+    {
+      "type": "set_flag",
+      "flag": "chapter1_fair_cargo_status",
+      "value": "active"
+    },
+    {
+      "type": "set_flag",
+      "flag": "chapter1_fair_cargo_accepted",
+      "value": true
+    }
+  ]
+}

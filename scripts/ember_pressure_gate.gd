@@ -14,7 +14,7 @@ func _legacy_document() -> Dictionary:
 		{"id": "door", "kind": "door", "label": "Дверь", "target": str(gate_path), "clearance": str(clearance_path), "offset": open_offset, "seconds": move_seconds, "position": Vector2(420, 40)}
 	], "links": [{"from": "plate", "to": "door", "port": 0}]}
 func snapshot() -> Dictionary:
-	return _legacy_document() if components().is_empty() else super.snapshot()
+	return _with_graph_layout(_legacy_document()) if components().is_empty() else super.snapshot()
 func _ready() -> void:
 	if not Engine.is_editor_hint() and components().is_empty():
 		if circuit_id.is_empty():

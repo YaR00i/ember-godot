@@ -33,17 +33,21 @@ class TerrainJob extends RefCounted:
 		var offset:Vector2i=cell-input.bounds.position
 		return offset.x+offset.y*input.bounds.size.x
 	func _height(local:Vector3,cell:Vector2i)->float:
-		return Smooth.sample(input.fields[Vector2i(cell.x/64,cell.y/64)],Vector2(local.x,local.z))
+		return Smooth.sample(input.fields[Vector2i(int(float(cell.x)/64),int(float(cell.y)/64))],Vector2(local.x,local.z))
 	func _role(index:int)->String:
 		var slot:int=input.tops[index]
 		return input.roles[slot] if slot<input.roles.size() else ""
+	func _solid(index:int)->bool:
+		return index>=0 and (bool(input.solid[index]) if input.has("solid") else input.heights[index]>0)
 	func _footprint(center:Vector3,radius:float)->bool:
 		for i in 8:
 			var offset:=Vector2.from_angle(i*TAU/8.0)*radius
 			var local:Vector3=input.projection_inverse*(center+Vector3(offset.x,0,offset.y))
 			var cell:=Vector2i(floori(local.x),floori(local.z));var index:=_index(cell)
-			if index<0 or input.heights[index]<=0 or _role(index)=="stone":return false
-			var position:Vector3=input.projection*Vector3(local.x,_height(local,cell),local.z)
+			if not _solid(index) or _role(index)=="stone":return false
+			var height:=_height(local,cell)
+			if not is_finite(height):return false
+			var position:Vector3=input.projection*Vector3(local.x,height,local.z)
 			if absf(position.y-center.y)>0.055*input.unit:return false
 		return true
 	func run()->void:
@@ -64,11 +68,13 @@ class TerrainJob extends RefCounted:
 				var point:Vector3=input.patch*Vector3(p.x*input.unit,0,p.y*input.unit)
 				var local:Vector3=input.projection_inverse*point
 				var column:=Vector2i(floori(local.x),floori(local.z));var index:=_index(column)
-				if index<0 or input.heights[index]<=0 or _role(index) not in ["grass","soil"]:continue
-				point=input.projection*Vector3(local.x,_height(local,column),local.z)
+				if not _solid(index) or _role(index) not in ["grass","soil"]:continue
+				var height:=_height(local,column)
+				if not is_finite(height):continue
+				point=input.projection*Vector3(local.x,height,local.z)
 				var water:int=input.water[index]
 				var water_position:Vector3=input.projection*Vector3(0,input.origin_y+water,0)
-				if water>input.heights[index] and point.y<water_position.y:continue
+				if water>0 and water>input.heights[index] and point.y<water_position.y:continue
 				var size_random:float=rng.randf_range(1.0-input.variation,1.0+input.variation)*input.size
 				var yaw:=rng.randf_range(-deg_to_rad(input.yaw),deg_to_rad(input.yaw))
 				if not _footprint(point,0.035*input.unit*size_random):continue
@@ -78,8 +84,12 @@ class TerrainJob extends RefCounted:
 					var placed:=point
 					if variant>0:
 						var target:Vector3=input.projection_inverse*point
-						target.y=float(input.origin_y+input.heights[index]) if variant==2 else float(LookBake.plane(input.fields[Vector2i(column.x/64,column.y/64)],Vector2(target.x,target.z)).height)
-						placed=input.projection*target
+						var variant_height:float=float(input.origin_y+input.heights[index]) if variant==2 else float(LookBake.plane(input.fields[Vector2i(int(float(column.x)/64),int(float(column.y)/64))],Vector2(target.x,target.z)).height)
+						if variant==2 and input.has("voxel_heights"):variant_height=input.voxel_heights[index]
+						# A distant coarse anchor may be a hole while this fine footprint
+						# is solid. Keep the actual surface, never publish NaN transforms.
+						if is_finite(variant_height):
+							target.y=variant_height;placed=input.projection*target
 					variants[variant].append(input.patch_inverse*Transform3D(basis,placed))
 			if collect_ranges:cell_ranges[cell]=Vector2i(begin,detailed.size()-begin)
 		if cancelled():return
@@ -131,6 +141,21 @@ static func sample_seed(cell: Vector2i, candidate: int, seed_value: int) -> int:
 
 static func sample_variant(cell: Vector2i, candidate: int, seed_value: int, count: int) -> int:
 	return posmod(hash([cell,candidate,seed_value,0x51A7]),maxi(1,count))
+
+static func fit_spaced(point: Vector3, radius: float, minimum: float, occupied: Dictionary, cell_size: float) -> float:
+	# Shared local-space exclusion grid; callers own deterministic candidate order.
+	# cell_size must enclose the largest possible pair of radii.
+	var address := Vector3i(floori(point.x / cell_size), floori(point.y / cell_size), floori(point.z / cell_size))
+	for z in range(-1, 2):
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				for neighbor: Vector4 in occupied.get(address + Vector3i(x,y,z), []):
+					radius = minf(radius, point.distance_to(Vector3(neighbor.x,neighbor.y,neighbor.z)) - neighbor.w)
+					if radius < minimum: return 0.0
+	if not occupied.has(address): occupied[address] = []
+	occupied[address].append(Vector4(point.x,point.y,point.z,radius))
+	return radius
+
 
 static func validation_errors(cells: Dictionary) -> Array[String]:
 	var errors: Array[String] = []

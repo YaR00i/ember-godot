@@ -23,7 +23,8 @@ func terrain_fixture()->ProjectionOwner.TerrainResource:
 		source.set(channel,data)
 	return source
 func settle(projection:ProjectionOwner)->void:
-	for i in 600:
+	var deadline:=Time.get_ticks_msec()+10000
+	while Time.get_ticks_msec()<deadline:
 		if projection.pending_physics_chunk_count()==0 and projection.pending_runtime_lod_count()==0:return
 		await process_frame
 	check(false,"projection settles")
@@ -46,6 +47,10 @@ func run()->void:
 	var dry:=source.working_copy();dry.water_levels.fill(0);dry.water_materials.fill(0)
 	check(projection.open_document(dry),"replace with dry source");await settle(projection);await draw()
 	check(not projection.has_visible_water(camera.cull_mask),"source replacement clears fine demand")
+	# The following colour oracle is a separate synthetic floor. Real ground
+	# now correctly participates in the same pass and would cover that oracle.
+	projection.set_process(false)
+	for tile:Node3D in projection._tiles.values():tile.get_node("Ground").mesh=null
 	var host:=projection._new_tile_host("SyntheticFine")
 	var water:=host.get_node("Water") as MeshInstance3D
 	water.mesh=PlaneMesh.new();projection._track_water(water)

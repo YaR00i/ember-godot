@@ -8,6 +8,8 @@ signal voxel_library_requested
 signal close_requested
 signal voxel_assets_refreshed
 
+const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_theme.gd")
+
 const SHADOW_PROFILES := [0, 2, 4, 8, 12, 16]
 const ContentMigrationReport = preload("res://addons/ember_import/ember_content_migration_report.gd")
 const ContentMigrationDashboard = preload("res://addons/ember_import/ember_content_migration_dashboard.gd")
@@ -28,6 +30,13 @@ var _add_standalone_trigger: Button
 var _content_migration_summary: Label
 var _content_migration_issues: Label
 var _content_migration_report: Dictionary = {}
+var _report_after_scan := ""
+var _report_scan: RefCounted
+var _report_progress: ProgressBar
+var _report_cancel: Button
+var _report_refresh: Button
+var _report_save: Button
+var _report_details: Button
 var _content_migration_popup: PopupPanel
 var _content_migration_dashboard: PanelContainer
 var _selected_prop: EmberVoxelProp
@@ -51,6 +60,9 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(310, 0)
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_build_ui()
+	visibility_changed.connect(func():
+		if not is_visible_in_tree(): _cancel_report_scan()
+	)
 	var selection := EditorInterface.get_selection()
 	if selection and not selection.selection_changed.is_connected(_refresh_selection):
 		selection.selection_changed.connect(_refresh_selection)
@@ -58,12 +70,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _report_scan != null: _report_scan.dispose()
 	var selection := EditorInterface.get_selection()
 	if selection and selection.selection_changed.is_connected(_refresh_selection):
 		selection.selection_changed.disconnect(_refresh_selection)
 
 
 func _build_ui() -> void:
+	theme = WorkshopTheme.build(EditorInterface.get_editor_theme() if Engine.is_editor_hint() else ThemeDB.get_default_theme())
 	var header := HBoxContainer.new()
 	header.name = "WorkflowHeader"
 	add_child(header)
@@ -72,18 +86,29 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 16)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
-	var close := _button("Закрыть", func() -> void: close_requested.emit())
+	var close := _button("Закрыть", func() -> void:
+		_cancel_report_scan()
+		close_requested.emit()
+	)
 	close.name = "CloseMigrationPanel"
 	close.tooltip_text = "Скрыть нижнюю панель и вернуть полный 3D viewport."
 	header.add_child(close)
 
 	_status = Label.new()
 	_status.name = "WorkflowStatus"
-	_status.clip_text = true
-	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.max_lines_visible = 4
 	_status.tooltip_text = "Статус последней операции"
 	_status.visible = false
 	add_child(_status)
+	_report_progress = ProgressBar.new()
+	_report_progress.name = "ContentReportProgress"
+	_report_progress.visible = false
+	add_child(_report_progress)
+	_report_cancel = _button("Остановить проверку", _cancel_report_scan)
+	_report_cancel.name = "CancelContentReport"
+	_report_cancel.visible = false
+	add_child(_report_cancel)
 
 	var scroll := ScrollContainer.new()
 	scroll.name = "WorkflowScroll"
@@ -103,11 +128,14 @@ func _build_ui() -> void:
 	_map_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(_map_label)
 
-	var light_body := _section(content, "Свет и производительность", true)
+	var light_body := _section(content, "Свет и производительность", false)
 	var light_title := Label.new()
+	light_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	light_title.text = "Свет: одинаковый кадр, разный бюджет"
 	light_body.add_child(light_title)
 	_profile = OptionButton.new()
+	_profile.fit_to_longest_item = false
+	_profile.clip_text = true
 	for count in SHADOW_PROFILES:
 		_profile.add_item(_profile_name(count))
 		_profile.set_item_metadata(_profile.item_count - 1, count)
@@ -119,7 +147,7 @@ func _build_ui() -> void:
 	light_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	light_body.add_child(light_hint)
 
-	var voxel_body := _section(content, "Voxel-префабы", true)
+	var voxel_body := _section(content, "Объекты · исходник и пересборка", false)
 	var voxel_title := Label.new()
 	voxel_title.text = "Выбранный voxel-проп"
 	voxel_body.add_child(voxel_title)
@@ -173,20 +201,24 @@ func _build_ui() -> void:
 	migration_hint.text = "Проверка native Resources, ссылок и готовых объектов. Файлы не изменяются."
 	migration_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	migration_body.add_child(migration_hint)
-	var migration_actions := HBoxContainer.new()
+	var migration_actions := HFlowContainer.new()
 	migration_actions.add_theme_constant_override("separation", 6)
 	migration_body.add_child(migration_actions)
 	var refresh_report := _button("Проверить контент", _refresh_content_migration_report)
+	_report_refresh = refresh_report
 	refresh_report.name = "RefreshContentMigrationReport"
-	refresh_report.tooltip_text = "Проверяет все каталоги и prefab без записи в проект. На текущем объёме занимает около 1–2 секунд."
+	refresh_report.theme_type_variation = &"WorkshopPrimaryButton"
+	refresh_report.tooltip_text = "Проверяет каталоги и prefab без записи в проект. Время зависит от размера библиотеки."
 	migration_actions.add_child(refresh_report)
 	var save_report := _button("Сохранить JSON", _save_content_migration_report)
+	_report_save = save_report
 	save_report.name = "SaveContentMigrationReport"
-	save_report.tooltip_text = "Записывает последнюю read-only инвентаризацию только в user://."
+	save_report.tooltip_text = "Сохранить последний завершённый отчёт в пользовательскую папку. Проверяемые файлы не изменяются."
 	migration_actions.add_child(save_report)
 	var open_dashboard := _button("Подробности…", _open_content_migration_dashboard)
+	_report_details = open_dashboard
 	open_dashboard.name = "OpenContentMigrationDashboard"
-	open_dashboard.tooltip_text = "Фильтруемый список всех записей и безопасной sandbox-партии. Миграцию не запускает."
+	open_dashboard.tooltip_text = "Показать последний завершённый отчёт с фильтрами. Миграцию не запускает."
 	migration_actions.add_child(open_dashboard)
 	_content_migration_summary = Label.new()
 	_content_migration_summary.name = "ContentMigrationSummary"
@@ -207,12 +239,12 @@ func _build_ui() -> void:
 	_add_standalone_trigger.tooltip_text = "Создаёт scene-owned BoxShape3D у выбранного 3D-объекта или у player_start. Полный reimport Map её не удаляет."
 	trigger_body.add_child(_add_standalone_trigger)
 	var trigger_hint := Label.new()
-	trigger_hint.text = "Зона появится в AuthoredTriggers. Перемещайте её обычным gizmo; размер и цепочка редактируются в EMBER OBJECT."
+	trigger_hint.text = "Зона появится в AuthoredTriggers. Перемещайте её обычным gizmo; размер и цепочка редактируются в Inspector объекта."
 	trigger_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	trigger_body.add_child(trigger_hint)
 
 	var maintenance_body := _section(content, "Обслуживание карты", false)
-	maintenance_body.add_child(_button("Открыть план тестовой миграции", _open_plan))
+	maintenance_body.add_child(_button("Открыть план проверок", _open_plan))
 
 
 func _section(parent: VBoxContainer, title_text: String, expanded: bool) -> VBoxContainer:
@@ -223,8 +255,10 @@ func _section(parent: VBoxContainer, title_text: String, expanded: bool) -> VBox
 	body.add_theme_constant_override("separation", 4)
 	var toggle := Button.new()
 	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toggle.theme_type_variation = &"WorkshopDisclosureButton"
+	toggle.clip_text = true
 	toggle.text = ("▼ " if expanded else "▶ ") + title_text
-	toggle.tooltip_text = "Свернуть или развернуть раздел."
+	toggle.tooltip_text = title_text + ": свернуть или развернуть раздел."
 	toggle.pressed.connect(func() -> void:
 		body.visible = not body.visible
 		toggle.text = ("▼ " if body.visible else "▶ ") + title_text
@@ -237,6 +271,9 @@ func _section(parent: VBoxContainer, title_text: String, expanded: bool) -> VBox
 func _button(label: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
+	button.tooltip_text = label
+	button.clip_text = true
+	button.custom_minimum_size.x = minf(260, get_theme_font("font", "Button").get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_font_size("font_size", "Button")).x + 24)
 	button.pressed.connect(callback)
 	return button
 
@@ -351,8 +388,53 @@ func _request_standalone_trigger() -> void:
 	standalone_trigger_requested.emit(_selected_anchor)
 
 
+func _cancel_report_scan() -> void:
+	if _report_scan == null: return
+	_report_scan.cancel()
+	_set_status("Останавливаю проверку…")
+
+
+func _report_scan_progress(done: int, total: int, label: String) -> void:
+	_report_progress.max_value = maxi(1, total)
+	_report_progress.value = done
+	_set_status("Проверка %d/%d · %s" % [done, total, label])
+
+
 func _refresh_content_migration_report() -> void:
-	_content_migration_report = ContentMigrationReport.build()
+	if _report_scan != null: return
+	if is_inside_tree():
+		var scan := ContentMigrationReport.new()
+		_report_scan = scan
+		_report_progress.visible = true; _report_cancel.visible = true
+		_report_refresh.disabled = true
+		_report_save.disabled = _content_migration_report.is_empty()
+		_report_details.disabled = _content_migration_report.is_empty()
+		_set_status("Подготавливаю проверку…")
+		# The job owns its coroutine; deleting the panel disconnects this receiver.
+		scan.completed.connect(_content_report_completed, CONNECT_ONE_SHOT)
+		scan.start(get_tree(), _report_scan_progress)
+	else:
+		_content_report_completed(ContentMigrationReport.build())
+
+
+func _content_report_completed(report: Dictionary) -> void:
+	var scan := _report_scan
+	_report_scan = null
+	_report_progress.visible = false; _report_cancel.visible = false
+	_report_refresh.disabled = false
+	_report_save.disabled = false; _report_details.disabled = false
+	var after_scan := _report_after_scan
+	_report_after_scan = ""
+	if report.is_empty():
+		_set_status(scan.failure if scan != null and not scan.failure.is_empty() else "Проверка остановлена. Предыдущий отчёт сохранён.", scan != null and not scan.failure.is_empty())
+		return
+	_content_migration_report = report
+	_render_content_report()
+	if after_scan == "save": _save_content_migration_report()
+	elif after_scan == "open": _open_content_migration_dashboard()
+
+
+func _render_content_report() -> void:
 	if _content_migration_dashboard != null:
 		_content_migration_dashboard.set_report(_content_migration_report)
 	if _content_migration_summary == null or _content_migration_issues == null:
@@ -395,7 +477,7 @@ func _refresh_content_migration_report() -> void:
 		if issues.size() >= 6:
 			break
 	if int(voxel_counts.get("derived_stale", 0)) > 0:
-		issues.append("Устаревшие prefab: %d — пересобирать только после выбора migration-партии." % int(
+		issues.append("Устаревшие prefab: %d. Выбери объект для точечной пересборки; массовая пересборка доступна в разделе объектов." % int(
 			voxel_counts.get("derived_stale", 0)
 		))
 	_content_migration_issues.text = (
@@ -403,27 +485,31 @@ func _refresh_content_migration_report() -> void:
 		if issues.is_empty()
 		else "Требуют внимания:\n• %s" % "\n• ".join(issues)
 	)
-	_set_status("G1/G2 измерены за %d мс · проект и JOI не изменены." % int(
+	_set_status("Проверка завершена за %d мс. Исходники не изменены." % int(
 		_content_migration_report.get("duration_ms", 0)
 	))
 
 
 func _save_content_migration_report() -> void:
 	if _content_migration_report.is_empty():
+		_report_after_scan = "save"
 		_refresh_content_migration_report()
+		return
 	var absolute := ProjectSettings.globalize_path(CONTENT_REPORT_PATH)
 	var file := FileAccess.open(absolute, FileAccess.WRITE)
 	if file == null:
-		_set_status("Не удалось сохранить G1/G2 JSON.", true)
+		_set_status("Не удалось сохранить JSON отчёта.", true)
 		return
 	file.store_string(JSON.stringify(_content_migration_report, "  ", false) + "\n")
 	file.close()
-	_set_status("G1/G2 JSON сохранён только в user:// · %s" % absolute)
+	_set_status("JSON отчёта сохранён: %s" % absolute)
 
 
 func _open_content_migration_dashboard() -> void:
 	if _content_migration_report.is_empty():
+		_report_after_scan = "open"
 		_refresh_content_migration_report()
+		return
 	if _content_migration_popup == null:
 		_content_migration_popup = PopupPanel.new()
 		_content_migration_popup.name = "ContentMigrationDashboardPopup"
@@ -589,4 +675,4 @@ func _set_status(message: String, error := false) -> void:
 	_status.text = message
 	_status.tooltip_text = message
 	_status.visible = not message.is_empty()
-	_status.modulate = Color(1.0, 0.55, 0.5) if error else Color(0.65, 1.0, 0.72)
+	_status.modulate = Color(1.0, 0.55, 0.5) if error else Color(0.82, 0.83, 0.85)
