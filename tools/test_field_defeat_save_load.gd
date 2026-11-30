@@ -3,7 +3,7 @@ extends SceneTree
 
 const MAP := "res://scenes/ember_workshop_lake.tscn"
 const CASES := ["autosave", "manual", "refusal-retry", "recovery", "isolated-autosave",
-	"legacy", "previous", "ordinary-exit", "seed-recovery"]
+	"legacy", "previous", "ordinary-exit", "victory-recovery", "seed-recovery"]
 const LEGACY_HP_RATIO := 0.6
 
 var progress: EmberExploreState
@@ -53,7 +53,7 @@ func _run() -> void:
 			quit(0)
 		return
 
-	var blocked := test_case == "recovery"
+	var blocked := test_case in ["recovery", "victory-recovery"]
 	var intentionally_isolated := test_case == "isolated-autosave"
 	var legacy := test_case == "legacy"
 	var previous := test_case == "previous"
@@ -156,6 +156,10 @@ func _run() -> void:
 	var handoff_before := _handoff()
 	progress.saved.connect(func(path: String): write_paths.append(path))
 	_watch_notifications(world)
+	if test_case == "victory-recovery":
+		await _test_unwritten_victory(hud, world.get_instance_id(), manual, bytes_before)
+		_finish(test_case)
+		return
 	_force_defeat(hud)
 	_expect(_world(player) == world_before and _handoff() == handoff_before and _disk() == bytes_before,
 		"defeat itself changed world, handoff or save files")
@@ -222,7 +226,7 @@ func _test_valid_load(hud: Node, world_id: int, expected: Dictionary, choice: St
 		_expect("leader" in progress_signals, "the required leader change was never announced")
 	_expect(progress.persistence_enabled == (test_case != "isolated-autosave") and progress.save_block_reason().is_empty(),
 		"valid load changed the intentional persistence setting or retained the emergency block")
-	if test_case == "recovery":
+	if test_case in ["recovery", "victory-recovery"]:
 		var warning := current_scene.get_node("CanvasLayer/SaveRecoveryWarning") as PanelContainer
 		_expect(not warning.visible, "valid load retained the recovery warning")
 	var disk_after := _disk()
@@ -249,6 +253,71 @@ func _test_valid_load(hud: Node, world_id: int, expected: Dictionary, choice: St
 		" game_signals=", progress_signals, " expected=", expected, " actual=", actual)
 	_expect(disk_after == expected_disk, "load changed save bytes beyond the expected recovery or migration")
 	_expect(write_paths.is_empty(), "the departing scene emitted saved during load")
+
+
+func _test_unwritten_victory(hud: Node, world_id: int, manual: Dictionary, bytes_before: Dictionary) -> void:
+	var won: Dictionary = hud.state_snapshot()
+	for unit: Dictionary in won.units.values():
+		if unit.team == "enemy":
+			unit.hp = 0
+	hud.set("_state", won)
+	hud.call("_refresh")
+	var load := _button(hud, "CombatResultLoad")
+	var continue_button := _button(hud, "CombatResultContinue")
+	var reason := progress.save_block_reason()
+	var party_before := progress.party.duplicate(true)
+	var inventory_before := progress.inventory.duplicate(true)
+	var flags_before := progress.flags.duplicate(true)
+	var handoff_before := _handoff()
+	_expect(continue_button.is_visible_in_tree() and not load.is_visible_in_tree(),
+		"fresh victory must offer Continue before showing recovery")
+	continue_button.pressed.emit()
+	if not await _until(func() -> bool: return not continue_button.disabled):
+		_expect(false, "failed victory write did not return control to the result")
+		return
+	if not load.is_visible_in_tree() or load.disabled:
+		_expect(false, "failed victory write did not offer the existing save choices")
+		return
+	load.pressed.emit()
+	var panel := hud.find_child("CombatDefeatLoadPanel", true, false) as Control
+	var corrupt := _button(hud, "CombatDefeatLoadAutosave")
+	_expect(panel.is_visible_in_tree() and corrupt.is_visible_in_tree() and not corrupt.disabled,
+		"victory did not open the regular choices")
+	continue_button.pressed.emit()
+	_expect(not hud.get("_transition_in_progress"), "Continue could bypass the open load menu")
+	corrupt.pressed.emit()
+	if not await _until(func() -> bool: return not corrupt.disabled):
+		_expect(false, "rejected autosave did not return to the choices")
+		return
+	_expect(panel.is_visible_in_tree() and progress.save_block_reason() == reason,
+		"rejected autosave cleared recovery protection or closed the choices")
+	var feedback := hud.find_child("CombatDefeatLoadFeedback", true, false) as Label
+	_expect(feedback.text.contains(str(ERR_FILE_CORRUPT)), "the load menu did not report the rejected autosave")
+	_button(hud, "CombatDefeatLoadBack").pressed.emit()
+	_expect(continue_button.is_visible_in_tree() and not continue_button.disabled,
+		"Back did not restore Continue for a write retry")
+	continue_button.pressed.emit()
+	if not await _until(func() -> bool: return not continue_button.disabled):
+		_expect(false, "the repeated write refusal did not return to the result")
+		return
+	_expect(current_scene.get_instance_id() == world_id and progress.combat_party_locked
+		and progress.save_block_reason() == reason and progress.party == party_before and progress.flags == flags_before
+		and progress.inventory == inventory_before
+		and _handoff() == handoff_before and _disk() == bytes_before and write_paths.is_empty(),
+		"write or load refusal changed the battle, progress or original save bytes")
+	var escape := InputEventKey.new()
+	escape.pressed = true
+	escape.keycode = KEY_ESCAPE
+	hud.call("_unhandled_input", escape)
+	var pause := hud.find_child("CombatPauseOverlay", true, false) as Control
+	_expect(pause.is_visible_in_tree() and _button(hud, "CombatPauseQuit").is_visible_in_tree(),
+		"permanent refusal left no pause exit when saves cannot be loaded")
+	var resume := _button(hud, "CombatPauseResume")
+	await process_frame
+	resume.pressed.emit()
+	_expect(root.gui_get_focus_owner() == continue_button, "resuming from pause did not refocus Continue")
+	print("VICTORY_RECOVERY choices_available=true retry_available=true original_bytes_exact=", _disk() == bytes_before)
+	await _test_valid_load(hud, world_id, manual, "CombatDefeatLoadSlot1", bytes_before, "victory-recovery")
 
 
 func _test_refusal_and_retry(hud: Node, world: Node, player: EmberPlayer, first: Dictionary,

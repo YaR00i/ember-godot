@@ -289,6 +289,8 @@ static func load_save(
 ) -> Error:
 	if tree == null or progress == null or _active_encounter_id.is_empty():
 		return ERR_INVALID_DATA
+	if _result_applied:
+		return ERR_ALREADY_IN_USE
 	var metadata := {}
 	if save_kind == "autosave":
 		metadata = progress.autosave_metadata()

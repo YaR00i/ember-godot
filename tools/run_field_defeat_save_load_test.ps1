@@ -2,8 +2,8 @@ param(
     [Parameter(Mandatory)][string]$GodotConsole,
     [Parameter(Mandatory)][string]$ProjectPath,
     [Parameter(Mandatory)][string]$TestRoot,
-    [ValidateSet('autosave', 'manual', 'refusal-retry', 'recovery', 'isolated-autosave', 'legacy', 'previous', 'ordinary-exit')][string[]]$Case =
-        @('autosave', 'manual', 'refusal-retry', 'recovery', 'isolated-autosave', 'legacy', 'previous', 'ordinary-exit'),
+    [ValidateSet('autosave', 'manual', 'refusal-retry', 'recovery', 'isolated-autosave', 'legacy', 'previous', 'ordinary-exit', 'victory-recovery')][string[]]$Case =
+        @('autosave', 'manual', 'refusal-retry', 'recovery', 'isolated-autosave', 'legacy', 'previous', 'ordinary-exit', 'victory-recovery'),
     [switch]$ForwardPlus
 )
 
@@ -27,7 +27,7 @@ foreach ($scenario in $Case) {
     $env:APPDATA = Join-Path $run 'appdata'
     $env:LOCALAPPDATA = Join-Path $run 'localappdata'
     New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA -Force | Out-Null
-    if ($scenario -eq 'recovery') {
+    if ($scenario -in @('recovery', 'victory-recovery')) {
         & $exe --path $project --headless --script $test -- seed-recovery 2>&1 |
             Tee-Object -FilePath (Join-Path $run 'seed.log')
         if ($LASTEXITCODE -ne 0) { throw 'Could not seed the recovery fixture.' }

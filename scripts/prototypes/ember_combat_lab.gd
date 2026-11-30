@@ -137,6 +137,7 @@ var _pause_overlay: ColorRect
 var _pause_resume: Button
 var _transition_in_progress := false
 var _defeat_load_open := false
+var _victory_save_error := ""
 var _battle_seed_serial := 0
 var _deployment_active := false
 var _deployment_ready := false
@@ -1048,7 +1049,6 @@ func _build_result_overlay() -> void:
 	buttons.add_child(_result_retry)
 	_result_load = Button.new()
 	_result_load.name = "CombatResultLoad"
-	_result_load.text = "Начать забег заново" if in_place_context.has("restartBattleSession") else "Загрузить сохранение"
 	_result_load.custom_minimum_size = Vector2(210, 48)
 	_result_load.pressed.connect(_open_defeat_load_choices)
 	buttons.add_child(_result_load)
@@ -2939,12 +2939,15 @@ func _refresh_result_overlay() -> void:
 	if _result_overlay == null:
 		return
 	var outcome := Combat.outcome(_state)
+	if outcome != "victory":
+		_victory_save_error = ""
 	_result_overlay.visible = outcome != "active"
 	if not _result_overlay.visible:
 		_defeat_load_open = false
 		_result_load_panel.visible = false
 		return
-	if outcome != "defeat" or _authored_encounter == null or _library_test:
+	var can_load := _can_load_result_save(outcome)
+	if not can_load:
 		_defeat_load_open = false
 	_result_title.text = "ПОБЕДА" if outcome == "victory" else "ПОРАЖЕНИЕ"
 	_result_title.modulate = COLOR_ACCENT if outcome == "victory" else COLOR_ENEMY
@@ -2989,15 +2992,17 @@ func _refresh_result_overlay() -> void:
 			detail_lines.append(("Расчёт предметов: %s" if _library_test else "Награда после возврата: %s") % ", ".join(reward_parts))
 		if not detail_lines.is_empty():
 			_result_body.text += "\n\n" + "\n".join(detail_lines)
+	if not _victory_save_error.is_empty():
+		_result_title.text = "ПОБЕДА НЕ СОХРАНЕНА"
+		_result_body.text = _victory_save_error + "\n\nEsc — меню паузы."
 	_result_load_panel.visible = _defeat_load_open
 	if _defeat_load_open:
 		_refresh_defeat_load_choices()
 	_result_continue.visible = (
 		(outcome == "victory" or _library_test) and _authored_encounter != null and not _defeat_load_open
 	)
-	_result_load.visible = (
-		outcome == "defeat" and _authored_encounter != null and not _defeat_load_open and not _library_test
-	)
+	_result_load.visible = can_load and not _defeat_load_open
+	_result_load.text = "Начать забег заново" if outcome == "defeat" and in_place_context.has("restartBattleSession") else "Загрузить сохранение"
 	_result_retry.visible = (
 		(outcome == "defeat" or _authored_encounter == null or _library_test) and not _defeat_load_open
 	)
@@ -3613,7 +3618,7 @@ func _return_from_encounter() -> void:
 	if _library_test:
 		_quit_game()
 		return
-	if _authored_encounter == null or _transition_in_progress:
+	if _authored_encounter == null or _transition_in_progress or _defeat_load_open:
 		return
 	var outcome := Combat.outcome(_state)
 	if outcome != "victory":
@@ -3626,10 +3631,15 @@ func _return_from_encounter() -> void:
 	var error := EmberCombatTransition.finish(get_tree(), outcome, progress, _state)
 	if error != OK:
 		_transition_in_progress = false
-		_outcome_label.text = "Не удалось завершить победу"
 		var detail := EmberCombatTransition.last_finish_error
-		_result_body.text = detail if not detail.is_empty() else "Возврат не выполнен (код %d)." % error
-		_set_result_buttons_disabled(false)
+		if error == ERR_FILE_CANT_WRITE:
+			_victory_save_error = detail if not detail.is_empty() else "Не удалось записать результат боя."
+			_refresh_result_overlay()
+		else:
+			_victory_save_error = ""
+			_refresh_result_overlay()
+			_outcome_label.text = "Не удалось завершить победу"
+			_result_body.text = detail if not detail.is_empty() else "Возврат не выполнен (код %d)." % error
 		_fade_in()
 
 
@@ -3641,20 +3651,22 @@ func _retry_encounter() -> void:
 
 
 func _open_defeat_load_choices() -> void:
-	if _library_test: return
-	var restart: Callable = in_place_context.get("restartBattleSession", Callable())
-	if restart.is_valid() and not _transition_in_progress and Combat.outcome(_state) == "defeat":
-		restart.call_deferred()
+	var outcome := Combat.outcome(_state)
+	if _transition_in_progress or not _can_load_result_save(outcome):
 		return
-	if (
-		_transition_in_progress
-		or _authored_encounter == null
-		or Combat.outcome(_state) != "defeat"
-	):
+	var restart: Callable = in_place_context.get("restartBattleSession", Callable())
+	if restart.is_valid() and outcome == "defeat":
+		restart.call_deferred()
 		return
 	_defeat_load_open = true
 	_result_load_feedback.text = ""
 	_refresh_result_overlay()
+
+
+func _can_load_result_save(outcome: String) -> bool:
+	return not _library_test and _authored_encounter != null and (
+		outcome == "defeat" or (outcome == "victory" and not _victory_save_error.is_empty())
+	)
 
 
 func _close_defeat_load_choices() -> void:
@@ -3708,12 +3720,7 @@ func _focus_first_defeat_save() -> void:
 
 
 func _load_defeat_save(save_kind: String, slot: int) -> void:
-	if _library_test: return
-	if (
-		_transition_in_progress
-		or _authored_encounter == null
-		or Combat.outcome(_state) != "defeat"
-	):
+	if _transition_in_progress or not _defeat_load_open or not _can_load_result_save(Combat.outcome(_state)):
 		return
 	var progress := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
 	if progress == null:
@@ -3735,7 +3742,8 @@ func _load_defeat_save(save_kind: String, slot: int) -> void:
 	)
 	_set_result_buttons_disabled(false)
 	await _fade_in()
-	_focus_first_defeat_save()
+	if _defeat_load_open and not _transition_in_progress:
+		_focus_first_defeat_save()
 
 
 func _open_pause_menu() -> void:
@@ -3751,6 +3759,8 @@ func _close_pause_menu() -> void:
 		return
 	_pause_overlay.visible = false
 	get_tree().paused = false
+	if not _victory_save_error.is_empty():
+		_refresh_result_overlay()
 
 
 func _restart_from_pause() -> void:
@@ -4025,7 +4035,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cancel_radial_targeting()
 		elif Combat.outcome(_state) == "active" and _radial_page != "root":
 			_open_radial_page("root")
-		elif Combat.outcome(_state) == "active":
+		elif Combat.outcome(_state) == "active" or not _victory_save_error.is_empty():
 			_open_pause_menu()
 		get_viewport().set_input_as_handled()
 		return
