@@ -61,8 +61,9 @@ func open_menu() -> void:
 	_armed_delete_key = ""
 	_armed_delete_until_ms = 0
 	_overlay.visible = true
-	_feedback.text = ""
-	_test_panel.visible = EmberMapTransition.test_mode(_progress())
+	var state := _progress()
+	_feedback.text = state.save_block_reason() if state != null else ""
+	_test_panel.visible = EmberMapTransition.test_mode(state)
 	var in_dungeon := map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
 	_return_from_dungeon_button.visible = in_dungeon and EmberMapTransition.has_dungeon_return(get_tree())
 	_restart_test_button.visible = not in_dungeon
@@ -94,11 +95,15 @@ func close_menu() -> void:
 func _save_game(slot := -1) -> void:
 	var state := _progress()
 	var target_slot := state.active_slot if state != null and int(slot) < 0 else int(slot)
-	_feedback.text = (
-		"Игра сохранена в слот %d." % (target_slot + 1)
-		if state != null and state.save_slot(target_slot)
-		else "Не удалось сохранить игру."
-	)
+	var blocked := state.save_block_reason() if state != null else ""
+	if not blocked.is_empty():
+		_feedback.text = blocked
+	elif state != null and not state.persistence_enabled:
+		_feedback.text = "Сохранения отключены в этой сессии."
+	elif state != null and state.save_slot(target_slot):
+		_feedback.text = "Игра сохранена в слот %d." % (target_slot + 1)
+	else:
+		_feedback.text = "Не удалось сохранить игру."
 	_refresh_save_metadata()
 
 
@@ -191,7 +196,14 @@ func _arm_delete(key: String, message: String) -> void:
 func _finish_delete(result: Dictionary, success_message: String) -> void:
 	_armed_delete_key = ""
 	_armed_delete_until_ms = 0
-	_feedback.text = success_message if bool(result.get("ok", false)) else "Не удалось удалить сохранение."
+	if bool(result.get("ok", false)):
+		_feedback.text = success_message
+	elif result.get("reason", "") == "remove":
+		var deleted := int(result.get("deleted", 0))
+		var archived: Array = result.get("archivedPaths", [])
+		_feedback.text = "Удалено %d из %d файлов. Резервные копии сохранены." % [deleted, archived.size()]
+	else:
+		_feedback.text = "Не удалось удалить сохранение."
 	_refresh_save_metadata()
 
 
@@ -366,6 +378,7 @@ func _build_overlay() -> void:
 	_feedback = Label.new()
 	_feedback.name = "ExplorePauseFeedback"
 	_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_feedback.add_theme_color_override("font_color", Color("86ddaa"))
 	content.add_child(_feedback)
 	_refresh_save_metadata()

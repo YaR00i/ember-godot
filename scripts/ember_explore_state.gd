@@ -26,6 +26,7 @@ const MANUAL_SLOT_COUNT := 3
 const DEFAULT_MAX_HP := 100.0
 const DEFAULT_STORAGE_ROOT := "user://ember-save-v2"
 const DEFAULT_LEGACY_STORAGE_ROOT := "user://ember-save-v1"
+const RECOVERY_WRITE_MESSAGE := "Не удалось восстановить сохранения. Запись заблокирована для их защиты. Загрузите исправный слот."
 
 var active_slot := DEFAULT_SLOT
 var storage_root := DEFAULT_STORAGE_ROOT
@@ -61,6 +62,7 @@ var _saved_x: Variant = null
 var _saved_y: Variant = null
 var _saved_elev: Variant = null
 var _saved_tile := {"tx": 0, "ty": 0}
+var _recovery_write_blocked := false
 var _item_definitions_cache: Dictionary = {}
 var _item_definitions_cache_ready := false
 
@@ -79,6 +81,7 @@ func _ready() -> void:
 		return
 	active_slot = _manual_slot(ProjectSettings.get_setting("ember/save_slot", DEFAULT_SLOT))
 	if not load_latest_available():
+		_recovery_write_blocked = persistence_enabled and _has_save_files()
 		_boot_new_game()
 
 
@@ -949,9 +952,15 @@ func apply_combat_result(
 		save_autosave()
 
 
+func save_block_reason() -> String:
+	return RECOVERY_WRITE_MESSAGE if _recovery_write_blocked else ""
+
+
 func save_slot(slot := active_slot) -> bool:
 	if not persistence_enabled:
 		return true
+	if _recovery_write_blocked:
+		return false
 	active_slot = _manual_slot(slot)
 	var path := save_path(active_slot)
 	var payload := capture_save("manual", active_slot)
@@ -965,6 +974,8 @@ func save_slot(slot := active_slot) -> bool:
 func save_autosave() -> bool:
 	if not persistence_enabled:
 		return true
+	if _recovery_write_blocked:
+		return false
 	var path := autosave_path()
 	var payload := capture_save("autosave", active_slot)
 	if not _write_payload(path, payload):
@@ -987,13 +998,13 @@ func delete_autosave() -> Dictionary:
 
 
 func load_slot(slot := active_slot) -> bool:
-	active_slot = _manual_slot(slot)
-	var path := save_path(active_slot)
+	var clean_slot := _manual_slot(slot)
+	var path := save_path(clean_slot)
 	if FileAccess.file_exists(path + ".previous") and not _recover_save_file(path):
 		return false
 	if not FileAccess.file_exists(path):
-		return _migrate_legacy_slot(active_slot)
-	return _load_v2_path(path, "manual", active_slot)
+		return _migrate_legacy_slot(clean_slot)
+	return _load_v2_path(path, "manual", clean_slot)
 
 
 func load_autosave() -> bool:
@@ -1028,55 +1039,66 @@ func adopt_loaded_save(source: EmberExploreState) -> void:
 	_saved_y = source._saved_y
 	_saved_elev = source._saved_elev
 	_saved_tile = source._saved_tile.duplicate(true)
+	_recovery_write_blocked = source._recovery_write_blocked
 	_ensure_active_leader()
 	economy_changed.emit()
 	progress_changed.emit()
 
 
 func load_latest_available() -> bool:
-	var newest := {"savedAtMs": -1, "kind": "", "slot": active_slot}
+	var candidates: Array[Dictionary] = []
 	var auto_meta := autosave_metadata()
 	if bool(auto_meta.get("exists", false)) and int(auto_meta.get("version", -1)) == SAVE_VERSION:
-		newest = {
-			"savedAtMs": int(auto_meta.get("savedAtMs", 0)),
-			"kind": "autosave",
-			"slot": int(auto_meta.get("activeManualSlot", active_slot)),
-		}
+		candidates.append({"savedAtMs": auto_meta.savedAtMs, "kind": "autosave", "slot": -1})
 	for slot in MANUAL_SLOT_COUNT:
 		var meta := slot_metadata(slot)
-		if (
-			bool(meta.get("exists", false))
-			and int(meta.get("version", -1)) == SAVE_VERSION
-			and int(meta.get("savedAtMs", 0)) > int(newest.get("savedAtMs", -1))
-		):
-			newest = {"savedAtMs": int(meta.get("savedAtMs", 0)), "kind": "manual", "slot": slot}
-	if str(newest.get("kind", "")) == "autosave":
-		active_slot = _manual_slot(newest.get("slot", active_slot))
-		return load_autosave()
-	if str(newest.get("kind", "")) == "manual":
-		return load_slot(int(newest.get("slot", active_slot)))
+		if bool(meta.get("exists", false)) and int(meta.get("version", -1)) == SAVE_VERSION:
+			candidates.append({"savedAtMs": meta.savedAtMs, "kind": "manual", "slot": slot})
+	candidates.sort_custom(func(first: Dictionary, second: Dictionary) -> bool:
+		if first.savedAtMs == second.savedAtMs:
+			return first.slot < second.slot
+		return first.savedAtMs > second.savedAtMs
+	)
+	for candidate in candidates:
+		var path := autosave_path() if candidate.kind == "autosave" else save_path(candidate.slot)
+		if _load_v2_path(path, candidate.kind, candidate.slot):
+			return true
 	return load_slot(active_slot)
+
+
+func _has_save_files() -> bool:
+	var paths := [autosave_path()]
+	for slot in MANUAL_SLOT_COUNT:
+		paths.append(save_path(slot))
+		paths.append(legacy_save_path(slot))
+	for path: String in paths:
+		if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".previous"):
+			return true
+	return false
 
 
 func _load_v2_path(path: String, expected_kind: String, expected_slot: int) -> bool:
 	if not _recover_save_file(path):
 		return false
 	var raw: Variant = EmberPack.parse_json_file(path)
-	if typeof(raw) != TYPE_DICTIONARY:
+	if not _matches_v2_save(raw, expected_kind, expected_slot):
 		return false
 	var data: Dictionary = raw
-	if int(data.get("version", -1)) != SAVE_VERSION:
-		return false
-	if str(data.get("packId", "")) != PACK_ID or str(data.get("saveKind", "")) != expected_kind:
-		return false
-	if expected_kind == "manual" and int(data.get("slot", -1)) != expected_slot:
-		return false
 	if expected_kind == "autosave":
 		active_slot = _manual_slot(data.get("activeManualSlot", active_slot))
 	else:
 		active_slot = _manual_slot(expected_slot)
+	_recovery_write_blocked = false
 	_apply_v2_payload(data, true)
 	return true
+
+
+func _matches_v2_save(data: Variant, kind: String, slot: int) -> bool:
+	return data is Dictionary \
+		and int(data.get("version", -1)) == SAVE_VERSION \
+		and str(data.get("packId", "")) == PACK_ID \
+		and str(data.get("saveKind", "")) == kind \
+		and (kind != "manual" or int(data.get("slot", -1)) == slot)
 
 
 func _apply_v2_payload(data: Dictionary, pending_restore: bool) -> void:
@@ -1240,30 +1262,54 @@ func _apply_equipment_result(hero_id: String, result: Dictionary) -> void:
 
 
 func _write_payload(path: String, payload: Dictionary) -> bool:
-	if not _preserve_equipment_migration_source(path): return false
 	if not _ensure_parent_directory(path):
 		return false
 	if FileAccess.file_exists(path + ".previous") and not _recover_save_file(path):
 		return false
+	if not _preserve_replaced_save(path, payload):
+		push_error("ember save: cannot preserve %s before replacement" % path)
+		return false
+	var error := _write_verified_file(path, JSON.stringify(payload, "  ").to_utf8_buffer(), true)
+	if error != OK:
+		push_error("ember save: cannot publish %s (%s)" % [path, error_string(error)])
+	return error == OK
+
+
+func _read_complete_file(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"error": FileAccess.get_open_error()}
+	var length := file.get_length()
+	var bytes := file.get_buffer(length)
+	var error := file.get_error()
+	file.close()
+	if error == OK and bytes.size() != length:
+		error = ERR_FILE_CANT_READ
+	return {"error": error, "bytes": bytes}
+
+
+func _verify_saved_bytes(path: String, bytes: PackedByteArray) -> Error:
+	var read := _read_complete_file(path)
+	if read.error != OK:
+		return read.error
+	return OK if read.bytes == bytes else ERR_FILE_CORRUPT
+
+
+func _write_verified_file(path: String, bytes: PackedByteArray, replace_existing: bool) -> Error:
 	var staged := "%s.%d-%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
-	var bytes := JSON.stringify(payload, "  ").to_utf8_buffer()
 	var error := _store_staged_save(staged, bytes)
 	if error == OK:
-		var check := FileAccess.open(staged, FileAccess.READ)
-		if check == null:
-			error = FileAccess.get_open_error()
-		else:
-			if check.get_buffer(check.get_length()) != bytes:
-				error = ERR_FILE_CORRUPT
-			check.close()
+		error = _verify_saved_bytes(staged, bytes)
 	if error == OK:
-		error = _publish_staged_save(staged, path)
-	if error != OK:
-		if FileAccess.file_exists(staged):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(staged))
-		push_error("ember save: cannot publish %s (%s)" % [path, error_string(error)])
-		return false
-	return true
+		if replace_existing:
+			error = _publish_staged_save(staged, path)
+		elif FileAccess.file_exists(path):
+			error = ERR_ALREADY_EXISTS
+		else:
+			error = _rename_save_file(staged, path)
+	if error != OK and FileAccess.file_exists(staged):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(staged))
+	return error
 
 
 func _store_staged_save(path: String, bytes: PackedByteArray) -> Error:
@@ -1305,26 +1351,39 @@ func _publish_staged_save(staged: String, path: String) -> Error:
 	return OK
 
 
-func _preserve_equipment_migration_source(path: String) -> bool:
+func _preserve_replaced_save(path: String, payload: Dictionary) -> bool:
 	if not FileAccess.file_exists(path): return true
-	var source: Variant = EmberPack.parse_json_file(path)
-	if not source is Dictionary or not source.get("party", {}) is Dictionary: return true
-	var old_layout := false
+	var original := _read_complete_file(path)
+	if original.error != OK: return false
+	var bytes: PackedByteArray = original.bytes
+	var json := JSON.new()
+	if json.parse(bytes.get_string_from_utf8()) != OK \
+			or not _matches_v2_save(json.data, payload.saveKind, int(payload.get("slot", -1))):
+		if not _preserve_save_copy(path, "rejected_save_backups", bytes):
+			return false
+		var previous := path + ".previous"
+		if FileAccess.file_exists(previous):
+			var recovery := _read_complete_file(previous)
+			return recovery.error == OK and _preserve_save_copy(previous, "rejected_save_backups", recovery.bytes)
+		return true
+	var source: Dictionary = json.data
+	if not source.get("party", {}) is Dictionary: return true
 	for member in source.get("party", {}).values():
 		if member is Dictionary and EmberEquipment.has_legacy_slots(member.get("equipment", {})):
-			old_layout = true
-			break
-	if not old_layout: return true
-	var sha := FileAccess.get_sha256(path)
-	var backup := path.get_base_dir().path_join("equipment_migration_backups").path_join(path.get_file() + "-" + sha + ".json")
-	if FileAccess.file_exists(backup): return FileAccess.get_sha256(backup) == sha
-	if not _ensure_parent_directory(backup): return false
-	var file := FileAccess.open(backup, FileAccess.WRITE)
-	if file == null: return false
-	file.store_buffer(FileAccess.get_file_as_bytes(path))
-	var error := file.get_error()
-	file.close()
-	return error == OK and FileAccess.get_sha256(backup) == sha
+			return _preserve_save_copy(path, "equipment_migration_backups", bytes)
+	return true
+
+
+func _preserve_save_copy(path: String, folder: String, bytes: PackedByteArray) -> bool:
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	if not bytes.is_empty():
+		hash.update(bytes)
+	var backup_name := path.get_file() + "-" + hash.finish().hex_encode() + ".json"
+	var backup := path.get_base_dir().path_join(folder).path_join(backup_name)
+	if FileAccess.file_exists(backup):
+		return _verify_saved_bytes(backup, bytes) == OK
+	return _ensure_parent_directory(backup) and _write_verified_file(backup, bytes, false) == OK
 
 
 func _recover_save_file(path: String) -> bool:
@@ -1350,6 +1409,7 @@ func _archive_and_remove_saves(paths: Array[String], archive_stem: String) -> Di
 		return {"ok": false, "deleted": 0, "archivedPaths": [], "reason": "archive_directory"}
 	var stamp := int(Time.get_unix_time_from_system() * 1000.0)
 	var archived: Array[String] = []
+	var originals: Array[PackedByteArray] = []
 	for index in existing.size():
 		var source := existing[index]
 		var suffix := "" if index == 0 else ("_recovery" if source.ends_with(".previous") else "_legacy")
@@ -1357,27 +1417,34 @@ func _archive_and_remove_saves(paths: Array[String], archive_stem: String) -> Di
 		while FileAccess.file_exists(archive_path):
 			stamp += 1
 			archive_path = archive_dir.path_join("%s%s_%d.json" % [archive_stem, suffix, stamp])
-		var source_file := FileAccess.open(source, FileAccess.READ)
-		if source_file == null:
+		var read := _read_complete_file(source)
+		if read.error != OK:
 			return {"ok": false, "deleted": 0, "archivedPaths": archived, "reason": "read"}
-		var bytes := source_file.get_buffer(source_file.get_length())
-		source_file.close()
-		var archive_file := FileAccess.open(archive_path, FileAccess.WRITE)
-		if archive_file == null:
+		if _write_verified_file(archive_path, read.bytes, false) != OK:
 			return {"ok": false, "deleted": 0, "archivedPaths": archived, "reason": "archive_write"}
-		archive_file.store_buffer(bytes)
-		archive_file.close()
 		archived.append(archive_path)
+		originals.append(read.bytes)
+	for index in existing.size():
+		if _verify_saved_bytes(archived[index], originals[index]) != OK:
+			return {"ok": false, "deleted": 0, "archivedPaths": archived.slice(0, index), "reason": "archive_verify"}
+		if _verify_saved_bytes(existing[index], originals[index]) != OK:
+			return {"ok": false, "deleted": 0, "archivedPaths": archived, "reason": "source_changed"}
+	var deleted := 0
 	for source in existing:
-		var remove_error := DirAccess.remove_absolute(ProjectSettings.globalize_path(source))
+		var remove_error := _remove_save_file(source)
 		if remove_error != OK:
 			return {
 				"ok": false,
-				"deleted": 0,
+				"deleted": deleted,
 				"archivedPaths": archived,
 				"reason": "remove",
 			}
-	return {"ok": true, "deleted": existing.size(), "archivedPaths": archived, "reason": ""}
+		deleted += 1
+	return {"ok": true, "deleted": deleted, "archivedPaths": archived, "reason": ""}
+
+
+func _remove_save_file(path: String) -> Error:
+	return DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
 func _ensure_parent_directory(path: String) -> bool:
@@ -1458,6 +1525,7 @@ func _migrate_legacy_slot(slot: int) -> bool:
 	if not _write_payload(target_path, payload):
 		return false
 	active_slot = clean_slot
+	_recovery_write_blocked = false
 	_apply_v2_payload(payload, true)
 	saved.emit(target_path)
 	return true

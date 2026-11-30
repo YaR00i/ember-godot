@@ -38,7 +38,8 @@ func _run() -> void:
 	var fixture := "user://ember-tests/save-publication-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	Maps.prepare(self, fixture)
 	var target_map := "publication_destination_%d" % OS.get_process_id()
-	if Maps.save_map(target_map, fixture, [], [], [], 16.0) == null:
+	var target_scene := Maps.save_map(target_map, fixture, [], [], [], 16.0)
+	if target_scene == null:
 		printerr("FAIL save publication native map fixture")
 		quit(2)
 		return

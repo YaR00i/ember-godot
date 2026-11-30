@@ -280,11 +280,12 @@ func save_strategy() -> bool:
 	progress_state.set_battle_strategy(PartyState.merge_active_strategy(previous, _strategy_draft))
 	if not progress_state.save_slot(progress_state.active_slot):
 		progress_state.set_battle_strategy(previous)
-		_feedback = "Не удалось сохранить стратегию."
+		var blocked := progress_state.save_block_reason()
+		_feedback = blocked if not blocked.is_empty() else "Не удалось сохранить стратегию."
 		_refresh()
 		return false
 	_strategy_draft = PartyState.active_strategy(progress_state.combat_strategy_snapshot(), progress_state.active_hero_ids)
-	_feedback = "Стратегия сохранена."
+	_feedback = "Стратегия сохранена." if progress_state.persistence_enabled else "Стратегия применена в этой сессии."
 	_refresh()
 	return true
 
