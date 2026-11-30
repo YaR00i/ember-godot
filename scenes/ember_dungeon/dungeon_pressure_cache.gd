@@ -39,8 +39,11 @@ static func build(map_id: String, loot: Array[String]) -> Node3D:
 	for bar in range(-4, 5):
 		_mesh(grate, Vector3(0.28 * bar, 0.75, 0), Vector3(0.11, 1.5, 0.14), brass)
 	_area(circuit, "Clearance", Vector3(0, 0.8, 1.06), Vector3(2.4, 1.6, 1.1))
-	var plate_area := _area(circuit, "WeightPlate", Vector3(1.7, 0.24, 2.25), Vector3(1.45, 0.56, 1.45))
-	_mesh(plate_area, Vector3(0, -0.215, 0), Vector3(1.35, 0.05, 1.35), brass).name = "Visual"
+	# Keep both carry poses' drop positions on the plate and clear of the grate.
+	var plate_size := Vector3(1.45, 0.56, 2.90)
+	var plate_area := _area(circuit, "WeightPlate", Vector3(1.7, 0.24, 2.75), plate_size)
+	var plate_surface := Vector3(plate_size.x - 0.10, 0.05, plate_size.z - 0.10)
+	_mesh(plate_area, Vector3(0, -0.215, 0), plate_surface, brass).name = "Visual"
 	var hint := Label3D.new()
 	hint.text = "Поставь ящик на плиту"
 	hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED

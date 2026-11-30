@@ -303,6 +303,15 @@ func _run() -> void:
 	if not _check(dungeon.run_seed == pressure_seed and dungeon.cleared_count == 0 and not progress.combat_party_locked, "defeat restart unlocks the next run"):
 		return
 	print("PASS ordered fights, warehouse, gallery comparison, Retry and restart; seed=", pressure_seed)
+	var notched_warehouse_seed := 476
+	dungeon._restart(notched_warehouse_seed, Dungeon.GalleryMode.SEEDED)
+	await scene_changed
+	dungeon = current_scene
+	for frame in 12:
+		await physics_frame
+	if not await _check_cache(dungeon, dungeon._player, progress):
+		return
+	print("PASS crate placement and floor under the plate in the notched warehouse; seed=", notched_warehouse_seed)
 	dungeon._restart(quiet_seed, Dungeon.GalleryMode.SEEDED)
 	await scene_changed
 	dungeon = current_scene
@@ -1142,6 +1151,16 @@ func _check_cache(dungeon: Node, player: EmberPlayer, progress: EmberExploreStat
 	var chest := cache.get_node("RunChest") as EmberRegion
 	var plate := cache.get_node("WeightPlate") as Area3D
 	var crate: RigidBody3D = cache.get_node("CacheCrate")
+	var plate_surface := plate.get_node("Visual") as MeshInstance3D
+	var plate_bounds := plate_surface.get_aabb()
+	var space := plate.get_world_3d().direct_space_state
+	for x in [plate_bounds.position.x, plate_bounds.end.x]:
+		for z in [plate_bounds.position.z, plate_bounds.end.z]:
+			var corner := plate_surface.to_global(Vector3(x, 0, z))
+			var ray := PhysicsRayQueryParameters3D.create(corner + Vector3.UP * 0.2, corner - Vector3.UP * 0.3, 1)
+			var hit := space.intersect_ray(ray)
+			if not _check(not hit.is_empty() and absf(hit.position.y) < 0.01, "solid floor under each plate corner"):
+				return false
 	if not _check(cache.get("diagnostics").is_empty() and not chest.chest_is_accessible(), "warehouse starts locked: %s" % str(cache.get("diagnostics"))):
 		return false
 	chest.activate()
@@ -1187,6 +1206,10 @@ func _check_cache(dungeon: Node, player: EmberPlayer, progress: EmberExploreStat
 		await physics_frame
 	if not _check(not crate.is_carried() and chest.chest_is_accessible()
 			and cache.get("openness") > 0.98, "real crate weight opens the physical grate: crate=%s plate=%s openness=%s carried=%s action=%s hint=%s" % [crate.global_position, plate.global_position, cache.get("openness"), crate.is_carried(), crate.get("crate_action"), player.get("_action_message")]):
+		return false
+	var crate_on_surface := plate_surface.to_local(crate.global_position)
+	crate_on_surface.y = 0.0
+	if not _check(plate_bounds.has_point(crate_on_surface), "the crate lands on the visible part of the plate"):
 		return false
 	if not _check(not player.test_move(from, move_to_cache), "open grate and the plate's crate leave a walkable passage"):
 		return false

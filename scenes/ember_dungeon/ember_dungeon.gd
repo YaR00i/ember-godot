@@ -222,7 +222,9 @@ func _install_rooms() -> void:
 	var side_recipe := _room_types[Layout.STORAGE_SLOT]
 	if side_recipe != null and side_recipe.pressure_cache:
 		var cache := PressureCache.build(map_id, side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT))
-		cache.position = _point(storage.center + storage.cache)
+		# Leave the plate and its approach inside the uncut center of the room.
+		var cache_cell: Vector2i = storage.center + Vector2i(storage.cache.x, -storage.cache_facing)
+		cache.position = _point(cache_cell)
 		cache.rotation.y = 0.0 if storage.cache_facing > 0 else PI
 		props.add_child(cache)
 	elif side_recipe != null:
