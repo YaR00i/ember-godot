@@ -84,7 +84,9 @@ func validation_errors() -> Array[String]:
 	for unit_id in party_unit_ids:
 		if unit_id in enemy_unit_ids:
 			errors.append("Боец %s назначен обеим сторонам." % unit_id)
-	_validate_action("После победы", victory_action_script_id, errors)
+	var victory_plan := EmberActionScript.victory_plan(victory_action_script_id.strip_edges())
+	if not victory_plan.ok:
+		errors.append("После победы: %s" % victory_plan.error)
 	_validate_action("После поражения", defeat_action_script_id, errors)
 	if victory_xp <= 0:
 		errors.append("После победы: укажите положительный XP для всей активной партии.")

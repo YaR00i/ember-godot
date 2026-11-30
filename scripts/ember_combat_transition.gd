@@ -13,7 +13,7 @@ const LIBRARY_CHECK_PREFIX := "--ember-library-check="
 static var _pending_encounter_id := ""
 static var _active_encounter_id := ""
 static var _return_scene_path := ""
-static var _return_action_id := ""
+static var _return_presentation: Array[Dictionary] = []
 static var _return_rewards: Array[Dictionary] = []
 static var _pending_party_snapshot: Dictionary = {}
 static var _active_party_snapshot: Dictionary = {}
@@ -27,6 +27,7 @@ static var _locked_progress: WeakRef
 static var _in_place_host: WeakRef
 static var _save_load_source_scene: Node
 static var last_start_error := ""
+static var last_finish_error := ""
 
 
 static func library_test_requested() -> bool:
@@ -114,6 +115,7 @@ static func change_scene(
 	_return_scene_path = tree.current_scene.scene_file_path
 	_result_applied = false
 	_return_rewards.clear()
+	_return_presentation.clear()
 	_in_place_host = weakref(world_host) if world_host != null else null
 	var error: Error = world_host.begin_in_place(encounter) if world_host != null else tree.change_scene_to_file(COMBAT_SCENE)
 	if error != OK:
@@ -167,6 +169,7 @@ static func finish(
 	progress: EmberExploreState,
 	combat_state: Dictionary = {},
 ) -> Error:
+	last_finish_error = ""
 	if tree == null or outcome not in ["victory", "defeat"]:
 		return ERR_INVALID_DATA
 	if isolated_editor_process_requested(): return ERR_UNAVAILABLE
@@ -180,41 +183,26 @@ static func finish(
 	var encounter := Catalog.definition(_active_encounter_id)
 	if encounter == null:
 		return ERR_INVALID_DATA
+	var host: Node = _in_place_host.get_ref() if _in_place_host != null else null
+	var return_scene: PackedScene
+	if not is_instance_valid(host):
+		var return_path := _return_scene_path
+		if return_path.get_file().get_basename() in EmberMapTransition.RETIRED_MAP_IDS or return_path.is_empty() or not ResourceLoader.exists(return_path):
+			return_path = progress.resume_scene_path() if progress != null else EmberMapTransition.scene_path(EmberMapTransition.DEFAULT_MAP_ID)
+		if return_path.is_empty() or not ResourceLoader.exists(return_path):
+			return ERR_FILE_NOT_FOUND
+		return_scene = ResourceLoader.load(return_path) as PackedScene
+		if return_scene == null or not return_scene.can_instantiate():
+			return ERR_CANT_CREATE
 	# Set this before mutating progress or changing scenes. A double click, Enter
 	# repeat, or a delayed UI signal must never grant the outcome twice.
 	_result_applied = true
-	var flag_id := encounter.flag_for_outcome(outcome).strip_edges()
-	var report := CombatResult.build(encounter, combat_state, outcome)
-	var host: Node = _in_place_host.get_ref() if _in_place_host != null else null
-	if is_instance_valid(host): host.prepare_return(combat_state, outcome == "victory")
-	_return_rewards.clear()
 	if progress != null:
-		progress.apply_combat_result(
-			combat_state,
-			false,
-			int(report.get("xpReward", 0)),
-			outcome == "victory",
-		)
-		if not flag_id.is_empty():
-			progress.set_flag(flag_id, true, false)
-		progress.apply_combat_counters(report.get("counterDeltas", {}), false)
-		# Loot and the victory flag share one save boundary. The return queue only
-		# presents the receipt; closing it or loading immediately cannot lose loot.
-		for raw_step in report.get("lootSteps", []):
-			var item_id := str(raw_step.get("itemId", ""))
-			var before := int(progress.inventory.get(item_id, 0))
-			var granted := progress.grant_item(item_id, int(raw_step.get("count", 1)), false)
-			var added := int(progress.inventory.get(item_id, before)) - before
-			if granted.get("ok", false) and added > 0:
-				_return_rewards.append({
-					"itemId": item_id,
-					"nameRu": str(granted.nameRu),
-					"count": added,
-				})
-		progress.save_autosave()
+		var error := _commit_victory(progress, encounter, host, combat_state)
+		if error != OK:
+			_result_applied = false
+			return error
 		if not is_instance_valid(host): progress.arm_saved_spawn_restore()
-	_return_action_id = encounter.action_for_outcome(outcome).strip_edges()
-	var return_path := _return_scene_path
 	_active_encounter_id = ""
 	_active_party_snapshot = {}
 	_unlock_party()
@@ -225,13 +213,72 @@ static func finish(
 	if is_instance_valid(host):
 		host.call_deferred("finish_in_place")
 		return OK
-	if return_path.get_file().get_basename() in EmberMapTransition.RETIRED_MAP_IDS or return_path.is_empty() or not ResourceLoader.exists(return_path):
-		return_path = progress.resume_scene_path() if progress != null else EmberMapTransition.scene_path(EmberMapTransition.DEFAULT_MAP_ID)
-	if return_path.is_empty() or not ResourceLoader.exists(return_path):
-		_return_action_id = ""
-		_return_rewards.clear()
-		return ERR_FILE_NOT_FOUND
-	return tree.change_scene_to_file(return_path)
+	return tree.change_scene_to_packed(return_scene)
+
+
+static func _commit_victory(progress: EmberExploreState, encounter: EmberEncounterResource, host: Node, combat_state: Dictionary) -> Error:
+	var plan := EmberActionScript.victory_plan(encounter.victory_action_script_id.strip_edges())
+	if not plan.ok:
+		last_finish_error = plan.error
+		return ERR_INVALID_DATA
+	var staged := EmberExploreState.new()
+	staged.adopt_loaded_save(progress)
+	progress.capture_world_items(staged)
+	var result := combat_state.duplicate(true)
+	var in_place := is_instance_valid(host)
+	var projection: Dictionary = host.stage_victory(result, staged) if in_place else {}
+	var report := CombatResult.build(encounter, result, "victory")
+	staged.apply_combat_result(result, false, int(report.get("xpReward", 0)), true)
+	var flag_id := encounter.victory_flag_id.strip_edges()
+	if not flag_id.is_empty():
+		staged.set_flag(flag_id, true, false)
+	staged.apply_combat_counters(report.get("counterDeltas", {}), false)
+
+	var rewards: Array[Dictionary] = []
+	var effects: Array = report.get("lootSteps", []) + plan.effects
+	for step: Dictionary in effects:
+		var item_id := str(step.get("itemId", ""))
+		var before := int(staged.inventory.get(item_id, 0))
+		var applied := staged.apply_action_effect(step)
+		if not applied.ok:
+			last_finish_error = str(applied.get("message", "Не удалось выполнить действие победы: %s" % step.type))
+			staged.free()
+			return ERR_INVALID_DATA
+		if step.type == "give_item":
+			var added := int(staged.inventory.get(item_id, 0)) - before
+			if added > 0:
+				rewards.append({"itemId": item_id, "nameRu": str(applied.nameRu), "count": added})
+
+	# Removing a hero in the authored outcome leaves their physical item on
+	# the final cell rather than attaching it to a hero absent after reload.
+	for id in projection.get("items", {}):
+		var item: Dictionary = projection.items[id]
+		if not str(item.carrier).is_empty() and item.carrier not in staged.active_hero_ids:
+			item.carrier = ""
+			item.position = item.ground
+			var pickup_id := str(result.units[id].worldItemId)
+			if staged.world_items.has(pickup_id):
+				var row: Dictionary = staged.world_items[pickup_id]
+				row.erase("carrierHeroId")
+				row.position = [item.ground.x, item.ground.y, item.ground.z]
+				row.rotation = [item.groundRotation.x, item.groundRotation.y, item.groundRotation.z]
+
+	if not progress.write_victory_autosave(staged, projection.get("position")):
+		last_finish_error = progress.save_block_reason()
+		if last_finish_error.is_empty():
+			last_finish_error = "Не удалось записать результат боя. Выберите «Продолжить», чтобы повторить запись."
+		staged.free()
+		return ERR_FILE_CANT_WRITE
+
+	if in_place:
+		host.prepare_victory_return(result, staged, projection)
+	progress.adopt_loaded_save(staged, null, in_place)
+	staged.free()
+	_return_rewards = rewards
+	_return_presentation.assign(plan.presentation)
+	if progress.persistence_enabled:
+		progress.saved.emit(progress.autosave_path())
+	return OK
 
 
 static func load_save(
@@ -305,14 +352,14 @@ static func abandon_active_encounter() -> void:
 	_pending_strategy_snapshot = []
 	_active_strategy_snapshot = []
 	_return_scene_path = ""
-	_return_action_id = ""
+	_return_presentation.clear()
 	_return_rewards.clear()
 	_result_applied = false
 
 
-static func consume_return_action() -> String:
-	var result := _return_action_id
-	_return_action_id = ""
+static func consume_return_presentation() -> Array[Dictionary]:
+	var result := _return_presentation
+	_return_presentation = []
 	return result
 
 

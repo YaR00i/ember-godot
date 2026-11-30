@@ -91,7 +91,6 @@ func _prepare_world() -> void:
 	tracker.progress_state = progress
 	$CanvasLayer.add_child(tracker)
 	_player.quest_tracker_ui = tracker
-	_interaction_ui.combat_reward_granted.connect(tracker.show_combat_reward)
 	var journal := _player.quest_journal_ui
 	journal.visibility_changed.connect(func(): tracker.visible = not journal.is_open())
 	_resume_combat_return_action()
@@ -300,12 +299,12 @@ func _add_interaction_ui() -> void:
 
 
 func _resume_combat_return_action() -> void:
-	var action_id := EmberCombatTransition.consume_return_action()
+	var steps := EmberCombatTransition.consume_return_presentation()
 	var loot := EmberCombatTransition.consume_return_rewards()
 	if not loot.is_empty():
 		_player.quest_tracker_ui.show_combat_rewards(loot)
-	if not action_id.is_empty():
-		_interaction_ui.call_deferred("activate_script", action_id, true)
+	if not steps.is_empty():
+		_interaction_ui.call_deferred("present_victory", steps)
 
 
 func _add_inventory_ui() -> void:

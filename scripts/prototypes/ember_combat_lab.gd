@@ -3626,8 +3626,9 @@ func _return_from_encounter() -> void:
 	var error := EmberCombatTransition.finish(get_tree(), outcome, progress, _state)
 	if error != OK:
 		_transition_in_progress = false
-		_outcome_label.text = "Не удалось вернуться в исходную локацию"
-		_result_body.text = "Возврат не выполнен (код %d). Результат не будет выдан повторно; проверьте исходную сцену." % error
+		_outcome_label.text = "Не удалось завершить победу"
+		var detail := EmberCombatTransition.last_finish_error
+		_result_body.text = detail if not detail.is_empty() else "Возврат не выполнен (код %d)." % error
 		_set_result_buttons_disabled(false)
 		_fade_in()
 

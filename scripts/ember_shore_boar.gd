@@ -263,13 +263,19 @@ func _walk_patrol_step(map: EmberMapLoader, point: Vector3, speed: float, dt: fl
 	_animate_gait((global_position - previous).slide(Vector3.UP).length() / (dt * _field_scale))
 
 
-func schedule_field_respawn(state: EmberExploreState) -> void:
+func stage_field_respawn(state: EmberExploreState) -> void:
 	if _respawn_key.is_empty():
 		return
 	var delay := float(get_parent().respawn_delay_seconds)
-	_respawn_at_msec = ceili((Time.get_unix_time_from_system() + delay) * 1000.0) if get_parent().field_respawn_enabled else -1
+	var at := ceili((Time.get_unix_time_from_system() + delay) * 1000.0) if get_parent().field_respawn_enabled else -1
+	state.set_flag(_respawn_key, at, false)
+
+
+func apply_field_respawn(state: EmberExploreState) -> void:
+	if _respawn_key.is_empty():
+		return
+	_respawn_at_msec = int(state.flags[_respawn_key])
 	_respawn_loaded = true
-	state.set_flag(_respawn_key, _respawn_at_msec, false)
 	_engaging = false
 	velocity = Vector3.ZERO
 	if _gait != null:

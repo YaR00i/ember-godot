@@ -8,6 +8,8 @@ var _source_scene := ""
 var _source: PackedScene
 var _directory := ""
 var _setup: Dictionary = {}
+var _story_fixture := ""
+var _story_encounter: EmberEncounterResource
 
 
 func _init() -> void:
@@ -41,6 +43,10 @@ func _run() -> void:
 	_source_scene = EmberMapTransition.scene_path(map_id)
 	var fixture_path := _directory.path_join(map_id + ".tscn")
 	var fixture_hash := FileAccess.get_sha256(fixture_path)
+	if "--victory-story" in OS.get_cmdline_user_args() and not _seed_victory_story():
+		printerr("FAIL: victory story fixture requires a disposable project")
+		quit(2)
+		return
 	progress.reset_new_game()
 	progress.set_active_hero_ids(EmberPartyState.HERO_IDS, false)
 	var persistent_mira: Dictionary = progress.party.get("mira", {})
@@ -129,6 +135,19 @@ func _run() -> void:
 			if continue_button == null:
 				errors.append("victory could not return to exploration")
 			else:
+				var first_victory_save: Array[Dictionary] = []
+				var on_save := func(path: String) -> void:
+					if path == progress.autosave_path():
+						var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+						if data is Dictionary:
+							first_victory_save.append(data)
+				progress.saved.connect(on_save)
+				if "--victory-write-failure" in OS.get_cmdline_user_args():
+					if not _check_failed_victory_write(progress, victory_state, errors):
+						for message in errors:
+							printerr("FAIL: ", message)
+						quit(1)
+						return
 				# A repeated UI signal must not start two transitions or apply rewards twice.
 				continue_button.pressed.emit()
 				continue_button.pressed.emit()
@@ -166,11 +185,31 @@ func _run() -> void:
 					errors.append("enemy tag counter lost defeated swamp units")
 				var expected_loot := _reward_totals(expected_report.get("lootRewards", []))
 				var ui := current_scene.find_child("InteractionUI", true, false) as EmberInteractionUi
-				if ui == null or ui.blocks_movement():
+				if ui == null or (_story_fixture.is_empty() and ui.blocks_movement()):
 					errors.append("battle rewards blocked input after return to exploration")
 				var toast := current_scene.find_child("CombatRewardUpdate", true, false) as Control
 				var receipt := _label_texts(toast) if toast != null else ""
 				var granted_coins := 5 + int(expected_loot.get("coin", 0))
+				if first_victory_save.is_empty() or int(first_victory_save[0].inventory.get("coin", 0)) != before_coins + granted_coins:
+					errors.append("the first victory autosave did not contain the authored reward")
+				if first_victory_save.size() != 1:
+					errors.append("victory did not publish exactly one autosave")
+				if not first_victory_save.is_empty():
+					var committed := first_victory_save[0]
+					if not committed.flags.get("colored_crossing_won", false) or int(committed.flags.get("combat_victories", 0)) != 1:
+						errors.append("the first victory autosave did not contain the once-applied victory flags")
+					if int(committed.party.mira.level) != 2 or int(committed.party.mira.xp) != 5:
+						errors.append("the first victory autosave did not contain the once-applied XP")
+				if not _story_fixture.is_empty():
+					if first_victory_save.is_empty() or not first_victory_save[0].flags.get("fixture_victory_story_done", false):
+						errors.append("the first victory autosave did not contain the story flag after the presentation wait")
+					if ui == null or ui.view_state().mode != EmberInteractionUi.MODE_WAIT:
+						errors.append("optional victory presentation did not start")
+					else:
+						ui.close()
+						if not progress.flags.get("fixture_victory_story_done", false):
+							errors.append("closing the presentation lost the already committed story progress")
+				progress.saved.disconnect(on_save)
 				if toast == null or not toast.is_visible_in_tree() or toast.mouse_filter != Control.MOUSE_FILTER_IGNORE:
 					errors.append("the battle reward notification is missing or consumes pointer input")
 				elif not ("Монета +%d" % granted_coins) in receipt or not "Чай цинсинь +1" in receipt:
@@ -186,6 +225,9 @@ func _run() -> void:
 				if not saved.load_autosave() or saved.inventory != progress.inventory:
 					errors.append("victory inventory was not saved before the notification expired")
 				saved.free()
+	if not _story_fixture.is_empty():
+		_story_encounter.victory_action_script_id = "colored_crossing_victory"
+		EmberActionCatalog.delete_native(_story_fixture)
 	EmberCombatTransition.clear_for_test()
 	if not errors.is_empty():
 		printerr("FAIL encounter transition")
@@ -209,6 +251,50 @@ func _run() -> void:
 	print("  party XP/level-up, fallen-at-1 rule and spent inventory return once")
 	print("  fixed and rolled rewards share a click-through notification and survive autosave; repeated Continue grants once")
 	quit(0)
+
+
+func _check_failed_victory_write(progress: EmberExploreState, victory: Dictionary, errors: Array[String]) -> bool:
+	var battle := current_scene
+	var original := progress.storage_root
+	var path := progress.autosave_path()
+	var before := FileAccess.get_file_as_bytes(path)
+	var party := progress.party.duplicate(true)
+	var flags := progress.flags.duplicate(true)
+	var inventory := progress.inventory.duplicate(true)
+	var blocked_root := _directory.path_join("blocked-victory-save-root")
+	var blocker := FileAccess.open(blocked_root, FileAccess.WRITE)
+	if blocker == null:
+		errors.append("could not arrange a real write refusal")
+		return false
+	blocker.store_string("an ordinary file cannot be used as a save directory")
+	blocker.close()
+	progress.storage_root = blocked_root
+	var result := EmberCombatTransition.finish(self, "victory", progress, victory)
+	progress.storage_root = original
+	print("VICTORY_WRITE_REFUSAL result=", result, " same_battle=", current_scene == battle,
+		" previous_bytes_preserved=", FileAccess.get_file_as_bytes(path) == before)
+	if result != ERR_FILE_CANT_WRITE or current_scene != battle or not progress.combat_party_locked:
+		errors.append("failed victory autosave did not leave the encounter available to retry")
+		return false
+	if FileAccess.get_file_as_bytes(path) != before or progress.party != party or progress.flags != flags or progress.inventory != inventory:
+		errors.append("failed victory changed the previous autosave or live progress")
+		return false
+	return true
+
+
+func _seed_victory_story() -> bool:
+	var expected := OS.get_environment("EMBER_VICTORY_TEST_PROJECT").replace("\\", "/").trim_suffix("/")
+	var actual := ProjectSettings.globalize_path("res://").replace("\\", "/").trim_suffix("/")
+	if expected.is_empty() or expected != actual or FileAccess.file_exists("res://.git") or DirAccess.dir_exists_absolute("res://.git"):
+		return false
+	_story_fixture = "fixture_victory_%d" % OS.get_process_id()
+	var steps := [{"type":"wait", "sec":10.0}, {"type":"give_item", "itemId":"coin", "count":5},
+		{"type":"set_flag", "flag":"fixture_victory_story_done", "value":true}]
+	if EmberActionCatalog.write_native({"id": _story_fixture, "steps": steps}) != OK:
+		return false
+	_story_encounter = EmberEncounterCatalog.definition(ENCOUNTER_ID)
+	_story_encounter.victory_action_script_id = _story_fixture
+	return true
 
 
 func _test_active_transition(progress: EmberExploreState, errors: Array[String]) -> void:

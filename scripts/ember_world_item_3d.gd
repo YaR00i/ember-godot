@@ -209,10 +209,12 @@ func restore_progress() -> void:
 	if return_radius > 0.0 and global_position.distance_to(_authored_transform.origin) > return_radius:
 		recover_from_void()
 
-func capture_progress() -> void:
+func capture_progress(target_records: Variant = null) -> void:
 	if combat_suspended:return
-	if progress_state == null or not progress_state.world_items.has(pickup_id): return
-	var row: Dictionary = progress_state.world_items[pickup_id]
+	if progress_state == null: return
+	var records: Dictionary = progress_state.world_items if target_records == null else target_records
+	if not records.has(pickup_id): return
+	var row: Dictionary = records[pickup_id]
 	if int(row.get("count",0)) <= 0 or str(row.get("mapId", map_id)) != map_id: return
 	row.position = Records.packed(global_position)
 	row.rotation = Records.packed(global_rotation)
@@ -636,6 +638,14 @@ func _tick_crate_action(actor: Node3D, dt: float) -> void:
 			crate_action = "recover"
 
 func _sync_carried_pose(actor: Node3D, dt := 0.0) -> void:
+	global_transform = _carried_pose(actor, dt, true)
+
+
+func project_carried_pose(actor: Node3D) -> Transform3D:
+	return _carried_pose(actor, 0.0, false)
+
+
+func _carried_pose(actor: Node3D, dt: float, update_hover: bool) -> Transform3D:
 	var direction := _carry_direction(actor)
 	direction.y = 0.0
 	if direction.is_zero_approx(): direction = Vector3.FORWARD
@@ -658,10 +668,10 @@ func _sync_carried_pose(actor: Node3D, dt := 0.0) -> void:
 		var yaw := atan2(direction.x, direction.z)
 		var magic: bool = actor.uses_crate_magic()
 		if magic:
-			if is_inf(_crate_hover_yaw):
+			var previous_yaw := yaw if is_inf(_crate_hover_yaw) else _crate_hover_yaw
+			yaw = lerp_angle(previous_yaw, yaw, 1.0 - exp(-6.0 * dt))
+			if update_hover:
 				_crate_hover_yaw = yaw
-			_crate_hover_yaw = lerp_angle(_crate_hover_yaw, yaw, 1.0 - exp(-6.0 * dt))
-			yaw = _crate_hover_yaw
 		var travel_basis := Basis(Vector3.UP, yaw)
 		var body_basis := travel_basis.rotated(Vector3.UP, PI) if not magic and _crate_carry_reverse else travel_basis
 		if not magic:
@@ -678,11 +688,10 @@ func _sync_carried_pose(actor: Node3D, dt := 0.0) -> void:
 			"lift": held = _crate_lift_arc(_crate_pose_from, held, direction, half.z if magic else 0.0, actor.crate_motion_weight("lift", crate_action_phase, smoothstep(0.20, 1.0, crate_action_phase)))
 			"place": held = _crate_lift_arc(_crate_place_at, held, direction, half.z if magic else 0.0, 1.0 - actor.crate_motion_weight("place", crate_action_phase, smoothstep(0.0, 1.0, crate_action_phase)))
 			"recover": held = _crate_pose_from.interpolate_with(held, smoothstep(0.0, 1.0, crate_action_phase))
-		global_transform = held
-		return
+		return held
 	var item_scale := global_basis.get_scale()
 	var overhead := head_height + 2.0 * units - _carry_visual_bottom * item_scale.y
-	global_transform = Transform3D(Basis(Vector3.UP, atan2(direction.x,direction.z)).scaled(item_scale), actor.global_position + Vector3.UP * overhead)
+	return Transform3D(Basis(Vector3.UP, atan2(direction.x,direction.z)).scaled(item_scale), actor.global_position + Vector3.UP * overhead)
 
 func _crate_lift_arc(ground: Transform3D, overhead: Transform3D, direction: Vector3, half_depth: float, weight: float) -> Transform3D:
 	var pose := ground.interpolate_with(overhead, weight)

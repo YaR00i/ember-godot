@@ -13,6 +13,7 @@ var fragile: RigidBody3D
 var sturdy: RigidBody3D
 const FRAGILE:="world_item:combat_fragile"
 const STURDY:="world_item:combat_sturdy"
+const DROPPED := "world_item:combat_plate_crate"
 func _init() -> void:
 	setup=Content.prepare(self);run.call_deferred()
 func check(ok: bool,label: String) -> void:
@@ -184,6 +185,176 @@ func check_battle_charger(scene: Node3D) -> void:
 	cold.free()
 
 
+func add_fixture_floor(scene: Node3D) -> void:
+	var floor := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(160, 2, 160)
+	shape.shape = box
+	floor.position = Vector3(-264, 11, 296)
+	floor.add_child(shape)
+	scene.add_child(floor)
+
+
+func add_plate_probe(scene: Node3D, at: Vector3) -> Node3D:
+	var circuit := Circuit.new()
+	circuit.circuit_id = "victory_drop_fixture"
+	var plate := Area3D.new()
+	plate.name = "Plate"
+	plate.collision_layer = 0
+	plate.collision_mask = 4
+	plate.position = at
+	var shape := CollisionShape3D.new()
+	shape.name = "Shape"
+	var box := BoxShape3D.new()
+	box.size = Vector3(12, 8, 12)
+	shape.shape = box
+	shape.position = Vector3.UP * 3
+	plate.add_child(shape)
+	circuit.add_child(plate)
+	var component := Component.new()
+	component.component_id = "pressure"
+	component.label = "Victory pressure plate"
+	component.kind = "plate"
+	component.target_path = NodePath("../Plate")
+	component.required_weight = 0.25
+	component.settle_seconds = 0.0
+	circuit.add_child(component)
+	var latch := Component.new()
+	latch.component_id = "memory"
+	latch.label = "Victory plate latch"
+	latch.kind = "latch"
+	circuit.add_child(latch)
+	circuit.links = [{"from": "pressure", "to": "memory", "port": 0}]
+	scene.add_child(circuit)
+	return circuit
+
+
+func find_item(scene: Node, id: String) -> RigidBody3D:
+	for body: RigidBody3D in get_nodes_in_group("ember_world_item_bodies"):
+		if scene.is_ancestor_of(body) and body.pickup_id == id:
+			return body
+	return null
+
+
+func check_victory_physical_save(scene: Node3D, fixture: PackedScene) -> void:
+	var moved := crate(scene, "combat_sturdy", Vector3(-264, 12.25, 264), false)
+	var dropped := crate(scene, "combat_plate_crate", Vector3(-282, 12.25, 320), false)
+	crate(scene, "combat_fragile", Vector3(-248, 12.25, 320), true)
+	await frames(20)
+	var mira: Node3D = scene._party_followers.combat_world_actors().get("mira")
+	check(is_instance_valid(mira), "fixture has no real Mira follower")
+	if not is_instance_valid(mira):
+		return
+	moved.resume_after_combat(moved.global_position, scene._player)
+	dropped.resume_after_combat(dropped.global_position, mira)
+	var zone := load("res://prefabs/items/shore_boar_zone.tscn").instantiate() as Node3D
+	scene.add_child(zone)
+	zone.get_node("Boar").set_physics_process(false)
+	var cell := Vector2i(3, 0)
+	var plate_center: Vector3 = zone.field_corner + Vector3(cell.x + 0.5, 0.0, cell.y + 0.5) * zone.cell_size
+	var live_plate := add_plate_probe(scene, plate_center)
+	zone.mechanism_circuit_paths.append(zone.get_path_to(live_plate))
+	state.set_flag("shore_shells_delivered", true, false)
+	state.persistence_enabled = true
+	check(state.save_autosave(), "could not seed the pre-battle autosave")
+	await frames(4)
+	var entered: Error = zone.engage("player")
+	check(entered == OK, "physical save fixture could not enter the field: " + zone.last_error)
+	if entered != OK:
+		return
+	var deadline := Time.get_ticks_msec() + 6000
+	while not zone.presentation_complete and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if not zone.presentation_complete:
+		check(false, "physical save fixture had no native encounter HUD")
+		return
+	hud = zone.battle.get_node("CombatHUDLayer/CombatHUD")
+	if hud._deployment_active:
+		check(hud._confirm_deployment(), "physical save fixture could not deploy")
+	var result: Dictionary = hud.state_snapshot()
+	check(result.holds.get("protagonist") == STURDY and result.holds.get("mira") == DROPPED,
+		"entry did not project the two original carriers")
+	if not result.units.has(STURDY) or not result.units.has(DROPPED) or not result.units.has(FRAGILE):
+		check(false, "fixture did not project all three physical objects")
+		return
+	var arena := zone.battle.get_node("Arena") as EmberCombatGrid3DWorld
+	var at := arena.to_global(arena._world_position(cell, 0.06))
+	result.holds = {"mira": STURDY}
+	result.units[DROPPED]["cell"] = cell
+	result.units[FRAGILE].hp = 0
+	result.units.shore_boar.hp = 0
+	Combat.Mechanisms.advance(result, 0.0)
+	var pressure: Dictionary = result.get("mechanisms", {}).get(live_plate.circuit_id, {})
+	check(pressure.get("values", {}).get("pressure", false) and pressure.get("latches", {}).get("memory", false),
+		"dropped crate did not activate the projected plate and its latch")
+	var before := state.world_items.duplicate(true)
+	var previous_save := FileAccess.get_file_as_bytes(state.autosave_path())
+	var storage := state.storage_root
+	var blocked_root: String = setup.directory.path_join("blocked-field-autosave")
+	var blocker := FileAccess.open(blocked_root, FileAccess.WRITE)
+	if blocker == null:
+		check(false, "could not arrange a write refusal for the field victory")
+		return
+	blocker.store_string("not a directory")
+	blocker.close()
+	state.storage_root = blocked_root
+	var refusal := EmberCombatTransition.finish(self, "victory", state, result)
+	state.storage_root = storage
+	check(refusal == ERR_FILE_CANT_WRITE and state.combat_party_locked and zone.battle != null
+		and state.world_items == before and moved.combat_suspended and dropped.combat_suspended
+		and not state.flags.get(live_plate.latch_flag_key("memory"), false)
+		and FileAccess.get_file_as_bytes(state.autosave_path()) == previous_save,
+		"field write refusal changed the battle, live items, plate latch or prior save")
+	check(EmberCombatTransition.finish(self, "victory", state, result) == OK, "physical projection could not commit")
+
+	# Reopen the committed bytes before the deferred return can update any body.
+	var cold := EmberExploreState.new()
+	cold.storage_root = state.storage_root
+	if not cold.load_autosave():
+		check(false, "could not read the first victory autosave")
+		cold.free()
+		return
+	var moved_row: Dictionary = cold.world_items.get("combat_sturdy", {})
+	var dropped_row: Dictionary = cold.world_items.get("combat_plate_crate", {})
+	check(moved_row.get("carrierHeroId") == "mira", "transferred crate kept the original carrier on disk")
+	check(cold.world_items.get("combat_fragile", {}).get("count") == 0, "destroyed authored crate was not recorded on disk")
+	check(cold.flags.get(live_plate.latch_flag_key("memory"), false), "first victory autosave missed the plate latch")
+	check(not dropped_row.has("carrierHeroId") and Item.Records.vector(dropped_row.get("position", [0, 0, 0])).is_equal_approx(at),
+		"dropped crate kept its carrier or lost its target position on disk")
+	await frames(60)
+	check(is_instance_valid(moved) and moved.is_carried() and moved.get("_carrier").get_ref() == mira,
+		"live world did not adopt the new carrier")
+	check(Item.Records.vector(moved_row.get("position", [0, 0, 0])).is_equal_approx(
+		Item.Records.vector(state.world_items.combat_sturdy.position)), "carried crate position differs from the victory save")
+	check(is_instance_valid(dropped) and not dropped.is_carried() and live_plate.get_node("Plate").overlaps_body(dropped)
+		and live_plate.output_active("pressure"),
+		"live dropped crate did not reach the pressure area: " + str(live_plate.diagnostics))
+
+	state.persistence_enabled = false
+	scene.free()
+	state.restore_enabled = true
+	state.adopt_loaded_save(cold)
+	cold.free()
+	var reopened := fixture.instantiate() as Node3D
+	add_fixture_floor(reopened)
+	var cold_plate := add_plate_probe(reopened, plate_center)
+	root.add_child(reopened)
+	current_scene = reopened
+	await frames(60)
+	var cold_moved := find_item(reopened, "combat_sturdy")
+	var cold_dropped := find_item(reopened, "combat_plate_crate")
+	var cold_mira: Node3D = reopened._party_followers.combat_world_actors().get("mira")
+	check(is_instance_valid(cold_moved) and is_instance_valid(cold_mira) and cold_moved.is_carried()
+		and cold_moved.get("_carrier").get_ref() == cold_mira, "cold scene did not restore the new carrier")
+	check(is_instance_valid(cold_dropped) and not cold_dropped.is_carried() and cold_plate.get_node("Plate").overlaps_body(cold_dropped)
+		and cold_plate.output_active("pressure"),
+		"cold scene did not restore the dropped crate on the pressure area: " + str(cold_plate.diagnostics))
+	check(find_item(reopened, "combat_fragile") == null, "cold scene restored a destroyed crate")
+	reopened.queue_free()
+	await process_frame
+
+
 func run() -> void:
 	create_timer(85).timeout.connect(func():push_error("crate combat timeout");quit(2))
 	if setup.refused or setup.error!=OK:quit(2);return
@@ -193,10 +364,19 @@ func run() -> void:
 	check(ResourceSaver.save(packed,"user://crate-properties.scn")==OK,"item scene save failed")
 	var reopened=load("user://crate-properties.scn").instantiate()
 	check(reopened.breakable and reopened.break_impact_speed==42 and reopened.throw_damage==11,"durability settings lost on reopen");reopened.free()
-	state.set_active_hero_ids(["protagonist"],false)
-	var scene=Content.save_map("crate_battle_fixture",setup.directory).instantiate();root.add_child(scene);current_scene=scene
+	var physical_save := "--victory-physical-save" in OS.get_cmdline_user_args()
+	state.set_active_hero_ids(["protagonist", "mira"] if physical_save else ["protagonist"], false)
+	var fixture := Content.save_map("crate_battle_fixture", setup.directory)
+	var scene=fixture.instantiate();root.add_child(scene);current_scene=scene
 	await frames(5);scene._player.set_physics_process(false);scene._party_followers.set_physics_process(false)
-	var floor:=StaticBody3D.new();var shape:=CollisionShape3D.new();shape.shape=BoxShape3D.new();shape.shape.size=Vector3(160,2,160);floor.position=Vector3(-264,11,296);floor.add_child(shape);scene.add_child(floor)
+	add_fixture_floor(scene)
+	if physical_save:
+		await check_victory_physical_save(scene, fixture)
+		state.persistence_enabled = false
+		if errors.is_empty():
+			print("VICTORY PHYSICAL SAVE PASS: transferred carrier, dropped position and live/cold pressure area")
+		quit(0 if errors.is_empty() else 1)
+		return
 	if "--shared-mechanisms" in OS.get_cmdline_user_args():
 		check_multiple_mechanism_inputs()
 		await check_battle_charger(scene)
@@ -282,7 +462,9 @@ func run() -> void:
 	check(is_instance_valid(sturdy) and not sturdy.combat_suspended and sturdy.visible,"surviving physical body did not resume")
 	check(not state.combat_party_locked,"world remained locked")
 	var loaded:=EmberExploreState.new();loaded.storage_root=state.storage_root
-	check(loaded.load_autosave() and loaded.world_items.combat_fragile.count==0 and loaded.world_items.combat_sturdy.count==1,"cold autosave lost item outcome");loaded.free()
+	check(loaded.load_autosave() and loaded.world_items.combat_fragile.count==0 and loaded.world_items.combat_sturdy.count==1,"cold autosave lost item outcome")
+	check(not loaded.world_items.combat_fragile.has("carrierHeroId"), "destroyed crate kept its pre-battle carrier on disk")
+	loaded.free()
 	state.world_items["drop_crate_gate"]=state.world_items.combat_sturdy.duplicate(true)
 	state.apply_combat_result({"units":{"world_item:drop_crate_gate":{"worldItemId":"drop_crate_gate","hp":0}}},false,0,true)
 	check(not state.world_items.has("drop_crate_gate"),"destroyed dynamic drop left a tombstone")

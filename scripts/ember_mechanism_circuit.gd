@@ -389,16 +389,19 @@ func present_battle_projection(result: Dictionary) -> void:
 				child.apply(active, 0.0)
 
 
+func stage_battle_flags(result: Dictionary, state: EmberExploreState) -> void:
+	var flags := {}
+	for id in result.get("latches", {}):
+		flags[latch_flag_key(id)] = result.latches[id]
+	if not flags.is_empty():
+		state.set_flags_batch(flags, false)
+
+
 func accept_battle_projection(result: Dictionary) -> void:
 	if result.is_empty():
 		return
 	timer_remaining = result.timers.duplicate()
 	counter_progress = result.counters.duplicate()
-	var flags := {}
-	for id in result.latches:
-		flags[latch_flag_key(id)] = result.latches[id]
-	if progress_state != null and not flags.is_empty():
-		progress_state.set_flags_batch(flags, false)
 	_battle_entry_open = result.open.duplicate()
 
 

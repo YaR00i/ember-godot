@@ -505,40 +505,72 @@ func _impact_ring(at: Vector3) -> void:
 	tween.tween_property(material,"albedo_color:a",0.0,0.25)
 	tween.chain().tween_callback(ring.queue_free)
 
-func prepare_return(combat_state: Dictionary, victory: bool) -> void:
-	_battle_won = victory
-	if victory:
-		for id in _mechanism_circuits:
-			var circuit: Node = _mechanism_circuits[id]
-			if is_instance_valid(circuit):
-				circuit.accept_battle_projection(combat_state.get("mechanisms", {}).get(id, {}))
+func stage_victory(combat_state: Dictionary, staged: EmberExploreState) -> Dictionary:
+	for id in _mechanism_circuits:
+		var circuit: Node = _mechanism_circuits[id]
+		if is_instance_valid(circuit):
+			circuit.stage_battle_flags(combat_state.get("mechanisms", {}).get(id, {}), staged)
+	var defeated_actors: Array[Node] = []
 	if not respawn_slot_id.is_empty():
 		for entry in _held:
 			var actor: Node = entry.node
-			if not is_instance_valid(actor) or not actor.has_method("schedule_field_respawn"):
+			if not is_instance_valid(actor) or not actor.has_method("stage_field_respawn"):
 				continue
 			var unit_id: Variant = _world_actors.find_key(actor)
 			var defeated: Dictionary = combat_state.get("units", {}).get(unit_id, {}) if unit_id != null else {}
 			if defeated.get("team") == "enemy" and int(defeated.hp) <= 0:
-				actor.schedule_field_respawn(_progress())
-				entry.visible = false
+				actor.stage_field_respawn(staged)
+				defeated_actors.append(actor)
 	var world := get_tree().current_scene
 	var player := world.get("_player") as EmberPlayer
-	var unit: Dictionary = combat_state.get("units", {}).get(player.controlled_hero_id, {})
-	if unit.is_empty(): return
+	var units: Dictionary = combat_state.get("units", {})
+	var unit: Dictionary = units.get(player.controlled_hero_id, {})
 	var arena := battle.get_node("Arena") as EmberCombatGrid3DWorld
-	player.global_position = arena.to_global(arena._world_position(unit.get("cell",Vector2i.ZERO),0.06)) + Vector3.UP * (0.1 * cell_size / 16.0)
-	player.velocity = Vector3.ZERO
-	_item_return.clear()
+	var position := player.global_position
+	if unit.has("cell"):
+		position = arena.to_global(arena._world_position(unit.cell, 0.06)) + Vector3.UP * (0.1 * cell_size / 16.0)
+	var items := {}
 	for id in _world_items:
-		var item: Dictionary=combat_state.get("units",{}).get(id,{})
-		if item.is_empty():continue
-		var carrier:=preload("res://scripts/prototypes/ember_combat_prototype.gd").carrier_id_for(combat_state,id)
-		var at: Vector3=_world_items[id].position
-		if not carrier.is_empty() and _world_actors.has(carrier):at=_world_actors[carrier].global_position
-		elif item.has("cell"):at=arena.to_global(arena._world_position(item.cell,0.06))
-		item["worldItemPosition"]=[at.x,at.y,at.z]
-		_item_return[id]={"position":at,"carrier":carrier}
+		var item: Dictionary = units.get(id, {})
+		if item.is_empty() or int(item.get("hp", 0)) <= 0:
+			continue
+		var holder := EmberCombatPrototype.carrier_id_for(combat_state, id)
+		var holder_cell: Dictionary = units.get(holder, {})
+		var at: Vector3 = _world_items[id].position
+		var cell: Variant = item.get("cell", holder_cell.get("cell"))
+		if cell is Vector2i:
+			at = arena.to_global(arena._world_position(cell, 0.06))
+		var ground := at
+		var body: Node3D = _world_items[id].body
+		var ground_rotation := body.global_rotation
+		var rotation := ground_rotation
+		var actor := _world_actors.get(holder) as Node3D
+		var carrier := holder if holder_cell.get("team") == "hero" and is_instance_valid(actor) else ""
+		if not carrier.is_empty():
+			var pose: Transform3D = body.project_carried_pose(actor)
+			at = pose.origin + (position - player.global_position if actor == player else Vector3.ZERO)
+			rotation = pose.basis.orthonormalized().get_euler()
+		item["worldItemPosition"] = [at.x, at.y, at.z]
+		item["worldItemRotation"] = [rotation.x, rotation.y, rotation.z]
+		item["worldItemCarrierHeroId"] = carrier
+		items[id] = {"position": at, "carrier": carrier, "ground": ground, "groundRotation": ground_rotation}
+	return {"position": position, "items": items, "defeated": defeated_actors}
+
+
+func prepare_victory_return(combat_state: Dictionary, staged: EmberExploreState, projection: Dictionary) -> void:
+	_battle_won = true
+	for id in _mechanism_circuits:
+		var circuit: Node = _mechanism_circuits[id]
+		if is_instance_valid(circuit):
+			circuit.accept_battle_projection(combat_state.get("mechanisms", {}).get(id, {}))
+	for entry in _held:
+		if is_instance_valid(entry.node) and entry.node in projection.defeated:
+			entry.node.apply_field_respawn(staged)
+			entry.visible = false
+	var player := get_tree().current_scene.get("_player") as EmberPlayer
+	player.global_position = projection.position
+	player.velocity = Vector3.ZERO
+	_item_return = projection.items
 
 func finish_in_place() -> void:
 	for circuit: Node in _mechanism_circuits.values():
@@ -555,18 +587,21 @@ func finish_in_place() -> void:
 		entry.node.process_mode = entry.mode
 		if entry.node is Node3D or entry.node is CanvasLayer: entry.node.visible = entry.visible
 	_held.clear()
+	var world := get_tree().current_scene
+	var player := world.get("_player") as EmberPlayer
+	var actors: Dictionary = world.get("_party_followers").combat_world_actors()
+	actors[player.controlled_hero_id] = player
 	for id in _world_items:
 		var entry: Dictionary=_world_items[id]
 		var body: Node3D=entry.body
 		if not is_instance_valid(body) or body.is_queued_for_deletion():continue
 		if int(_progress().world_items.get(body.pickup_id,{}).get("count",0))<=0:continue
 		var returned: Dictionary=_item_return.get(id,{"position":entry.position,"carrier":entry.carrier})
-		body.resume_after_combat(returned.position,_world_actors.get(returned.carrier) as Node3D)
+		body.resume_after_combat(returned.position, actors.get(returned.carrier) as Node3D)
 	_world_items.clear();_item_return.clear()
 	if is_instance_valid(_camera):
 		_camera.make_current()
 		_bind_authored_terrain_camera(_camera)
-	var world := get_tree().current_scene
 	if is_instance_valid(world):
 		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
 	if world.has_method("_resume_combat_return_action"): world._resume_combat_return_action()

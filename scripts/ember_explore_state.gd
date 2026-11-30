@@ -373,6 +373,23 @@ func apply_authored_flag(flag_id: String, value: Variant, autosave := true) -> D
 	return transition
 
 
+func apply_action_effect(step: Dictionary) -> Dictionary:
+	match str(step.get("type", "")):
+		"give_item":
+			return grant_item(str(step.get("itemId", "")), int(step.get("count", 1)), false)
+		"exchange_items":
+			return exchange_items(step.get("costs", {}), step.get("rewards", {}), false)
+		"handover_quest_items":
+			return handover_quest_items(str(step.get("questId", "")), str(step.get("objectiveId", "")), step.get("rewards", {}), false)
+		"set_active_party":
+			return {"ok": set_active_hero_ids(step.get("heroIds", []), false)}
+		"set_flag":
+			var result := apply_authored_flag(str(step.get("flag", "")), step.get("value"), false)
+			result["ok"] = result.get("allowed", false)
+			return result
+	return {"ok": false, "reason": "unsupported_action_effect"}
+
+
 func complete_mechanism_objective(quest_id: String, objective_id: String) -> bool:
 	var objective := QuestCatalog.objective_state(quest_id, objective_id, flags, inventory)
 	if not objective.get("available", false) or str(objective.get("progressMode", "flag")) != "flag":
@@ -942,8 +959,16 @@ func apply_combat_result(
 				if id.begins_with("drop_"):
 					world_items.erase(id);continue
 				row.count=0
+				row.erase("carrierHeroId")
 			elif unit.has("worldItemPosition"):
 				row.position=unit.worldItemPosition
+				if unit.has("worldItemRotation"):
+					row.rotation = unit.worldItemRotation
+				var carrier := str(unit.get("worldItemCarrierHeroId", ""))
+				if carrier.is_empty():
+					row.erase("carrierHeroId")
+				else:
+					row["carrierHeroId"] = carrier
 			if unit.has("worldItemProperties"):
 				row.properties = WorldItems.Parameters.normalize(unit.worldItemProperties)
 			var valid:=WorldItems.normalize({id:row})
@@ -987,6 +1012,20 @@ func save_autosave() -> bool:
 	return true
 
 
+func write_victory_autosave(staged: EmberExploreState, return_position: Variant) -> bool:
+	if not persistence_enabled:
+		return true
+	if _recovery_write_blocked:
+		return false
+	staged._tile_size = _tile_size
+	var position: Vector3 = return_position if return_position is Vector3 else _current_save_position()
+	var payload := staged.capture_save("autosave", staged.active_slot, position)
+	if not _write_payload(autosave_path(), payload):
+		return false
+	staged._remember_saved_payload(payload, false)
+	return true
+
+
 func delete_slot(slot := active_slot) -> Dictionary:
 	var clean_slot := _manual_slot(slot)
 	return _archive_and_remove_saves(
@@ -1013,7 +1052,7 @@ func load_autosave() -> bool:
 	return _load_v2_path(autosave_path(), "autosave", -1)
 
 
-func adopt_loaded_save(source: EmberExploreState, after_scene_change: SceneTree = null) -> void:
+func adopt_loaded_save(source: EmberExploreState, after_scene_change: SceneTree = null, update_world_items_in_place := false) -> void:
 	## Commit a save that was already parsed and normalized by another instance of
 	## this owner. Combat transitions use this as the second phase of loading so a
 	## corrupt save or rejected scene change cannot partially mutate live progress.
@@ -1021,7 +1060,10 @@ func adopt_loaded_save(source: EmberExploreState, after_scene_change: SceneTree 
 		return
 	active_slot = source.active_slot
 	inventory = source.inventory.duplicate(true)
-	world_items = source.world_items.duplicate(true)
+	if update_world_items_in_place:
+		world_items.assign(source.world_items.duplicate(true))
+	else:
+		world_items = source.world_items.duplicate(true)
 	shop_stock = source.shop_stock.duplicate(true)
 	party = source.party.duplicate(true)
 	active_hero_ids = source.active_hero_ids.duplicate()
@@ -1151,17 +1193,18 @@ func restore_location_snapshot(data: Dictionary, leader: String, follow_mode: St
 	set_party_follow_mode(follow_mode)
 
 
-func capture_world_items() -> void:
+func capture_world_items(target: EmberExploreState = null) -> void:
 	if is_inside_tree():
+		var records := world_items if target == null else target.world_items
 		for body in get_tree().get_nodes_in_group("ember_world_item_bodies"):
 			if body.get("progress_state") == self:
-				body.capture_progress()
+				body.capture_progress(records)
 
 
-func capture_save(save_kind := "manual", slot := active_slot) -> Dictionary:
+func capture_save(save_kind := "manual", slot := active_slot, position: Variant = null) -> Dictionary:
 	capture_world_items()
 	_sync_party_from_compatibility()
-	var pos := _current_save_position()
+	var pos: Vector3 = position if position is Vector3 else _current_save_position()
 	var tx := floori(pos.x / _tile_size)
 	var ty := floori(pos.z / _tile_size)
 	var kind := "autosave" if save_kind == "autosave" else "manual"

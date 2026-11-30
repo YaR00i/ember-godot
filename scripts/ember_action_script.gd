@@ -6,12 +6,12 @@ extends RefCounted
 const MAX_DEPTH := 8
 
 
-static func queue_for(ref_id: String) -> Dictionary:
+static func queue_for(ref_id: String, require_complete := false) -> Dictionary:
 	var clean_id := ref_id.strip_edges()
 	if clean_id.is_empty():
 		return {"ok": false, "steps": [], "error": "Пустой scriptId"}
 	var steps: Array[Dictionary] = []
-	var found := _append_ref(clean_id, steps, {}, 0)
+	var found := _append_ref(clean_id, steps, {}, 0, require_complete)
 	return {
 		"ok": found,
 		"steps": steps,
@@ -19,11 +19,54 @@ static func queue_for(ref_id: String) -> Dictionary:
 	}
 
 
+static func victory_plan(ref_id: String) -> Dictionary:
+	var result := {"ok": true, "effects": [], "presentation": []}
+	if ref_id.is_empty():
+		return result
+	var built := queue_for(ref_id, true)
+	if not built.ok:
+		return built
+	for step: Dictionary in built.steps:
+		match str(step.type):
+			"give_item", "set_flag", "set_active_party", "exchange_items", "handover_quest_items":
+				result.effects.append(step)
+			"wait":
+				result.presentation.append(step)
+			"talk":
+				if not _is_presentation_dialogue(str(step.dialogueId)):
+					return {"ok": false, "error": "Диалог победы должен показывать текст без изменения флагов: %s" % step.dialogueId}
+				result.presentation.append(step)
+			_:
+				return {"ok": false, "error": "Действие %s нельзя завершить при сохранении победы." % step.type}
+	return result
+
+
+static func _is_presentation_dialogue(id: String) -> bool:
+	var dialogue := EmberInteractionContent.dialogue_for_id(id)
+	var steps: Variant = dialogue.get("steps")
+	if not steps is Array or steps.is_empty():
+		return false
+	for step in steps:
+		if not step is Dictionary or str(step.get("type", "")) == "set_flag":
+			return false
+		var options: Variant = step.get("options", [])
+		if not options is Array:
+			return false
+		for option in options:
+			if not option is Dictionary:
+				return false
+			var flags: Variant = option.get("setFlags", {})
+			if not flags is Dictionary or not flags.is_empty():
+				return false
+	return true
+
+
 static func _append_ref(
 	ref_id: String,
 	result: Array[Dictionary],
 	visiting: Dictionary,
 	depth: int,
+	require_complete: bool,
 ) -> bool:
 	if depth > MAX_DEPTH or visiting.has(ref_id):
 		return false
@@ -36,21 +79,25 @@ static func _append_ref(
 	var data: Dictionary = resolved.get("data", {})
 	var raw_steps: Variant = data.get("steps", [])
 	if typeof(raw_steps) != TYPE_ARRAY:
-		return true
+		return not require_complete
 	var nested_visiting := visiting.duplicate()
 	nested_visiting[ref_id] = true
 	for raw_step in raw_steps:
 		if typeof(raw_step) != TYPE_DICTIONARY:
+			if require_complete:
+				return false
 			continue
 		var step: Dictionary = raw_step
 		if str(step.get("type", "")) == "run_script":
 			var nested_id := str(step.get("scriptId", "")).strip_edges()
-			if not nested_id.is_empty():
-				_append_ref(nested_id, result, nested_visiting, depth + 1)
+			if not _append_ref(nested_id, result, nested_visiting, depth + 1, require_complete) and require_complete:
+				return false
 			continue
 		var normalized := _normalize_step(step)
 		if not normalized.is_empty():
 			result.append(normalized)
+		elif require_complete:
+			return false
 	return true
 
 

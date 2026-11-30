@@ -1,7 +1,6 @@
 class_name EmberInteractionUi
 extends Control
 signal dialogue_closed(completed: bool)
-signal combat_reward_granted(item: Dictionary)
 ## One runtime owner for talk/shop presentation. Reads JOI content through
 ## EmberInteractionContent; EmberExploreState owns inventory and persistence.
 
@@ -30,7 +29,6 @@ var _shop_feedback := ""
 var _script_queue: Array[Dictionary] = []
 var _script_active := false
 var _script_mutated := false
-var _notify_combat_rewards := false
 var _source_interact: EmberInteract
 var _source_is_primary := false
 var _wait_serial := 0
@@ -96,9 +94,9 @@ func activate(area: EmberInteract) -> String:
 	return ""
 
 
-func activate_script(script_id: String, notify_combat_rewards := false) -> String:
+func activate_script(script_id: String) -> String:
 	_clear_source_interact()
-	return _start_script(script_id, notify_combat_rewards)
+	return _start_script(script_id)
 
 
 func activate_dialogue(dialogue_id: String) -> String:
@@ -121,15 +119,18 @@ func set_conversation_session(session: EmberDialogueSession) -> void:
 	_dialogue = session
 
 
-func _start_script(script_id: String, notify_combat_rewards := false) -> String:
+func _start_script(script_id: String) -> String:
 	var built := EmberActionScript.queue_for(script_id)
 	if not bool(built.get("ok", false)):
 		return str(built.get("error", "Сценарий не найден"))
-	var steps: Array[Dictionary] = []
-	for raw_step in built.get("steps", []):
-		if typeof(raw_step) == TYPE_DICTIONARY:
-			steps.append((raw_step as Dictionary).duplicate(true))
-	_notify_combat_rewards = notify_combat_rewards
+	return _start_steps(built.steps)
+
+
+func present_victory(steps: Array[Dictionary]) -> String:
+	return _start_steps(steps)
+
+
+func _start_steps(steps: Array[Dictionary]) -> String:
 	_script_queue.clear()
 	_wait_serial += 1
 	_wait_seconds = 0.0
@@ -223,7 +224,6 @@ func close() -> void:
 	_script_queue.clear()
 	_script_active = false
 	_script_mutated = false
-	_notify_combat_rewards = false
 	_shop.clear()
 	visible = false
 	_clear_source_interact()
@@ -289,19 +289,10 @@ func _advance_script_queue() -> String:
 					continue
 				var item_id := str(step.get("itemId", ""))
 				var before := int(economy_state.inventory.get(item_id, 0))
-				var granted := economy_state.grant_item(
-					item_id,
-					int(step.get("count", 1)),
-					false,
-				)
+				var granted := economy_state.apply_action_effect(step)
 				if bool(granted.get("ok", false)):
 					_script_mutated = true
 					var after := int(economy_state.inventory.get(item_id, before))
-					if _notify_combat_rewards:
-						if after > before:
-							granted["count"] = after - before
-							combat_reward_granted.emit(granted)
-						continue
 					_show_item_reward(granted, before, after)
 					return ""
 				else:
@@ -309,7 +300,7 @@ func _advance_script_queue() -> String:
 			"exchange_items", "handover_quest_items":
 				var exchange := {"ok": false, "reason": "missing_state"}
 				if economy_state != null:
-					exchange = economy_state.handover_quest_items(str(step.get("questId", "")), str(step.get("objectiveId", "")), step.get("rewards", {}), false) if str(step.get("type", "")) == "handover_quest_items" else economy_state.exchange_items(step.get("costs", {}), step.get("rewards", {}), false)
+					exchange = economy_state.apply_action_effect(step)
 				if not exchange.ok:
 					_script_queue.clear()
 					_source_is_primary = false
@@ -321,7 +312,7 @@ func _advance_script_queue() -> String:
 					return ""
 				_script_mutated = true
 			"set_active_party":
-				if economy_state == null or not economy_state.set_active_hero_ids(step.get("heroIds", []), false):
+				if economy_state == null or not economy_state.apply_action_effect(step).ok:
 					_script_queue.clear()
 					_source_is_primary = false
 					_show_notice("Сейчас нельзя изменить состав отряда.")
@@ -329,11 +320,7 @@ func _advance_script_queue() -> String:
 				_script_mutated = true
 			"set_flag":
 				if economy_state:
-					var transition := economy_state.apply_authored_flag(
-						str(step.get("flag", "")),
-						step.get("value", null),
-						false,
-					)
+					var transition := economy_state.apply_action_effect(step)
 					if bool(transition.get("changed", false)):
 						_script_mutated = true
 					elif not bool(transition.get("allowed", true)):
