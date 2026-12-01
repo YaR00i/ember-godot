@@ -249,21 +249,38 @@ func set_mira_outfit(value: bool) -> void:
 	if is_instance_valid(party_followers):
 		party_followers.refresh_hero_models()
 
-func _sync_hoshi_visual() -> void:
-	if controlled_hero_id == "mira":
+func _ensure_hero_visual(hero_id: String) -> Node3D:
+	if hero_id == "mira":
 		_ensure_mira_visual()
-		_hoshi_visual = _mira_visual
-	elif controlled_hero_id == PartyState.LEADER_ID:
+		return _mira_visual
+	if hero_id == PartyState.LEADER_ID:
 		_ensure_kai_visual()
-		_hoshi_visual = _kai_visual
-	else:
-		if not _other_hero_visuals.has(controlled_hero_id):
-			var model := HoshiVisual.party_avatar(controlled_hero_id)
-			_other_hero_visuals[controlled_hero_id] = _make_hoshi_visual(controlled_hero_id, null, false, model, controlled_hero_id) if model != null else null
-		_hoshi_visual = _other_hero_visuals[controlled_hero_id]
+		return _kai_visual
+	if not _other_hero_visuals.has(hero_id):
+		var model := HoshiVisual.party_avatar(hero_id)
+		_other_hero_visuals[hero_id] = _make_hoshi_visual(hero_id, null, false, model, hero_id) if model != null else null
+	return _other_hero_visuals[hero_id]
+
+
+## The controller and companions have different animation/interaction bindings.
+## Prepare the controller's existing per-hero instances when the roster is ready.
+func prepare_party_visuals(hero_ids: Array[String]) -> void:
+	for hero_id in hero_ids:
+		if hero_id == controlled_hero_id:
+			continue
+		var visual := _ensure_hero_visual(hero_id)
+		if is_instance_valid(visual) and visual.visible:
+			visual.hide()
+			visual.set_process(false)
+
+
+func _sync_hoshi_visual() -> void:
+	_hoshi_visual = _ensure_hero_visual(controlled_hero_id)
 	for visual: Node3D in [_kai_visual, _mira_visual] + _other_hero_visuals.values():
 		if is_instance_valid(visual):
 			visual.visible = visual == _hoshi_visual
+			if visual.visible:
+				visual.set_process(true)
 	boost_modifier_key = KEY_CTRL if controlled_hero_id == "mira" and is_instance_valid(_hoshi_visual) else KEY_NONE
 	var active := is_instance_valid(_hoshi_visual)
 	get_node("Viz").visible = not active

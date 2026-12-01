@@ -4,6 +4,7 @@ extends SceneTree
 
 const Followers := preload("res://scripts/ember_party_followers.gd")
 const HeroScale := preload("res://scripts/ember_exploration_hero_scale.gd")
+const HeroVisual := preload("res://scripts/ember_hoshi_visual.gd")
 const Fixture = preload("res://tools/fixtures/ember_party_test_fixture.gd")
 var _setup: Dictionary
 
@@ -54,6 +55,16 @@ func _run_and_quit() -> void:
 			errors.append("persistent four-person party did not project three companions")
 		if str(initial.get("activeHeroId", "")) != "protagonist":
 			errors.append("new exploration did not start with the protagonist as leader")
+		var mira_controller := player.get_node_or_null("MiraVisual") as HeroVisual
+		var mira_companion := followers.get_node_or_null("PartyFollower_mira/HeroVisual") as HeroVisual
+		var kai_companion := followers.get_node_or_null("PartyFollower_protagonist/HeroVisual") as HeroVisual
+		if ResourceLoader.exists(HeroVisual.AVATAR_PATH) and ResourceLoader.exists(HeroVisual.MOTION_PATH):
+			if mira_controller == null or mira_companion == null or mira_controller.visible:
+				errors.append("Mira's two role visuals were not prepared before the first leader switch")
+			elif mira_controller.skeleton == mira_companion.skeleton or mira_controller.motion == mira_companion.motion:
+				errors.append("Mira's role visuals share a live skeleton or motion player")
+			if HeroVisual.kai_avatar() != null and kai_companion == null:
+				errors.append("Kai's companion visual was not prepared while he led the party")
 		for hero_id in ["mira", "orik", "sena"]:
 			var follower := followers.get_node_or_null("PartyFollower_%s" % hero_id)
 			var label := follower.get_node_or_null("Status") as Label3D if follower != null else null
@@ -103,6 +114,10 @@ func _run_and_quit() -> void:
 		sandbox.call("_input", tab_event)
 		if player.global_position != to or followers.get_node("PartyFollower_protagonist").global_position != from:
 			errors.append("Tab did not take over Mira at her position and leave Kai in place")
+		if mira_controller != null and player._hoshi_visual != mira_controller:
+			errors.append("Tab replaced Mira's prepared controller visual")
+		if kai_companion != null and followers.get_node_or_null("PartyFollower_protagonist/HeroVisual") != kai_companion:
+			errors.append("Tab replaced Kai's prepared companion visual")
 		await process_frame
 		var protagonist_follower := followers.get_node_or_null("PartyFollower_protagonist") as Node3D
 		var mira_follower := followers.get_node_or_null("PartyFollower_mira") as Node3D

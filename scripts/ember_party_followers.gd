@@ -839,6 +839,9 @@ func _sync_active_roster() -> void:
 func refresh_hero_models() -> void:
 	if not is_instance_valid(leader) or not leader.has_method("mira_outfit_selected"):
 		return
+	var roster := progress_state.active_hero_ids if progress_state != null else PartyState.HERO_IDS
+	if leader is EmberPlayer:
+		(leader as EmberPlayer).prepare_party_visuals(roster)
 	for hero_id: String in _visuals:
 		var follower := _visuals.get(hero_id) as Node3D
 		if follower == null:
@@ -851,7 +854,7 @@ func refresh_hero_models() -> void:
 			follower.remove_child(model)
 			model.queue_free()
 			model = null
-		if eligible and follower.visible and model == null:
+		if eligible and hero_id in roster and model == null:
 			model = HeroVisual.new()
 			model.name = "HeroVisual"
 			model.set_meta("mira_outfit", outfit)

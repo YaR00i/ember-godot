@@ -10,7 +10,12 @@ static var _fits := {}
 
 static func adapt(stock: AnimationLibrary, base_scene: PackedScene, target_scene: PackedScene, rig: Skeleton3D, path: NodePath) -> AnimationLibrary:
 	if base_scene == target_scene: return stock
-	var key := [stock.get_instance_id(), base_scene.get_instance_id(), target_scene.get_instance_id(), path]
+	# A PackedScene may be reloaded for every visual. Retargeting depends on
+	# the destination rest rig, so those reloads can reuse the retargeted clips.
+	var target_rest := []
+	for bone in rig.get_bone_count():
+		target_rest.append([rig.get_bone_name(bone), rig.get_bone_parent(bone), rig.get_bone_rest(bone)])
+	var key := [stock.get_instance_id(), base_scene.get_instance_id(), target_scene.resource_path, path, target_rest]
 	if _adapted.has(key): return _adapted[key]
 	var model := base_scene.instantiate()
 	var source := Review.skeleton_in(model)
