@@ -281,7 +281,7 @@ func _sync_hoshi_visual() -> void:
 			visual.visible = visual == _hoshi_visual
 			if visual.visible:
 				visual.set_process(true)
-	boost_modifier_key = KEY_CTRL if controlled_hero_id == "mira" and is_instance_valid(_hoshi_visual) else KEY_NONE
+	boost_modifier_key = KEY_CTRL if controlled_hero_id in ["protagonist", "mira"] and is_instance_valid(_hoshi_visual) else KEY_NONE
 	var active := is_instance_valid(_hoshi_visual)
 	get_node("Viz").visible = not active
 	get_node("Facing").visible = not active

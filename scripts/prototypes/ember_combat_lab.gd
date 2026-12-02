@@ -163,10 +163,16 @@ var entry_transition_active := false
 var _staff_action_playing := false
 
 func _exit_tree() -> void:
-	if _staff_action_playing:
-		var visual := in_place_context.get("miraStaffVisual") as Node3D
-		if is_instance_valid(visual):
-			visual.end_battle_staff_strike()
+	release_world_presentation()
+
+
+func release_world_presentation() -> void:
+	var visual := in_place_context.get("miraStaffVisual") as Node3D
+	if is_instance_valid(visual):
+		visual.end_battle_staff_strike()
+	_staff_action_playing = false
+
+
 signal presentation_ready
 
 func _ready() -> void:
@@ -1165,6 +1171,7 @@ func _build_fade_overlay() -> void:
 
 
 func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -> void:
+	release_world_presentation()
 	_last_enemy_decision = ""
 	_canceling_lift = false
 	_lift_menu_ready = false
@@ -3127,10 +3134,8 @@ func _confirm_action() -> void:
 			_external_3d_world.show_mira_staff_impact(resolved, _state)
 			while is_instance_valid(staff_visual) and staff_visual.staff_action_active():
 				await get_tree().process_frame
-			if is_instance_valid(staff_visual):
-				staff_visual.end_battle_staff_strike()
+		release_world_presentation()
 		entry_transition_active = false
-		_staff_action_playing = false
 	if not played_staff:
 		_queue_world_animation(_state, resolved)
 		_state = committed

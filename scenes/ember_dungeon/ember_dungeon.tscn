@@ -26,7 +26,6 @@ ssao_intensity = 1.3
 script = ExtResource("1")
 map_id = "ember_dungeon"
 starting_controlled_hero = "mira"
-camera_test_keys = false
 recovery_floor_y = -2.0
 battle_room_types = Array[ExtResource("8_type")]([ExtResource("3_guard"), ExtResource("4_gallery"), ExtResource("6_dam"), ExtResource("9_beetle"), ExtResource("10_boar")])
 side_room_types = Array[ExtResource("8_type")]([ExtResource("5_warehouse"), ExtResource("7_quiet")])

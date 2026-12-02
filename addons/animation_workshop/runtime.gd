@@ -48,6 +48,13 @@ var equipment_bound:=false
 var available_equipment:PackedStringArray=PackedStringArray()
 var handoff_angle_deg:=0.0
 
+
+func _enter_tree() -> void:
+	# Prewarming can configure a detached rig. Its socket becomes world-space
+	# only after the prepared visual is attached to the scene.
+	_update_item.call_deferred()
+
+
 func configure(source:AnimationLibrary,root:Node3D,initial_action: StringName = &"")->String:
 	var error:=Profile.validate(source,get_skeleton())
 	if not error.is_empty():return error
@@ -848,9 +855,13 @@ func _palm_frame(bone: int, fitted: Transform3D, row: Array) -> Transform3D:
 
 
 func _update_item()->void:
-	var sk:=get_skeleton()
+	var sk := get_skeleton()
+	if not is_instance_valid(sk) or not sk.is_inside_tree() or not is_instance_valid(actor_root) or not actor_root.is_inside_tree():
+		return
 	for id in mounts:
 		var mount:Dictionary=mounts[id];var node:Node3D=mount.node
+		if not is_instance_valid(node) or not node.is_inside_tree():
+			continue
 		var game_id:String=profile.items[id].get("equipment_item","")
 		var carry: Dictionary = profile.get("loadout", {})
 		var accessory: bool = carry.has(id) and carry[id].get("visible", true)

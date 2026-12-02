@@ -598,6 +598,8 @@ func finish_in_place() -> void:
 	_entry_retry_at = Time.get_ticks_msec() + 1200
 	_bindings_ready = false
 	_arena = null
+	if is_instance_valid(_hud):
+		_hud.release_world_presentation()
 	if is_instance_valid(battle): battle.queue_free()
 	battle = null
 	for entry in _held:

@@ -2913,14 +2913,17 @@ func staff_contact_time() -> float:
 func begin_battle_staff_strike(direction: Vector3) -> bool:
 	if _battle_staff or not has_trial_staff():
 		return false
+	if not has_shared_staff():
+		if staff_strike_active():
+			motion.stop()
+		if staff_action_active() and not _staff_ready:
+			_staff_overlay_time = -1.0
+	if not begin_staff_action(direction, true):
+		return false
 	_battle_previous_process_mode = process_mode
 	_battle_staff = true
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	if staff_strike_active():
-		motion.stop()
-	if staff_action_active() and not _staff_ready:
-		_staff_overlay_time = -1.0
-	return begin_staff_action(direction, true)
+	return true
 
 func battle_staff_at_contact() -> bool:
 	if has_shared_staff(): return _spell_released or (not _strike_after_staff_draw and not staff_action_active())
@@ -2932,6 +2935,14 @@ func end_battle_staff_strike() -> void:
 	if not _battle_staff:
 		return
 	_battle_staff = false
+	_strike_after_staff_draw = false
+	if has_shared_staff():
+		animation_runtime.cancel()
+	else:
+		_staff_overlay_time = -1.0
+		if staff_strike_active():
+			motion.stop()
+			current_motion = ""
 	process_mode = _battle_previous_process_mode
 
 signal spell_released(origin: Vector3, direction: Vector3)
