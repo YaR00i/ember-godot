@@ -345,6 +345,7 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 	_selected_target = target
 	_target_cell = cell
 	_secondary_cell = secondary
+	var mobility: bool = preview.get("intentMode") == "mobility"
 	for child in get_children():
 		var button := child as Button
 		if button == null:
@@ -353,12 +354,12 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 		var border := _cell_color(at).lightened(0.28)
 		var suffix := ""
 		if at in preview.get("castCells", []):
-			border = Color("728fbf")
+			border = Color("b798ff") if mobility else Color("728fbf")
 		if at in preview.get("movementCells", []):
 			border = Color("82e6a3")
 		elif _move_mode and at in preview.get("iceMoveCells", []):
 			border = Color("78c6f5")
-		if at in preview.get("validTargetCells", []) or Grid.occupant_id(_state, at) in preview.get("validTargetIds", []):
+		if at in preview.get("directTargetCells", preview.get("validTargetCells", [])) or Grid.occupant_id(_state, at) in preview.get("validTargetIds", []):
 			border = Color("cfad55")
 		if at in preview.get("footprint", []):
 			border = Color("f4d06f")
@@ -369,6 +370,9 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 			var fallback := bool(preview.get("approachFallbackDefend", false))
 			border = Color("b5a5ff") if fallback else Color("79d8a3")
 			suffix = "\nСТОП" if _move_mode else ("\n◆ ЗАЩИТА · СТОП" if fallback else "\nДЕЙСТВИЕ · СТОП")
+		if at == preview.get("specialDestination", Combat.INVALID_CELL):
+			border = Color("b798ff")
+			suffix = "\nПРИЗЕМЛЕНИЕ"
 		if at == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 			border = Color("f04455")
 		button.text = str(button.get_meta("base_text")) + suffix

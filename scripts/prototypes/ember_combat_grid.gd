@@ -701,25 +701,21 @@ static func action_plan_context(state: Dictionary, action_id: String, destinatio
 			"iceMoveCells": movement.get("iceEntries", {}).keys(),
 		}
 	var action := Combat.command_definition(state, action_id)
-	var origins: Array = (movement.get("costs", {}) as Dictionary).keys()
-	if destination != Combat.INVALID_CELL and (fixed_destination or destination != origin):
-		origins = [destination] if destination in origins else []
-	elif not supports_auto_approach(state, action_id):
-		origins = [origin]
+	var cast_origin := destination if (movement.get("costs", {}) as Dictionary).has(destination) else origin
 	var envelope: Array[Vector2i] = []
 	var grid: Dictionary = state.get("grid", {})
 	for y in int(grid.get("height", 0)):
 		for x in int(grid.get("width", 0)):
 			var cell := Vector2i(x, y)
-			for cast_origin in origins:
-				if Terrain.command_distance(state, action, cast_origin, cell) <= int(action.get("range", 0)) and (action_id == Combat.HELD_THROW_COMMAND or Combat.Area.aim_is_visible(state, action, cast_origin, cell)):
-					envelope.append(cell)
-					break
+			if Terrain.command_distance(state, action, cast_origin, cell) <= int(action.get("range", 0)) \
+					and (action_id == Combat.HELD_THROW_COMMAND or Combat.Area.aim_is_visible(state, action, cast_origin, cell)):
+				envelope.append(cell)
 	return {
 		"stateHash": hash(state), "actionId": action_id, "destination": destination, "fixedDestination": fixed_destination,
 		"movementField": movement,
 		"movementCells": (movement.get("costs", {}) as Dictionary).keys(),
 		"castCells": envelope,
+		"castOrigin": cast_origin,
 		"eligibleIds": Combat.eligible_target_ids(state, action_id),
 		"eligibleCells": Combat.eligible_target_cells(state, action_id),
 	}

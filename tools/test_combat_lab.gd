@@ -214,9 +214,9 @@ func _run_and_quit() -> void:
 				str(hud.get("_browsed_command_id")) != "douse"
 				or not str(hud.get("_selected_action")).is_empty()
 				or bool(hud.get("_radial_targeting"))
-				or str(world.get("_selected_action")) != "douse"
+				or not str(world.get("_selected_action")).is_empty()
 			):
-				errors.append("focus did not stay in safe command browsing while projecting Douse range")
+				errors.append("focus must keep the field neutral until the action is selected")
 			staged_douse.pressed.emit()
 			await process_frame
 			if (
@@ -240,9 +240,9 @@ func _run_and_quit() -> void:
 				or not drawer.visible
 				or restored_focus == null
 				or restored_focus.name != "CombatCommand_douse"
-				or str(world.get("_selected_action")) != "douse"
+				or not str(world.get("_selected_action")).is_empty()
 			):
-				errors.append("Cancel did not clear targeting and restore the source command with safe field preview")
+				errors.append("Cancel did not restore the source command and clear the field preview")
 			var cancel_drawer := InputEventAction.new()
 			cancel_drawer.action = "ui_cancel"
 			cancel_drawer.pressed = true
@@ -292,14 +292,19 @@ func _run_and_quit() -> void:
 		or "MP: 6" not in ability_info.text
 	):
 		errors.append("pair hover description does not explain its partner, radius and cost: " + ability_info.text)
+	if lab.find_child("CombatPairPartnerBadge_mira", true, false) != null:
+		errors.append("browsing a pair action overlays the neutral field")
+	hud.call("_select_action", "duo_pulse")
+	await process_frame
 	var pair_badge := lab.find_child("CombatPairPartnerBadge_mira", true, false) as Label3D
 	if (
 		pair_badge == null
 		or "СВЯЗКА · Мира" not in pair_badge.text
 		or "В РАДИУСЕ · 2/3" not in pair_badge.text
-		or lab.find_child("CombatPairRange_0_1", true, false) == null
+		or lab.find_child("CombatPairRange_0_1", true, false) != null
 	):
-		errors.append("3D pair context does not identify the partner and visible radius: " + (pair_badge.text if pair_badge != null else "<missing>"))
+		errors.append("3D pair context needs one partner badge with distance: " + (pair_badge.text if pair_badge != null else "<missing>"))
+	await hud.call("_cancel_radial_targeting")
 	var in_range_pair_state := pair_state.duplicate(true)
 	var distant_pair_state := in_range_pair_state.duplicate(true)
 	var distant_units: Dictionary = distant_pair_state.get("units", {})
@@ -325,10 +330,9 @@ func _run_and_quit() -> void:
 		or not wet_pair_button.disabled
 		or "Мира вне радиуса: 9/3 клеток" not in wet_pair_button.text
 		or "ВНЕ РАДИУСА" not in ability_info.text
-		or pair_badge == null
-		or "ВНЕ РАДИУСА · 9/3" not in pair_badge.text
+		or pair_badge != null
 	):
-		errors.append("out-of-range partner is not explained consistently by HUD and 3D field (row=%s; help=%s; badge=%s)" % [
+		errors.append("out-of-range partner needs a HUD explanation and a clear field (row=%s; help=%s; badge=%s)" % [
 			wet_pair_button.text if wet_pair_button != null else "<missing>",
 			ability_info.text if ability_info != null else "<missing>",
 			pair_badge.text if pair_badge != null else "<missing>",
@@ -739,9 +743,12 @@ func _run_and_quit() -> void:
 	hud.call("_refresh")
 	hud.set("_browsed_command_id", "earth_wall")
 	var menu_preview := hud.call("_public_field_preview", "earth_wall") as Dictionary
-	if menu_preview.get("movementCells", []).is_empty() or menu_preview.get("castCells", []).is_empty() or menu_preview.get("validTargetCells", []).is_empty():
-		errors.append("menu hover does not expose movement, cast envelope and filtered cells")
+	if menu_preview.get("intentMode") != "neutral" or menu_preview.has("movementCells") or menu_preview.has("castCells"):
+		errors.append("menu hover published a movement or targeting layer")
 	hud.call("_select_action", "earth_wall")
+	var range_preview := hud.call("_public_field_preview", "earth_wall") as Dictionary
+	if range_preview.get("castCells", []).is_empty() or range_preview.get("validTargetCells", []).is_empty() or range_preview.has("movementCells"):
+		errors.append("selected cell action did not expose a distinct cast range")
 	hud.call("_on_grid_cell_hovered", Vector2i(1, 2))
 	var cell_a := (hud.get("_action_plan") as Dictionary).duplicate(true)
 	hud.call("_on_grid_cell_hovered", Vector2i(2, 2))

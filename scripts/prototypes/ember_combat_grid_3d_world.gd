@@ -1898,7 +1898,7 @@ func _add_overlays() -> void:
 	var active := Combat.unit_definition(_state, active_id)
 	var preview := {} if _presentation_busy else _preview
 	var reachable: Array = preview.get("movementCells", [])
-	if not _presentation_busy and (_move_mode or not _selected_action.is_empty()) and not preview.has("movementCells"):
+	if not _presentation_busy and _move_mode and not preview.has("movementCells"):
 		reachable = Grid.reachable_cells(_state, active_id)
 	var ice_entries: Array = preview.get("iceMoveCells", [])
 	var show_walkable: bool = (
@@ -1910,7 +1910,13 @@ func _add_overlays() -> void:
 	var valid_target_cells: Array[Vector2i] = []
 	if not _presentation_busy:
 		valid_targets = _valid_targets_from_staged_state()
-		valid_target_cells = _valid_target_cells_from_staged_state()
+		if preview.has("directTargetCells"):
+			valid_target_cells.assign(preview.directTargetCells)
+		else:
+			valid_target_cells = _valid_target_cells_from_staged_state()
+	var mobility: bool = preview.get("intentMode") == "mobility"
+	var special_stop: Vector2i = preview.get("specialDestination", Combat.INVALID_CELL)
+	var has_aim := Grid.is_inside(_state, preview.get("applicationCell", Combat.INVALID_CELL))
 	var approach_destination: Vector2i = preview.get(
 		"approachDestination", Combat.INVALID_CELL
 	)
@@ -1936,7 +1942,10 @@ func _add_overlays() -> void:
 		for x in int((_state.get("grid", {}) as Dictionary).get("width", Grid.WIDTH)):
 			var cell := Vector2i(x, y)
 			var color := Color.TRANSPARENT
-			if cell == approach_destination:
+			if cell == special_stop:
+				color = Color("a889f6")
+				color.a = 0.62
+			elif cell == approach_destination:
 				color = (
 					Color(0.66, 0.58, 1.0, 0.66)
 					if approach_fallback
@@ -1951,7 +1960,7 @@ func _add_overlays() -> void:
 				color = Color(0.58, 0.86, 1.0, 0.52)
 			elif not _presentation_busy and cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
 				color = Color(1.0, 0.78, 0.25, 0.56)
-			elif (_move_mode or not _selected_action.is_empty()) and cell in reachable and not Grid.is_focus_cell(_state, cell):
+			elif _move_mode and cell in reachable and not Grid.is_focus_cell(_state, cell):
 				color = walkable_color if show_walkable else Color(0.35, 0.95, 0.57, 0.36)
 			elif _move_mode and cell in ice_entries:
 				color = Color(0.32, 0.75, 1.0, 0.32)
@@ -1961,17 +1970,11 @@ func _add_overlays() -> void:
 					if cell == _secondary_cell
 					else Color(1.0, 0.72, 0.20, 0.34)
 				)
-			elif cell in valid_target_cells:
-				color = (
-					Color(0.88, 0.70, 0.26, 0.70)
-					if cell == _target_cell
-					else Color(0.72, 0.57, 0.25, 0.30)
-				)
-			if color.a <= 0.0 and cell in preview.get("castCells", []):
-				color = Color(0.45, 0.61, 0.90, 0.14)
-			if color.a > 0.0 and EffectRules.burning_surface(Grid.cell_definition(_state, cell).get("tags", [])):
-				color = Color(1.0, 0.28, 0.08, 0.62)
-			if cell in preview.get("footprint", []):
+			elif cell == _target_cell and cell in valid_target_cells and not mobility:
+				color = Color(0.88, 0.70, 0.26, 0.70)
+			if color.a <= 0.0 and (mobility or not has_aim) and cell in preview.get("castCells", []):
+				color = Color(0.58, 0.43, 0.91, 0.29) if mobility else Color(0.39, 0.63, 0.95, 0.22)
+			if cell in preview.get("footprint", []) and not mobility:
 				color = Color(0.95, 0.69, 0.28, 0.42)
 				match reactions.get(cell, ""):
 					"thaw", "soak", "quench_oil", "quench_leaves":
@@ -1983,7 +1986,7 @@ func _add_overlays() -> void:
 			if cell == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 				color = Color(0.95, 0.22, 0.28, 0.50)
 			var occupant := _display_occupant(cell)
-			if not occupant.is_empty() and occupant in valid_targets:
+			if not occupant.is_empty() and occupant == _selected_target and occupant in valid_targets:
 				color = Color(1.0, 0.80, 0.36, 0.38) if cell not in approach_path and cell != approach_destination else color
 			var shows_surface := false
 			if existing_world_surface and _is_changed_cell(cell):
@@ -1998,6 +2001,8 @@ func _add_overlays() -> void:
 				_add_overlay(cell, color)
 	if approach_destination != Combat.INVALID_CELL and Grid.is_inside(_state, approach_destination):
 		_add_approach_stop_marker(approach_destination, approach_fallback)
+	if Grid.is_inside(_state, special_stop):
+		_add_approach_stop_marker(special_stop, false, true)
 	_refresh_action_markers(approach_path, valid_targets)
 	if surface_grid != null: surface_grid.commit_cells()
 
@@ -2017,10 +2022,15 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		_add_preview_segment(markers, _world_position(path[index - 1], 0.16),
 			_world_position(path[index], 0.16), route_color, 0.028)
 	var target_color := Color("ffd87a") if _preview.get("ok", true) else Color("ff6f80")
+	var special_stop: Vector2i = _preview.get("specialDestination", Combat.INVALID_CELL)
+	if Grid.is_inside(_state, special_stop):
+		target_color = Color("b798ff")
 	var reaction_targets: Array = _preview.get("elementalIntent", {}).get("targets", [])
 	for raw_id in _unit_roots:
 		var unit_id := str(raw_id)
 		var selected := unit_id == _selected_target
+		if not _selected_target.is_empty() and not selected and unit_id not in reaction_targets:
+			continue
 		if not selected and unit_id not in valid_targets and unit_id not in reaction_targets:
 			continue
 		var root := _unit_roots[unit_id] as Node3D
@@ -2035,7 +2045,7 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		ring.mesh = torus
 		markers.add_child(ring)
 		ring.global_position = root.to_global(Vector3.DOWN * 0.27)
-	var application: Vector2i = _preview.get("effectCell", Combat.INVALID_CELL)
+	var application: Vector2i = special_stop if Grid.is_inside(_state, special_stop) else _preview.get("effectCell", Combat.INVALID_CELL)
 	var attack_from: Vector2i = _preview.get("approachAttackPosition", Combat.INVALID_CELL)
 	if _move_mode or not _preview.get("ok", false) or not Grid.is_inside(_state, attack_from) or not Grid.is_inside(_state, application) or attack_from == application:
 		return
@@ -2083,20 +2093,11 @@ func _refresh_pair_context() -> void:
 	var context := Combat.duo_partner_context(pair_state, _pair_context_action)
 	if context.is_empty():
 		return
-	var actor := Combat.unit_definition(pair_state, str(context.get("actorId", "")))
 	var partner_id := str(context.get("partnerId", ""))
 	var partner := Combat.unit_definition(pair_state, partner_id)
-	if actor.is_empty() or partner.is_empty() or not actor.has("cell") or not partner.has("cell"):
+	if not partner.has("cell"):
 		return
-	var actor_cell: Vector2i = actor.get("cell", Vector2i.ZERO)
 	var partner_cell: Vector2i = partner.get("cell", Vector2i.ZERO)
-	var radius := int(context.get("range", 0))
-	var grid := pair_state.get("grid", {}) as Dictionary
-	for y in int(grid.get("height", Grid.HEIGHT)):
-		for x in int(grid.get("width", Grid.WIDTH)):
-			var cell := Vector2i(x, y)
-			if Terrain.action_distance(pair_state, actor_cell, cell) <= radius:
-				_add_pair_range_overlay(cell)
 	var alive := int(partner.get("hp", 0)) > 0
 	var in_range := bool(context.get("inRange", false))
 	var has_mp := int(partner.get("mp", 0)) >= int(
@@ -2168,17 +2169,6 @@ func _reset_pair_outlines() -> void:
 		outline.material_override = _outline_material(team_color)
 
 
-func _add_pair_range_overlay(cell: Vector2i) -> void:
-	var instance := MeshInstance3D.new()
-	instance.name = "CombatPairRange_%s" % Grid.cell_key(cell).replace(":", "_")
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(CELL_SIZE * 0.72, CELL_SIZE * 0.72)
-	plane.material = _material(Color(0.38, 0.88, 0.76, 0.18), true, true)
-	instance.mesh = plane
-	instance.position = _world_position(cell, TILE_HEIGHT * 0.72)
-	_pair_context_root.add_child(instance)
-
-
 func _pair_badge_text(
 	context: Dictionary,
 	partner: Dictionary,
@@ -2239,8 +2229,8 @@ func _add_threat_label(parent: Node3D, cell: Vector2i, text: String, color: Colo
 	parent.add_child(hint)
 
 
-func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool) -> void:
-	var color := Color("b5a5ff") if fallback_defend else Color("79d8a3")
+func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool, special := false) -> void:
+	var color := Color("b798ff") if special else Color("b5a5ff") if fallback_defend else Color("79d8a3")
 	var ring := _overlay_root.get_node_or_null("CombatApproachStopRing") as MeshInstance3D
 	if ring == null:
 		ring = MeshInstance3D.new()
@@ -2263,8 +2253,10 @@ func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool) -> void:
 	label.visible = true
 	var stop_text := "СТОП %s" % Grid.cell_label(cell)
 	label.text = stop_text if _move_mode else ("%s · %s" % [
-		"◆ ЗАЩИТА" if fallback_defend else "ДЕЙСТВИЕ", stop_text,
+		"ЗАЩИТА" if fallback_defend else "ПОДХОД", stop_text,
 	])
+	if special:
+		label.text = "ПРИЗЕМЛЕНИЕ %s" % Grid.cell_label(cell)
 	label.position = _world_position(cell, 1.28)
 	label.font_size = 30
 	label.outline_size = 8
