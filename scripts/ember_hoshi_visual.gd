@@ -92,6 +92,8 @@ var _exploration_visual_yaw := 0.0
 var _exploration_step_debug := false
 var _combat_pose_mode := Node.PROCESS_MODE_INHERIT
 var _combat_idle: Animation
+var _ground_sole_rig: Skeleton3D
+var _ground_soles: Array[Dictionary] = []
 var _combat_attack := &""
 var _combat_rate := 1.0
 var _back_weapon_socket: Marker3D
@@ -516,6 +518,8 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 					filtered.remove_track(track)
 			if filtered != clip: selected_library.add_animation(id,filtered)
 	_grounded_stock.clear()
+	if _combat_idle != null:
+		_grounded_stock[&"battle/idle"] = _combat_idle
 	for id in StockLocomotion.GROUNDED:
 		if selected_library.has_animation(id) and stock.has_animation(id) and selected_library.get_animation(id) == stock.get_animation(id):
 			_grounded_stock[id] = stock.get_animation(id)
@@ -763,15 +767,42 @@ func _fit_grounded_stock() -> void:
 		var rigs := visual.find_children("*", "Skeleton3D", true, false)
 		if rigs.size() == 1: rig = rigs[0]
 	var rig_path := motion.get_node(motion.root_node).get_path_to(skeleton)
-	var fitted := StockLocomotion.fit(avatar, skeleton, rig, _grounded_stock, rig_path, -_avatar_base_y, _outline_model_path + "|" + _act_path, _act_revision)
+	var fit := StockLocomotion.fit(avatar, skeleton, rig, _grounded_stock, rig_path, -_avatar_base_y, _outline_model_path + "|" + _act_path, _act_revision)
+	var fitted: Dictionary = fit.clips
+	_bind_ground_soles(rig, fit.soles)
 	var library := motion.get_animation_library("")
 	var current := motion.assigned_animation
 	var playing := motion.is_playing()
 	var time := motion.current_animation_position if playing else 0.0
-	for id in _grounded_stock: library.add_animation(id, fitted.get(id, _grounded_stock[id]))
-	if playing and library.has_animation(current):
+	for id in _grounded_stock:
+		var clip: Animation = fitted.get(id, _grounded_stock[id])
+		if id == &"battle/idle":
+			_combat_idle = clip
+			if motion.has_animation_library(&"battle"):
+				motion.get_animation_library(&"battle").add_animation(&"idle", clip)
+		else:
+			library.add_animation(id, clip)
+	if playing and motion.has_animation(current):
 		motion.play(current)
 		motion.seek(time, true)
+
+
+func _bind_ground_soles(rig: Skeleton3D, points: Dictionary) -> void:
+	_ground_sole_rig = rig
+	_ground_soles = [{}, {}]
+	for side in 2:
+		var prefix := "J_Bip_L_" if side == 0 else "J_Bip_R_"
+		for suffix in ["Foot", "ToeBase"]:
+			var name := prefix + String(suffix)
+			var bone := rig.find_bone(name)
+			var driver_bone := skeleton.find_bone(name)
+			if driver_bone >= 0 and points.has(bone):
+				var extrema := PackedVector3Array()
+				for sample: Array in points[bone].values():
+					var point: Vector3 = sample[1]
+					if not extrema.has(point):
+						extrema.append(point)
+				_ground_soles[side][driver_bone] = extrema
 
 func can_edit_character_outline() -> bool:
 	return not _outline_model_path.is_empty() and not _outline_passes.is_empty()
@@ -2061,7 +2092,10 @@ func _plan_stop_stance(travel: Vector3) -> bool:
 
 
 func _gait_ground(at: Vector3) -> Dictionary:
-	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * unit * 0.4, at - Vector3.UP * unit * 0.6, 1, [actor.get_rid()])
+	var excluded: Array[RID] = []
+	if actor is CollisionObject3D:
+		excluded.append(actor.get_rid())
+	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * unit * 0.4, at - Vector3.UP * unit * 0.6, 1, excluded)
 	var hit := actor.get_world_3d().direct_space_state.intersect_ray(ray)
 	var stair := hit.get("collider") as StairFlight
 	if stair != null:
@@ -3004,6 +3038,32 @@ func _release_exploration_pose() -> void:
 		_step_debug_label.hide()
 
 
+func _support_combat_feet() -> void:
+	if not is_instance_valid(_ground_sole_rig) or _gait_leg_ik.is_empty() or _ground_soles.size() != 2:
+		return
+	# ACT publishes the displayed rig after modifiers. Use the same on-demand
+	# mapping as weapon sockets here, before this frame's ground IK runs.
+	var visible_pose: Callable = skeleton.get_meta("workshop_socket_pose", Callable()) if _ground_sole_rig != skeleton else Callable()
+	for side in 2:
+		var lift := 0.0
+		for bone: int in _ground_soles[side]:
+			var bone_pose: Transform3D = visible_pose.call(bone) if visible_pose.is_valid() \
+				else skeleton.global_transform * skeleton.get_bone_global_pose(bone)
+			for point: Vector3 in _ground_soles[side][bone]:
+				var sole: Vector3 = bone_pose * point
+				var floor_hit := _gait_ground(sole)
+				if not floor_hit.is_empty() and floor_hit.normal.y >= 0.70:
+					lift = maxf(lift, floor_hit.position.y - sole.y)
+		var adjust := minf(lift, unit * 0.24)
+		var foot := skeleton.global_transform * skeleton.get_bone_global_pose(_gait_foot_bones[side])
+		var weight := 1.0 if adjust > unit * 0.002 else 0.0
+		_gait_leg_ik[side].influence = weight
+		_stance_rotations[side * 2].influence = weight
+		if _gait_leg_ik[side].influence > 0.0:
+			_gait_ankles[side].global_position = foot.origin + Vector3.UP * adjust
+			_gait_ankles[side].global_basis = foot.basis.orthonormalized()
+
+
 func _restore_interaction_bone_offsets() -> void:
 	for hand in _wall_hands:
 		for finger: int in hand.finger_base:
@@ -3043,6 +3103,7 @@ func play_combat_clip(clip: StringName, world_speed := 0.0) -> void:
 	current_motion = String(chosen)
 	motion.play(chosen, 0.12)
 	motion.advance(0.0)
+	_support_combat_feet()
 
 
 func face_combat_direction(direction: Vector3) -> void:
@@ -3527,6 +3588,7 @@ func _process(dt:float)->void:
 		if legacy_staff:
 			_apply_staff_overlay()
 			_stage_staff_palm()
+		_support_combat_feet()
 		if skeleton.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL:
 			skeleton.advance(minf(dt, 0.1))
 		return

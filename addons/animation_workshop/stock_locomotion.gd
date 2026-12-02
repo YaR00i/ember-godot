@@ -76,7 +76,7 @@ static func fit(avatar: Node3D, driver: Skeleton3D, visible_rig: Skeleton3D, sou
 	var ids := []
 	for id in source: ids.append(source[id].get_instance_id())
 	var key := [identity, ids]
-	if _fits.has(key) and _fits[key].revision == revision: return _fits[key].clips
+	if _fits.has(key) and _fits[key].revision == revision: return _fits[key]
 	var points := sole_points(avatar, visible_rig)
 	var clips := {}
 	if not points.is_empty():
@@ -85,10 +85,15 @@ static func fit(avatar: Node3D, driver: Skeleton3D, visible_rig: Skeleton3D, sou
 		while cursor != avatar:
 			frame = cursor.transform * frame
 			cursor = cursor.get_parent_node_3d()
+		var fitted_sources := {}
 		for id in source:
-			clips[id] = _fit_clip(source[id], driver, visible_rig, points, frame, floor_y, path, id in [&"run", &"jog"])
-	_fits[key] = {"revision":revision, "clips":clips}
-	return clips
+			var airborne: bool = id in [&"run", &"jog"]
+			var clip_key := [source[id].get_instance_id(), airborne]
+			if not fitted_sources.has(clip_key):
+				fitted_sources[clip_key] = _fit_clip(source[id], driver, visible_rig, points, frame, floor_y, path, airborne)
+			clips[id] = fitted_sources[clip_key]
+	_fits[key] = {"revision": revision, "clips": clips, "soles": points}
+	return _fits[key]
 
 static func _fit_clip(clip: Animation, driver: Skeleton3D, target: Skeleton3D, points: Dictionary, frame: Transform3D, floor_y: float, path: NodePath, running: bool) -> Animation:
 	var hip := target.find_bone("J_Bip_C_Hips")
