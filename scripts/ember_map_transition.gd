@@ -52,6 +52,7 @@ const TEST_ARRIVALS := {
 static var _test_destinations := {}
 static var test_world_light := EmberLights.MAP_LIGHT
 static var _dungeon_return := {}
+static var _dungeon_return_leader_map := ""
 
 static var _pending_map_id := ""
 static var _pending_region_id := ""
@@ -215,45 +216,88 @@ static func has_dungeon_return(tree: SceneTree) -> bool:
 
 
 static func _visit_dungeon(tree: SceneTree, progress: EmberExploreState) -> Error:
+	return int(start_dungeon(tree, progress).get("code", ERR_UNAVAILABLE))
+
+
+static func start_dungeon(
+	tree: SceneTree, progress: EmberExploreState, seed := 0, replace := false, continue_saved := false,
+) -> Dictionary:
 	if tree == null or tree.current_scene == null or not progress.can_interrupt_companion_hold():
-		return ERR_BUSY
-	if tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID):
-		return tree.reload_current_scene()
+		return {"code": ERR_BUSY, "message": "Сейчас нельзя сменить карту. Заверши действие спутника."}
+	if progress.combat_party_locked or tree.current_scene.scene_file_path == scene_path(DUNGEON_MAP_ID):
+		return {"code": ERR_BUSY, "message": "Текущий забег уже открыт."}
+	var slot := progress.read_dungeon_run()
+	if not continue_saved and slot.present and not replace:
+		return {"code": ERR_ALREADY_IN_USE, "message": "В слоте уже есть забег."}
+	var saved: Dictionary = slot.get("data", {}) if continue_saved else {}
+	if continue_saved and saved.is_empty():
+		return {"code": ERR_INVALID_DATA, "message": slot.get("error", "Сохранённого забега нет.")}
+	var packed := load(scene_path(DUNGEON_MAP_ID)) as PackedScene
+	if packed == null or not packed.can_instantiate():
+		return {"code": ERR_CANT_CREATE, "message": "Карта подземелья недоступна."}
+	var dungeon := packed.instantiate()
+	var diagnostic: String = dungeon.prepare_dungeon(progress, seed, saved)
+	if not diagnostic.is_empty():
+		dungeon.free()
+		return {"code": ERR_INVALID_DATA, "message": diagnostic}
+	var story := progress.capture_save()
 	var resume := {
 		"path": tree.current_scene.scene_file_path,
-		"save": progress.capture_save(),
+		"save": story,
 		"leader": progress.exploration_leader_id,
 		"followMode": progress.party_follow_mode,
 		"testing": test_mode(progress),
 		"persistence": progress.persistence_enabled,
 		"restore": progress.restore_enabled,
+		"origin": saved.origin if continue_saved else _location_from(story),
 	}
 	# Disable the outgoing scene's autosave before requesting its removal.
 	enable_test_mode(progress)
-	var error := tree.change_scene_to_file(scene_path(DUNGEON_MAP_ID))
+	_dungeon_return = resume
+	var error := tree.change_scene_to_node(dungeon)
 	if error != OK:
+		_dungeon_return = {}
+		dungeon.free()
 		if not resume.testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
 		progress.persistence_enabled = resume.persistence
 		progress.restore_enabled = resume.restore
-		return error
+		return {"code": error, "message": "Не удалось открыть подземелье."}
 	_clear_pending()
-	_dungeon_return = resume
-	return OK
+	return {"code": OK}
+
+
+static func _location_from(data: Dictionary) -> Dictionary:
+	return {
+		"mapId": data.mapId, "tile": data.tile.duplicate(), "x": data.x, "y": data.y, "elev": data.elev,
+	}
+
+
+static func dungeon_origin(tree: SceneTree) -> Dictionary:
+	return _dungeon_return.origin.duplicate(true) if has_dungeon_return(tree) else {}
 
 
 static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, next_map_id := "") -> Error:
 	if progress == null or progress.combat_party_locked or not has_dungeon_return(tree):
 		return ERR_UNAVAILABLE
 	var resume := _dungeon_return
-	var original: bool = next_map_id.is_empty() or next_map_id == resume.save.mapId
-	var path: String = resume.path if original else scene_path(next_map_id)
+	var origin: Dictionary = resume.origin
+	var original: bool = next_map_id.is_empty() or next_map_id == origin.mapId
+	var path := scene_path(next_map_id)
+	if original:
+		var destination := saved_destination(origin.mapId)
+		path = str(resume.path) if origin.mapId == resume.save.mapId and origin.mapId not in RETIRED_MAP_IDS else scene_path(destination.map_id)
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return ERR_FILE_NOT_FOUND
 	var error := tree.change_scene_to_file(path)
 	if error != OK:
 		return error
 	_dungeon_return = {}
 	_clear_pending()
-	progress.restore_location_snapshot(resume.save, resume.leader, resume.followMode, original)
+	var story: Dictionary = resume.save
+	if original:
+		story.merge(origin, true)
+	progress.restore_location_snapshot(story, resume.leader, resume.followMode, original)
 	if original:
 		if not resume.testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
@@ -261,12 +305,20 @@ static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, ne
 		# The old map consumes exactly one restored spawn even if it was itself
 		# a test location with subsequent save restoration disabled.
 		progress.restore_enabled = true
+		_dungeon_return_leader_map = saved_destination(origin.mapId).map_id
 		tree.scene_changed.connect(func() -> void: progress.restore_enabled = resume.restore, CONNECT_ONE_SHOT)
 	else:
 		enable_test_mode(progress)
 		var destination: Array = TEST_ARRIVALS.get(next_map_id, [next_map_id, ""])
 		prepare(destination[0], destination[1])
 	return OK
+
+
+static func consume_dungeon_return_leader(map_id: String) -> bool:
+	if _dungeon_return_leader_map.is_empty() or map_id != _dungeon_return_leader_map:
+		return false
+	_dungeon_return_leader_map = ""
+	return true
 
 
 static func consume_cargo(map_id: String) -> Array[Dictionary]:
@@ -313,6 +365,7 @@ static func clear_for_test() -> void:
 
 
 static func _clear_pending() -> void:
+	_dungeon_return_leader_map = ""
 	_pending_map_id = ""
 	_pending_region_id = ""
 	_pending_cargo.clear(); _cargo_map_id = ""

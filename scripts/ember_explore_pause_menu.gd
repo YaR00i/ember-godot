@@ -34,6 +34,17 @@ var _return_from_dungeon_button: Button
 var _restart_test_button: Button
 var _dungeon_leave_confirmation: ConfirmationDialog
 var _dungeon_leave_destination := ""
+var _visit_button: Button
+var _dungeon_actions: VBoxContainer
+var _dungeon_note: Label
+var _dungeon_seed: LineEdit
+var _dungeon_continue: Button
+var _dungeon_save: Button
+var _dungeon_restart: Button
+var _dungeon_discard: Button
+var _dungeon_replace_confirmation: ConfirmationDialog
+var _dungeon_discard_confirmation: ConfirmationDialog
+var _dungeon_start_seed := 0
 
 
 func _ready() -> void:
@@ -198,6 +209,12 @@ func _finish_delete(result: Dictionary, success_message: String) -> void:
 
 
 func _quit_game() -> void:
+	if _in_dungeon() and EmberMapTransition.has_dungeon_return(get_tree()):
+		if not get_tree().current_scene.save_run_checkpoint():
+			_feedback.text = "Не удалось записать забег. Игра остаётся открытой."
+			return
+		get_tree().quit()
+		return
 	var state := _progress()
 	if state != null:
 		state.save_autosave()
@@ -480,6 +497,7 @@ func _build_location_test(content: VBoxContainer) -> void:
 	row.add_child(_test_destinations)
 	_test_destinations.add_item("Выбери локацию")
 	var visit := Button.new()
+	_visit_button = visit
 	visit.name = "ExploreVisitTestLocation"
 	visit.text = "Перейти"
 	visit.disabled = true
@@ -490,18 +508,23 @@ func _build_location_test(content: VBoxContainer) -> void:
 	row.add_child(visit)
 	_return_from_dungeon_button = Button.new()
 	_return_from_dungeon_button.name = "ExploreReturnFromDungeon"
-	_return_from_dungeon_button.text = "Выйти из забега"
+	_return_from_dungeon_button.text = "Сохранить и выйти"
 	_return_from_dungeon_button.hide()
 	_return_from_dungeon_button.pressed.connect(_confirm_dungeon_leave)
 	_test_panel.add_child(_return_from_dungeon_button)
 	_dungeon_leave_confirmation = ConfirmationDialog.new()
 	_dungeon_leave_confirmation.name = "ExploreDungeonLeaveConfirmation"
 	_dungeon_leave_confirmation.title = "Выйти из забега?"
-	_dungeon_leave_confirmation.dialog_text = "Ты вернёшься на исходную карту. Прогресс тестового забега будет сброшен."
-	_dungeon_leave_confirmation.ok_button_text = "Выйти"
+	_dungeon_leave_confirmation.dialog_text = "Записать текущий прогресс забега и покинуть подземелье?"
+	_dungeon_leave_confirmation.ok_button_text = "Сохранить и выйти"
 	_dungeon_leave_confirmation.cancel_button_text = "Остаться"
 	_dungeon_leave_confirmation.confirmed.connect(_return_from_dungeon)
+	_dungeon_leave_confirmation.add_button("Выйти без записи", false, "leave_without_saving")
+	_dungeon_leave_confirmation.custom_action.connect(func(action: StringName) -> void:
+		if action == &"leave_without_saving":
+			_leave_dungeon_without_saving())
 	add_child(_dungeon_leave_confirmation)
+	_build_dungeon_actions()
 	var compare := CheckButton.new()
 	compare.text = "Камера сравнения из общего пресета"
 	compare.button_pressed = EmberFollowCamera.comparison_enabled
@@ -545,12 +568,146 @@ func _build_location_test(content: VBoxContainer) -> void:
 	confirmation.confirmed.connect(_restart_test_session)
 
 func _refresh_location_test_note() -> void:
+	var in_dungeon := _in_dungeon()
 	var selected := _test_destinations.selected
-	var dungeon := map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
-	if selected > 0:
-		dungeon = dungeon or _test_destinations.get_item_metadata(selected) == EmberMapTransition.DUNGEON_MAP_ID
-	_test_note.text = "Прогресс забега действует до выхода из подземелья." if dungeon \
-		else "После перехода сохранения отключены до выхода из игры."
+	var dungeon_selected: bool = selected > 0 and _test_destinations.get_item_metadata(selected) == EmberMapTransition.DUNGEON_MAP_ID
+	_visit_button.text = ("Перезапустить забег" if in_dungeon else "Новый забег") if dungeon_selected else "Перейти"
+	_test_note.text = "" if in_dungeon or dungeon_selected else "После перехода сохранения отключены до выхода из игры."
+	_test_note.visible = not _test_note.text.is_empty()
+	_dungeon_actions.visible = in_dungeon or dungeon_selected
+	if not _dungeon_actions.visible:
+		return
+	var slot := _progress().read_dungeon_run()
+	_dungeon_continue.visible = not in_dungeon
+	_dungeon_continue.disabled = not slot.present
+	_dungeon_save.visible = in_dungeon
+	_dungeon_restart.visible = in_dungeon
+	_dungeon_discard.disabled = not slot.present
+	var state := "В слоте нет забега."
+	if slot.present:
+		state = str(slot.get("error", "Сохранённый сид %s." % str(slot.get("data", {}).get("seed", "—"))))
+	_dungeon_note.text = state + "\nВо время боя сохранение недоступно. После закрытия игры загрузится последняя безопасная точка."
+
+
+func _in_dungeon() -> bool:
+	return map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
+
+
+func _build_dungeon_actions() -> void:
+	_dungeon_actions = VBoxContainer.new()
+	_dungeon_actions.name = "ExploreDungeonActions"
+	_test_panel.add_child(_dungeon_actions)
+	_dungeon_actions.hide()
+	_dungeon_note = Label.new()
+	_dungeon_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dungeon_actions.add_child(_dungeon_note)
+	_dungeon_continue = _dungeon_button("ExploreDungeonContinue", "Продолжить сохранённый забег", _continue_dungeon)
+	var seed_row := HBoxContainer.new()
+	_dungeon_actions.add_child(seed_row)
+	_dungeon_seed = LineEdit.new()
+	_dungeon_seed.name = "ExploreDungeonSeed"
+	_dungeon_seed.max_length = 10
+	_dungeon_seed.placeholder_text = "Сид"
+	_dungeon_seed.custom_minimum_size.x = 135
+	_dungeon_seed.text_submitted.connect(func(_value: String) -> void: _start_dungeon_seed())
+	seed_row.add_child(_dungeon_seed)
+	var seed_button := Button.new()
+	seed_button.name = "ExploreDungeonStartSeed"
+	seed_button.text = "Запустить по сиду"
+	seed_button.pressed.connect(_start_dungeon_seed)
+	seed_row.add_child(seed_button)
+	_dungeon_save = _dungeon_button("ExploreDungeonSave", "Сохранить забег", _save_dungeon)
+	_dungeon_restart = _dungeon_button("ExploreDungeonRestart", "Перезапустить текущий забег", _restart_dungeon)
+	_dungeon_discard_confirmation = _dungeon_confirm("ExploreDungeonDiscardConfirm", "Отказаться от забега?",
+		"Сохранённый забег будет убран из активного слота. Сюжетный прогресс сохранится.", "Отказаться", _discard_dungeon)
+	_dungeon_discard = _dungeon_button("ExploreDungeonDiscard", "Отказаться от сохранённого забега",
+		func() -> void: _dungeon_discard_confirmation.popup_centered())
+	_dungeon_replace_confirmation = _dungeon_confirm("ExploreDungeonReplaceConfirm", "Начать новый забег?",
+		"Новый забег заменит запись в отдельном слоте подземелья.", "Начать новый", _start_replacement_dungeon)
+
+
+func _dungeon_button(id: String, caption: String, callback: Callable) -> Button:
+	var button := Button.new()
+	button.name = id
+	button.text = caption
+	button.pressed.connect(callback)
+	_dungeon_actions.add_child(button)
+	return button
+
+
+func _dungeon_confirm(id: String, title: String, description: String, caption: String, callback: Callable) -> ConfirmationDialog:
+	var dialog := ConfirmationDialog.new()
+	dialog.name = id
+	dialog.title = title
+	dialog.dialog_text = description
+	dialog.ok_button_text = caption
+	dialog.cancel_button_text = "Отмена"
+	dialog.confirmed.connect(callback)
+	add_child(dialog)
+	return dialog
+
+
+func _start_dungeon_seed() -> void:
+	var value := _dungeon_seed.text.strip_edges()
+	if not value.is_valid_int() or int(value) < 1 or int(value) > 2147483647:
+		_feedback.text = "Сид должен быть числом от 1 до 2147483647."
+		return
+	_request_dungeon_start(int(value))
+
+
+func _request_dungeon_start(seed: int) -> void:
+	if _in_dungeon():
+		if seed > 0:
+			get_tree().current_scene.request_run_restart(seed)
+		else:
+			_restart_dungeon()
+		return
+	_dungeon_start_seed = seed
+	if _progress().read_dungeon_run().present:
+		_dungeon_replace_confirmation.popup_centered()
+	else:
+		_open_dungeon(seed, false, false)
+
+
+func _start_replacement_dungeon() -> void:
+	_open_dungeon(_dungeon_start_seed, true, false)
+
+
+func _continue_dungeon() -> void:
+	_open_dungeon(0, false, true)
+
+
+func _open_dungeon(seed: int, replace: bool, resume: bool) -> void:
+	var tree := get_tree()
+	var result := EmberMapTransition.start_dungeon(tree, _progress(), seed, replace, resume)
+	if result.code == OK:
+		tree.paused = false
+	else:
+		_feedback.text = str(result.message)
+
+
+func _save_dungeon() -> void:
+	_feedback.text = "Забег сохранён." if get_tree().current_scene.save_run_checkpoint() \
+		else "Не удалось записать безопасную точку. Предыдущая запись сохранена."
+	_refresh_location_test_note()
+
+
+func _restart_dungeon() -> void:
+	get_tree().current_scene.request_run_restart()
+
+
+func _discard_dungeon() -> void:
+	var tree := get_tree()
+	if _in_dungeon():
+		if tree.current_scene.discard_run_and_leave() == OK:
+			tree.paused = false
+		else:
+			_feedback.text = "Не удалось убрать забег из слота или вернуться."
+	elif _progress().archive_dungeon_run():
+		_feedback.text = "Активный слот подземелья освобождён."
+		_refresh_location_test_note()
+	else:
+		_feedback.text = "Не удалось убрать сохранённый забег."
 
 
 func _fill_test_destinations() -> void:
@@ -571,6 +728,9 @@ func _visit_test_location() -> void:
 		return
 	var tree := get_tree()
 	var map_id := str(_test_destinations.get_item_metadata(index))
+	if map_id == EmberMapTransition.DUNGEON_MAP_ID:
+		_request_dungeon_start(0)
+		return
 	if EmberMapTransition.has_dungeon_return(tree):
 		_confirm_dungeon_leave(map_id)
 		return
@@ -586,15 +746,19 @@ func _confirm_dungeon_leave(destination := "") -> void:
 
 func _return_from_dungeon() -> void:
 	var tree := get_tree()
-	var result := (
-		EmberMapTransition.return_from_dungeon(tree, _progress())
-		if _dungeon_leave_destination.is_empty()
-		else EmberMapTransition.visit_test_location(tree, _progress(), _dungeon_leave_destination)
-	)
+	var result: Error = tree.current_scene.save_run_and_leave(_dungeon_leave_destination)
 	if result == OK:
 		tree.paused = false
 	else:
-		_feedback.text = "Не удалось вернуться на исходную карту."
+		_feedback.text = "Не удалось сохранить забег или вернуться. Ты остаёшься в подземелье."
+
+
+func _leave_dungeon_without_saving() -> void:
+	var tree := get_tree()
+	if EmberMapTransition.return_from_dungeon(tree, _progress(), _dungeon_leave_destination) == OK:
+		tree.paused = false
+	else:
+		_feedback.text = "Не удалось вернуться. Ты остаёшься в подземелье."
 
 
 func _restart_test_session() -> void:
@@ -611,6 +775,8 @@ func _refresh_save_metadata() -> void:
 	var testing := EmberMapTransition.test_mode(state)
 	_save_title.visible = not testing
 	_quit_button.text = "Закрыть проверку" if testing else "Сохранить и закрыть игру"
+	if _in_dungeon() and EmberMapTransition.has_dungeon_return(get_tree()):
+		_quit_button.text = "Сохранить забег и закрыть игру"
 	for slot in mini(_slot_labels.size(), EmberExploreState.MANUAL_SLOT_COUNT):
 		_slot_labels[slot].get_parent().visible = not testing
 		if testing:

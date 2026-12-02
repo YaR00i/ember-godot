@@ -15,6 +15,7 @@ signal saved(path: String)
 signal party_follow_mode_changed(mode: String)
 signal exploration_leader_changed(hero_id: String)
 signal chest_rewards_granted(map_id: String, region_id: String, rewards: Dictionary)
+signal test_autosave_requested
 
 const SAVE_VERSION := 2
 const LEGACY_SAVE_VERSION := 1
@@ -971,6 +972,8 @@ func save_slot(slot := active_slot) -> bool:
 
 func save_autosave() -> bool:
 	if not persistence_enabled:
+		if EmberMapTransition.test_mode(self):
+			test_autosave_requested.emit()
 		return true
 	var path := autosave_path()
 	var payload := capture_save("autosave", active_slot)
@@ -1119,6 +1122,59 @@ func restore_location_snapshot(data: Dictionary, leader: String, follow_mode: St
 	_apply_v2_payload(data, restore_position)
 	set_exploration_leader(leader)
 	set_party_follow_mode(follow_mode)
+
+
+func valid_location_snapshot(data: Dictionary, map_id: String) -> bool:
+	if data.get("version") != SAVE_VERSION or data.get("packId") != PACK_ID or data.get("mapId") != map_id:
+		return false
+	for field in ["x", "y", "elev", "playtimeSeconds"]:
+		if not _is_finite_number(data.get(field)):
+			return false
+	for field in ["inventory", "worldItems", "party", "flags", "tile", "shopStock"]:
+		if not data.get(field) is Dictionary:
+			return false
+	for field in ["openedChests", "partySlotOrder", "battleStrategy"]:
+		if not data.get(field) is Array:
+			return false
+	if not PartyState.valid_active_hero_ids(data.get("activeHeroIds")):
+		return false
+	for id in PartyState.HERO_IDS:
+		var member: Variant = data.party.get(id)
+		if not member is Dictionary or not member.get("equipment") is Dictionary:
+			return false
+		for field in ["level", "xp", "hp", "mp"]:
+			if not _is_finite_number(member.get(field)) or float(member[field]) < 0:
+				return false
+	return true
+
+
+func dungeon_run_path() -> String:
+	return storage_root.path_join(PACK_ID).path_join("dungeon_run.json")
+
+
+func read_dungeon_run() -> Dictionary:
+	var path := dungeon_run_path()
+	var present := FileAccess.file_exists(path) or FileAccess.file_exists(path + ".previous")
+	if not present:
+		return {"present": false}
+	if not _recover_save_file(path):
+		return {"present": true, "error": "Не удалось восстановить файл забега."}
+	var data: Variant = EmberPack.parse_json_file(path)
+	if not data is Dictionary:
+		return {"present": true, "error": "Файл забега повреждён."}
+	return {"present": true, "data": data}
+
+
+func write_dungeon_run(data: Dictionary, validate: Callable) -> bool:
+	return EmberMapTransition.test_mode(self) and not persistence_enabled and not combat_party_locked \
+		and str(validate.call(data)).is_empty() and _write_payload(dungeon_run_path(), data)
+
+
+func archive_dungeon_run() -> bool:
+	var path := dungeon_run_path()
+	if not FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".previous"):
+		return true
+	return bool(_archive_and_remove_saves([path + ".previous", path], "dungeon_run", true).ok)
 
 
 func capture_world_items() -> void:
@@ -1343,8 +1399,8 @@ func _recover_save_file(path: String) -> bool:
 	return _rename_save_file(previous, path) == OK
 
 
-func _archive_and_remove_saves(paths: Array[String], archive_stem: String) -> Dictionary:
-	if not persistence_enabled:
+func _archive_and_remove_saves(paths: Array[String], archive_stem: String, isolated := false) -> Dictionary:
+	if not persistence_enabled and not isolated:
 		return {"ok": true, "deleted": 0, "archivedPaths": []}
 	var existing: Array[String] = []
 	for path in paths:

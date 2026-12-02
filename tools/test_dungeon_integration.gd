@@ -26,9 +26,15 @@ var _directory: String
 var _setup: Dictionary
 
 func _init() -> void:
-	_directory = "user://ember-tests/dungeon-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	_directory = _fixture_directory()
+	if _directory.is_empty():
+		quit(2)
+		return
 	_setup = Fixture.prepare(self, _directory)
 	_run.call_deferred()
+
+func _fixture_directory() -> String:
+	return "user://ember-tests/dungeon-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 
 func _run() -> void:
 	create_timer(260.0, true).timeout.connect(func() -> void: _check(false, "timeout"))
@@ -245,6 +251,10 @@ func _run() -> void:
 	var option := dungeon.find_child("DungeonGalleryMode", true, false) as OptionButton
 	option.select(Dungeon.GalleryMode.WET)
 	dungeon._start_entered_seed()
+	var restart_prompt := dungeon.find_child("DungeonRestartConfirmation", true, false) as ConfirmationDialog
+	if not _check(restart_prompt.visible, "seed restart asks to replace the run"):
+		return
+	restart_prompt.get_ok_button().pressed.emit()
 	await scene_changed
 	dungeon = current_scene
 	if not _check(dungeon.plan == old_plan and _gallery_is_wet(dungeon, gallery_index)

@@ -8,9 +8,17 @@ const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid
 const RoomType := preload("res://scenes/ember_dungeon/dungeon_room_type.gd")
 const PressureCache := preload("res://scenes/ember_dungeon/dungeon_pressure_cache.gd")
 const CombatResult := preload("res://scripts/prototypes/ember_combat_result.gd")
+const RunSlot := preload("res://scenes/ember_dungeon/dungeon_run_slot.gd")
 
 class RunExitRegion extends EmberRegion:
 	var show_summary: Callable
+	var unlocked := false
+
+	func refresh_runtime_binding() -> void:
+		if unlocked:
+			add_to_group("ember_interact")
+		else:
+			remove_from_group("ember_interact")
 
 	func prompt() -> String:
 		return "F — открыть итоги забега"
@@ -58,6 +66,13 @@ var _exit_label: Label3D
 var _exit_marker: MeshInstance3D
 var _run_summary: ConfirmationDialog
 var _leaving := false
+var _prepared := false
+var _resume_run := {}
+var _run_cards := {}
+var _run_structure := ""
+var _checkpoint_pending := false
+var _checkpoint_warning := ""
+var _restart_confirmation: ConfirmationDialog
 var _status: Label
 var _seed_input: LineEdit
 var _gallery_picker: OptionButton
@@ -70,27 +85,188 @@ var _restarting := false
 func _enter_tree() -> void:
 	var progress := _progress()
 	EmberMapTransition.enable_test_mode(progress)
-	if not progress.reset_new_game():
-		push_error("Dungeon playtest cannot initialize the existing Start Game resource.")
-	progress.set_active_hero_ids(["protagonist", "mira"], false)
-	run_seed = _choose_seed()
-	gallery_mode = next_gallery_mode
-	next_gallery_mode = GalleryMode.SEEDED
-	_prepare_rooms()
-	plan = Layout.generate(run_seed, room_specs)
+	if not _prepared:
+		prepare_dungeon(progress, 0)
+	if _resume_run.is_empty():
+		if not progress.reset_new_game():
+			_setup_error = "Не удалось создать группу из записи «Старт игры»."
+		progress.set_active_hero_ids(["protagonist", "mira"], false)
+	else:
+		starting_controlled_hero = ""
+		progress.restore_enabled = true
+		progress.restore_location_snapshot(_resume_run.explore, _resume_run.leader, _resume_run.followMode, true)
 	_floor_material = _material(Color("#464b58"))
 	_wall_material = _material(Color("#646475"))
 	_gate_material = _material(Color("#bc7761"))
 	_mark_material = _material(Color("#3b8d8e"))
 	_build_floor_and_walls()
 	_install_rooms()
+	if not _resume_run.is_empty():
+		_restore_run_route()
 
 func _ready() -> void:
 	super._ready()
+	var continuing := not _resume_run.is_empty()
+	if continuing:
+		_restore_run_poses(_resume_run.heroPoses)
+		_progress().restore_enabled = false
+		_resume_run.clear()
 	_install_controls()
 	_install_summary()
 	_progress().chest_rewards_granted.connect(_on_chest_rewards)
+	_progress().test_autosave_requested.connect(_queue_run_checkpoint)
+	_interaction_ui.script_finished.connect(_queue_run_checkpoint)
+	_interaction_ui.combat_reward_granted.connect(func(item: Dictionary) -> void:
+		_chest_loot = CombatResult.merge_rewards(_chest_loot, [item]))
+	if not continuing:
+		_queue_run_checkpoint()
 	print("Dungeon playtest: seed=%d layout=v%d loop=%s rooms=%s" % [run_seed, Layout.REVISION, plan.loop, _room_labels])
+
+
+func prepare_dungeon(progress: EmberExploreState, requested_seed: int, saved: Dictionary = {}) -> String:
+	if not saved.is_empty():
+		var error := RunSlot.error_for(saved, progress)
+		if not error.is_empty():
+			return error
+	run_seed = int(saved.seed) if not saved.is_empty() else requested_seed if requested_seed > 0 else _choose_seed()
+	gallery_mode = int(saved.galleryMode) if not saved.is_empty() else next_gallery_mode
+	next_gallery_mode = GalleryMode.SEEDED
+	_prepare_rooms()
+	plan = Layout.generate(run_seed, room_specs)
+	_run_cards = _selected_cards()
+	_run_structure = var_to_bytes(plan).hex_encode().sha256_text()
+	_prepared = true
+	var reason := _setup_error
+	if not saved.is_empty() and reason.is_empty():
+		if _run_cards != saved.cards or _run_structure != saved.structure:
+			reason = "Карточки встреч или планировка изменились. Старую карту нельзя восстановить точно."
+		else:
+			for victory: Dictionary in saved.victories:
+				var index := _fight_slots.find(int(victory.slot))
+				if index < 0 or victory.encounterId != hosts[index].encounter_id:
+					reason = "Состав сохранённых встреч не соответствует карте."
+					break
+	if not reason.is_empty() and not is_inside_tree():
+		for host in hosts:
+			host.free()
+		hosts.clear()
+		return reason
+	_resume_run = saved.duplicate(true)
+	return reason
+
+
+func _selected_cards() -> Dictionary:
+	var selections := {}
+	for slot in _room_types.size():
+		var recipe := _room_types[slot]
+		if recipe == null:
+			continue
+		var row := {"room": recipe.resource_path, "pressureCache": recipe.pressure_cache,
+			"rewards": Array(_branch_reward(slot) if slot in Layout.BRANCH_SLOTS else recipe.reward_for_seed(run_seed, slot))}
+		var index := _fight_slots.find(slot)
+		if index >= 0:
+			var encounter := _encounters[index]
+			var path := hosts[index].scene_file_path
+			row["encounter"] = encounter.encounter_id
+			row["encounterCard"] = encounter.resource_path
+			row["signature"] = encounter.content_signature().sha256_text()
+			row["fieldTemplate"] = path
+			row["fieldSignature"] = FileAccess.get_sha256(path) if FileAccess.file_exists(path) else ""
+		selections[str(slot)] = row
+	return selections
+
+
+func _restore_run_route() -> void:
+	_victories.assign(_resume_run.victories)
+	_chest_loot.assign(_resume_run.chestLoot)
+	for victory in _victories:
+		_open_stage(_fight_slots.find(int(victory.slot)))
+	completed = _resume_run.completed
+
+
+func _hero_actors() -> Dictionary:
+	var actors: Dictionary = _party_followers.combat_world_actors() if is_instance_valid(_party_followers) else {}
+	actors[_player.controlled_hero_id] = _player
+	return actors
+
+
+func _capture_run_poses() -> Dictionary:
+	var poses := {}
+	var actors := _hero_actors()
+	for id in actors:
+		var actor: Node3D = actors[id]
+		var at := actor.global_position
+		poses[id] = {"position": [at.x, at.y, at.z], "yaw": actor.global_rotation.y}
+	return poses
+
+
+func _restore_run_poses(poses: Dictionary) -> void:
+	var actors := _hero_actors()
+	for id in poses:
+		var actor := actors.get(id) as Node3D
+		if not is_instance_valid(actor):
+			continue
+		var point: Array = poses[id].position
+		var at := Vector3(point[0], point[1], point[2])
+		var cell := Vector2i(roundi(at.x), roundi(at.z))
+		if plan.floor.has(cell):
+			actor.global_position = _map.safe_spawn_world(at)
+			actor.global_rotation.y = float(poses[id].yaw)
+			actor.reset_physics_interpolation()
+
+
+func _queue_run_checkpoint() -> void:
+	if _checkpoint_pending or not is_inside_tree():
+		return
+	_checkpoint_pending = true
+	_flush_run_checkpoint.call_deferred()
+
+
+func _flush_run_checkpoint() -> void:
+	_checkpoint_pending = false
+	if _can_checkpoint():
+		save_run_checkpoint()
+
+
+func _can_checkpoint() -> bool:
+	if not is_inside_tree() or get_tree().current_scene != self or _restarting or _leaving or not _setup_error.is_empty():
+		return false
+	if not is_instance_valid(_player) or _progress().combat_party_locked or not EmberMapTransition.has_dungeon_return(get_tree()):
+		return false
+	if is_instance_valid(_interaction_ui) and _interaction_ui.has_active_script():
+		return false
+	return not hosts.any(func(host: FieldEncounter) -> bool: return is_instance_valid(host.battle))
+
+
+func save_run_checkpoint() -> bool:
+	if not _can_checkpoint():
+		return false
+	var progress := _progress()
+	var data := RunSlot.seal({
+		"kind": RunSlot.KIND, "version": RunSlot.VERSION, "layoutRevision": Layout.REVISION,
+		"seed": run_seed, "galleryMode": gallery_mode, "cards": _run_cards, "structure": _run_structure,
+		"explore": progress.capture_save(), "origin": EmberMapTransition.dungeon_origin(get_tree()),
+		"leader": progress.exploration_leader_id, "followMode": progress.party_follow_mode,
+		"heroPoses": _capture_run_poses(), "victories": _victories, "chestLoot": _chest_loot, "completed": completed,
+	})
+	var ok := progress.write_dungeon_run(data, RunSlot.error_for.bind(progress))
+	_checkpoint_warning = "" if ok else "Не удалось записать забег. Предыдущая запись сохранена."
+	_update_status()
+	return ok
+
+
+func save_run_and_leave(destination := "") -> Error:
+	if not save_run_checkpoint():
+		return ERR_CANT_CREATE
+	return EmberMapTransition.return_from_dungeon(get_tree(), _progress(), destination)
+
+
+func discard_run_and_leave() -> Error:
+	var progress := _progress()
+	if not _can_checkpoint() or not progress.archive_dungeon_run():
+		return ERR_CANT_CREATE
+	return EmberMapTransition.return_from_dungeon(get_tree(), progress)
+
 
 func _prepare_rooms() -> void:
 	var battle_types := battle_room_types.filter(func(recipe: RoomType) -> bool: return recipe != null)
@@ -529,6 +705,14 @@ func _install_controls() -> void:
 	guide.text = "WASD — ходить   ·   F — действие   ·   I — сумка"
 	guide.modulate = Color("#b9c9da")
 	content.add_child(guide)
+	_restart_confirmation = ConfirmationDialog.new()
+	_restart_confirmation.name = "DungeonRestartConfirmation"
+	_restart_confirmation.title = "Начать забег заново?"
+	_restart_confirmation.dialog_text = "Текущий забег будет заменён новой попыткой."
+	_restart_confirmation.ok_button_text = "Начать заново"
+	_restart_confirmation.cancel_button_text = "Отмена"
+	_restart_confirmation.process_mode = Node.PROCESS_MODE_ALWAYS
+	$CanvasLayer.add_child(_restart_confirmation)
 	_update_status()
 
 func _add_button(parent: Control, label: String, action: Callable) -> void:
@@ -549,17 +733,28 @@ func _update_status() -> void:
 		_status.text = "Все встречи пройдены · выход открыт"
 	else:
 		_status.text = "Подземелье · бои %d/%d" % [cleared_count, total]
+	if not _checkpoint_warning.is_empty():
+		_status.text += "\n" + _checkpoint_warning
 
 func _start_entered_seed() -> void:
 	var value := _seed_input.text.strip_edges()
 	if _valid_seed(value):
-		_restart(int(value), _gallery_picker.selected)
+		request_run_restart(int(value), _gallery_picker.selected)
 	else:
 		_status.text = "Сид должен быть числом от 1 до 2147483647"
 
 func _new_seed() -> void:
 	var candidate := randi_range(MIN_SEED, MAX_SEED - 1)
-	_restart(candidate if candidate < run_seed else candidate + 1, _gallery_picker.selected)
+	request_run_restart(candidate if candidate < run_seed else candidate + 1, _gallery_picker.selected)
+
+
+func request_run_restart(seed_to_use := run_seed, mode := gallery_mode) -> void:
+	if _restarting or _progress().combat_party_locked:
+		return
+	for connection in _restart_confirmation.confirmed.get_connections():
+		_restart_confirmation.confirmed.disconnect(connection.callable)
+	_restart_confirmation.confirmed.connect(_restart.bind(seed_to_use, mode), CONNECT_ONE_SHOT)
+	_restart_confirmation.popup_centered()
 
 func _restart_after_defeat() -> void:
 	_restart(run_seed, gallery_mode, true)
@@ -590,6 +785,14 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 	var receipt: Dictionary = hosts[index].victory_receipt.duplicate(true)
 	receipt["slot"] = slot
 	_victories.append(receipt)
+	_open_stage(index)
+	_update_status()
+	_queue_run_checkpoint()
+
+
+func _open_stage(index: int) -> void:
+	var slot := _fight_slots[index]
+	var active_stage: Array = Layout.BATTLE_STAGES[cleared_count]
 	for active_slot: int in active_stage:
 		var active_host := hosts[_fight_slots.find(active_slot)]
 		active_host.field_enabled = false
@@ -603,7 +806,6 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 			next_host.field_enabled = true
 	else:
 		_unlock_run_exit()
-	_update_status()
 
 func _resolve_branch(slot: int) -> void:
 	chosen_branch_slot = slot
@@ -618,10 +820,12 @@ func _resolve_branch(slot: int) -> void:
 	chest.region_id = "branch_reward"
 	chest.position = _point(plan.rooms[slot].reward)
 	get_node("Map/Regions").add_child(chest)
-	chest.refresh_chest_visual(1.0)
+	if chest.is_node_ready():
+		chest.refresh_chest_visual(1.0)
 
 func _unlock_run_exit() -> void:
-	_run_exit.add_to_group("ember_interact")
+	_run_exit.unlocked = true
+	_run_exit.refresh_runtime_binding()
 	_exit_marker.material_override = _material(Color("#65b99e"))
 	_exit_label.text = "Выход открыт\nF — итоги забега"
 	_exit_label.modulate = Color("#c4f6df")
@@ -645,8 +849,10 @@ func _install_summary() -> void:
 func _open_run_summary() -> void:
 	if _leaving or _run_summary.visible or cleared_count != Layout.BATTLE_STAGES.size() or _progress().combat_party_locked:
 		return
-	completed = true
-	_update_status()
+	if not completed:
+		completed = true
+		_update_status()
+		_queue_run_checkpoint()
 	var tree := get_tree()
 	_run_summary.get_ok_button().disabled = not EmberMapTransition.has_dungeon_return(tree)
 	_run_summary.dialog_text = _summary_text()
@@ -706,8 +912,11 @@ func _leave_completed_run() -> void:
 	if _leaving or not completed:
 		return
 	var tree := get_tree()
+	var progress := _progress()
 	_leaving = true
-	if EmberMapTransition.return_from_dungeon(tree, _progress()) == OK:
+	if EmberMapTransition.return_from_dungeon(tree, progress) == OK:
+		if not progress.archive_dungeon_run():
+			push_warning("Ember dungeon: the finished slot could not be archived.")
 		tree.paused = false
 	else:
 		_leaving = false

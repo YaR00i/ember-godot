@@ -2,6 +2,7 @@ class_name EmberInteractionUi
 extends Control
 signal dialogue_closed(completed: bool)
 signal combat_reward_granted(item: Dictionary)
+signal script_finished
 ## One runtime owner for talk/shop presentation. Reads JOI content through
 ## EmberInteractionContent; EmberExploreState owns inventory and persistence.
 
@@ -28,7 +29,12 @@ var _shop_side := SHOP_BUY
 var _shop_index := 0
 var _shop_feedback := ""
 var _script_queue: Array[Dictionary] = []
-var _script_active := false
+var _script_active := false:
+	set(value):
+		var finished := _script_active and not value
+		_script_active = value
+		if finished:
+			script_finished.emit()
 var _script_mutated := false
 var _notify_combat_rewards := false
 var _source_interact: EmberInteract
@@ -239,6 +245,10 @@ func close() -> void:
 
 func is_open() -> bool:
 	return not _mode.is_empty()
+
+
+func has_active_script() -> bool:
+	return _script_active
 
 
 func is_interacting_with(area: EmberInteract) -> bool:

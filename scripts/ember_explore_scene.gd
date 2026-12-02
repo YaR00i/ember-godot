@@ -56,7 +56,8 @@ func _prepare_world() -> void:
 	_add_inventory_ui()
 	_add_quest_journal_ui()
 	_add_pause_ui()
-	if progress and not starting_controlled_hero.is_empty():
+	var keep_return_leader := EmberMapTransition.consume_dungeon_return_leader(map_id)
+	if progress and not starting_controlled_hero.is_empty() and not keep_return_leader:
 		progress.set_exploration_leader(starting_controlled_hero)
 	_spawn_player(ts)
 	if map_id == "coastal_house_interior" and "--mira-motion-trial" in OS.get_cmdline_user_args():
