@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+
+[resource]
+resource_name = "Грозовой огонёк"
+script = ExtResource("1")
+use_combat_marker = true
+patrol_speed = 1.1
+pursuit_speed = 3.6
+pursuit_radius = 6.5
+return_to_route = false
+sight_distance = 4.5
+search_seconds = 1.0
+body_radius = 0.24
+body_height = 0.64

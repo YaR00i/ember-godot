@@ -3,11 +3,14 @@
 [ext_resource type="Resource" uid="uid://cvx6n5va48g0f" path="res://content/combat/loot_tables/reed_fox_drops.tres" id="1_wtox1"]
 [ext_resource type="Script" uid="uid://q4ngrioc7g6w" path="res://scripts/prototypes/ember_combat_unit_resource.gd" id="2_njmd4"]
 
+[ext_resource type="Resource" path="res://content/combat/field_profiles/lake_fox.tres" id="3_field"]
+
 [resource]
 script = ExtResource("2_njmd4")
 unit_id = "lake_reed_fox"
 display_name = "Камышовая лиса"
 team = 1
+field_profile = ExtResource("3_field")
 description = "Выманивает путников к воде, держится за панцирным жуком."
 combat_level = 2
 creature_type = 1

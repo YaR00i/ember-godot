@@ -30,6 +30,9 @@ def _copy_fixed_preloads(destination):
     including their existing image import data, instead of a growing whitelist.
     """
     pending = list(destination.rglob('*.gd'))
+    # Unit catalog scans load these Resources by ID, so no script preload
+    # points at their authored visual scenes.
+    pending.extend((destination / 'content/combat/field_profiles').glob('*.tres'))
     scanned = set()
     while pending:
         local = pending.pop()

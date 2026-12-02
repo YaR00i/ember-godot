@@ -24,6 +24,8 @@ enum DefeatRule { ALL_HEROES_DEFEATED }
 @export_group("Участники прототипа")
 @export var party_unit_ids: PackedStringArray = PackedStringArray(["mira", "orik", "sena", "protagonist"])
 @export var enemy_unit_ids: PackedStringArray = PackedStringArray(["wisp", "raider", "warden"])
+## Zero-based positions in the enemy list. These members enter with combat only.
+@export var field_reinforcement_indices := PackedInt32Array()
 @export_group("Объявляемый рывок")
 ## Enemy template and physical strike used for an announced straight-line charge.
 @export var charge_unit_id := ""
@@ -73,6 +75,14 @@ func validation_errors() -> Array[String]:
 		errors.append_array(arena_validation_errors(arena_scene))
 	_validate_roster("Герои", party_unit_ids, "hero", errors)
 	_validate_roster("Враги", enemy_unit_ids, "enemy", errors)
+	var reinforcements := {}
+	for index in field_reinforcement_indices:
+		if index < 0 or index >= enemy_unit_ids.size() or reinforcements.has(index):
+			errors.append("Подкрепление: укажите разные позиции из состава врагов.")
+			break
+		reinforcements[index] = true
+	if not reinforcements.is_empty() and reinforcements.size() >= enemy_unit_ids.size():
+		errors.append("Оставьте хотя бы одного противника на карте до начала боя.")
 	if not charge_unit_id.is_empty() or charge_action != null:
 		if charge_unit_id.is_empty() or charge_unit_id not in enemy_unit_ids:
 			errors.append("Рывок: выберите шаблон врага из состава встречи.")
@@ -234,6 +244,15 @@ func enemy_instances() -> Array[Dictionary]:
 		result.append({"id": id, "templateId": template_id, "ordinal": ordinal})
 	return result
 
+
+func field_member_indices() -> Array[int]:
+	var result: Array[int] = []
+	for index in enemy_unit_ids.size():
+		if index not in field_reinforcement_indices:
+			result.append(index)
+	return result
+
+
 func action_for_outcome(outcome: String) -> String:
 	return victory_action_script_id if outcome == "victory" else defeat_action_script_id
 
@@ -331,7 +350,7 @@ func content_signature() -> String:
 	return "|".join([
 		encounter_id, display_name,
 		battlefield.content_signature() if battlefield != null else "missing_field",
-		",".join(party_unit_ids), ",".join(enemy_unit_ids),
+		",".join(party_unit_ids), ",".join(enemy_unit_ids), str(field_reinforcement_indices),
 		_roster_signature(), charge_unit_id, charge_action.content_signature() if charge_action != null else "",
 		passage_unit_id, str(passage_open_cell), str(passage_closed_cell), str(passage_candidates),
 		passage_action.content_signature() if passage_action != null else "",

@@ -1,11 +1,14 @@
-[gd_resource type="Resource" script_class="EmberCombatUnitResource" load_steps=3 format=3]
+[gd_resource type="Resource" script_class="EmberCombatUnitResource" load_steps=4 format=3]
 [ext_resource type="Script" path="res://scripts/prototypes/ember_combat_unit_resource.gd" id="1"]
 [ext_resource type="Resource" path="res://content/combat/loot_tables/shore_boar_drops.tres" id="2"]
+[ext_resource type="Resource" path="res://content/combat/field_profiles/shore_boar.tres" id="3_field"]
+
 [resource]
 script = ExtResource("1")
 unit_id = "shore_boar"
 display_name = "Береговой кабан"
 team = 1
+field_profile = ExtResource("3_field")
 description = "Первая полевая встреча: кабан охраняет свою поляну."
 combat_level = 1
 max_hp = 28

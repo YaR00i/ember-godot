@@ -181,6 +181,16 @@ func _rebuild_roster(
 		open.disabled = unit == null or _editor_interface == null
 		open.pressed.connect(_open_unit.bind(unit_id))
 		row.add_child(open)
+		if team_id == "enemy":
+			var reserve := CheckBox.new()
+			reserve.text = "Резерв"
+			reserve.tooltip_text = "Участник появится при переходе в бой. Оставьте хотя бы одного врага на карте."
+			reserve.button_pressed = index in _encounter.field_reinforcement_indices
+			reserve.disabled = _undo_redo == null or (
+				not reserve.button_pressed and _encounter.field_member_indices().size() == 1
+			)
+			reserve.toggled.connect(func(enabled: bool) -> void: _set_reserve(index, enabled))
+			row.add_child(reserve)
 		for direction in [-1, 1]:
 			var move := Button.new()
 			move.text = "↑" if direction < 0 else "↓"
@@ -191,7 +201,9 @@ func _rebuild_roster(
 		var remove := Button.new()
 		remove.text = "×"
 		remove.tooltip_text = "Убрать бойца из этой встречи. Ctrl+Z отменяет."
-		remove.disabled = _undo_redo == null or unit_ids.size() <= 1
+		remove.disabled = _undo_redo == null or unit_ids.size() <= 1 or (
+			team_id == "enemy" and _encounter.field_member_indices() == [index]
+		)
 		remove.modulate = Color(1.0, 0.56, 0.52)
 		remove.pressed.connect(_remove_unit.bind(team_id, index))
 		row.add_child(remove)
@@ -238,7 +250,11 @@ func _remove_unit(team_id: String, index: int) -> void:
 	if index < 0 or index >= next.size() or next.size() <= 1:
 		return
 	next.remove_at(index)
-	_commit_roster(team_id, next, "Убрать бойца из встречи")
+	var reserve := PackedInt32Array()
+	for member in _encounter.field_reinforcement_indices:
+		if member != index:
+			reserve.append(member - int(member > index))
+	_commit_roster(team_id, next, "Убрать бойца из встречи", reserve)
 
 
 func _move_unit(team_id: String, index: int, direction: int) -> void:
@@ -249,7 +265,21 @@ func _move_unit(team_id: String, index: int, direction: int) -> void:
 	var value := next[index]
 	next[index] = next[target]
 	next[target] = value
-	_commit_roster(team_id, next, "Изменить порядок бойцов")
+	var reserve := PackedInt32Array()
+	for member in _encounter.field_reinforcement_indices:
+		reserve.append(target if member == index else index if member == target else member)
+	reserve.sort()
+	_commit_roster(team_id, next, "Изменить порядок бойцов", reserve)
+
+
+func _set_reserve(index: int, enabled: bool) -> void:
+	var reserve := _encounter.field_reinforcement_indices.duplicate()
+	if enabled and index not in reserve:
+		reserve.append(index)
+	elif not enabled and index in reserve:
+		reserve.remove_at(reserve.find(index))
+	reserve.sort()
+	_commit_roster("enemy", _roster("enemy"), "Настроить полевой состав", reserve)
 
 
 func _roster(team_id: String) -> PackedStringArray:
@@ -264,18 +294,25 @@ func _commit_roster(
 	team_id: String,
 	next: PackedStringArray,
 	title: String,
+	reserve: Variant = null,
 ) -> void:
 	if _encounter == null or _undo_redo == null:
 		return
 	var property := "party_unit_ids" if team_id == "hero" else "enemy_unit_ids"
 	var previous: PackedStringArray = _encounter.get(property).duplicate()
-	if previous == next:
+	var previous_reserve := _encounter.field_reinforcement_indices.duplicate()
+	var reserve_changed: bool = team_id == "enemy" and reserve != null and reserve != previous_reserve
+	if previous == next and not reserve_changed:
 		return
 	_create_action(title)
 	_add_do_property(property, next)
+	if reserve_changed:
+		_add_do_property("field_reinforcement_indices", reserve)
 	_add_do_method("emit_changed")
 	_add_do_method("notify_property_list_changed")
 	_add_undo_property(property, previous)
+	if reserve_changed:
+		_add_undo_property("field_reinforcement_indices", previous_reserve)
 	_add_undo_method("emit_changed")
 	_add_undo_method("notify_property_list_changed")
 	_commit_action()

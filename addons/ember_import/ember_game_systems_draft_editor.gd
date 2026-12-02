@@ -197,6 +197,9 @@ func _build_fields() -> void:
 		if _session.module == "action" and AREA_LABELS.has(key): label.text = AREA_LABELS[key]
 		if _session.module in ["unit", "ai", "loot", "encounter"] and CONTENT_LABELS.has(key): label.text = CONTENT_LABELS[key]
 		if _session.module == "unit" and RESISTANCE_LABELS.has(key): label.text = RESISTANCE_LABELS[key]
+		if _session.module == "unit" and key == "field_profile":
+			label.text = "Полевой профиль"
+			label.tooltip_text = "Загрузите профиль для живой встречи. Создание и настройка профиля доступны через Инспектор бойца."
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_fields.add_child(label)
 		_field_controls[key] = [label]

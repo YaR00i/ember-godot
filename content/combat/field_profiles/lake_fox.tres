@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/creatures/forest_fox.tscn" id="2"]
+
+[resource]
+resource_name = "Патрульная лиса"
+script = ExtResource("1")
+visual_scene = ExtResource("2")
+idle_animation = &"idle"
+walk_animation = &"walk"
+attack_animation = &"attack"
+model_yaw_degrees = 180.0
+patrol_speed = 1.35
+pursuit_speed = 3.8
+sight_distance = 5.0
+attack_windup_seconds = 0.23
+body_radius = 0.26
+body_height = 0.65

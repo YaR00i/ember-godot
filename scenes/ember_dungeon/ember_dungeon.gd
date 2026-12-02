@@ -1,7 +1,9 @@
 extends "res://scripts/ember_explore_scene.gd"
 
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
+const FieldLayout := preload("res://scenes/ember_dungeon/dungeon_field_layout.gd")
 const FieldEncounter := preload("res://scripts/ember_field_encounter.gd")
+const FieldEnemy := preload("res://prefabs/combat_fields/field_enemy.tscn")
 const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
 const RoomType := preload("res://scenes/ember_dungeon/dungeon_room_type.gd")
 const PressureCache := preload("res://scenes/ember_dungeon/dungeon_pressure_cache.gd")
@@ -103,20 +105,63 @@ func _prepare_rooms() -> void:
 		room_specs.append(spec)
 
 func _instantiate_encounter(recipe: RoomType, slot: int) -> FieldEncounter:
-	var usable: Array[PackedScene] = recipe.encounter_scenes.filter(func(scene: PackedScene) -> bool: return scene != null)
+	var scenes: Array[PackedScene] = recipe.encounter_scenes.filter(func(scene: PackedScene) -> bool: return scene != null)
+	var cards: Array[EmberEncounterResource] = recipe.encounters.filter(
+		func(card: EmberEncounterResource) -> bool: return card != null
+	)
 	var pick := ("%d/%d" % [run_seed, slot]).hash()
-	var node: Node = usable[pick % usable.size()].instantiate() if not usable.is_empty() else null
-	var host := node as FieldEncounter
-	var encounter := EmberEncounterCatalog.definition(host.encounter_id) if host != null else null
+	var encounter: EmberEncounterResource = cards[pick % cards.size()] if not cards.is_empty() else null
+	var host: FieldEncounter
+	if not scenes.is_empty():
+		var template := scenes[pick % scenes.size()]
+		if encounter != null:
+			for scene in scenes:
+				if _template_encounter_id(scene) == encounter.encounter_id:
+					template = scene
+					break
+		var node := template.instantiate()
+		host = node as FieldEncounter
+		if host == null:
+			_setup_error = "Сцена поля для комнаты «%s» должна использовать EmberFieldEncounter." % recipe.title
+			node.free()
+			return null
+	elif encounter != null:
+		host = FieldEncounter.new()
+		host.name = "Field%d" % slot
+		host.field_corner = Vector3.ZERO
+		host.field_corner_local = true
+		host.cell_size = 1.0
+		host.deployment_ground_band = 0.65
+	if encounter != null:
+		host.encounter_id = encounter.encounter_id
+		host.encounter_override = encounter
+	elif host != null:
+		encounter = EmberEncounterCatalog.definition(host.encounter_id)
 	if encounter == null or encounter.battlefield == null:
 		_setup_error = "Укажите боевую площадку для комнаты «%s»." % recipe.title
-		if node != null:
-			node.free()
+		if host != null:
+			host.free()
 		return null
+	host.deploy_from_world_positions = true
+	host.field_respawn_enabled = false
+	host.respawn_slot_id = "dungeon_%d" % slot
+	# These same templates still support their original triggers on authored maps.
+	for child in host.get_children():
+		if child.name in [&"BattleEntry", &"Guide"] or "encounter_member_index" in child:
+			child.free()
 	hosts.append(host)
 	_encounters.append(encounter)
 	_fight_slots.append(slot)
 	return host
+
+func _template_encounter_id(scene: PackedScene) -> String:
+	var state := scene.get_state()
+	while state != null and state.get_node_count() > 0:
+		for property in state.get_node_property_count(0):
+			if state.get_node_property_name(0, property) == &"encounter_id":
+				return str(state.get_node_property_value(0, property))
+		state = state.get_base_scene_state()
+	return ""
 
 func _choose_seed() -> int:
 	if next_seed > 0:
@@ -176,6 +221,7 @@ func _build_horizontal_runs(
 func _install_rooms() -> void:
 	var props := get_node("Map/Props") as Node3D
 	var regions := get_node("Map/Regions") as Node3D
+	var props_to_world: Transform3D = global_transform * $Map.transform * props.transform
 	var rooms: Array[Dictionary] = plan.rooms
 	var entry := EmberRegion.new()
 	entry.name = "Entry"
@@ -185,6 +231,9 @@ func _install_rooms() -> void:
 	entry.position = _point(rooms[0].center)
 	regions.add_child(entry)
 
+	var units := {}
+	for unit in EmberCombatUnitCatalog.resources("enemy"):
+		units[unit.unit_id] = unit
 	for index in range(hosts.size()):
 		var host := hosts[index]
 		var slot := _fight_slots[index]
@@ -194,25 +243,21 @@ func _install_rooms() -> void:
 		if encounter != null and encounter.battlefield != null:
 			field_span = Vector2(encounter.battlefield.width, encounter.battlefield.height) * host.cell_size
 		host.position = _point(room.center) - Vector3(field_span.x, 0, field_span.y) * 0.5
+		if not _room_types[slot].encounter_scenes.any(func(scene: PackedScene) -> bool: return scene != null):
+			_install_card_cover(host, encounter)
 		if room.pool.has_area():
 			_install_gallery(host, encounter.battlefield, room, _room_labels[slot])
 		host.battle_seed = 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
 		host.restart_battle_session = _restart_after_defeat
 		host.battle_returned.connect(_on_fight_returned.bind(index))
-		var guide := host.get_node_or_null("Guide")
-		if guide != null:
-			guide.free()
-		var battle_entry := host.get_node_or_null("BattleEntry") as Area3D
-		if battle_entry != null:
-			battle_entry.position.x = room.bounds.position.x + 1.8 - host.position.x
-			battle_entry.position.z = room.center.y - host.position.z
-			var entry_shape := battle_entry.get_node("Shape") as CollisionShape3D
-			var trigger := BoxShape3D.new()
-			trigger.size = Vector3(0.9, 2.0, room.size.y)
-			entry_shape.shape = trigger
-		_set_encounter_enabled(host, slot in Layout.BATTLE_STAGES[0] and _setup_error.is_empty())
+		_install_field_roster(host, encounter, room, units, slot, props_to_world)
+		host.field_enabled = false
 		props.add_child(host)
 		gates.append(_add_gate(props, room.gate, "Gate%d" % (index + 1)))
+
+	if _setup_error.is_empty():
+		for slot: int in Layout.BATTLE_STAGES[0]:
+			hosts[_fight_slots.find(slot)].field_enabled = true
 
 	for slot: int in Layout.BRANCH_SLOTS:
 		var index := _fight_slots.find(slot)
@@ -259,6 +304,80 @@ func _install_rooms() -> void:
 	exit_zone.body_entered.connect(_on_exit)
 	props.add_child(exit_zone)
 	_add_box_mesh(props, _point(rooms[Layout.EXIT_SLOT].center, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
+
+func _install_field_roster(
+	host: FieldEncounter, encounter: EmberEncounterResource, room: Dictionary, units: Dictionary, slot: int,
+	props_to_world: Transform3D
+) -> void:
+	var roster := encounter.enemy_instances()
+	var indices := encounter.field_member_indices()
+	if indices.is_empty():
+		_setup_error = "Комнате «%s» нужен хотя бы один противник на карте." % _room_labels[slot]
+		return
+	var radii := PackedFloat32Array()
+	for index in indices:
+		var unit := units.get(roster[index].templateId) as EmberCombatUnitResource
+		if unit == null or unit.field_profile == null:
+			_setup_error = "Комната «%s»: задайте полевой профиль %s." % [_room_labels[slot], roster[index].templateId]
+			return
+		var errors := unit.field_profile.validation_errors()
+		if not errors.is_empty():
+			_setup_error = "Комната «%s» · %s: %s" % [_room_labels[slot], unit.display_name, errors[0]]
+			return
+		radii.append(unit.field_profile.body_radius)
+	var pool := Rect2()
+	if not host.wet_surface_path.is_empty():
+		var surface := host.get_node_or_null(host.wet_surface_path) as MeshInstance3D
+		if surface != null and surface.mesh != null:
+			var bounds := host.transform * surface.transform * surface.mesh.get_aabb()
+			pool = Rect2(Vector2(bounds.position.x, bounds.position.z), Vector2(bounds.size.x, bounds.size.z))
+	var routes := FieldLayout.place(room, plan.floor, host, pool, radii, host.battle_seed)
+	if routes.size() != indices.size():
+		_setup_error = "Комната «%s»: в заданных размерах нет места для всего отряда." % _room_labels[slot]
+		return
+	var to_host := host.transform.affine_inverse()
+	for placement_index in routes.size():
+		var index := indices[placement_index]
+		var actor := FieldEnemy.instantiate() as EmberFieldEnemy
+		actor.name = "Member%d" % index
+		actor.unit = units[roster[index].templateId]
+		actor.encounter_member_index = index
+		actor.encounter_member_key = str(index + 1)
+		var route := routes[placement_index]
+		actor.position = to_host * (route[0] + Vector3.UP * 0.08)
+		if route.size() > 1:
+			var facing := to_host.basis * (route[1] - route[0])
+			actor.rotation.y = atan2(-facing.x, -facing.z)
+		var world_route := PackedVector3Array()
+		for point in route:
+			world_route.append(props_to_world * point)
+		actor.set_patrol_route(world_route)
+		host.add_child(actor)
+
+func _install_card_cover(host: FieldEncounter, encounter: EmberEncounterResource) -> void:
+	var field := encounter.battlefield
+	if not field.blocked.has(1):
+		return
+	var passages: Array[Vector2i] = []
+	if encounter.passage_action != null:
+		passages.assign(encounter.passage_candidates)
+		if passages.is_empty():
+			passages.assign([encounter.passage_open_cell, encounter.passage_closed_cell])
+	var cover := StaticBody3D.new()
+	cover.name = "RoomCover"
+	var size := Vector3(1.0, 1.3, 1.0) * host.cell_size
+	for y in field.height:
+		for x in field.width:
+			var cell := Vector2i(x, y)
+			if cell in passages or not field.cell_definition(cell).get("blocked", false):
+				continue
+			var center := host.field_corner + _point(cell, 0.65) * host.cell_size
+			_add_box_mesh(cover, center, size, _wall_material)
+			_add_shape(cover, center, size)
+	if cover.get_child_count() == 0:
+		cover.free()
+	else:
+		host.add_child(cover)
 
 func _add_gate(props: Node3D, cell: Vector2i, gate_name: String) -> StaticBody3D:
 	var gate := StaticBody3D.new()
@@ -441,7 +560,7 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 		return
 	for active_slot: int in active_stage:
 		var active_host := hosts[_fight_slots.find(active_slot)]
-		_set_encounter_enabled(active_host, false)
+		active_host.field_enabled = false
 	gates[index].queue_free()
 	if slot in Layout.BRANCH_SLOTS:
 		_resolve_branch(slot)
@@ -449,17 +568,8 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 	if cleared_count < Layout.BATTLE_STAGES.size():
 		for next_slot: int in Layout.BATTLE_STAGES[cleared_count]:
 			var next_host := hosts[_fight_slots.find(next_slot)]
-			_set_encounter_enabled(next_host, true)
+			next_host.field_enabled = true
 	_update_status()
-
-func _set_encounter_enabled(host: FieldEncounter, enabled: bool) -> void:
-	host.field_enabled = enabled
-	var entry := host.get_node_or_null("BattleEntry") as Area3D
-	if entry != null:
-		if entry.is_inside_tree():
-			entry.set_deferred("monitoring", enabled)
-		else:
-			entry.monitoring = enabled
 
 func _resolve_branch(slot: int) -> void:
 	chosen_branch_slot = slot

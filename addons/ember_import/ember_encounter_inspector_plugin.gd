@@ -83,7 +83,7 @@ func _parse_property(
 	# AI choice valid when an action is removed. Raw string arrays would bypass it.
 	return (
 		(object is EmberCombatActionResource and name == "effect_steps")
-		or (object is EmberCombatUnitResource and name in ["action_ids", "ai_profile_id", "loot_table"])
+		or (object is EmberCombatUnitResource and name in ["action_ids", "ai_profile_id", "loot_table", "field_profile"])
 		or (object is EmberCombatLootTableResource and name == "entries")
 	)
 

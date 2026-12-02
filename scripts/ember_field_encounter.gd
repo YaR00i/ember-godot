@@ -33,6 +33,8 @@ var battle: Node3D
 var battle_seed := 0
 ## A scenario can lock this encounter until its current stage opens.
 var field_enabled := true
+## An authored or generated field may carry its exact encounter card directly.
+var encounter_override: EmberEncounterResource
 ## A generated arena may project surface data without altering the shared encounter Resource.
 var battlefield_override: EmberBattlefieldResource
 var restart_battle_session: Callable
@@ -49,6 +51,7 @@ var presentation_complete := false
 var _entry_layer: CanvasLayer
 var _entry_cover: ColorRect
 var _world_actors: Dictionary = {}
+var _reinforcements: Dictionary = {}
 var _bindings_ready := false
 var _entry_running := false
 var _entry_camera: Camera3D
@@ -66,12 +69,14 @@ var _spawn_zone: Area3D
 var _spawn_zone_entered := false
 var _spawn_zone_flag := ""
 var _spawn_condition_met := true
+var _field_card: EmberEncounterResource
 
 func _ready() -> void:
 	if field_corner_local:
 		field_corner = to_global(field_corner)
 	# Load the existing shell during world preparation, before first contact.
 	_combat_scene = load(EmberCombatTransition.COMBAT_SCENE) as PackedScene
+	_field_card = encounter_definition()
 	var entry := get_node_or_null("BattleEntry") as Area3D
 	if entry != null:
 		entry.body_entered.connect(_on_entry_body)
@@ -97,7 +102,8 @@ func _on_spawn_zone_body(body: Node3D) -> void:
 
 
 func field_spawn_is_open() -> bool:
-	return field_enabled and _spawn_condition_met and _spawn_area_is_open()
+	return field_enabled and _spawn_condition_met and _spawn_area_is_open() \
+		and (_field_card == null or _field_card.repeatable or _field_card.can_start(_progress()))
 
 
 func _spawn_area_is_open() -> bool:
@@ -128,8 +134,13 @@ func field_member_id(actor: Node, roster: Array[Dictionary]) -> String:
 	return roster[index].id
 
 
+func encounter_definition() -> EmberEncounterResource:
+	return encounter_override if encounter_override != null else EmberEncounterCatalog.definition(encounter_id)
+
+
 static func authored_roster_errors(host: Node3D, encounter: EmberEncounterResource) -> Array[String]:
 	var roster := encounter.enemy_instances()
+	var required := encounter.field_member_indices()
 	var assigned := {}
 	var indexed := false
 	for actor in host.get_children():
@@ -137,11 +148,11 @@ static func authored_roster_errors(host: Node3D, encounter: EmberEncounterResour
 			continue
 		indexed = true
 		var index: int = actor.encounter_member_index
-		if index >= roster.size() or roster[index].templateId != actor.combat_unit_id or assigned.has(index):
+		if index not in required or roster[index].templateId != actor.combat_unit_id or assigned.has(index):
 			return ["%s: расставленные враги больше не совпадают с составом встречи." % host.name]
 		assigned[index] = true
-	if indexed and assigned.size() != roster.size():
-		return ["%s: на карте %d участников, во встрече %d. Обновите расстановку." % [host.name, assigned.size(), roster.size()]]
+	if indexed and assigned.size() != required.size():
+		return ["%s: на карте %d участников, в полевом составе %d. Обновите расстановку." % [host.name, assigned.size(), required.size()]]
 	return []
 
 
@@ -191,7 +202,7 @@ func engage(advantage := "player", attacker_id := "", impact: Variant = null, at
 	_initiative = advantage
 	_entry_attacker_id = attacker_id
 	if is_instance_valid(attacker) and attacker.encounter_member_index >= 0:
-		var encounter := EmberEncounterCatalog.definition(encounter_id)
+		var encounter := encounter_definition()
 		if encounter != null:
 			_entry_attacker_id = field_member_id(attacker, encounter.enemy_instances())
 	_entry_impact = impact
@@ -240,6 +251,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 				excluded.append(body.get_rid())
 	var initial := encounter.initial_state({}, 1, _progress().active_hero_ids)
 	var roster := encounter.enemy_instances()
+	_reinforcements.clear()
+	for index in encounter.field_reinforcement_indices:
+		var id: String = roster[index].id
+		_reinforcements[id] = initial.units[id].cell
 	_world_actors = world.get("_party_followers").combat_world_actors()
 	_world_actors[leader.controlled_hero_id] = leader
 	for enemy in get_tree().get_nodes_in_group("ember_field_enemies"):
@@ -269,9 +284,11 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 				positions[id] = _world_actors[id].global_position
 		for id: String in _world_actors:
 			positions[id] = _world_actors[id].global_position
-		if positions.size() == initial.units.size():
+		if positions.size() + _reinforcements.size() == initial.units.size():
+			var keep_field_positions := encounter.passage_action != null or field.blocked.has(1)
 			placement = FieldGeometry.find_actor_placement(
-				space, field_corner, field, footprint, positions, cell_size)
+				space, field_corner, field, footprint, positions, cell_size,
+				_reinforcements, keep_field_positions)
 	else:
 		var enemy_cells: Array[Vector2i] = []
 		for unit: Dictionary in initial.units.values():
@@ -285,11 +302,20 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		return ERR_INVALID_DATA
 	var active_corner: Vector3 = placement.corner
 	var geometry: Dictionary = placement.geometry
+	var projected_passage: Dictionary = initial.get("passageRule", {})
 	if encounter.passage_action != null:
+		var offset: Vector2i = placement.get("authoredOffset", Vector2i.ZERO)
+		var candidates: Array[Vector2i] = []
+		for cell in encounter.passage_candidates:
+			candidates.append(cell + offset)
+		projected_passage.candidates = candidates
+		if candidates.is_empty():
+			projected_passage.closeCell += offset
+			projected_passage.openCell += offset
 		var blocks: Dictionary = geometry.get("blocked", {})
-		var passages := encounter.passage_candidates
+		var passages := candidates
 		if passages.is_empty():
-			passages = [encounter.passage_open_cell, encounter.passage_closed_cell]
+			passages = [projected_passage.closeCell, projected_passage.openCell]
 		for cell: Vector2i in passages:
 			if blocks.has(cell):
 				last_error = "Клетка перестройки занята физической преградой. Проверьте поле и объекты у проходов."
@@ -343,7 +369,19 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	var painted := painted_surface_cells(cover_map, active_field.width, active_field.height, active_corner, geometry)
 	var water_at := _terrain_water_query(cover_map)
 	var shallow := _shallow_water_cells(cover_map, active_corner, geometry, water_at)
-	hud.in_place_context = {"initiative":_initiative, "unitVisuals":unit_visual_scenes,
+	var combat_visuals := unit_visual_scenes.duplicate()
+	var reinforcement_names := PackedStringArray()
+	for member: Dictionary in roster:
+		if not _reinforcements.has(member.id):
+			continue
+		reinforcement_names.append(initial.units[member.id].name)
+		var unit := EmberCombatUnitCatalog.resource(member.templateId)
+		if (
+			not combat_visuals.has(member.templateId) and unit != null and unit.field_profile != null
+			and unit.field_profile.visual_scene != null
+		):
+			combat_visuals[member.templateId] = unit.field_profile.visual_scene
+	hud.in_place_context = {"initiative":_initiative, "unitVisuals":combat_visuals,
 		"worldItems":item_snapshot,
 		"fieldGeometry": geometry, "fieldPartySlots": party_slots, "fieldActorCells": actor_cells,
 		"wetCells": _wet_surface_cells(active_field, active_corner, geometry),
@@ -356,6 +394,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		"dryLeavesCell": _dry_leaves_cell(active_corner),
 		"continuousEntry":true,"worldActorIds":_world_actors.keys(),"labelOffsets":label_offsets,
 		"transform":Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_factor),Vector3(active_corner.x,ground-0.32*scale_factor,active_corner.z))}
+	if not projected_passage.is_empty():
+		hud.in_place_context["passageRule"] = projected_passage
+	if not reinforcement_names.is_empty():
+		hud.in_place_context["reinforcementNames"] = reinforcement_names
 	if _live_deployment or battlefield_override != null:
 		hud.in_place_context["battlefield"] = active_field
 	if battlefield_override != null:
@@ -427,6 +469,10 @@ func _settle_into_battle() -> void:
 	_entry_weight = 0
 	if _live_deployment:
 		_arena.play_field_entry_wave()
+		for id in _reinforcements:
+			var projected := _arena._unit_roots.get(id) as Node3D
+			if projected != null:
+				_impact_ring(projected.global_position)
 	else:
 		_impact_ring(get_tree().current_scene.get("_player").global_position)
 	var tween := create_tween().set_parallel(true)
@@ -514,10 +560,12 @@ func prepare_return(combat_state: Dictionary, victory: bool) -> void:
 			var circuit: Node = _mechanism_circuits[id]
 			if is_instance_valid(circuit):
 				circuit.accept_battle_projection(combat_state.get("mechanisms", {}).get(id, {}))
-	if not respawn_slot_id.is_empty():
+	if victory:
 		for entry in _held:
 			var actor: Node = entry.node
 			if not is_instance_valid(actor) or not actor.has_method("schedule_field_respawn"):
+				continue
+			if respawn_slot_id.is_empty() and not actor is EmberFieldEnemy:
 				continue
 			var unit_id: Variant = _world_actors.find_key(actor)
 			var defeated: Dictionary = combat_state.get("units", {}).get(unit_id, {}) if unit_id != null else {}

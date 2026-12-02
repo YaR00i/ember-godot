@@ -38,9 +38,8 @@
 [ext_resource type="Shader" uid="uid://dudxcrxuvqaq" path="res://shaders/ember_compact_terrain_textured.gdshader" id="37_qx8v1"]
 [ext_resource type="Texture2D" uid="uid://brjxkkd8c86tv" path="res://content/terrain_materials/textures/grass-edge-coverage.png" id="38_k13vu"]
 [ext_resource type="Script" uid="uid://bq5u6fxmg8nwy" path="res://scripts/ember_field_encounter.gd" id="42_iw4fm"]
-[ext_resource type="Script" uid="uid://dj6p042r8ydxc" path="res://scripts/ember_shore_boar.gd" id="43_wfd7r"]
-[ext_resource type="Resource" path="res://content/animals/boar.tres" id="44_nq73w"]
-[ext_resource type="PackedScene" path="res://prefabs/items/gobkit_shore_boar.scn" id="45_sqwwh"]
+[ext_resource type="PackedScene" path="res://prefabs/combat_fields/field_enemy.tscn" id="43_wfd7r"]
+[ext_resource type="Resource" path="res://content/combat/units/shore_boar.tres" id="44_nq73w"]
 [ext_resource type="PackedScene" uid="uid://celprxlxt0iwq" path="res://prefabs/imported/facade_lot_fence_example.tscn" id="48_qx8v1"]
 [ext_resource type="PackedScene" path="res://prefabs/imported/oak_braced_door.tscn" id="49_k13vu"]
 [ext_resource type="Texture2D" uid="uid://cbncypkjsg536" path="res://content/terrain_materials/textures/soil-painted-genshin-v4-runtime.png" id="50_iw4fm"]
@@ -33102,30 +33101,13 @@ respawn_slot_id = "map_actor_13a4a812922e8642348a89bb"
 cell_size = 1.0
 metadata/ember_actor_placement = true
 
-[node name="Actor" type="CharacterBody3D" parent="Map/Props/Enemy_13a4a812" unique_id=1467619869]
-collision_layer = 0
-script = ExtResource("43_wfd7r")
-available_flag_id = ""
-defeat_flag_id = ""
+[node name="Actor" parent="Map/Props/Enemy_13a4a812" unique_id=1467619869 instance=ExtResource("43_wfd7r")]
+unit = ExtResource("44_nq73w")
 encounter_member_index = 0
-field_display_name = "Береговой кабан"
 patrol_points = Array[NodePath]([NodePath("../Point_5d952703")])
-profile = ExtResource("44_nq73w")
-
-[node name="Visual" type="Node3D" parent="Map/Props/Enemy_13a4a812/Actor" unique_id=54044577]
-
-[node name="Root Scene" parent="Map/Props/Enemy_13a4a812/Actor/Visual" unique_id=1618405389 instance=ExtResource("45_sqwwh")]
-transform = Transform3D(-0.27, 0, -2.360415e-08, 0, 0.27, 0, 2.360415e-08, 0, -0.27, 0, 0, 0)
-
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/Enemy_13a4a812/Actor" unique_id=247919265]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.375, 0)
-shape = SubResource("BoxShape3D_lkyui")
-
-[node name="Prompt" type="Label3D" parent="Map/Props/Enemy_13a4a812/Actor" unique_id=158973730]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.35, 0)
-pixel_size = 0.004
-billboard = 1
-text = "Береговой кабан"
+body_shape_override = SubResource("BoxShape3D_lkyui")
+model_yaw_offset_degrees = 180.0
+attack_windup_override = 0.0
 
 [node name="Point_5d952703" type="Marker3D" parent="Map/Props/Enemy_13a4a812" unique_id=690187919]
 metadata/ember_actor_route_point = true

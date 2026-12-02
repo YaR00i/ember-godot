@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+
+[resource]
+resource_name = "Стрелок с берега"
+script = ExtResource("1")
+use_combat_marker = true
+patrol_speed = 0.95
+pursuit_speed = 3.0
+sight_distance = 5.5
+attack_distance = 1.1
+body_radius = 0.24
+eye_height = 0.65

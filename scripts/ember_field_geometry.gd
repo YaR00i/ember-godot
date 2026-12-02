@@ -33,7 +33,8 @@ static func find_placement(
 
 static func find_actor_placement(
 	space: PhysicsDirectSpaceState3D, origin: Vector3, field: EmberBattlefieldResource,
-	footprint: CapsuleShape3D, positions: Dictionary, cell_size: float,
+	footprint: CapsuleShape3D, positions: Dictionary, cell_size: float, reinforcement_cells := {},
+	anchor_authored_field := false,
 ) -> Dictionary:
 	if positions.is_empty():
 		return {}
@@ -45,26 +46,82 @@ static func find_actor_placement(
 	var size := Vector2i(
 		_entry_extent(field.width, bounds.size.x / cell_size),
 		_entry_extent(field.height, bounds.size.z / cell_size))
+	var map_offsets: Array[Vector2i] = [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN,
+		Vector2i(-1, -1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(1, 1)]
+	var authored_offset := Vector2i.ZERO
+	var corner := bounds.get_center() - Vector3(size.x, 0, size.y) * cell_size * 0.5
+	var resize_offset: Variant = null
+	if anchor_authored_field:
+		var first_cell := Vector2i((Vector2(bounds.position.x - origin.x, bounds.position.z - origin.z) / cell_size).floor())
+		var last_cell := Vector2i((Vector2(bounds.end.x - origin.x, bounds.end.z - origin.z) / cell_size).floor())
+		# Keep the entire authored pattern (including tactical cells) in its
+		# world coordinates. Extend only the edges reached by live actors.
+		var min_cell := first_cell.min(Vector2i.ZERO)
+		var end_cell := field_size.max(last_cell + Vector2i.ONE * 2)
+		size = end_cell - min_cell
+		corner.x = origin.x + min_cell.x * cell_size
+		corner.z = origin.z + min_cell.y * cell_size
+		resize_offset = -min_cell
+		map_offsets = [Vector2i.ZERO]
+	else:
+		corner.x = origin.x + snappedf(corner.x - origin.x, cell_size)
+		corner.z = origin.z + snappedf(corner.z - origin.z, cell_size)
 	var active_field := field
 	if size != field_size:
-		var resized := field.resize_preview(size.x, size.y, EmberBattlefieldResource.ResizeAnchor.CENTER)
+		var resized := field.resize_preview(size.x, size.y, EmberBattlefieldResource.ResizeAnchor.CENTER, resize_offset)
 		if not resized.get("ok", false):
 			return {}
+		authored_offset = resized.offset
 		active_field = field.duplicate()
 		for property in resized.snapshot:
 			active_field.set(property, resized.snapshot[property])
-	var corner := bounds.get_center() - Vector3(size.x, 0, size.y) * cell_size * 0.5
-	corner.x = origin.x + snappedf(corner.x - origin.x, cell_size)
-	corner.z = origin.z + snappedf(corner.z - origin.z, cell_size)
 
-	for offset: Vector2i in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN,
-			Vector2i(-1, -1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(1, 1)]:
+	for offset in map_offsets:
 		var candidate := corner + Vector3(offset.x, 0, offset.y) * cell_size
 		var geometry := sample(space, candidate, size, footprint, [], cell_size, HEIGHT_BAND)
 		var cells := _nearby_actor_cells(space, candidate, active_field, footprint, geometry, positions, cell_size)
-		if not cells.is_empty():
-			return {"corner": candidate, "geometry": geometry, "actorCells": cells, "battlefield": active_field}
+		if not cells.is_empty() and _place_reinforcements(cells, reinforcement_cells, authored_offset, active_field, geometry):
+			return {"corner": candidate, "geometry": geometry, "actorCells": cells, "battlefield": active_field,
+				"authoredOffset": authored_offset}
 	return {}
+
+
+static func _place_reinforcements(
+	cells: Dictionary, reinforcements: Dictionary, offset: Vector2i, field: EmberBattlefieldResource, geometry: Dictionary,
+) -> bool:
+	if reinforcements.is_empty():
+		return true
+	var reachable := {}
+	var frontier := cells.values()
+	for cell: Vector2i in frontier:
+		reachable[cell] = true
+	var index := 0
+	while index < frontier.size():
+		var cell: Vector2i = frontier[index]
+		index += 1
+		for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var neighbor := cell + direction
+			if (
+				not reachable.has(neighbor) and not field.cell_definition(neighbor).get("blocked", true)
+				and geometry.walkEdges.has(Terrain.world_edge_key(cell, neighbor))
+			):
+				reachable[neighbor] = true
+				frontier.append(neighbor)
+	var occupied := cells.values()
+	for id: String in reinforcements:
+		var preferred: Vector2i = reinforcements[id] + offset
+		var best := Vector2i(-1, -1)
+		var best_distance := INF
+		for cell: Vector2i in reachable:
+			var distance := cell.distance_squared_to(preferred)
+			if cell not in occupied and distance < best_distance:
+				best = cell
+				best_distance = distance
+		if best.x < 0:
+			return false
+		cells[id] = best
+		occupied.append(best)
+	return true
 
 
 static func _entry_extent(authored: int, span: float) -> int:
@@ -163,14 +220,6 @@ static func sample(
 			var next: Vector3 = open_centers[neighbor]
 			var middle := (center + next) * 0.5
 			var hit := _support(space, middle, corner.y, excluded, world_scale, floor_tolerance)
-			if hit.is_empty():
-				# An exact ray at a coplanar box seam can report the side face.
-				# Accept support on both sides only, then still sweep the full body below.
-				var seam_offset := Vector3(offset.x, 0, offset.y) * cell_size * 0.001
-				var near := _support(space, middle - seam_offset, corner.y, excluded, world_scale, floor_tolerance)
-				var far := _support(space, middle + seam_offset, corner.y, excluded, world_scale, floor_tolerance)
-				if not near.is_empty() and not far.is_empty() and is_equal_approx(float(near.position.y), float(far.position.y)):
-					hit = near
 			if hit.is_empty() or float(hit.position.y) < minf(floors[cell], floors[neighbor]) - 0.5 * world_scale \
 					or float(hit.position.y) > maxf(floors[cell], floors[neighbor]) + 0.5 * world_scale:
 				edges[Terrain.world_edge_key(cell, neighbor)] = true
@@ -218,11 +267,30 @@ static func _support(
 	var ray := PhysicsRayQueryParameters3D.create(
 		column + Vector3.UP * HEIGHT_BAND * world_scale, column - Vector3.UP * HEIGHT_BAND * world_scale, 1, excluded
 	)
-	var hit := space.intersect_ray(ray)
+	var tolerance := floor_tolerance * world_scale
+	var hit := _walkable_hit(space.intersect_ray(ray), baseline, tolerance)
+	if not hit.is_empty():
+		return hit
+	# Jolt can return a vertical face exactly on a coplanar box seam. Both
+	# samples must find walkable support at the same height before accepting it.
+	# A diagonal probe also clears intersections of seams along both grid axes.
+	var seam := Vector3(1.0, 0.0, 1.0) * (TILE_SIZE * world_scale * 0.001)
+	ray.from += seam
+	ray.to += seam
+	var near := _walkable_hit(space.intersect_ray(ray), baseline, tolerance)
+	if near.is_empty():
+		return {}
+	ray.from -= seam * 2.0
+	ray.to -= seam * 2.0
+	var far := _walkable_hit(space.intersect_ray(ray), baseline, tolerance)
+	return near if not far.is_empty() and is_equal_approx(float(near.position.y), float(far.position.y)) else {}
+
+
+static func _walkable_hit(hit: Dictionary, baseline: float, tolerance: float) -> Dictionary:
 	if hit.is_empty() or (hit.normal as Vector3).y < 0.82:
 		return {}
 	var collider := hit.collider as Node
-	if absf(float(hit.position.y) - baseline) > floor_tolerance * world_scale \
-			and (collider == null or not collider.is_in_group("ember_battle_walkable")):
-		return {}
+	if absf(float(hit.position.y) - baseline) > tolerance:
+		if collider == null or not collider.is_in_group("ember_battle_walkable"):
+			return {}
 	return hit

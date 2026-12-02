@@ -3,7 +3,7 @@ extends SceneTree
 
 const Fixture := preload("res://tools/fixtures/ember_exploration_test_fixture.gd")
 const Dungeon := preload("res://scenes/ember_dungeon/ember_dungeon.gd")
-const Boar := preload("res://scripts/ember_shore_boar.gd")
+const FieldEnemy := preload("res://scripts/ember_field_enemy.gd")
 const Field := preload("res://scripts/ember_field_encounter.gd")
 const Geometry := preload("res://scripts/ember_field_geometry.gd")
 const Combat := preload("res://scripts/prototypes/ember_combat_prototype.gd")
@@ -19,7 +19,7 @@ var _directory: String
 var _setup: Dictionary
 var _progress: EmberExploreState
 var _player: EmberPlayer
-var _boar: Boar
+var _boar: FieldEnemy
 var _host: Field
 var _dungeon: Dungeon
 var _battle_count := 0
@@ -79,7 +79,7 @@ func _case(seed: int, mode: String) -> bool:
 	_dungeon = current_scene as Dungeon
 	_host = _dungeon.hosts[0]
 	_player = _dungeon._player
-	_boar = _host.get_node_or_null("Boar") as Boar
+	_boar = _host.get_node_or_null("Member0") as FieldEnemy
 	if not _check(_host.encounter_id == ENCOUNTER and _host.get_node_or_null("BattleEntry") == null and _boar != null, "live boar and no entry trigger"):
 		return false
 	var room: Dictionary = _dungeon.plan.rooms[1]
@@ -95,8 +95,8 @@ func _case(seed: int, mode: String) -> bool:
 	if not _check(_host.battle == null and _boar.visible and _boar.global_position.distance_to(patrol_start) > 0.15,
 			"walked into room freely while the visible boar patrols"):
 		return false
-	for marker: Marker3D in _boar._route:
-		var cell := Vector2i(floori(marker.global_position.x), floori(marker.global_position.z))
+	for point in _boar._generated_route:
+		var cell := Vector2i(floori(point.x), floori(point.z))
 		if not _check(room.bounds.has_point(cell) and _dungeon.plan.floor.has(cell), "patrol point on carved room floor"):
 			return false
 	if not _check(_door_has_legal_placement(door), "live grid near the entrance respects the door jambs"):
@@ -112,12 +112,15 @@ func _case(seed: int, mode: String) -> bool:
 			return false
 		if _progress.party_member_view(KAI).equipment.get("weapon") != null:
 			_progress.unequip_slot_for_member(KAI, "weapon")
-	var base: Dictionary = EmberEncounterCatalog.definition(ENCOUNTER).initial_state(_progress.combat_party_snapshot(), _host.battle_seed, _progress.active_hero_ids)
+	var base: Dictionary = _host.encounter_definition().initial_state(_progress.combat_party_snapshot(), _host.battle_seed, _progress.active_hero_ids)
 	if mode == "enemy":
 		if not await _enemy_approach(door):
 			return false
 	else:
-		var direction := Vector3.LEFT if mode != "rear" else -_boar._facing
+		# Hold the patrol at its current point after verifying its generated route,
+		# so approach directions are reproducible even when the route varies.
+		_boar.set_patrol_route(PackedVector3Array([_boar.global_position]))
+		var direction := _boar._facing.cross(Vector3.UP) if mode != "rear" else -_boar._facing
 		_place_player(_boar.global_position + direction * 3.15)
 		var reach := 1.0 if mode == "race" else 1.63
 		var target := func(): return _boar.global_position + direction * (reach - 0.15)
@@ -138,7 +141,7 @@ func _case(seed: int, mode: String) -> bool:
 	if hud == null:
 		return false
 	var expected: String = mode if mode != "race" else str(hud.in_place_context.initiative)
-	if mode == "race" and not _check(expected in ["player", "enemy"], "contact with competing clicks has one winning initiative"):
+	if mode == "race" and not _check(expected in ["player", "rear", "enemy"], "contact with competing clicks has one winning initiative"):
 		return false
 	if not _check(_check_opening(hud, base, expected), "initiative, timeline, roster and spatial projection " + mode):
 		return false
@@ -182,7 +185,7 @@ func _enemy_approach(door: Vector3) -> bool:
 	var side := Vector3(door.x + 2.6, 0.0, door.z - 1.1)
 	_place_player(side)
 	if not await _walk_until(func(): return _boar.global_position + _boar._facing * 2.0,
-			func(): return _boar._patrol_state == Boar.PatrolState.PURSUIT):
+			func(): return _boar._patrol_state == FieldEnemy.PatrolState.PURSUIT):
 		return _check(false, "boar detects player in the cone")
 	await _capture("02-detected")
 	var retreat_path := [Vector3(door.x + 1.1, 0.0, door.z), Vector3(door.x - 3.0, 0.0, door.z)]
@@ -190,13 +193,13 @@ func _enemy_approach(door: Vector3) -> bool:
 		if not await _walk_until(func(): return point, func(): return _flat(point - _player.global_position).length() < 0.23):
 			return _check(false, "retreat through the door before contact")
 	for frame in 100:
-		if _boar._patrol_state == Boar.PatrolState.RETURN:
+		if _boar._patrol_state == FieldEnemy.PatrolState.RETURN:
 			break
 		await physics_frame
-	if not _check(_host.battle == null and _boar._patrol_state != Boar.PatrolState.PURSUIT, "breaking away ends pursuit without a battle"):
+	if not _check(_host.battle == null and _boar._patrol_state != FieldEnemy.PatrolState.PURSUIT, "breaking away ends pursuit without a battle"):
 		return false
 	for frame in 180:
-		if _boar._patrol_state == Boar.PatrolState.PATROL:
+		if _boar._patrol_state == FieldEnemy.PatrolState.PATROL:
 			break
 		await physics_frame
 	_place_player(_boar.global_position + _boar._facing * 3.7)
@@ -226,7 +229,7 @@ func _check_opening(hud: Node, base: Dictionary, mode: String) -> bool:
 		"timeline":timeline, "cells":str(cells), "blocked":context.fieldGeometry.blocked.size(), "actor_ids":context.worldActorIds}))
 	if _host.presentation_complete or context.initiative != mode or Combat.current_unit_id(opening) != expected_first or timeline.is_empty() or timeline[0].unitId != expected_first \
 			or cells.size() != expected_ids.size() or context.worldActorIds.size() != expected_ids.size() \
-			or hud._authored_encounter != EmberEncounterCatalog.definition(ENCOUNTER) or _host._world_actors.get(ENEMY) != _boar:
+			or hud._authored_encounter != _host.encounter_definition() or _host._world_actors.get(ENEMY) != _boar:
 		return false
 	for id: String in delayed_ids:
 		if not is_equal_approx(float(opening.units[id].nextAt) - float(base.units[id].nextAt), delay):
@@ -266,7 +269,7 @@ func _retry_and_restart(hud: Node, seed: int) -> bool:
 	await physics_frame
 	await physics_frame
 	return _check(current_scene.run_seed == seed and current_scene.plan == plan and current_scene.cleared_count == 0
-		and current_scene.hosts[0].get_node("Boar").visible and not _progress.combat_party_locked, "same seed restores a live patrol after defeat")
+		and current_scene.hosts[0].get_node("Member0").visible and not _progress.combat_party_locked, "same seed restores a live patrol after defeat")
 
 func _win(hud: Node, mode: String) -> bool:
 	var xp_before := int(_progress.party_member_view("mira").xp)

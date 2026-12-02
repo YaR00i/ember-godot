@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/creatures/armored_beetle.tscn" id="2"]
+
+[resource]
+resource_name = "Панцирный жук"
+script = ExtResource("1")
+visual_scene = ExtResource("2")
+idle_animation = &"idle"
+walk_animation = &"walk"
+attack_animation = &"attack"
+model_yaw_degrees = 180.0
+run_animation = &"run"
+patrol_speed = 0.8
+sight_distance = 4.0
+attack_windup_seconds = 0.28
+body_height = 0.65

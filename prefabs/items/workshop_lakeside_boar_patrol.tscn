@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_encounter.gd" id="1_field"]
+[ext_resource type="PackedScene" path="res://prefabs/combat_fields/field_enemy.tscn" id="2_actor"]
+[ext_resource type="Resource" path="res://content/combat/units/shore_boar.tres" id="3_unit"]
+[ext_resource type="PackedScene" path="res://prefabs/items/shore_boar_visual.tscn" id="4_combat"]
+
+[sub_resource type="BoxShape3D" id="boar_body"]
+size = Vector3(0.625, 0.75, 1.25)
+
+[node name="WorkshopLakesideBoarPatrol" type="Node3D"]
+script = ExtResource("1_field")
+encounter_id = "workshop_lakeside_boar"
+field_corner = Vector3(0, 0, 0)
+field_corner_local = true
+deploy_from_world_positions = true
+cell_size = 1.0
+unit_visual_scenes = {"shore_boar": ExtResource("4_combat")}
+
+[node name="Boar" parent="." instance=ExtResource("2_actor")]
+position = Vector3(3.5, 0.12, 2.5)
+unit = ExtResource("3_unit")
+available_flag_id = "workshop_lake_sign_read"
+body_shape_override = SubResource("boar_body")
+model_yaw_offset_degrees = 180.0
+attack_windup_override = 0.0

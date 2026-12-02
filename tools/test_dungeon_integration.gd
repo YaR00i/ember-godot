@@ -125,6 +125,7 @@ func _run() -> void:
 
 	var dry_intro: Dictionary = {}
 	var gallery_entry: Dictionary = {}
+	var gallery_positions: Dictionary = {}
 	var route := _route_indices(dungeon, Layout.STANDARD_SLOT)
 	for phase in route.size():
 		var index: int = route[phase]
@@ -136,7 +137,11 @@ func _run() -> void:
 		if index == gallery_index:
 			gallery_entry = progress.capture_save()
 		var host: Node = dungeon.hosts[index]
-		_place_for_field_contact(dungeon, host)
+		if index == gallery_index:
+			gallery_positions = _gallery_positions(host)
+			await _start_gallery_attack(dungeon, host, gallery_positions)
+		else:
+			_place_for_field_contact(dungeon, host)
 		for frame in range(350):
 			if host.battle != null and host.presentation_complete:
 				break
@@ -150,7 +155,7 @@ func _run() -> void:
 				return
 			confirm.pressed.emit()
 		var first: Dictionary = hud.state_snapshot()
-		var expected_encounter := EmberEncounterCatalog.definition(host.encounter_id)
+		var expected_encounter := host.encounter_definition() as EmberEncounterResource
 		var units_expected: Array[Dictionary] = expected_encounter.enemy_instances()
 		if not _check(hud._authored_encounter == expected_encounter and host.battle.scene_file_path == EmberCombatTransition.COMBAT_SCENE \
 				and first.rngSeed == host.battle_seed and _counts_enemies(first) == units_expected.size(), "live encounter resource and shared HUD"):
@@ -238,10 +243,8 @@ func _run() -> void:
 		dungeon._on_fight_returned(true, route[phase])
 	progress.restore_location_snapshot(gallery_entry, "mira", "formation", false)
 	var wet_host: Node = dungeon.hosts[gallery_index]
-	var wet_entry := wet_host.get_node("BattleEntry") as Area3D
 	player = dungeon._player
-	player.global_position = Vector3(wet_entry.global_position.x, 0.12, wet_entry.global_position.z)
-	player.reset_physics_interpolation()
+	await _start_gallery_attack(dungeon, wet_host, gallery_positions)
 	for frame in range(350):
 		if wet_host.battle != null and wet_host.presentation_complete:
 			break
@@ -252,6 +255,8 @@ func _run() -> void:
 	if wet_hud.deployment_snapshot().active:
 		wet_hud.find_child("CombatDeploymentReadyStart", true, false).pressed.emit()
 	var wet_intro: Dictionary = wet_hud.state_snapshot()
+	if wet_intro.units != dry_intro.units or wet_intro.grid.deployment != dry_intro.grid.deployment:
+		print("Gallery comparison: dry ", _opening_positions(dry_intro), " wet ", _opening_positions(wet_intro))
 	if not _check(wet_intro.rngSeed == dry_intro.rngSeed
 			and wet_intro.grid.deployment == dry_intro.grid.deployment
 			and wet_intro.units == dry_intro.units
@@ -923,16 +928,72 @@ func _entries_match(dungeon: Node, active: Array) -> bool:
 		var host: Node = dungeon.hosts[index]
 		var entry := host.get_node_or_null("BattleEntry") as Area3D
 		var enabled: bool = dungeon._fight_slots[index] in active
-		if host.field_spawn_is_open() != enabled or (entry != null and entry.monitoring != enabled):
+		if host.field_spawn_is_open() != enabled or entry != null:
 			return false
 	return true
 
 func _place_for_field_contact(dungeon: Node, host: Node) -> void:
-	var entry := host.get_node_or_null("BattleEntry") as Area3D
-	var point := entry.global_position if entry != null else (host.get_node("Boar") as Node3D).global_position + Vector3.LEFT * 0.8
+	var enemy := host.get_node("Member0") as EmberFieldEnemy
+	var point := enemy.global_position + Vector3.LEFT * 0.75
+	var space := enemy.get_world_3d().direct_space_state
+	var eye := Vector3.UP * 0.55
+	for direction in [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.FORWARD]:
+		point = enemy.global_position + direction * 0.75
+		var ray := PhysicsRayQueryParameters3D.create(enemy.global_position + eye, point + eye, 1)
+		if space.intersect_ray(ray).is_empty():
+			break
 	dungeon._player.global_position = Vector3(point.x, 0.12, point.z)
+	dungeon._player.velocity = Vector3.ZERO
 	dungeon._player.reset_physics_interpolation()
 	dungeon._party_followers.reset_to_leader()
+
+func _gallery_positions(host: Node) -> Dictionary:
+	return {"Member0": host.to_global(Vector3(2.5, 0.02, 3.5)),
+		"Member1": host.to_global(Vector3(5.5, 0.02, 3.5))}
+
+func _start_gallery_attack(dungeon: Node, host: Node, positions: Dictionary) -> void:
+	# Stage the same physical opening for the wet/dry rules comparison.
+	var player := dungeon._player as EmberPlayer
+	if player.controlled_hero_id != "protagonist":
+		player.cycle_controlled_hero()
+	var progress := root.get_node("EmberExploreProgress") as EmberExploreState
+	if progress.party_member_view("protagonist").equipment.get("weapon") != null:
+		progress.unequip_slot_for_member("protagonist", "weapon")
+	for tick in 60:
+		if positions.keys().all(func(name: String) -> bool: return host.get_node(name).field_ready_for_battle()):
+			break
+		await physics_frame
+	for name: String in positions:
+		var actor := host.get_node(name) as EmberFieldEnemy
+		actor.global_position = positions[name]
+		actor.velocity = Vector3.ZERO
+		actor._facing = Vector3.FORWARD
+		actor.set_patrol_route(PackedVector3Array([actor.global_position]))
+		actor.reset_physics_interpolation()
+	player.global_position = positions.Member0 + Vector3.LEFT * 1.58 + Vector3.UP * 0.1
+	player.velocity = Vector3.ZERO
+	player.reset_physics_interpolation()
+	dungeon._party_followers.reset_to_leader()
+	var companion := dungeon._party_followers.combat_world_actors().get("mira") as Node3D
+	if companion != null:
+		companion.global_position = host.to_global(Vector3(1.5, 0.12, 3.5))
+		companion.reset_physics_interpolation()
+	var strike := InputEventMouseButton.new()
+	strike.button_index = MOUSE_BUTTON_LEFT
+	strike.position = Vector2(root.size) * 0.5
+	strike.pressed = true
+	Input.parse_input_event(strike)
+	Input.flush_buffered_events()
+	strike = strike.duplicate() as InputEventMouseButton
+	strike.pressed = false
+	Input.parse_input_event(strike)
+
+func _opening_positions(state: Dictionary) -> Dictionary:
+	var result := {}
+	for id in state.units:
+		var unit: Dictionary = state.units[id]
+		result[id] = [unit.cell, unit.nextAt, unit.hp, unit.mp]
+	return result
 
 func _check_fork(dungeon: Node, capture := false) -> bool:
 	var props := dungeon.get_node("Map/Props")
@@ -1013,8 +1074,8 @@ func _matches_lake_sources(hosts: Array) -> bool:
 			shared = false
 			break
 		if encounter_id == "workshop_lakeside_boar":
-			var visual := (host.get("unit_visual_scenes") as Dictionary).get("shore_boar") as PackedScene
-			shared = visual != null and visual.resource_path == "res://prefabs/items/shore_boar_visual.tscn"
+			var boar := host.get_node_or_null("Member0") as EmberFieldEnemy
+			shared = boar != null and boar.unit.unit_id == "shore_boar" and boar.unit.field_profile.visual_scene != null
 		else:
 			shared = original.scene_file_path == host.scene_file_path \
 				and original.get("unit_visual_scenes") == host.get("unit_visual_scenes")
@@ -1046,7 +1107,9 @@ func _run_alternate_battles(dungeon: Node, branch: int, check_retry := false) ->
 			if not _check(confirm != null and not confirm.disabled, "alternate field has a legal deployment"):
 				return false
 			confirm.pressed.emit()
-		var encounter := EmberEncounterCatalog.definition(host.encounter_id)
+		var encounter := host.encounter_definition() as EmberEncounterResource
+		if encounter.passage_action != null and not _check_passage_projection(host, hud, encounter):
+			return false
 		var enemy_types := PackedStringArray()
 		var units: Dictionary = hud.state_snapshot().units
 		if phase == 2 and check_retry:
@@ -1109,6 +1172,20 @@ func _run_alternate_battles(dungeon: Node, branch: int, check_retry := false) ->
 	return _check(dungeon.completed and dungeon.cleared_count == 3
 			and (check_retry or ("lake_beetle_pass" in ids and "workshop_lakeside_boar" in ids)),
 			"three chosen battles reach the shared exit; both alternate fields run on the other seed")
+
+func _check_passage_projection(host: Node, hud: Node, encounter: EmberEncounterResource) -> bool:
+	var context: Dictionary = hud.in_place_context
+	var delta: Vector3 = (host.field_corner - context.transform.origin) / host.cell_size
+	var offset := Vector2i(roundi(delta.x), roundi(delta.z))
+	var projected: Array[Vector2i] = []
+	for cell in encounter.passage_candidates:
+		projected.append(cell + offset)
+	var state: Dictionary = hud.state_snapshot()
+	if not _check(not projected.is_empty() and state.passageRule.candidates == projected,
+			"the beaver targets the same world passage cells after live deployment"):
+		return false
+	print("PASS live dam projects the passage and its physical cover; offset=", offset)
+	return true
 
 func _equip_branch_reward(dungeon: Node, branch: int) -> Dictionary:
 	var id: String = dungeon._branch_reward(branch)[0]

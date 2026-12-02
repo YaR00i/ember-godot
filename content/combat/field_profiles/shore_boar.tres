@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/items/gobkit_shore_boar.scn" id="2"]
+
+[resource]
+resource_name = "Береговой кабан"
+script = ExtResource("1")
+visual_scene = ExtResource("2")
+idle_animation = &"idle"
+walk_animation = &"walk"
+attack_animation = &"attack"
+model_scale = 0.27
+attack_windup_seconds = 0.25
+body_radius = 0.34

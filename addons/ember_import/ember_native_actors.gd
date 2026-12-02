@@ -419,7 +419,7 @@ func _refresh_actions() -> void:
 	_clear_zone.visible = _tool == "zone" and enemy
 	_clear_zone.disabled = not enemy or not _selection.has_node("SpawnZone")
 	_content.visible = selected and not _selection is CharacterBody3D
-	_model_button.visible = enemy
+	_model_button.visible = enemy and not _selected_member() is EmberFieldEnemy
 	_roster_button.visible = enemy
 	_new_civilian.visible = not _enemies
 	_edit_civilian.visible = not _enemies
@@ -602,7 +602,10 @@ func _actor_caption(body: CharacterBody3D) -> String:
 func _inspect_behavior() -> void:
 	if _selected():
 		var body := _selected_member()
-		_behavior.open(body, _actor_caption(body))
+		if body is EmberFieldEnemy and body.unit != null and body.unit.field_profile != null:
+			EditorInterface.edit_resource(body.unit.field_profile)
+		else:
+			_behavior.open(body, _actor_caption(body))
 
 
 func _apply_behavior(body: CharacterBody3D, changes: Dictionary) -> void:
@@ -840,6 +843,8 @@ func _open_enemy_model() -> void:
 	if not _selected_enemy_placement():
 		return
 	var member := _selected_member()
+	if member is EmberFieldEnemy:
+		return
 	var skin := _enemy_skin(member)
 	var current := ResourceLoader.load(skin.scene_file_path) as PackedScene if skin != null else null
 	_model_editor.edit(member, current)
@@ -948,7 +953,8 @@ func _actor_root(body: CharacterBody3D) -> Node3D:
 	if body.get_script() == Placement.CIVILIAN_ACTIVITY:
 		return body
 	var parent := body.get_parent() as Node3D
-	if body.get_script() == Placement.FIELD_ENEMY and parent != null and parent.get_script() == Placement.FIELD_ENCOUNTER:
+	if (body is EmberFieldEnemy or body.get_script() == Placement.LEGACY_FIELD_ENEMY) \
+			and parent != null and parent.get_script() == Placement.FIELD_ENCOUNTER:
 		if parent.has_meta(Placement.PLACEMENT) or not body.patrol_points.is_empty():
 			return parent
 	return null

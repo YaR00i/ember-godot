@@ -7,6 +7,7 @@ const Combat := preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const UnitPanel := preload("res://addons/ember_import/ember_combat_unit_inspector_panel.gd")
 const EncounterPanel := preload("res://addons/ember_import/ember_encounter_inspector_panel.gd")
 const EncounterCatalog := preload("res://scripts/prototypes/ember_encounter_catalog.gd")
+const ActorAnimations := preload("res://scripts/ember_actor_animations.gd")
 
 
 func _init() -> void:
@@ -19,6 +20,7 @@ func _run() -> int:
 	_test_runtime_projection(errors)
 	_test_unit_inspector(errors)
 	_test_consumables_roundtrip(errors)
+	_test_field_profiles(errors)
 	_test_encounter_roster_undo(errors)
 	if not errors.is_empty():
 		printerr("FAIL combat unit Resource")
@@ -30,6 +32,7 @@ func _run() -> int:
 	print("  runtime snapshots copy movement/Jump/weight/actions without mutating content")
 	print("  unit and encounter Inspectors expose visual roster authoring with Undo/Redo")
 	print("  enemy AI reads its authored reusable profile")
+	print("  field profiles keep appearance and patrol outside battle stats; use the existing Inspector and save/reopen")
 	return 0
 
 
@@ -189,6 +192,72 @@ func _test_encounter_roster_undo(errors: Array[String]) -> void:
 		history.redo()
 		if encounter.party_unit_ids[0] != before[1]:
 			errors.append("Encounter roster Redo did not restore authored order")
+	history.clear_history(false)
+	history.free()
+	panel.free()
+
+
+func _test_field_profiles(errors: Array[String]) -> void:
+	var units: Dictionary = {}
+	for unit in Catalog.resources("enemy"):
+		units[unit.unit_id] = unit
+	for unit_id in [
+		"shore_boar", "lake_forest_fox", "lake_reed_fox", "lake_armored_beetle",
+		"lake_bank_beaver", "lake_marksman", "lake_storm_wisp",
+	]:
+		var unit := units.get(unit_id) as EmberCombatUnitResource
+		if unit == null or unit.field_profile == null:
+			errors.append("%s has no profile for a live field encounter" % unit_id)
+			continue
+		var profile := unit.field_profile
+		if profile.visual_scene != null:
+			var visual := profile.visual_scene.instantiate()
+			var player := ActorAnimations.player_in(visual)
+			for clip in [profile.idle_animation, profile.walk_animation, profile.run_animation, profile.attack_animation]:
+				if not clip.is_empty() and (player == null or not player.has_animation(clip)):
+					errors.append("%s assigns missing field animation %s" % [unit_id, clip])
+			visual.free()
+		elif not profile.use_combat_marker or unit_id not in ["lake_marksman", "lake_storm_wisp"]:
+			errors.append("%s is missing its authored presentation" % unit_id)
+	var source := units.get("shore_boar") as EmberCombatUnitResource
+	if source == null or source.field_profile == null:
+		return
+	var unit := source.duplicate() as EmberCombatUnitResource
+	var original := unit.field_profile
+	var edited := original.duplicate() as EmberFieldEnemyProfile
+	edited.search_seconds = 1.7
+	var history := UndoRedo.new()
+	var panel := UnitPanel.new() as EmberCombatUnitInspectorPanel
+	panel.setup(unit, null, history)
+	if panel.find_child("CombatUnitFieldProfileEditor", true, false) == null:
+		errors.append("the existing Unit Inspector is missing the field profile")
+	panel.call("_commit_field_profile", edited)
+	if unit.field_profile != edited:
+		errors.append("editing the field profile did not update the Unit")
+	history.undo()
+	if unit.field_profile != original:
+		errors.append("field profile Undo did not restore the former Resource")
+	history.redo()
+	if unit.field_profile != edited:
+		errors.append("field profile Redo did not restore the selected Resource")
+	if source.to_definition() != unit.to_definition():
+		errors.append("exploration settings changed the combat snapshot")
+	var saved := "user://combat_unit_field_profile_roundtrip.tres"
+	if ResourceSaver.save(unit, saved) != OK:
+		errors.append("the Unit and its edited field profile cannot be saved")
+	else:
+		var reopened := ResourceLoader.load(saved, "", ResourceLoader.CACHE_MODE_IGNORE) as EmberCombatUnitResource
+		if reopened == null or reopened.field_profile == null:
+			errors.append("the Unit lost its field profile after reopening")
+		elif (
+			not is_equal_approx(reopened.field_profile.search_seconds, edited.search_seconds)
+			or reopened.field_profile.visual_scene.resource_path != original.visual_scene.resource_path
+		):
+			errors.append("the edited behavior or the shared visual changed after reopening")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(saved))
+	edited.visual_scene = null
+	if unit.validation_errors(Combat.action_ids()).is_empty():
+		errors.append("an empty presentation passed field profile validation")
 	history.clear_history(false)
 	history.free()
 	panel.free()

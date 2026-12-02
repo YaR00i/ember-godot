@@ -19,6 +19,10 @@ var _swatch: ColorRect
 var _portrait: TextureRect
 var _summary: Label
 var _validation: Label
+var _field_row: HBoxContainer
+var _field_picker: EditorResourcePicker
+var _field_note: Label
+var _observed_field_profile: EmberFieldEnemyProfile
 var _actions: VBoxContainer
 var _action_popup: EmberVisualLibraryPopup
 
@@ -66,6 +70,7 @@ func setup(
 	_validation.name = "CombatUnitValidation"
 	_validation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_validation)
+	_add_field_profile_editor()
 	_actions = VBoxContainer.new()
 	_actions.name = "CombatUnitActionEditor"
 	_actions.add_theme_constant_override("separation", 4)
@@ -84,6 +89,8 @@ func setup(
 func _exit_tree() -> void:
 	if _unit != null and _unit.changed.is_connected(_refresh):
 		_unit.changed.disconnect(_refresh)
+	if _observed_field_profile != null and _observed_field_profile.changed.is_connected(_refresh):
+		_observed_field_profile.changed.disconnect(_refresh)
 
 
 func _refresh() -> void:
@@ -133,7 +140,73 @@ func _refresh() -> void:
 	var errors := _unit.validation_errors(Combat.action_ids())
 	_validation.text = "✓ Боец готов" if errors.is_empty() else "⚠ " + "\n⚠ ".join(errors)
 	_validation.modulate = Color("79d99a") if errors.is_empty() else Color("ff8d78")
+	_refresh_field_profile()
 	_rebuild_action_editor()
+
+
+func _add_field_profile_editor() -> void:
+	_field_row = HBoxContainer.new()
+	_field_row.name = "CombatUnitFieldProfileEditor"
+	add_child(_field_row)
+	var label := Label.new()
+	label.text = "Полевой профиль"
+	_field_row.add_child(label)
+	if Engine.is_editor_hint():
+		_field_picker = EditorResourcePicker.new()
+		_field_picker.name = "CombatUnitFieldProfilePicker"
+		_field_picker.base_type = "EmberFieldEnemyProfile"
+		_field_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_field_picker.editable = _undo_redo != null
+		_field_picker.resource_changed.connect(_commit_field_profile)
+		_field_picker.resource_selected.connect(_open_field_profile)
+		_field_row.add_child(_field_picker)
+	_field_note = Label.new()
+	_field_note.name = "CombatUnitFieldProfileNote"
+	_field_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_field_note.modulate = Color(0.62, 0.72, 0.82)
+	add_child(_field_note)
+
+
+func _refresh_field_profile() -> void:
+	var available := _unit.team_id() == "enemy"
+	_field_row.visible = available
+	_field_note.visible = available
+	var profile := _unit.field_profile
+	if profile != _observed_field_profile:
+		if _observed_field_profile != null and _observed_field_profile.changed.is_connected(_refresh):
+			_observed_field_profile.changed.disconnect(_refresh)
+		_observed_field_profile = profile
+		if profile != null and not profile.changed.is_connected(_refresh):
+			profile.changed.connect(_refresh)
+	if _field_picker != null and _field_picker.edited_resource != profile:
+		_field_picker.edited_resource = profile
+	if profile == null:
+		_field_note.text = "Назначьте профиль, чтобы размещать бойца в исследовании."
+	elif profile.use_combat_marker:
+		_field_note.text = "В исследовании используется боевой маркер. Модель и анимации можно назначить в профиле."
+	else:
+		_field_note.text = "В профиле настраиваются внешность, анимации, патруль и нападение. Маршрут задаётся на карте."
+
+
+func _open_field_profile(resource: Resource, _inspect: bool) -> void:
+	if _editor_interface != null and resource is EmberFieldEnemyProfile:
+		_editor_interface.edit_resource(resource)
+
+
+func _commit_field_profile(next: Resource) -> void:
+	if _unit == null or _undo_redo == null or next == _unit.field_profile:
+		return
+	if next != null and not next is EmberFieldEnemyProfile:
+		return
+	var previous := _unit.field_profile
+	_create_action("Изменить полевой профиль врага")
+	_add_do_property("field_profile", next)
+	_add_do_method("emit_changed")
+	_add_do_method("notify_property_list_changed")
+	_add_undo_property("field_profile", previous)
+	_add_undo_method("emit_changed")
+	_add_undo_method("notify_property_list_changed")
+	_commit_action()
 
 
 func _rebuild_action_editor() -> void:

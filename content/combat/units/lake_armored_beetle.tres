@@ -4,11 +4,14 @@
 
 [ext_resource type="Resource" path="res://content/combat/loot_tables/swamp_elite_drops.tres" id="2"]
 
+[ext_resource type="Resource" path="res://content/combat/field_profiles/lake_armored_beetle.tres" id="3_field"]
+
 [resource]
 script = ExtResource("1")
 unit_id = "lake_armored_beetle"
 display_name = "Панцирный жук"
 team = 1
+field_profile = ExtResource("3_field")
 description = "Удерживает проход и предупреждает перед толчком рогом."
 combat_level = 2
 creature_type = 1

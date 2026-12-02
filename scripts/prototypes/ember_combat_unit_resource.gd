@@ -68,6 +68,10 @@ const EffectRules := preload("res://scripts/prototypes/ember_combat_effect_rules
 @export var battle_color := Color("65cfe1")
 @export var portrait: Texture2D
 
+@export_group("В исследовании")
+## Leave empty for units that only appear after battle starts.
+@export var field_profile: EmberFieldEnemyProfile
+
 @export_group("Лабораторная расстановка")
 @export_range(0, 99, 1) var prototype_roster_order := 0
 @export_range(0, 8, 1) var prototype_zone := 0
@@ -207,6 +211,11 @@ func validation_errors(known_action_ids: PackedStringArray = PackedStringArray()
 	elif loot_table != null:
 		for loot_error in loot_table.validation_errors():
 			errors.append("Лут: %s" % loot_error)
+	if field_profile != null:
+		if team != Team.ENEMY:
+			errors.append("Полевой профиль назначается только врагам.")
+		for field_error in field_profile.validation_errors():
+			errors.append("Полевой профиль: %s" % field_error)
 	var seen_tags := {}
 	for raw_tag in combat_tags:
 		var tag := str(raw_tag).strip_edges()

@@ -2,13 +2,12 @@
 extends RefCounted
 
 const FIELD_ENCOUNTER := preload("res://scripts/ember_field_encounter.gd")
-const FIELD_ENEMY := preload("res://scripts/ember_shore_boar.gd")
+const LEGACY_FIELD_ENEMY := preload("res://scripts/ember_shore_boar.gd")
+const FIELD_ENEMY := preload("res://prefabs/combat_fields/field_enemy.tscn")
 const CIVILIAN_ACTIVITY := preload("res://scripts/ember_civilian_activity.gd")
 const QUEST_GIVER := preload("res://scripts/ember_quest_giver_interact.gd")
 const BOAR_PROFILE := preload("res://content/animals/boar.tres")
 const CIVILIAN_MODEL := preload("res://prefabs/items/shore_keeper_visual.tscn")
-const FOX_MODEL := preload("res://prefabs/creatures/forest_fox.tscn")
-const BEAVER_MODEL := preload("res://prefabs/creatures/bank_beaver.tscn")
 const PLACEMENT := &"ember_actor_placement"
 const ROUTE_POINT := &"ember_actor_route_point"
 
@@ -31,19 +30,20 @@ static func library(enemies: bool) -> Array[Dictionary]:
 			continue
 		var encounter := load(EmberEncounterCatalog.ROOT.path_join(file)) as EmberEncounterResource
 		if (
-			encounter == null or not encounter.repeatable or encounter.enemy_unit_ids.is_empty()
-			or encounter.battlefield == null or not encounter.passage_unit_id.is_empty()
+			encounter == null or encounter.enemy_unit_ids.is_empty()
+			or encounter.battlefield == null
 			or encounter.arena_scene == null or encounter.encounter_id.is_empty()
 		):
 			continue
 		var roster: Array[EmberCombatUnitResource] = []
 		var names := PackedStringArray()
-		for id in encounter.enemy_unit_ids:
-			var unit := units.get(id) as EmberCombatUnitResource
-			if unit != null:
+		var indices := encounter.field_member_indices()
+		for index in indices:
+			var unit := units.get(encounter.enemy_unit_ids[index]) as EmberCombatUnitResource
+			if unit != null and unit.field_profile != null and unit.field_profile.validation_errors().is_empty():
 				roster.append(unit)
 				names.append(unit.display_name)
-		if roster.size() == encounter.enemy_unit_ids.size():
+		if not roster.is_empty() and roster.size() == indices.size():
 			var title := names[0] if names.size() == 1 else encounter.display_name
 			result.append({"name": title, "tip": "%s · %s" % [encounter.display_name, ", ".join(names)],
 				"encounter": encounter, "roster": roster})
@@ -146,65 +146,32 @@ static func _enemy(card: Dictionary, placement_id: String, local_positions: Arra
 	host.set("cell_size", 1.0)
 	host.set("deploy_from_world_positions", true)
 	host.set("respawn_slot_id", "map_actor_" + placement_id)
-	var visuals := {}
+	host.set("field_respawn_enabled", encounter.repeatable)
+	var indices := encounter.field_member_indices()
 	for index in roster.size():
 		var position := local_positions[index] if index < local_positions.size() else Vector3.ZERO
-		var entry := new_enemy(roster[index], index, position, visuals)
+		var entry := new_enemy(roster[index], indices[index], position)
 		host.add_child(entry.body)
 		host.add_child(entry.home)
-	host.set("unit_visual_scenes", visuals)
 	return host
 
 
-static func new_enemy(unit: EmberCombatUnitResource, index: int, position: Vector3, visuals: Dictionary, unique := false) -> Dictionary:
-	var body := _enemy_member(unit, index, position, visuals)
+static func new_enemy(unit: EmberCombatUnitResource, index: int, position: Vector3, unique := false) -> Dictionary:
+	var body := FIELD_ENEMY.instantiate() as EmberFieldEnemy
+	body.name = "Actor" if index == 0 else "Actor_%d" % (index + 1)
+	body.position = position
+	body.unit = unit
+	body.encounter_member_index = index
 	if unique:
 		var token := Crypto.new().generate_random_bytes(10).hex_encode()
 		body.name = "Actor_" + token
-		body.set("encounter_member_key", token)
+		body.encounter_member_key = token
+	else:
+		body.encounter_member_key = str(index + 1)
 	var home := marker(position)
 	var route: Array[NodePath] = [NodePath("../" + str(home.name))]
-	body.set("patrol_points", route)
+	body.patrol_points = route
 	return {"body": body, "home": home}
-
-
-static func _enemy_member(unit: EmberCombatUnitResource, index: int, position: Vector3, visuals: Dictionary) -> CharacterBody3D:
-	var body := CharacterBody3D.new()
-	body.name = "Actor" if index == 0 else "Actor_%d" % (index + 1)
-	body.position = position
-	body.set_script(FIELD_ENEMY)
-	body.collision_layer = 0
-	body.set("encounter_member_index", index)
-	if index > 0:
-		body.set("encounter_member_key", str(index + 1))
-	body.set("available_flag_id", "")
-	body.set("defeat_flag_id", "")
-	body.set("combat_unit_id", unit.unit_id)
-	body.set("field_display_name", unit.display_name)
-	var model := CIVILIAN_MODEL
-	if unit.unit_id == "shore_boar":
-		model = BOAR_PROFILE.model
-		body.set("profile", BOAR_PROFILE)
-	elif unit.unit_id == "lake_forest_fox":
-		model = FOX_MODEL
-	elif unit.unit_id == "lake_bank_beaver":
-		model = BEAVER_MODEL
-	var visual := Node3D.new()
-	visual.name = "Visual"
-	body.add_child(visual)
-	var skin := model.instantiate() as Node3D
-	visual.add_child(skin)
-	if unit.unit_id == "shore_boar":
-		skin.scale *= BOAR_PROFILE.model_scale
-		skin.rotation.y += BOAR_PROFILE.model_yaw
-		skin.position.y += BOAR_PROFILE.ground_offset
-	else:
-		visuals[unit.unit_id] = model
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.625, 0.75, 1.25) if unit.unit_id == "shore_boar" else Vector3(0.48, 0.65, 0.55)
-	_add_shape(body, "Shape", shape, shape.size.y * 0.5)
-	_add_label(body, "Prompt", unit.display_name, 1.35)
-	return body
 
 
 static func _add_model(parent: Node3D, model: PackedScene) -> void:

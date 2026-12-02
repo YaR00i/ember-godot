@@ -10,8 +10,8 @@ const LIBRARY_SETUP_PREFIX := "--ember-library-setup="
 const LabSetup = preload("res://scripts/prototypes/ember_combat_lab_setup.gd")
 const LIBRARY_CHECK_PREFIX := "--ember-library-check="
 
-static var _pending_encounter_id := ""
-static var _active_encounter_id := ""
+static var _pending_encounter: EmberEncounterResource
+static var _active_encounter: EmberEncounterResource
 static var _return_scene_path := ""
 static var _return_action_id := ""
 static var _return_rewards: Array[Dictionary] = []
@@ -76,10 +76,12 @@ static func change_scene(
 ) -> Error:
 	last_start_error = ""
 	if isolated_editor_process_requested(): return ERR_UNAVAILABLE
-	if not _pending_encounter_id.is_empty() or not _active_encounter_id.is_empty():
+	if _pending_encounter != null or _active_encounter != null:
 		last_start_error = "Боевая встреча уже выполняется."
 		return ERR_ALREADY_IN_USE
-	var encounter := Catalog.definition(encounter_id)
+	var encounter := Catalog.definition(encounter_id) if world_host == null else (
+		world_host.encounter_definition() as EmberEncounterResource
+	)
 	if tree == null or encounter == null:
 		last_start_error = "Встреча содержит некорректные данные."
 		return ERR_INVALID_DATA
@@ -99,7 +101,7 @@ static func change_scene(
 		return ERR_ALREADY_EXISTS
 	if tree.current_scene == null or tree.current_scene.scene_file_path.is_empty():
 		return ERR_CANT_RESOLVE
-	_pending_encounter_id = encounter.encounter_id
+	_pending_encounter = encounter
 	_pending_party_snapshot = progress.combat_party_snapshot() if progress != null else {}
 	_pending_inventory_snapshot = progress.combat_inventory_snapshot() if progress != null else {}
 	_pending_strategy_snapshot = progress.combat_strategy_snapshot() if progress != null else []
@@ -121,10 +123,10 @@ static func change_scene(
 
 
 static func consume_encounter() -> EmberEncounterResource:
-	if _pending_encounter_id.is_empty():
+	if _pending_encounter == null:
 		return null
-	_active_encounter_id = _pending_encounter_id
-	_pending_encounter_id = ""
+	_active_encounter = _pending_encounter
+	_pending_encounter = null
 	_active_party_snapshot = _pending_party_snapshot.duplicate(true)
 	_pending_party_snapshot = {}
 	_active_inventory_snapshot = _pending_inventory_snapshot.duplicate(true)
@@ -132,7 +134,7 @@ static func consume_encounter() -> EmberEncounterResource:
 	_active_strategy_snapshot = _pending_strategy_snapshot.duplicate()
 	_pending_strategy_snapshot = []
 	_result_applied = false
-	return Catalog.definition(_active_encounter_id)
+	return _active_encounter
 
 
 static func active_party_snapshot() -> Dictionary:
@@ -176,7 +178,7 @@ static func finish(
 		return ERR_UNAVAILABLE
 	if _result_applied:
 		return ERR_ALREADY_IN_USE
-	var encounter := Catalog.definition(_active_encounter_id)
+	var encounter := _active_encounter
 	if encounter == null:
 		return ERR_INVALID_DATA
 	# Set this before mutating progress or changing scenes. A double click, Enter
@@ -214,7 +216,7 @@ static func finish(
 		if not is_instance_valid(host): progress.arm_saved_spawn_restore()
 	_return_action_id = encounter.action_for_outcome(outcome).strip_edges()
 	var return_path := _return_scene_path
-	_active_encounter_id = ""
+	_active_encounter = null
 	_active_party_snapshot = {}
 	_unlock_party()
 	_active_inventory_snapshot = {}
@@ -239,7 +241,7 @@ static func load_save(
 	save_kind: String,
 	slot := -1,
 ) -> Error:
-	if tree == null or progress == null or _active_encounter_id.is_empty():
+	if tree == null or progress == null or _active_encounter == null:
 		return ERR_INVALID_DATA
 	var metadata := {}
 	if save_kind == "autosave":
@@ -287,8 +289,8 @@ static func load_save(
 static func abandon_active_encounter() -> void:
 	_in_place_host = null
 	_unlock_party()
-	_pending_encounter_id = ""
-	_active_encounter_id = ""
+	_pending_encounter = null
+	_active_encounter = null
 	_pending_party_snapshot = {}
 	_active_party_snapshot = {}
 	_pending_inventory_snapshot = {}

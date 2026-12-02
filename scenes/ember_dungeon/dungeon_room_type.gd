@@ -12,6 +12,10 @@ enum Difficulty { STANDARD, HARD }
 
 @export_group("Бой")
 @export var difficulty: Difficulty = Difficulty.STANDARD
+## Состав и правила боя. Если список пуст, берётся встреча из сцены поля.
+@export var encounters: Array[EmberEncounterResource] = []
+## Необязательные шаблоны поля с укрытиями. Сцена с тем же ID встречи
+## имеет приоритет. Для новой карточки без совпадения сцена выбирается по сиду.
 @export var encounter_scenes: Array[PackedScene] = []
 ## Maximum pool span in battle cells. Zero leaves authored terrain unchanged.
 @export var pool_size := Vector2i.ZERO

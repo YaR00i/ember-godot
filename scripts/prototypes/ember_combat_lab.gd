@@ -1196,6 +1196,10 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 			_state.units[id]["cell"] = actor_cells[id]
 		_state = preload("res://scripts/ember_field_encounter.gd").with_initiative(
 			_state, str(in_place_context.get("initiative", "player")), str(in_place_context.get("entryAttacker", "")))
+		if in_place_context.has("passageRule"):
+			_state["passageRule"] = in_place_context.passageRule.duplicate(true)
+		if in_place_context.has("reinforcementNames"):
+			_state.log.append("Подкрепление вступает в бой · " + ", ".join(in_place_context.reinforcementNames))
 		_state = preload("res://scripts/ember_combat_world_items.gd").install(_state,in_place_context.get("worldItems",{}))
 		_state["fieldGeometry"] = in_place_context.get("fieldGeometry", {}).duplicate(true)
 		var wet_cells: Array = in_place_context.get("wetCells", [])

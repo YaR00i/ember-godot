@@ -54,8 +54,9 @@
 [ext_resource type="PackedScene" path="res://prefabs/combat_fields/lake_beaver_dam.tscn" id="field_lake_beaver_dam"]
 [ext_resource type="PackedScene" path="res://prefabs/creatures/armored_beetle.tscn" id="lake_beetle_visual"]
 [ext_resource type="PackedScene" path="res://prefabs/creatures/forest_fox.tscn" id="lake_fox_visual"]
-[ext_resource type="Script" uid="uid://dj6p042r8ydxc" path="res://scripts/ember_shore_boar.gd" id="reed_patrol_actor"]
-[ext_resource type="Script" uid="uid://blr3n4qlfwsja" path="res://scripts/prototypes/ember_combat_clip_visual.gd" id="reed_patrol_clip"]
+[ext_resource type="PackedScene" path="res://prefabs/combat_fields/field_enemy.tscn" id="reed_patrol_actor"]
+[ext_resource type="Resource" path="res://content/combat/units/lake_reed_fox.tres" id="reed_fox_unit"]
+[ext_resource type="Resource" path="res://content/combat/units/lake_armored_beetle.tres" id="reed_beetle_unit"]
 
 [ext_resource type="Script" path="res://scripts/ember_civilian_activity.gd" id="civilian_activity"]
 [ext_resource type="Script" path="res://scripts/ember_quest_giver_interact.gd" id="lake_quest_giver"]
@@ -3427,65 +3428,24 @@ unit_visual_scenes = {
 }
 metadata/ember_actor_placement = true
 
-[node name="Actor" type="CharacterBody3D" parent="Map/Props/LakeReedPatrol" unique_id=293562489]
-collision_layer = 0
-script = ExtResource("reed_patrol_actor")
-available_flag_id = ""
-defeat_flag_id = ""
-combat_unit_id = "lake_reed_fox"
+[node name="Actor" parent="Map/Props/LakeReedPatrol" unique_id=293562489 instance=ExtResource("reed_patrol_actor")]
+unit = ExtResource("reed_fox_unit")
 encounter_member_index = 0
-field_display_name = "Камышовая лиса"
 patrol_points = Array[NodePath]([NodePath("../Point_961ed3e8"), NodePath("../Point_22a22ace"), NodePath("../Point_75ca95ea")])
-patrol_speed = 1.35
-pursuit_speed = 3.8
-sight_distance = 5.0
-
-[node name="Visual" type="Node3D" parent="Map/Props/LakeReedPatrol/Actor" unique_id=1901106909]
-
-[node name="ForestFox" type="Node3D" parent="Map/Props/LakeReedPatrol/Actor/Visual" unique_id=2102962341 instance=ExtResource("lake_fox_visual")]
-script = ExtResource("reed_patrol_clip")
-
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/LakeReedPatrol/Actor" unique_id=1255760398]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.325, 0)
-shape = SubResource("reed_fox_body")
-
-[node name="Prompt" type="Label3D" parent="Map/Props/LakeReedPatrol/Actor" unique_id=1542131646]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.35, 0)
-pixel_size = 0.004
-billboard = 1
-text = "Камышовая лиса"
+body_shape_override = SubResource("reed_fox_body")
+attack_windup_override = 0.0
 
 [node name="Point_961ed3e8" type="Marker3D" parent="Map/Props/LakeReedPatrol" unique_id=1715475312]
 metadata/ember_actor_route_point = true
 
-[node name="Actor_2" type="CharacterBody3D" parent="Map/Props/LakeReedPatrol" unique_id=1293269115]
+[node name="Actor_2" parent="Map/Props/LakeReedPatrol" unique_id=1293269115 instance=ExtResource("reed_patrol_actor")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, -0.12019396, -1)
-collision_layer = 0
-script = ExtResource("reed_patrol_actor")
-available_flag_id = ""
-defeat_flag_id = ""
-combat_unit_id = "lake_armored_beetle"
+unit = ExtResource("reed_beetle_unit")
 encounter_member_index = 1
 encounter_member_key = "2"
-field_display_name = "Панцирный жук"
 patrol_points = Array[NodePath]([NodePath("../Point_e01dee79"), NodePath("../Point_fad8283a")])
-patrol_speed = 0.8
-sight_distance = 4.0
-
-[node name="Visual" type="Node3D" parent="Map/Props/LakeReedPatrol/Actor_2" unique_id=100553339]
-
-[node name="ArmoredBeetle" type="Node3D" parent="Map/Props/LakeReedPatrol/Actor_2/Visual" unique_id=1561868810 instance=ExtResource("lake_beetle_visual")]
-script = ExtResource("reed_patrol_clip")
-
-[node name="Shape" type="CollisionShape3D" parent="Map/Props/LakeReedPatrol/Actor_2" unique_id=1461968628]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.325, 0)
-shape = SubResource("reed_beetle_body")
-
-[node name="Prompt" type="Label3D" parent="Map/Props/LakeReedPatrol/Actor_2" unique_id=1731795988]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.35, 0)
-pixel_size = 0.004
-billboard = 1
-text = "Панцирный жук"
+body_shape_override = SubResource("reed_beetle_body")
+attack_windup_override = 0.0
 
 [node name="Point_e01dee79" type="Marker3D" parent="Map/Props/LakeReedPatrol" unique_id=26839966]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, -0.12019396, -1)

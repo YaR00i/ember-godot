@@ -315,11 +315,13 @@ func test_lake_patrol() -> void:
 	await ticks(14)
 	if not check(boar.global_position.distance_to(chasing) > 0.25, "boar did not move during pursuit"): return
 
-	# Keep the hero inside the leash and hide behind a body. This exercises
-	# loss of line of sight separately from the maximum distance rule.
+	# Keep the hero inside the leash and hide behind a wall that stays between
+	# both characters while the patrol looks for a detour.
 	var wall := StaticBody3D.new()
 	var wall_shape := CollisionShape3D.new()
-	wall_shape.shape = box
+	var sustained_cover := BoxShape3D.new()
+	sustained_cover.size = Vector3(6.0, 1.9, 0.28)
+	wall_shape.shape = sustained_cover
 	wall.add_child(wall_shape)
 	current_scene.add_child(wall)
 	var toward_player := (player.global_position - boar.global_position).slide(Vector3.UP)

@@ -283,14 +283,14 @@ func surface_height_sync_preview() -> Dictionary:
 	return report
 
 
-func resize_preview(new_width: int, new_height: int, anchor: int) -> Dictionary:
+func resize_preview(new_width: int, new_height: int, anchor: int, cell_offset: Variant = null) -> Dictionary:
 	if new_width < 1 or new_width > 64 or new_height < 1 or new_height > 64:
 		return {"ok": false, "errors": ["Размер должен быть от 1 до 64 клеток."]}
 	if terrain_kinds.size() != cell_count() or elevations.size() != cell_count():
 		return {"ok": false, "errors": ["Сначала исправьте длину массивов клеток."]}
 	if blocked.size() != cell_count() or groups.size() != cell_count():
 		return {"ok": false, "errors": ["Сначала исправьте длину массивов клеток."]}
-	var offset := _resize_offset(new_width, new_height, anchor)
+	var offset: Vector2i = _resize_offset(new_width, new_height, anchor) if cell_offset == null else cell_offset
 	var after := _resized_authoring_snapshot(new_width, new_height, offset)
 	var kept_cells := 0
 	for y in height:

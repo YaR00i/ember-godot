@@ -61,11 +61,15 @@ func open(host: Node3D) -> void:
 	_choices.clear()
 	for unit in EmberCombatUnitCatalog.resources("enemy"):
 		_units[unit.unit_id] = unit
-		_choices.add_item(unit.display_name)
-		_choices.set_item_metadata(_choices.item_count - 1, unit.unit_id)
+		if unit.field_profile != null and unit.field_profile.validation_errors().is_empty():
+			_choices.add_item(unit.display_name)
+			_choices.set_item_metadata(_choices.item_count - 1, unit.unit_id)
 	_rows.clear()
 	for body in Placement.members(host):
 		_rows.append({"unit_id": body.get("combat_unit_id"), "actor": body})
+	for index in _encounter.enemy_unit_ids.size():
+		if index in _encounter.field_reinforcement_indices:
+			_rows.insert(mini(index, _rows.size()), {"unit_id": _encounter.enemy_unit_ids[index], "actor": null, "reserve": true})
 	_refresh()
 	popup_centered(Vector2i(530, 380))
 	_fit_window.call_deferred()
@@ -79,7 +83,11 @@ func _fit_window() -> void:
 func _sync_saved() -> void:
 	_rows.clear()
 	var pool := Placement.members(_host)
-	for id in _encounter.enemy_unit_ids:
+	for index in _encounter.enemy_unit_ids.size():
+		var id := _encounter.enemy_unit_ids[index]
+		if index in _encounter.field_reinforcement_indices:
+			_rows.append({"unit_id": id, "actor": null, "reserve": true})
+			continue
 		var match_index := pool.find_custom(func(body: CharacterBody3D) -> bool: return body.get("combat_unit_id") == id)
 		var body: CharacterBody3D = pool.pop_at(match_index) if match_index >= 0 else null
 		_rows.append({"unit_id": id, "actor": body})
@@ -126,7 +134,9 @@ func _refresh() -> void:
 		var unit := _units.get(row.unit_id) as EmberCombatUnitResource
 		var body := row.actor as Node3D
 		var status := "новое место"
-		if body != null:
+		if row.get("reserve", false):
+			status = "подкрепление при входе в бой"
+		elif body != null:
 			status = "место сохранится"
 			kept += 1
 		else:
@@ -138,7 +148,7 @@ func _refresh() -> void:
 			label.tooltip_text += " · X %.1f, Z %.1f" % [coords.x, coords.z]
 		line.add_child(label)
 		var tag := Label.new()
-		tag.text = "Сохранится" if body != null else "Новый"
+		tag.text = "Подкрепление" if row.get("reserve", false) else ("Сохранится" if body != null else "Новый")
 		line.add_child(tag)
 		_button(line, "↑", _move.bind(index, -1)).disabled = index == 0
 		_button(line, "↓", _move.bind(index, 1)).disabled = index == _rows.size() - 1
@@ -148,7 +158,7 @@ func _refresh() -> void:
 	var ids := PackedStringArray()
 	for row in _rows:
 		ids.append(row.unit_id)
-	if ids != _encounter.enemy_unit_ids:
+	if ids != _encounter.enemy_unit_ids or _reserve_indices() != _encounter.field_reinforcement_indices:
 		_summary.text += "\nДля этого отряда будет сохранён отдельный вариант встречи."
 	get_ok_button().text = "Указать новые места" if additions > 0 else "Применить состав"
 	get_ok_button().disabled = _rows.is_empty()
@@ -167,12 +177,21 @@ func _submit() -> void:
 	for row in _rows:
 		ids.append(row.unit_id)
 	draft.enemy_unit_ids = ids
+	draft.field_reinforcement_indices = _reserve_indices()
 	var errors := draft.validation_errors()
 	if not errors.is_empty():
 		_error.text = errors[0]
 		return
 	placement_requested.emit(_host, _rows.duplicate(true), draft, _signature)
 	discard()
+
+
+func _reserve_indices() -> PackedInt32Array:
+	var result := PackedInt32Array()
+	for index in _rows.size():
+		if _rows[index].get("reserve", false):
+			result.append(index)
+	return result
 
 
 func _button(parent: Control, text: String, callback: Callable) -> Button:

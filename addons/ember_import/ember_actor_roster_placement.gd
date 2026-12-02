@@ -12,7 +12,7 @@ var rows: Array[Dictionary] = []
 
 func next_row() -> int:
 	for index in rows.size():
-		if rows[index].actor == null and not rows[index].has("position"):
+		if not rows[index].get("reserve", false) and rows[index].actor == null and not rows[index].has("position"):
 			return index
 	return -1
 
@@ -43,14 +43,20 @@ func prepare(root: Node) -> Dictionary:
 	for row in rows:
 		if not units.has(row.unit_id):
 			return {"error": "Боец или размещение больше недоступны. Снова откройте состав."}
+		if row.get("reserve", false):
+			continue
 		if row.actor == null:
 			if not row.has("position"):
 				return {"error": "Укажите места всех новых врагов."}
+			var unit := units[row.unit_id] as EmberCombatUnitResource
+			if unit.field_profile == null or not unit.field_profile.validation_errors().is_empty():
+				return {"error": "Назначьте полевой профиль бойцу «%s»." % unit.display_name}
 		elif not previous.members.has(row.actor) or row.actor.get("combat_unit_id") != row.unit_id or retained.has(row.actor):
 			return {"error": "Боец или размещение больше недоступны. Снова откройте состав."}
 		else:
 			retained[row.actor] = true
-	if current.enemy_unit_ids != encounter.enemy_unit_ids:
+	if current.enemy_unit_ids != encounter.enemy_unit_ids \
+			or current.field_reinforcement_indices != encounter.field_reinforcement_indices:
 		var copy_id := "map_roster_" + Crypto.new().generate_random_bytes(10).hex_encode()
 		encounter.encounter_id = copy_id
 		encounter.display_name = current.display_name.trim_suffix(" · вариант карты") + " · вариант карты"
@@ -60,9 +66,11 @@ func prepare(root: Node) -> Dictionary:
 		next.id = copy_id
 	for index in rows.size():
 		var row := rows[index]
+		if row.get("reserve", false):
+			continue
 		var actor := row.actor as CharacterBody3D
 		if actor == null:
-			var entry := Placement.new_enemy(units[row.unit_id], index, host.to_local(row.position), {}, true)
+			var entry := Placement.new_enemy(units[row.unit_id], index, host.to_local(row.position), true)
 			actor = entry.body
 			next.markers.append(entry.home)
 		next.members.append(actor)

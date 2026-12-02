@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberFieldEnemyProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy_profile.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/creatures/bank_beaver.tscn" id="2"]
+
+[resource]
+resource_name = "Запрудник"
+script = ExtResource("1")
+visual_scene = ExtResource("2")
+idle_animation = &"idle"
+walk_animation = &"walk"
+attack_animation = &"attack"
+model_yaw_degrees = 180.0
+patrol_speed = 1.0
+pursuit_speed = 3.2
+sight_distance = 4.5
+attack_windup_seconds = 0.26
+body_height = 0.69

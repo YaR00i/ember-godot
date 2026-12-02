@@ -3,11 +3,14 @@
 [ext_resource type="Script" path="res://scripts/prototypes/ember_combat_unit_resource.gd" id="1"]
 [ext_resource type="Resource" path="res://content/combat/loot_tables/swamp_raider_drops.tres" id="2"]
 
+[ext_resource type="Resource" path="res://content/combat/field_profiles/lake_fox.tres" id="3_field"]
+
 [resource]
 script = ExtResource("1")
 unit_id = "lake_forest_fox"
 display_name = "Лесная лиса"
 team = 1
+field_profile = ExtResource("3_field")
 description = "Обходит укрытия и готовит выпад на героя, отставшего от группы."
 combat_level = 2
 creature_type = 1

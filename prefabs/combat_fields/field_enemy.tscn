@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_field_enemy.gd" id="1_enemy"]
+
+[node name="FieldEnemy" type="CharacterBody3D"]
+collision_layer = 0
+script = ExtResource("1_enemy")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+
+[node name="Prompt" type="Label3D" parent="."]
+billboard = 1
+no_depth_test = false

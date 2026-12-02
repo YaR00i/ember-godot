@@ -1,10 +1,11 @@
 [gd_scene format=3]
 
 [ext_resource type="PackedScene" path="res://prefabs/items/workshop_lakeside_boar.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/items/workshop_lakeside_boar_patrol.tscn" id="2_patrol"]
 
 [node name="LakesideBoarZone" type="Node3D"]
 
-[node name="TrailBoar" parent="." instance=ExtResource("1")]
+[node name="TrailBoar" parent="." instance=ExtResource("2_patrol")]
 respawn_slot_id = "workshop_lake_boar_trail"
 
 [node name="Boar" parent="TrailBoar" index="0"]
