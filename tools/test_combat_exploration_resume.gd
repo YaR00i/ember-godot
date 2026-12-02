@@ -63,7 +63,8 @@ func _enemy_approach(door: Vector3) -> bool:
 func _retry_and_restart(hud: Node, _seed: int) -> bool:
 	var visual := _player._hoshi_visual
 	var controlled_camera := _player.camera_rig.view_camera() as Camera3D
-	if not _check(visual.staff_action_active() and not visual.can_process(), "battle suspends the unfinished field draw"):
+	if not _check(visual._combat_pose_active and visual.can_process() and visual.motion.assigned_animation == &"battle/idle",
+			"an interrupted field draw hands off to the real battle pose"):
 		return false
 	var state: Dictionary = hud._state
 	# Stage a decisive staff hit through the real HUD command and return path.
@@ -72,11 +73,12 @@ func _retry_and_restart(hud: Node, _seed: int) -> bool:
 	state.units.mira.nextAt = -10.0
 	state.units.protagonist.nextAt = 10.0
 	hud._refresh()
-	var strike := Grid.approach_command_preview(hud.state_snapshot(), "strike", ENEMY)
-	if not _check(strike.get("ok", false), "the shared HUD resolves Mira's staff attack"):
+	var strike := Grid.approach_command_preview(hud.state_snapshot(), "mira_water_shot", ENEMY)
+	if not _check(strike.get("ok", false), "the shared HUD resolves Mira's water shot"):
 		return false
 	hud._current_preview = strike
 	await hud._confirm_action()
+	await _wait_for_combat_show(hud)
 	if not _check(Combat.outcome(hud.state_snapshot()) == "victory", "the staff command wins the encounter"):
 		return false
 	var finish := hud.find_child("CombatResultContinue", true, false) as Button

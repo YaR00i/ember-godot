@@ -20,15 +20,20 @@ func launch(unit: float, source: RID, forward: Vector3, enemy: Node3D, hit: Call
 	shooter = source
 	target = weakref(enemy) if is_instance_valid(enemy) else null
 	on_hit = hit
+	style_bolt(self, unit, Color(0.68, 0.36, 1.0))
+	quaternion = Quaternion(Vector3.UP, direction)
+
+
+static func style_bolt(node: MeshInstance3D, unit: float, color: Color) -> void:
 	var bolt := CapsuleMesh.new()
 	bolt.radius = unit * 0.075
 	bolt.height = unit * 0.55
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = Color(0.68, 0.36, 1.0)
+	glow.albedo_color = color
 	bolt.material = glow
-	mesh = bolt
-	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.mesh = bolt
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var core := MeshInstance3D.new()
 	var spark := SphereMesh.new()
 	spark.radius = unit * 0.063
@@ -40,8 +45,7 @@ func launch(unit: float, source: RID, forward: Vector3, enemy: Node3D, hit: Call
 	core.mesh = spark
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	core.position.y = unit * 0.19
-	add_child(core)
-	quaternion = Quaternion(Vector3.UP, direction)
+	node.add_child(core)
 
 
 func _physics_process(dt: float) -> void:

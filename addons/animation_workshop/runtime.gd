@@ -493,7 +493,10 @@ func _finished(layer:Dictionary,is_stance:bool)->bool:
 	if layer.cancel >= 0.0: return layer.cancel >= layer.data.fade_out
 	return not is_stance and not layer.has("hold_at") and layer.seconds >= layer.clip.length
 
+var presentation_rate := 1.0
+
 func _process_modification_with_delta(dt:float)->void:
+	dt *= presentation_rate
 	if library==null:return
 	for old in retiring_stances:_sample(old,dt,true)
 	retiring_stances=retiring_stances.filter(func(old):return not _finished(old,true))

@@ -218,6 +218,7 @@ func animation_pickup_confirmed()->void:
 
 func _assignment_marker(marker:StringName,clip_id:StringName,visual:Node)->void:
 	if marker!=&"impact" or visual!=_hoshi_visual or visual.animation_runtime==null:return
+	if visual._combat_pose_active: return
 	var assignment:Dictionary=preload("res://addons/animation_workshop/action.gd").settings(visual.animation_runtime.library.get_animation(clip_id))
 	if assignment.get("slot")=="strike":_resolve_world_strike(interaction_forward())
 
@@ -607,6 +608,8 @@ func _update_staff_aim() -> void:
 
 func _launch_staff_shot(origin: Vector3, direction: Vector3, visual: Node) -> void:
 	if not _staff_shot_pending or visual != _hoshi_visual or not is_inside_tree():
+		return
+	if visual._combat_pose_active:
 		return
 	_staff_shot_pending = false
 	var enemy := _staff_target.get_ref() as Node3D if _staff_target != null else null

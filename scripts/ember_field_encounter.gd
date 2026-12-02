@@ -406,8 +406,18 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		hud.in_place_context["entryAttacker"] = _entry_attacker_id
 		hud.in_place_context["fieldView"] = _camera
 		hud.in_place_context["fieldEntryImpact"] = _entry_impact
-	if leader.controlled_hero_id == "mira" and leader.uses_trial_staff():
-		hud.in_place_context["miraStaffVisual"] = leader.get("_hoshi_visual")
+	var actor_visuals := {}
+	for id in _world_actors:
+		var actor := _world_actors[id] as Node3D
+		var visual: Node = actor
+		if actor is EmberPlayer:
+			visual = actor.get("_hoshi_visual")
+		elif not actor is EmberFieldEnemy:
+			visual = actor.get_node_or_null("HeroVisual")
+		if is_instance_valid(visual) and visual.has_method("enter_combat_pose"):
+			visual.enter_combat_pose()
+			actor_visuals[id] = visual
+	hud.in_place_context["actorVisuals"] = actor_visuals
 	for path in ["Arena/WorldEnvironment", "Arena/CombatKeyLight"]:
 		var node := battle.get_node_or_null(path)
 		if node != null: node.free()
@@ -520,16 +530,16 @@ func _process(_dt: float) -> void:
 
 func _sync_world_actors() -> void:
 	if not is_instance_valid(_arena): return
-	var projected_mechanisms: Dictionary = _hud.get("_state").get("mechanisms", {})
+	var projected_mechanisms: Dictionary = _arena.projected_state().get("mechanisms", {})
 	for id in _mechanism_circuits:
 		var circuit: Node = _mechanism_circuits[id]
 		if is_instance_valid(circuit):
 			circuit.present_battle_projection(projected_mechanisms.get(id, {}))
 	for unit_id in _world_actors:
-		var actor := _world_actors[unit_id] as Node3D
+		var actor: Variant = _world_actors[unit_id]
 		if not is_instance_valid(actor): continue
-		var projected := _arena._unit_roots.get(unit_id) as Node3D
-		actor.visible = projected != null
+		var projected := _arena._presentation_root(unit_id)
+		actor.visible = projected != null and projected.visible
 		if projected != null: actor.global_position = projected.to_global(Vector3(0,-0.36,0))
 
 func _impact_ring(at: Vector3) -> void:
@@ -600,6 +610,9 @@ func finish_in_place() -> void:
 	_arena = null
 	if is_instance_valid(_hud):
 		_hud.release_world_presentation()
+		for visual in _hud.in_place_context.get("actorVisuals", {}).values():
+			if is_instance_valid(visual):
+				visual.leave_combat_pose()
 	if is_instance_valid(battle): battle.queue_free()
 	battle = null
 	for entry in _held:

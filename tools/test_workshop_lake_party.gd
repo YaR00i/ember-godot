@@ -476,9 +476,8 @@ func test_lake_beaver() -> void:
 	after.units.protagonist.nextAt = -1.0
 	var crossed := Grid.command_preview(after, "defend", "protagonist", destination)
 	if not check(crossed.get("ok", false), "hero could not cross the open passage"): return
-	hud._state = after
-	hud._queue_world_animation(after, crossed)
 	hud._state = Combat.commit(after, crossed)
+	hud._queue_world_animation(after, crossed, hud._state)
 	hud._refresh()
 	await ticks(50)
 	if not check(hud._state.units.protagonist.cell == destination, "hero did not commit the bypass"): return
@@ -495,8 +494,8 @@ func test_lake_beaver() -> void:
 	hud._state = prepared
 	hud._refresh()
 	await ticks(18)
-	hud._queue_world_animation(prepared, gust)
 	hud._state = Combat.commit(prepared, gust)
+	hud._queue_world_animation(prepared, gust, hud._state)
 	hud._refresh()
 	await ticks(50)
 	var interrupted: Dictionary = hud._state

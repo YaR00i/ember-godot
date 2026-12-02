@@ -90,6 +90,7 @@ func _init() -> void:
 
 func _spatial_checks(errors: Array[String]) -> void:
 	var state := Grid.initial_state(Grid.STRESS_16X12_FIELD)
+	state.units.mira.actions.append("strike")
 	state.grid.focus = {}
 	for tile: Dictionary in state.grid.cells.values():
 		tile.merge({"blocked": false, "elevation": 0, "tags": []}, true)

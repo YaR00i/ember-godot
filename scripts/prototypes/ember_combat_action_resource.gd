@@ -13,6 +13,8 @@ enum AreaShape { LEGACY, POINT, LINE, RADIUS }
 enum AreaAnchor { AIM, TARGET, ACTOR }
 enum AreaWalls { STOP, AROUND, THROUGH, BREAK }
 enum AreaTeams { ALL, ENEMIES, ALLIES }
+enum Presentation { AUTO, MELEE, SHOT, WATER, FIRE, FROST, LIGHTNING, HEAL, GUARD, UTILITY }
+const PRESENTATION_IDS := ["auto", "melee", "shot", "water", "fire", "frost", "lightning", "heal", "guard", "utility"]
 
 const ELEMENT_IDS := ["physical", "water", "cold", "lightning", "fire", "air", "support", "duo", "earth"]
 const TARGET_IDS := ["enemy", "ally", "self", "unit", "cell"]
@@ -51,6 +53,9 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 ## Authored deterministic force. A push happens only when this value is greater
 ## than the target's push resistance.
 @export_range(0, 3, 1) var force := 0
+
+@export_group("Боевой показ")
+@export_enum("Авто", "Удар", "Выстрел", "Вода", "Огонь", "Холод", "Молния", "Лечение", "Защита", "Предмет или механизм") var presentation: int = Presentation.AUTO
 
 @export_group("Подготовка и зона")
 @export_enum("По базовому действию", "Одна клетка", "Линия от исполнителя", "Радиус по клеткам") var area_shape: int = AreaShape.LEGACY
@@ -142,6 +147,7 @@ func to_definition() -> Dictionary:
 		"name": display_name.strip_edges(),
 		"element": element_id(),
 		"elementalImpacts": elemental_impacts,
+		"presentation": PRESENTATION_IDS[clampi(presentation, 0, Presentation.UTILITY)],
 		"target": target_id(),
 		"effect": effect_id(),
 		"power": power,
@@ -311,7 +317,7 @@ func content_signature() -> String:
 		step_signatures.append(str(step.call("content_signature")) if step != null else "null")
 	return "|".join([
 		action_id, display_name, hint, requirements_text, menu_group_id(),
-		element_id(), target_id(), effect_id(), str(elemental_impacts),
+		element_id(), target_id(), effect_id(), str(elemental_impacts), str(presentation),
 		str(power), str(mp_cost), str(accuracy_modifier), scaling_id(),
 		str(delay), str(range_cells), str(throw_range_cells),
 		str(max_lift_weight), str(force), partner_unit_id, str(partner_range_cells),

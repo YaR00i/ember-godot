@@ -86,6 +86,11 @@ var _staff_palm_weight := 0.0
 var _staff_native_release_time := -1.0
 var _battle_staff := false
 var _battle_previous_process_mode := Node.PROCESS_MODE_INHERIT
+var _combat_pose_active := false
+var _combat_pose_mode := Node.PROCESS_MODE_INHERIT
+var _combat_idle: Animation
+var _combat_attack := &""
+var _combat_rate := 1.0
 var _back_weapon_socket: Marker3D
 var _back_weapon_bone := -1
 var _back_weapon: Node3D
@@ -490,6 +495,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 			selected_library.add_animation(MIXAMO_START, start)
 			_custom_start = true
 			_mixamo_start_enabled = true
+	_combat_idle = stock.get_animation(&"idle") if stock.has_animation(&"idle") else null
 	var assigned_clips := ActorAnimations.read() if not animation_actor.is_empty() else null
 	selected_library = ActorAnimations.apply_human(selected_library, motion, skeleton, animation_actor, assigned_clips)
 	if assigned_clips != null:
@@ -2910,6 +2916,107 @@ func staff_contact_time() -> float:
 	var clip := animation_runtime.library.get_animation(_casting_action("cast")) if has_shared_staff() else motion.get_animation(&"staff_strike")
 	return clampf(clip.get_marker_time(&"impact"), 0.0, clip.length) if clip.has_marker(&"impact") else minf(0.38, clip.length)
 
+func enter_combat_pose() -> void:
+	if _combat_pose_active or not loaded or motion == null:
+		return
+	_combat_pose_mode = process_mode
+	_combat_pose_active = true
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_suspend_crowd_pose(false)
+	_animation_lod.flush(motion)
+	speed_mps = 0.0
+	_strike_after_staff_draw = false
+	_staff_overlay_time = -1.0
+	_spell_released = false
+	if is_instance_valid(animation_runtime):
+		animation_runtime.cancel()
+		animation_runtime.set_context(&"stand")
+	if _combat_idle != null and not motion.has_animation_library(&"battle"):
+		var stance := AnimationLibrary.new()
+		stance.add_animation(&"idle", _combat_idle)
+		motion.add_animation_library(&"battle", stance)
+	play_combat_clip(&"idle")
+
+
+func leave_combat_pose() -> void:
+	if not _combat_pose_active:
+		return
+	finish_combat_cue()
+	_combat_pose_active = false
+	process_mode = _combat_pose_mode
+	current_motion = ""
+
+
+func play_combat_clip(clip: StringName) -> void:
+	if not _combat_pose_active or not is_instance_valid(motion):
+		return
+	var chosen := &"battle/idle" if motion.has_animation(&"battle/idle") else &"idle"
+	if clip == &"walk" and motion.has_animation(&"walk"):
+		chosen = &"walk"
+	if not motion.has_animation(chosen):
+		return
+	motion.speed_scale = 1.0 if clip == &"idle" else _combat_rate * 1.6
+	current_motion = String(chosen)
+	motion.play(chosen, 0.12)
+	motion.advance(0.0)
+
+
+func face_combat_direction(direction: Vector3) -> void:
+	face_crate(direction)
+
+
+func begin_combat_cue(style: String, direction: Vector3, aim: Vector3, speed: float) -> bool:
+	if not _combat_pose_active:
+		return false
+	_combat_rate = speed
+	face_combat_direction(direction)
+	if is_instance_valid(animation_runtime):
+		animation_runtime.presentation_rate = speed
+	if style in ["water", "fire", "frost", "lightning", "heal"] and has_trial_staff():
+		spell_aim_point = aim
+		return begin_battle_staff_strike(direction)
+	if style != "melee" or not is_instance_valid(animation_runtime):
+		return false
+	var weapon := animation_runtime.equipped_visual
+	var sequence := animation_runtime.bound_primary_sequence()
+	var strike: StringName = sequence[0] if not sequence.is_empty() else animation_runtime.item_action(weapon, "strike")
+	if strike.is_empty():
+		return false
+	if animation_runtime.active_id == weapon:
+		return animation_runtime.play(strike).is_empty()
+	var draw := animation_runtime.item_action(weapon, "equip")
+	if draw.is_empty() or not animation_runtime.play(draw).is_empty():
+		return false
+	_combat_attack = strike
+	return true
+
+
+func combat_release_delay() -> float:
+	if _battle_staff:
+		return staff_impact_delay()
+	var seconds := 0.0
+	for layer in animation_runtime.actions:
+		if layer.cancel >= 0.0:
+			continue
+		var clip: Animation = layer.clip
+		var contact := clip.get_marker_time(&"impact") if clip.has_marker(&"impact") else clip.length
+		seconds = maxf(seconds, contact - float(layer.seconds))
+	if not _combat_attack.is_empty():
+		var strike := animation_runtime.library.get_animation(_combat_attack)
+		seconds += strike.get_marker_time(&"impact") if strike.has_marker(&"impact") else strike.length
+	return seconds
+
+
+func finish_combat_cue() -> void:
+	end_battle_staff_strike()
+	_combat_attack = &""
+	spell_aim_point = Vector3.INF
+	if is_instance_valid(animation_runtime):
+		animation_runtime.presentation_rate = 1.0
+		animation_runtime.cancel()
+	play_combat_clip(&"idle")
+
+
 func begin_battle_staff_strike(direction: Vector3) -> bool:
 	if _battle_staff or not has_trial_staff():
 		return false
@@ -3311,6 +3418,20 @@ func _suspend_crowd_pose(value: bool) -> void:
 
 
 func _process(dt:float)->void:
+	if _combat_pose_active and (not _battle_staff or has_shared_staff()):
+		if motion.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
+			motion.advance(dt)
+		if _battle_staff:
+			_update_staff(dt * _combat_rate)
+		elif not _combat_attack.is_empty() and animation_runtime.active_id == animation_runtime.equipped_visual:
+			var drawing := animation_runtime.actions.any(func(layer: Dictionary) -> bool:
+				return layer.cancel < 0.0 and layer.data.get("slot") == "equip")
+			if not drawing:
+				animation_runtime.play(_combat_attack)
+				_combat_attack = &""
+		if skeleton.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL:
+			skeleton.advance(minf(dt, 0.1))
+		return
 	if _low_step_offset != 0.0:
 		var local_next := move_toward(_low_step_offset, 0.0, unit * dt * 1.4)
 		position.y += local_next - _low_step_offset

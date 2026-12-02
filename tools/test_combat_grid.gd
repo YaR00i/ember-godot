@@ -93,6 +93,7 @@ func _test_staged_command(errors: Array[String]) -> void:
 
 func _test_auto_approach(errors: Array[String]) -> void:
 	var state := Grid.initial_state()
+	state.units.mira.actions.append("strike")
 	_keep_alive(state, PackedStringArray(["mira", "wisp"]))
 	_set_cell(state, "mira", Vector2i(0, 2))
 	_set_cell(state, "wisp", Vector2i(4, 2))

@@ -508,7 +508,7 @@ func _check_gallery_three_step_ai(hud: Node, opening: Dictionary) -> bool:
 	for index in range(1, expected.size() - 1):
 		if not _check(Terrain.is_ice(ice, expected[index]), "the flask supplied all ice cells for the slide"):
 			return false
-	await create_timer(0.8).timeout
+	await _wait_projected_action(hud)
 	hud._select_action("defend")
 	var slid: Dictionary = hud.state_snapshot()
 	var last := str(slid.log[-1])
@@ -679,6 +679,7 @@ func _check_tactical_items(hud: Node, opening: Dictionary) -> bool:
 			return false
 		hud._select_action(FLASK)
 		hud._on_grid_cell_chosen(aim, "")
+		await _wait_projected_action(hud)
 		var wet: Dictionary = hud.state_snapshot()
 		if not _check("wet" in Terrain.cell_definition(wet, aim).tags and "wet" in Terrain.cell_definition(wet, center).tags
 				and not wet.inventory.has("rain_flask") and wet.inventory.get("storm_charge", 0) == 1
@@ -719,6 +720,7 @@ func _check_ice_and_oil_in_combat(hud: Node, aim: Vector2i, capture: bool) -> bo
 			"the salt previews ice over the wet cell"):
 		return false
 	hud._on_grid_cell_chosen(aim, "")
+	await _wait_projected_action(hud)
 	var frozen: Dictionary = hud.state_snapshot()
 	if not _check("frozen" in Terrain.cell_definition(frozen, aim).tags and not frozen.inventory.has("frost_salt"),
 			"the salt creates ice and spends one item"):
@@ -734,6 +736,7 @@ func _check_ice_and_oil_in_combat(hud: Node, aim: Vector2i, capture: bool) -> bo
 		return false
 	hud._select_action(LAMP_OIL)
 	hud._on_grid_cell_chosen(oil_cell, "")
+	await _wait_projected_action(hud)
 	var oiled: Dictionary = hud.state_snapshot()
 	if not _check("oil" in Terrain.cell_definition(oiled, oil_cell).tags and not oiled.inventory.has("lamp_oil"),
 			"oil appears unlit until a fire command"):
@@ -744,6 +747,7 @@ func _check_ice_and_oil_in_combat(hud: Node, aim: Vector2i, capture: bool) -> bo
 		await _capture("salt-and-oil")
 	if Combat.current_unit_id(oiled) != "protagonist":
 		hud._select_action("defend")
+		await _wait_projected_action(hud)
 		oiled = hud.state_snapshot()
 	if not _check(Combat.current_unit_id(oiled) == "protagonist" and oil_cell in hud._action_target_cells("kindle"),
 			"Kai can aim the common ignition command at oil"):
@@ -754,6 +758,7 @@ func _check_ice_and_oil_in_combat(hud: Node, aim: Vector2i, capture: bool) -> bo
 			"ignition previews the change from oil to ground fire"):
 		return false
 	hud._on_grid_cell_chosen(oil_cell, "")
+	await _wait_projected_action(hud)
 	var fire: Dictionary = hud.state_snapshot()
 	if not _check("burning_oil" in Terrain.cell_definition(fire, oil_cell).tags
 			and not "oil" in Terrain.cell_definition(fire, oil_cell).tags,
@@ -770,6 +775,7 @@ func _check_thaw_and_discharge(hud: Node, aim: Vector2i, target: String, capture
 		if Combat.current_unit_id(hud.state_snapshot()) == "protagonist":
 			break
 		hud._select_action("defend")
+		await _wait_projected_action(hud)
 	var frozen: Dictionary = hud.state_snapshot()
 	var linked := Combat.linked_surface_cells(frozen, aim)
 	if not _check(Combat.current_unit_id(frozen) == "protagonist" and linked.size() > 1
@@ -792,6 +798,7 @@ func _check_thaw_and_discharge(hud: Node, aim: Vector2i, target: String, capture
 		return false
 	hud._select_action(HEAT)
 	hud._on_grid_cell_chosen(aim, "")
+	await _wait_projected_action(hud)
 	var thawed: Dictionary = hud.state_snapshot()
 	for cell in linked:
 		var tags: Array = Terrain.cell_definition(thawed, cell).tags
@@ -822,9 +829,16 @@ func _check_thaw_and_discharge(hud: Node, aim: Vector2i, target: String, capture
 	if not _check(hud._current_preview.get("damage", {}).has(target), "charge preview follows the restored puddle to the enemy"):
 		return false
 	hud._on_grid_cell_chosen(aim, "")
+	await _wait_projected_action(hud)
 	var discharged: Dictionary = hud.state_snapshot()
 	return _check(discharged.units[target].hp < thawed.units[target].hp
 		and not discharged.inventory.has("storm_charge"), "charge hits across the thawed pool and spends one item")
+
+
+func _wait_projected_action(hud: Node) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while is_instance_valid(hud) and hud._action_presenting() and Time.get_ticks_msec() < deadline:
+		await process_frame
 
 
 func _check_rendered_surface_patch(hud: Node, burning: bool) -> bool:

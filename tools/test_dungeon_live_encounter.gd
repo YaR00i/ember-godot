@@ -152,6 +152,7 @@ func _case(seed: int, mode: String) -> bool:
 	if not _check(_host.presentation_complete and not hud.deployment_snapshot().active and _count_battles() == 1,
 			"one battle and the shared live deployment has no manual phase"):
 		return false
+	await _wait_for_combat_show(hud)
 	_click()
 	if mode == "enemy":
 		return await _retry_and_restart(hud, seed)
@@ -322,8 +323,15 @@ func _win_with_actions(hud: Node) -> bool:
 			command = Grid.command_preview(snapshot, "defend", actor.id, actor.cell)
 		hud._current_preview = command
 		hud._confirm_action()
-		await process_frame
+		await _wait_for_combat_show(hud)
 	return _check(Combat.outcome(hud.state_snapshot()) == "victory", "shared action resolver and enemy AI reach victory")
+
+
+func _wait_for_combat_show(hud: Node) -> void:
+	for frame in 360:
+		if not is_instance_valid(hud) or not hud._action_presenting():
+			return
+		await process_frame
 
 func _finish_as(hud: Node, losing_team: String) -> void:
 	for unit: Dictionary in hud._state.units.values():

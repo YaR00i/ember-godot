@@ -488,6 +488,36 @@ func _play_animation(slot: String, speed := 1.0) -> void:
 		_motion.play(clip, 0.12)
 
 
+var _combat_motion_mode := Node.PROCESS_MODE_INHERIT
+var _combat_visual_yaw := 0.0
+
+
+func enter_combat_pose() -> void:
+	_combat_visual_yaw = _visual.rotation.y
+	if not is_instance_valid(_motion):
+		return
+	_combat_motion_mode = _motion.process_mode
+	_motion.process_mode = Node.PROCESS_MODE_ALWAYS
+	play_combat_clip(&"idle")
+
+
+func leave_combat_pose() -> void:
+	_visual.rotation.y = _combat_visual_yaw
+	if is_instance_valid(_motion):
+		_motion.process_mode = _combat_motion_mode
+
+
+func play_combat_clip(clip: StringName) -> void:
+	_play_animation(String(clip), 2.4 if clip == &"attack" else 1.4 if clip == &"walk" else 1.0)
+	if is_instance_valid(_motion):
+		_motion.advance(0.0)
+
+
+func face_combat_direction(direction: Vector3) -> void:
+	if Vector2(direction.x, direction.z).length_squared() > 0.0001:
+		_visual.rotation.y = atan2(-direction.x, -direction.z) - global_rotation.y
+
+
 func _refresh_prompt(player: EmberPlayer) -> void:
 	var close := (player.global_position - global_position).slide(Vector3.UP).length() < (_profile.sight_distance + 2.0) * field_scale
 	var action := ""

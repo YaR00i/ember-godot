@@ -160,17 +160,22 @@ var _library_setup := {}
 
 var in_place_context: Dictionary = {}
 var entry_transition_active := false
-var _staff_action_playing := false
 
 func _exit_tree() -> void:
 	release_world_presentation()
 
 
 func release_world_presentation() -> void:
-	var visual := in_place_context.get("miraStaffVisual") as Node3D
-	if is_instance_valid(visual):
-		visual.end_battle_staff_strike()
-	_staff_action_playing = false
+	if is_instance_valid(_external_3d_world):
+		_external_3d_world.call("cancel_action_presentation")
+
+
+func _action_presenting() -> bool:
+	return is_instance_valid(_external_3d_world) and _external_3d_world.call("is_presenting")
+
+
+func _action_presentation_finished() -> void:
+	_refresh(false)
 
 
 signal presentation_ready
@@ -215,6 +220,8 @@ func _ready() -> void:
 			_strategy_snapshot = progress.combat_strategy_snapshot()
 	if not external_3d_world_path.is_empty():
 		_external_3d_world = get_node_or_null(external_3d_world_path) as Node3D
+		if is_instance_valid(_external_3d_world):
+			_external_3d_world.connect("action_presentation_finished", _action_presentation_finished)
 		if (
 			_external_3d_world != null
 			and _external_3d_world.has_signal("cell_chosen")
@@ -284,6 +291,7 @@ func _install_encounter_arena() -> bool:
 		arena.world_surface_paint = in_place_context.get("surfacePaint", Callable())
 		arena.transform = in_place_context.transform
 		arena.unit_visual_scenes = in_place_context.get("unitVisuals", {})
+		arena.actor_visuals = in_place_context.get("actorVisuals", {})
 		arena.external_actor_ids.assign(in_place_context.get("worldActorIds",[]))
 		arena.external_label_offsets = in_place_context.get("labelOffsets",{})
 		var rig := arena.get_node("CameraRig") as OrbitCamera
@@ -1490,15 +1498,24 @@ func _focus_deployment_hero(hero_id: String) -> void:
 		_focus_first_deployment_hero()
 
 
-func _refresh() -> void:
-	if _staff_action_playing:
-		return
+func _refresh(refresh_world := true) -> void:
 	_invalidate_plan_cache()
 	_ensure_selection()
 	_invalidate_plan_cache()
+	var queued: bool = refresh_world and is_instance_valid(_external_3d_world) and _external_3d_world.call("has_queued_action_animations")
+	if refresh_world and (queued or _action_presenting()):
+		_refresh_field()
+		refresh_world = false
+	if _action_presenting():
+		_result_overlay.hide()
+		_radial_menu.hide()
+		_command_drawer.hide()
+		_ability_info_panel.hide()
+		return
 	_refresh_timeline()
 	_refresh_commands()
-	_refresh_field()
+	if refresh_world:
+		_refresh_field()
 	_refresh_log()
 	_refresh_radial_actions()
 	_refresh_ability_info()
@@ -1894,7 +1911,7 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 
 
 func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
-	if _staff_action_playing or _external_3d_world == null:
+	if _action_presenting() or _external_3d_world == null:
 		return
 	if bool(_external_3d_world.call("handle_camera_input", event)):
 		surface.accept_event()
@@ -1974,7 +1991,7 @@ func _rebuild_action_plan() -> void:
 
 
 func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
-	if _staff_action_playing:
+	if _action_presenting():
 		return
 	if _deployment_editing:
 		if _deployment_selecting_cell and cell != _hover_cell:
@@ -2991,7 +3008,7 @@ func _refresh_result_overlay() -> void:
 	if _result_overlay == null:
 		return
 	var outcome := Combat.outcome(_state)
-	_result_overlay.visible = outcome != "active"
+	_result_overlay.visible = outcome != "active" and not _action_presenting()
 	if not _result_overlay.visible:
 		_defeat_load_open = false
 		_result_load_panel.visible = false
@@ -3158,27 +3175,8 @@ func _confirm_action() -> void:
 	var committed := Combat.commit(_state, resolved)
 	if int(committed.get("turn", 0)) == int(_state.get("turn", 0)):
 		return
-	var staff_visual := in_place_context.get("miraStaffVisual") as Node3D
-	var played_staff := false
-	if (
-		is_instance_valid(staff_visual) and is_instance_valid(_external_3d_world)
-		and _field_view_mode == "3d" and resolved.get("actorId") == "mira" and resolved.get("actionId") == "strike"
-	):
-		entry_transition_active = true
-		_staff_action_playing = true
-		played_staff = await _external_3d_world.begin_mira_staff_strike(staff_visual, resolved)
-		if played_staff:
-			while is_instance_valid(staff_visual) and not staff_visual.battle_staff_at_contact():
-				await get_tree().process_frame
-			_state = committed
-			_external_3d_world.show_mira_staff_impact(resolved, _state)
-			while is_instance_valid(staff_visual) and staff_visual.staff_action_active():
-				await get_tree().process_frame
-		release_world_presentation()
-		entry_transition_active = false
-	if not played_staff:
-		_queue_world_animation(_state, resolved)
-		_state = committed
+	_queue_world_animation(_state, resolved, committed)
+	_state = committed
 	_clear_selected_action_state()
 	_browsed_command_id = ""
 	_selection_origin_page = "root"
@@ -3478,7 +3476,7 @@ func _cancel_pending_move() -> void:
 
 
 func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
-	if _staff_action_playing:
+	if _action_presenting():
 		return
 	if _deployment_active:
 		if not _deployment_editing:
@@ -3599,7 +3597,7 @@ func _advance_enemy_turns() -> void:
 			return
 		if explain:
 			_last_enemy_decision = _describe_enemy_decision(actor, command.get("aiDecision", {}))
-		_queue_world_animation(_state, command)
+		_queue_world_animation(_state, command, committed)
 		_state = committed
 
 
@@ -3643,14 +3641,14 @@ func _describe_enemy_decision(actor: Dictionary, decision: Dictionary) -> String
 	return ""
 
 
-func _queue_world_animation(before_state: Dictionary, resolved: Dictionary) -> void:
+func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, after_state: Dictionary) -> void:
 	if (
 		_external_3d_world != null
 		and _is_grid_mode()
 		and _field_view_mode == "3d"
 		and _external_3d_world.has_method("queue_action_animation")
 	):
-		_external_3d_world.call("queue_action_animation", before_state, resolved)
+		_external_3d_world.call("queue_action_animation", before_state, resolved, after_state)
 
 
 func _is_grid_mode() -> bool:
@@ -4031,11 +4029,22 @@ func _select_mode_metadata(value: String) -> void:
 			return
 
 
+func _input(event: InputEvent) -> void:
+	if not _action_presenting():
+		return
+	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.keycode == KEY_ESCAPE):
+		return
+	if event is InputEventKey or event is InputEventJoypadButton or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if entry_transition_active: return
 	var cancel_requested: bool = event.is_action_pressed("ui_cancel") or (
 		event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE
 	)
+	if _action_presenting() and not cancel_requested:
+		return
 	if _deployment_active:
 		if cancel_requested:
 			if _deployment_editing and _deployment_selecting_cell:

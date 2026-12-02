@@ -191,7 +191,7 @@ func _build_fields() -> void:
 				_group_keys[group].append("application_conditions")
 			continue
 		var label := Label.new()
-		label.text = str(LABELS.get(key, RULE_LABELS.get(key, key.capitalize())))
+		label.text = "Боевой показ" if key == "presentation" else str(LABELS.get(key, RULE_LABELS.get(key, key.capitalize())))
 		if _session.module == "status" and key == "kind": label.text = "Категория"
 		if _session.module == "action" and ACTION_LABELS.has(key): label.text = ACTION_LABELS[key]
 		if _session.module == "action" and AREA_LABELS.has(key): label.text = AREA_LABELS[key]

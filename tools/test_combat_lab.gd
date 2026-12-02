@@ -404,6 +404,7 @@ func _run_and_quit() -> void:
 		if approach_id == "mira":
 			approach_unit["cell"] = Vector2i(0, 2)
 			approach_unit["moveRange"] = 2
+			approach_unit["actions"].append("strike")
 		if approach_id == "wisp":
 			approach_unit["cell"] = Vector2i(6, 2)
 		approach_units[raw_id] = approach_unit
@@ -513,7 +514,7 @@ func _run_and_quit() -> void:
 			if preview != null and (preview.text.contains("Попадание ") or preview.text.contains("бросок ") or preview.text.contains("КРИТ") or preview.text.contains(" HP")):
 				errors.append("target hover revealed hit, crit or damage before commit")
 			world.emit_signal("cell_chosen", Vector2i(5, 1), "wisp")
-			await process_frame
+			await _wait_action_presentation(world)
 			if not radial.visible:
 				errors.append("radial menu did not return for the next hero after immediate target commit")
 		var state: Dictionary = hud.call("state_snapshot")
@@ -564,7 +565,7 @@ func _run_and_quit() -> void:
 			if int(world.call("projected_item_at", Vector2i(3, 2))) == Grid3D.ITEM_FROZEN:
 				errors.append("E3 field projection leaked the hidden hit through a future cell change")
 			world.emit_signal("cell_chosen", Vector2i(5, 2), "warden")
-			await process_frame
+			await _wait_action_presentation(world)
 		var after_field: Dictionary = hud.call("state_snapshot")
 		var after_d2: Dictionary = (
 			((after_field.get("grid", {}) as Dictionary).get("cells", {}) as Dictionary).get("3:2", {})
@@ -829,6 +830,12 @@ func _run_and_quit() -> void:
 	print("  Esc/B step back through targeting and command menus before pause")
 	print("  E3 projects elevation and Frozen changes; 2D remains a diagnostic view")
 	quit(0)
+
+
+func _wait_action_presentation(world: Node) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while world.is_presenting() and Time.get_ticks_msec() < deadline:
+		await process_frame
 
 
 func _wait_actor_xz(lab: Node, unit_id: String, target: Vector2) -> void:

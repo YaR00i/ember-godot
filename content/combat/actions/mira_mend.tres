@@ -17,5 +17,6 @@ scaling = 0
 mp_cost = 10
 delay = 120
 range_cells = 3
+presentation = 7
 effect_steps = Array[Resource]([ExtResource("2_effect")])
 ui_color = Color(0.466667, 0.85098, 0.603922, 1)

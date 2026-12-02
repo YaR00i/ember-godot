@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1_action"]
+
+[resource]
+script = ExtResource("1_action")
+action_id = "mira_water_shot"
+display_name = "Водяной выстрел"
+hint = "Базовый дальний выстрел от посоха, расход MP 0."
+requirements_text = "Видимый противник в пределах трёх клеток. Наносит водный урон."
+element = 1
+elemental_impacts = 0
+power = 2
+accuracy_modifier = 5
+scaling = 2
+delay = 110
+range_cells = 3
+presentation = 3
+ui_color = Color(0.34, 0.80, 0.94, 1)

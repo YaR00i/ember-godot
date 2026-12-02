@@ -7,6 +7,9 @@ extends Node3D
 signal cell_chosen(cell: Vector2i, unit_id: String)
 signal cell_hovered(cell: Vector2i, unit_id: String)
 signal lift_presentation_finished
+signal action_phase(phase: StringName, resolved: Dictionary)
+signal action_presentation_finished
+signal _presentation_frame(delta: float)
 
 const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
@@ -19,6 +22,18 @@ const ArcMotion := preload("res://scripts/ember_arc_motion.gd")
 const CrystalGrowth := preload("res://scripts/ember_crystal_growth.gd")
 const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
 const SurfaceCover := preload("res://scripts/ember_surface_cover.gd")
+const ActionEffects := preload("res://scripts/prototypes/ember_combat_action_effects_3d.gd")
+
+@export_range(0.75, 2.0, 0.05) var presentation_speed := 1.25
+var actor_visuals: Dictionary = {}
+var _presentation_busy := false
+var _presentation_final: Dictionary = {}
+var _effects: ActionEffects
+var _cue_visual: Node
+var _cue_marker: Callable
+var _cue_release: Callable
+var _release_origin := Vector3.INF
+var _active_presentation_tween: Tween
 
 const ITEM_NEUTRAL := TileLibrary.ITEM_NEUTRAL
 const ITEM_WET := TileLibrary.ITEM_WET
@@ -108,9 +123,11 @@ func _ready() -> void:
 		_rebuild_projection()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not Engine.is_editor_hint() or authoring_replay:
 		_update_occlusion()
+		if not get_tree().paused:
+			_presentation_frame.emit(delta)
 		return
 	var signature := "%s|%d|%s|%s" % [
 		editor_preview_enabled,
@@ -184,6 +201,8 @@ func tile_library_validation_errors() -> PackedStringArray:
 
 
 func _exit_tree() -> void:
+	cancel_action_presentation()
+	_presentation_frame.emit(0.0)
 	SurfaceCover.set_thawed_ice(_painted_ice_map, {})
 
 
@@ -199,6 +218,8 @@ func configure(
 	target_cell: Vector2i = Combat.INVALID_CELL,
 	deployment: Dictionary = {},
 ) -> void:
+	if _presentation_busy and _queued_action_animations.is_empty() and hash(state) == hash(_presentation_final):
+		return
 	_previous_staged_path = _preview.get("stagedMovementPath", []) if hash(_state) == hash(state) else []
 	_state = state
 	_selected_action = selected_action
@@ -228,6 +249,8 @@ func projected_item_at(cell: Vector2i) -> int:
 
 
 func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, secondary: Vector2i) -> void:
+	if _presentation_busy:
+		return
 	_preview = preview
 	_selected_target = target
 	_target_cell = cell
@@ -361,52 +384,56 @@ func request_camera_overview() -> void:
 	_queued_action_animations.clear()
 
 
-func queue_action_animation(before_state: Dictionary, resolved: Dictionary) -> void:
+func queue_action_animation(before_state: Dictionary, resolved: Dictionary, after_state: Dictionary = {}) -> void:
 	if (Engine.is_editor_hint() and not authoring_replay) or not bool(resolved.get("ok", false)):
 		return
 	_queued_action_animations.append({
 		"before": before_state.duplicate(true),
 		"resolved": resolved.duplicate(true),
+		"after": after_state.duplicate(true),
 	})
 
-func begin_mira_staff_strike(visual: Node3D, resolved: Dictionary) -> bool:
-	var actor_root := _unit_roots.get("mira") as Node3D
-	var target_root := _unit_roots.get(str(resolved.get("targetId", ""))) as Node3D
-	if not is_instance_valid(actor_root) or not is_instance_valid(target_root):
-		return false
-	var movement := _path_tween(actor_root, resolved.get("movementPath", []))
-	while movement != null and movement.is_running() and is_instance_valid(actor_root):
-		await get_tree().process_frame
-	if not is_instance_valid(actor_root) or not is_instance_valid(target_root) or not is_instance_valid(visual):
-		return false
-	visual.actor.global_position = actor_root.to_global(Vector3(0, -0.36, 0))
-	var direction := target_root.global_position - actor_root.global_position
-	direction.y = 0.0
-	return not direction.is_zero_approx() and visual.begin_battle_staff_strike(direction.normalized())
 
-func show_mira_staff_impact(resolved: Dictionary, after: Dictionary) -> void:
-	var actor_root := _unit_roots.get("mira") as Node3D
-	for raw_id in resolved.get("damage", {}):
-		var target_id := str(raw_id)
-		if int(resolved.damage[raw_id]) <= 0:
-			continue
-		var root := _unit_roots.get(target_id) as Node3D
-		if not is_instance_valid(root):
-			continue
-		var target := Combat.unit_definition(after, target_id)
-		for child in root.get_children():
-			if child is Label3D:
-				child.text = "%s\n%d/%d" % [str(target.get("name", target_id)), int(target.get("hp", 0)), int(target.get("maxHp", 0))]
-				break
-		var original := root.position
-		var away := Vector3.UP * 0.08
-		if is_instance_valid(actor_root):
-			var direction := original - actor_root.position
-			direction.y = 0.0
-			away += direction.normalized() * 0.18
-		var reaction := root.create_tween().set_trans(Tween.TRANS_QUAD)
-		reaction.tween_property(root, "position", original + away, 0.07)
-		reaction.tween_property(root, "position", original, 0.16)
+func is_presenting() -> bool:
+	return _presentation_busy
+
+
+func has_queued_action_animations() -> bool:
+	return not _queued_action_animations.is_empty()
+
+
+func projected_state() -> Dictionary:
+	return _state
+
+
+func cancel_action_presentation() -> void:
+	_animation_generation += 1
+	_queued_action_animations.clear()
+	if _presentation_busy:
+		_state = _presentation_final
+	_stop_action_cues()
+
+
+func _stop_action_cues() -> void:
+	_disconnect_cue_signals()
+	if _active_presentation_tween != null:
+		_active_presentation_tween.kill()
+		_active_presentation_tween = null
+	if _presentation_busy:
+		for visual in actor_visuals.values():
+			if is_instance_valid(visual) and visual.has_method("finish_combat_cue"):
+				visual.finish_combat_cue()
+	if is_instance_valid(_effects):
+		_effects.clear_cues()
+	_presentation_busy = false
+	_presentation_final = {}
+
+
+func _disconnect_cue_signals() -> void:
+	if is_instance_valid(_cue_visual):
+		_cue_visual.disconnect("animation_marker", _cue_marker)
+		_cue_visual.disconnect("spell_released", _cue_release)
+	_cue_visual = null
 
 
 func show_battlefield_overview(smooth: bool = true) -> void:
@@ -507,6 +534,18 @@ func _rebuild_projection() -> void:
 		and not previous_positions.is_empty()
 		and field_id == _projection_field_id
 	)
+	var animations := _queued_action_animations.duplicate()
+	_queued_action_animations.clear()
+	if _presentation_busy:
+		_stop_action_cues()
+	if can_animate and not animations.is_empty():
+		_presentation_final = _state.duplicate(true)
+		_state = animations[0].before
+		_presentation_busy = true
+		if not is_instance_valid(_effects):
+			_effects = ActionEffects.new()
+			_effects.name = "BattleActionEffects"
+			add_child(_effects)
 	_animation_generation += 1
 	var generation := _animation_generation
 	_grid_map.clear()
@@ -560,11 +599,6 @@ func _rebuild_projection() -> void:
 	_refresh_pair_context()
 	_update_occlusion(true)
 	_projection_field_id = field_id
-	var animations := _queued_action_animations.duplicate(true)
-	_queued_action_animations.clear()
-	if existing_world_surface:
-		for packet in animations:
-			_show_surface_steam(packet.before, packet.resolved)
 	if can_animate and not animations.is_empty():
 		_play_action_animations.call_deferred(animations, generation)
 	elif can_animate:
@@ -909,7 +943,7 @@ func _item_for(cell: Vector2i) -> int:
 	return ITEM_NEUTRAL
 
 
-func _add_units(previous_positions: Dictionary = {}) -> void:
+func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 	var active_id := Combat.current_unit_id(_state)
 	var active := Combat.unit_definition(_state, active_id)
 	var active_cell: Vector2i = active.get("cell", Vector2i(-1, -1))
@@ -917,13 +951,15 @@ func _add_units(previous_positions: Dictionary = {}) -> void:
 	if not _preview.has("movementCells"):
 		reachable = Grid.reachable_cells(_state, active_id)
 	var staged := (
-		not _prebattle_active
+		not _prebattle_active and not _presentation_busy
 		and _pending_cell != Vector2i(-1, -1)
 		and _pending_cell != active_cell
 		and _pending_cell in reachable
 	)
 	for raw_id in _state.get("units", {}):
 		var unit_id := str(raw_id)
+		if only_new and _presentation_root(unit_id) != null:
+			continue
 		var unit := Combat.unit_definition(_state, unit_id)
 		if int(unit.get("hp", 0)) <= 0:
 			continue
@@ -935,6 +971,7 @@ func _add_units(previous_positions: Dictionary = {}) -> void:
 			cell = _lift_presentation.get("destination", cell)
 		var root := Node3D.new()
 		root.name = "CombatUnit_%s" % unit_id
+		root.set_meta("combatUnitId", unit_id)
 		var final_position := _world_position(cell, UNIT_Y_OFFSET)
 		var carrier_id := Combat.carrier_id_for(_state, unit_id)
 		if not carrier_id.is_empty():
@@ -1178,144 +1215,312 @@ func _animate_changed_units(generation: int) -> void:
 
 
 func _play_action_animations(animations: Array, generation: int) -> void:
-	for raw_packet in animations:
+	for index in animations.size():
 		if generation != _animation_generation:
 			return
-		var packet := raw_packet as Dictionary
-		var before := packet.get("before", {}) as Dictionary
-		var resolved := packet.get("resolved", {}) as Dictionary
+		var packet: Dictionary = animations[index]
+		var before: Dictionary = packet.before
+		var resolved: Dictionary = packet.resolved
+		var after: Dictionary = packet.get("after", {})
+		if after.is_empty():
+			after = animations[index + 1].before if index + 1 < animations.size() else _presentation_final
 		var actor_id := str(resolved.get("actorId", ""))
-		var target_id := str(resolved.get("targetId", ""))
-		var partner_id := str(resolved.get("partnerId", ""))
-		var action_id := str(resolved.get("actionId", ""))
-		var action := Combat.command_definition(before, action_id)
-		var effect := str(action.get("effect", ""))
-		var ice_slides: Dictionary = resolved.get("iceSlides", {})
-		var actor_root := _unit_roots.get(actor_id) as Node3D
-		var visual := actor_root.get_node_or_null("CombatVisual") if is_instance_valid(actor_root) else null
-		if visual != null and resolved.has("chargeTargetCell") and visual.has_method("face_combat_direction"):
-			visual.face_combat_direction(_world_position(resolved.chargeTargetCell, UNIT_Y_OFFSET) - actor_root.position)
-		var movement_tween := _path_tween(actor_root, resolved.get("movementPath", []),
+		var actor_root := _presentation_root(actor_id)
+		var visual := _combat_actor_visual(actor_id)
+		var action := Combat.command_definition(before, str(resolved.get("actionId", "")))
+		var style := ActionEffects.style_for(action, resolved)
+		action_phase.emit(&"prepare", resolved)
+		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
 			bool(resolved.get("releaseCharge", false)), before)
-		if movement_tween != null:
-			await movement_tween.finished
-			if generation != _animation_generation:
-				return
-		if resolved.get("prepareCharge", {}).has("preparedAction"):
-			continue
-		if not partner_id.is_empty() and partner_id != actor_id:
-			var actor_pair_tween := _pulse_tween(actor_root, 1.12)
-			var partner_pair_tween := _pulse_tween(
-				_unit_roots.get(partner_id) as Node3D, 1.12
-			)
-			if partner_pair_tween != null:
-				await partner_pair_tween.finished
-			elif actor_pair_tween != null:
-				await actor_pair_tween.finished
-			if generation != _animation_generation:
-				return
-		if effect == "lift_throw":
-			var thrown_root := _unit_roots.get(target_id) as Node3D
-			var throw_destination = (resolved.get("moves", {}) as Dictionary).get(target_id)
-			if is_instance_valid(thrown_root) and throw_destination is Vector2i:
-				var lift_tween := _lift_throw_tween(
-					thrown_root,
-					actor_root,
-					_world_position(throw_destination, UNIT_Y_OFFSET),
-				)
-				if lift_tween != null:
-					await lift_tween.finished
-		elif effect in ["held_throw", "held_lower"]:
-			var release := resolved.get("releaseHold", {}) as Dictionary
-			var held_id := str(release.get("targetId", ""))
-			var held_root := _unit_roots.get(held_id) as Node3D
-			var held_destination = (resolved.get("moves", {}) as Dictionary).get(held_id)
-			if is_instance_valid(held_root) and held_destination is Vector2i:
-				var impact: Vector2i=resolved.get("objectImpactCell",held_destination)
-				var release_tween := _arc_tween_to(
-					held_root,
-					_world_position(impact, UNIT_Y_OFFSET),
-					0.42 if effect == "held_throw" else 0.28,
-					0.85 if effect == "held_throw" else 0.18,
-				)
-				if release_tween != null:
-					await release_tween.finished
-				if impact!=held_destination:
-					var bounce:=_arc_tween_to(held_root,_world_position(held_destination,UNIT_Y_OFFSET),0.20,0.25)
-					if bounce!=null:await bounce.finished
-		elif effect in ["defend", "held_guard"]:
-			var defend_tween := _pulse_tween(actor_root, 1.16)
-			if defend_tween != null:
-				await defend_tween.finished
-		elif Combat.is_item_command(action_id):
-			var item_tween := _pulse_tween(_unit_roots.get(target_id) as Node3D, 1.14)
-			if item_tween != null:
-				await item_tween.finished
-		elif action_id == "remote_relay":
-			var focus_tween := _pulse_tween(
-				_dynamic_root.get_node_or_null("CombatGeoFocus3D") as Node3D, 1.22
-			)
-			if focus_tween != null:
-				await focus_tween.finished
-		elif resolved.get("passageSwitched", false) and visual != null and visual.has_method("play_combat_clip"):
-			visual.face_combat_direction(_world_position(resolved.chargeTargetCell, UNIT_Y_OFFSET) - actor_root.position)
-			visual.play_combat_clip(&"attack")
-		elif (
-			action_id in ["forge_leap", "overheat"]
-			or target_id.is_empty()
-		):
-			var self_tween := _pulse_tween(actor_root, 1.16)
-			if self_tween != null:
-				await self_tween.finished
-		elif not (resolved.get("restoreHp", {}) as Dictionary).is_empty():
-			var heal_tween := _pulse_tween(_unit_roots.get(target_id) as Node3D, 1.18)
-			if heal_tween != null:
-				await heal_tween.finished
-		else:
-			var target_position := _position_for_unit(before, target_id)
-			if visual != null and visual.has_method("play_combat_clip") and target_position != Vector3.INF:
-				visual.face_combat_direction(target_position - actor_root.position)
-				visual.play_combat_clip(&"attack")
-				await get_tree().create_timer(0.18).timeout
-				if generation != _animation_generation:
-					return
-			else:
-				var lunge_tween := _lunge_tween(actor_root, target_position)
-				if lunge_tween != null:
-					await lunge_tween.finished
-			for raw_moved_id in (resolved.get("moves", {}) as Dictionary):
-				var moved_id := str(raw_moved_id)
-				if moved_id == actor_id or ice_slides.has(moved_id):
-					continue
-				var moved_root := _unit_roots.get(moved_id) as Node3D
-				var moved_cell = (resolved.get("moves", {}) as Dictionary)[raw_moved_id]
-				if is_instance_valid(moved_root) and moved_cell is Vector2i:
-					var pushed_tween := _arc_tween_to(
-						moved_root, _world_position(moved_cell, UNIT_Y_OFFSET), 0.26, 0.32
-					)
-					if pushed_tween != null:
-						await pushed_tween.finished
-		for unit_id: String in ice_slides:
-			if not resolved.get("moves", {}).has(unit_id):
-				continue
-			if generation != _animation_generation:
-				return
-			var sliding_root := _unit_roots.get(unit_id) as Node3D
-			if not is_instance_valid(sliding_root):
-				continue
-			var path: Array = ice_slides[unit_id]
-			var slide := sliding_root.create_tween()
-			for index in range(1, path.size()):
-				slide.tween_property(sliding_root, "position", _world_position(path[index], UNIT_Y_OFFSET), MOVE_DURATION_PER_CELL)
-			await slide.finished
-		for raw_damaged_id in (resolved.get("damage", {}) as Dictionary):
-			var hit_tween := _pulse_tween(_unit_roots.get(str(raw_damaged_id)) as Node3D, 1.2)
-			if hit_tween != null:
-				await hit_tween.finished
-		if generation != _animation_generation:
+		if not await _wait_presentation(movement, generation):
 			return
-		_play_object_breaks(before,resolved)
-	_animate_changed_units(generation)
+		var aim := _action_aim(before, resolved, actor_root)
+		var from := actor_root.position + Vector3.UP * 0.48 if is_instance_valid(actor_root) else aim
+		var preparation: Dictionary = resolved.get("prepareCharge", {})
+		var partner_id := str(resolved.get("partnerId", ""))
+		if not partner_id.is_empty() and partner_id != actor_id:
+			_pulse_tween(actor_root, 1.12)
+			_pulse_tween(_presentation_root(partner_id), 1.12)
+		if style == "guard":
+			_pulse_tween(actor_root, 1.16)
+		if resolved.get("actionId") == "remote_relay":
+			_pulse_tween(_dynamic_root.get_node_or_null("CombatGeoFocus3D") as Node3D, 1.22)
+		if not preparation.is_empty():
+			for cell: Vector2i in preparation.get("cells", resolved.get("areaCells", [])):
+				_effects.cue("utility", _world_position(cell, 0.16), presentation_speed)
+			if not await _presentation_delay(0.13, generation):
+				return
+		else:
+			if resolved.get("passageSwitched", false) and is_instance_valid(visual) and visual.has_method("play_combat_clip"):
+				visual.play_combat_clip(&"attack")
+			if not await _play_windup(visual, actor_root, style, from, aim, generation):
+				return
+			var release: Vector3 = _release_origin if _release_origin.is_finite() else from
+			action_phase.emit(&"release", resolved)
+			if style in ["shot", "water", "fire", "frost"] and not await _wait_presentation(_effects.launch(style, release, aim, presentation_speed), generation):
+				return
+			if style == "lightning":
+				_effects.trace(style, release, aim, presentation_speed)
+			elif style == "melee":
+				_effects.trace(style, release, aim, presentation_speed)
+			if not await _play_throw_cue(before, resolved, actor_root, generation):
+				return
+		_show_surface_steam(before, resolved)
+		_apply_projected_contact(after, resolved)
+		action_phase.emit(&"impact", resolved)
+		if preparation.is_empty():
+			_show_action_contacts(before, resolved, style, aim)
+			_play_object_breaks(before, resolved)
+		if not await _play_displacements(before, resolved, generation):
+			return
+		if not await _presentation_delay(0.15 if preparation.is_empty() else 0.08, generation):
+			return
+		if is_instance_valid(visual):
+			if visual.has_method("finish_combat_cue"):
+				visual.finish_combat_cue()
+			elif visual.has_method("play_combat_clip"):
+				visual.play_combat_clip(&"idle")
+		for id in _unit_roots:
+			var projected := _presentation_root(id)
+			if is_instance_valid(projected):
+				projected.visible = int(Combat.unit_definition(after, id).get("hp", 0)) > 0
+		action_phase.emit(&"recovery", resolved)
+	if generation != _animation_generation:
+		return
+	_state = _presentation_final
+	_presentation_busy = false
+	_presentation_final = {}
+	_rebuild_projection()
+	action_presentation_finished.emit()
+
+
+func _play_windup(visual: Node, actor_root: Node3D, style: String, from: Vector3, aim: Vector3, generation: int) -> bool:
+	_release_origin = Vector3.INF
+	var direction := (aim - from).slide(Vector3.UP)
+	if direction.is_zero_approx():
+		direction = Vector3.BACK
+	if is_instance_valid(visual) and visual.has_method("face_combat_direction"):
+		visual.face_combat_direction(to_global(direction) - global_position)
+	if is_instance_valid(visual) and visual.has_method("begin_combat_cue"):
+		var marker := func(id: StringName, _clip: StringName):
+			if id == &"impact" and not _release_origin.is_finite():
+				_release_origin = from
+		var release := func(origin: Vector3, _direction: Vector3): _release_origin = to_local(origin)
+		visual.connect("animation_marker", marker)
+		visual.connect("spell_released", release)
+		_cue_visual = visual
+		_cue_marker = marker
+		_cue_release = release
+		var started: bool = visual.begin_combat_cue(style, to_global(direction) - global_position, to_global(aim), presentation_speed)
+		if started:
+			var authored_delay: float = visual.combat_release_delay()
+			var remaining := (authored_delay + 0.35) / presentation_speed
+			while generation == _animation_generation and is_instance_valid(visual) and not _release_origin.is_finite() and remaining > 0.0:
+				var delta: float = await _presentation_frame
+				remaining -= delta
+		if generation == _animation_generation:
+			_disconnect_cue_signals()
+		if started:
+			return generation == _animation_generation
+	if generation != _animation_generation:
+		return false
+	if style == "melee" and is_instance_valid(visual) and visual.has_method("play_combat_clip"):
+		visual.play_combat_clip(&"attack")
+	elif style == "melee":
+		return await _wait_presentation(_lunge_tween(actor_root, aim), generation)
+	else:
+		_effects.cue(style, from, presentation_speed, 0.65)
+	return await _presentation_delay(0.16, generation)
+
+
+func _action_aim(before: Dictionary, resolved: Dictionary, actor: Node3D) -> Vector3:
+	var cell: Vector2i = resolved.get("targetCell", Combat.INVALID_CELL)
+	if not Grid.is_inside(before, cell):
+		cell = resolved.get("chargeTargetCell", Combat.INVALID_CELL)
+	if Grid.is_inside(before, cell):
+		return _world_position(cell, 0.31)
+	var target := _presentation_root(str(resolved.get("targetId", "")))
+	if is_instance_valid(target):
+		return target.position + Vector3.UP * 0.32
+	return actor.position + Vector3.UP * 0.38 if is_instance_valid(actor) else Vector3.ZERO
+
+
+func _combat_actor_visual(id: String) -> Node:
+	var external: Variant = actor_visuals.get(id)
+	if is_instance_valid(external):
+		return external as Node
+	var actor := _presentation_root(id)
+	return actor.get_node_or_null("CombatVisual") if is_instance_valid(actor) else null
+
+
+func _presentation_root(id: String) -> Node3D:
+	var candidate: Variant = _unit_roots.get(id)
+	return candidate as Node3D if is_instance_valid(candidate) else null
+
+
+func _wait_presentation(tween: Tween, generation: int) -> bool:
+	if tween == null:
+		return generation == _animation_generation
+	_active_presentation_tween = tween
+	var deadline := Time.get_ticks_msec() + 4000
+	while tween.is_valid() and tween.is_running() and generation == _animation_generation and Time.get_ticks_msec() < deadline:
+		await _presentation_frame
+	if tween.is_valid() and tween.is_running():
+		tween.kill()
+	if _active_presentation_tween == tween:
+		_active_presentation_tween = null
+	return generation == _animation_generation
+
+
+func _presentation_delay(seconds: float, generation: int) -> bool:
+	var remaining := seconds / presentation_speed
+	while remaining > 0.0 and generation == _animation_generation:
+		var delta: float = await _presentation_frame
+		remaining -= delta
+	return generation == _animation_generation
+
+
+func _play_throw_cue(before: Dictionary, resolved: Dictionary, actor: Node3D, generation: int) -> bool:
+	var action := Combat.command_definition(before, str(resolved.get("actionId", "")))
+	var effect := str(action.get("effect", ""))
+	var id := str(resolved.get("targetId", ""))
+	if effect in ["held_throw", "held_lower"]:
+		id = str(resolved.get("releaseHold", {}).get("targetId", ""))
+	elif effect != "lift_throw":
+		return true
+	var root := _presentation_root(id)
+	var cell: Vector2i = resolved.get("moves", {}).get(id, Combat.INVALID_CELL)
+	if not is_instance_valid(root) or not Grid.is_inside(before, cell):
+		return true
+	var at := _world_position(cell, UNIT_Y_OFFSET)
+	if effect == "lift_throw":
+		return await _wait_presentation(_lift_throw_tween(root, actor, at), generation)
+	var impact_cell: Vector2i = resolved.get("objectImpactCell", cell)
+	var arc := _arc_tween_to(root, _world_position(impact_cell, UNIT_Y_OFFSET), 0.40, 0.83 if effect == "held_throw" else 0.18)
+	if not await _wait_presentation(arc, generation):
+		return false
+	if impact_cell != cell:
+		return await _wait_presentation(_arc_tween_to(root, at, 0.20, 0.25), generation)
+	return true
+
+
+func _play_displacements(before: Dictionary, resolved: Dictionary, generation: int) -> bool:
+	for id in resolved.get("moves", {}):
+		if id == resolved.get("actorId"):
+			continue
+		var mover := _presentation_root(id)
+		var path: Array = resolved.get("iceSlides", {}).get(id, [])
+		var drift: Tween
+		if path.size() > 1 and is_instance_valid(mover):
+			drift = mover.create_tween().set_speed_scale(presentation_speed)
+			for index in range(1, path.size()):
+				drift.tween_property(mover, "position", _world_position(path[index], UNIT_Y_OFFSET), MOVE_DURATION_PER_CELL)
+		else:
+			drift = _arc_tween_to(mover, _world_position(resolved.moves[id], UNIT_Y_OFFSET), 0.25, 0.32)
+		if not await _wait_presentation(drift, generation):
+			return false
+	return true
+
+
+func _apply_projected_contact(after: Dictionary, resolved: Dictionary) -> void:
+	var old_coordinates := {}
+	for patch: Dictionary in resolved.get("cellChanges", {}).values():
+		var cell: Vector2i = patch.get("cell", Combat.INVALID_CELL)
+		if Grid.is_inside(_state, cell):
+			old_coordinates[cell] = _map_cell(cell)
+	_state = after
+	for id in resolved.get("restoreHp", {}):
+		if int(resolved.restoreHp[id]) > 0 and _presentation_root(id) == null:
+			_add_units({}, true)
+			break
+	for cell: Vector2i in old_coordinates:
+		_grid_map.set_cell_item(old_coordinates[cell], GridMap.INVALID_CELL_ITEM)
+		_grid_map.set_cell_item(_map_cell(cell), _item_for(cell))
+	if not old_coordinates.is_empty():
+		var surface := _overlay_root.get_node_or_null("WorldSurfaceStates")
+		if surface != null:
+			_overlay_root.remove_child(surface)
+			surface.queue_free()
+		_sync_painted_ice()
+		_add_world_surface_states()
+		if not existing_world_surface:
+			_refresh_visual_surface()
+	for id in _unit_roots:
+		var projected := _presentation_root(id)
+		if not is_instance_valid(projected):
+			continue
+		var unit := Combat.unit_definition(after, id)
+		if unit.is_empty():
+			continue
+		var nameplate := projected.get_node_or_null("TargetName") as Label3D
+		if nameplate != null and not unit.has("worldItemId"):
+			nameplate.text = "%s\n%d/%d" % [unit.get("name", id), int(unit.get("hp", 0)), int(unit.get("maxHp", 0))]
+		for child in projected.get_children():
+			if child.name.begins_with("CombatStatus_"):
+				projected.remove_child(child)
+				child.queue_free()
+		if int(unit.get("hp", 0)) > 0:
+			_add_status_badges(projected, id, unit)
+
+
+func _show_action_contacts(before: Dictionary, resolved: Dictionary, style: String, aim: Vector3) -> void:
+	var events: Dictionary = resolved.get("contactEvents", {}).duplicate()
+	for id in resolved.get("damage", {}):
+		if id not in events: events[id] = "hit"
+	for id in resolved.get("restoreHp", {}):
+		if int(resolved.restoreHp[id]) > int(Combat.unit_definition(before, id).get("hp", 0)):
+			events[id] = "heal"
+	var area: Array = resolved.get("areaCells", [])
+	if events.is_empty() and resolved.get("cellChanges", {}).is_empty() and area.is_empty():
+		_effects.cue(style, aim, presentation_speed)
+	for id in events:
+		var root := _presentation_root(id)
+		if not is_instance_valid(root):
+			continue
+		var point := root.position + Vector3.UP * 0.33
+		var event := str(events[id])
+		var text := ""
+		var cue := style
+		match event:
+			"miss":
+				cue = "miss"
+				text = "Мимо"
+			"immune":
+				cue = "immune"
+				text = "Иммунитет"
+			"guard":
+				cue = "guard"
+				text = "Блок"
+			"heal":
+				cue = "heal"
+				text = "+%d HP" % (int(resolved.restoreHp[id]) - int(Combat.unit_definition(before, id).get("hp", 0)))
+		if event in ["hit", "guard", "immune"] and int(resolved.get("damage", {}).get(id, 0)) > 0:
+			text = "%s−%d HP" % ["" if text.is_empty() else text + " · ", int(resolved.damage[id])]
+		_effects.cue(cue, point, presentation_speed)
+		if not text.is_empty():
+			_effects.caption(text, cue, point + Vector3.UP * 0.52, presentation_speed)
+		var source: Vector2i = resolved.get("conductionSources", {}).get(id, Combat.INVALID_CELL)
+		if Grid.is_inside(before, source):
+			_effects.trace("lightning", _world_position(source, 0.29), point, presentation_speed)
+	var changed: Dictionary = resolved.get("cellChanges", {})
+	for cell: Vector2i in area:
+		if Grid.is_inside(_state, cell) and not changed.has(Grid.cell_key(cell)):
+			_effects.cue(style, _world_position(cell, 0.14), presentation_speed, 0.68, false)
+	for patch: Dictionary in changed.values():
+		var cell: Vector2i = patch.get("cell", Combat.INVALID_CELL)
+		if not Grid.is_inside(_state, cell):
+			continue
+		var old: Array = Terrain.cell_definition(before, cell).get("tags", [])
+		var tags: Array = patch.get("tags", old)
+		var skin := style
+		if "frozen" in tags and "frozen" not in old: skin = "frost"
+		elif EffectRules.burning_surface(tags) and not EffectRules.burning_surface(old): skin = "fire"
+		elif "wet" in tags and ("wet" not in old or EffectRules.burning_surface(old)): skin = "water"
+		_effects.cue(skin, _world_position(cell, 0.14), presentation_speed, 1.12)
+	var reaction := str(resolved.get("reaction", ""))
+	if not reaction.is_empty() and (not resolved.get("cellChanges", {}).is_empty() or not resolved.get("conductionSources", {}).is_empty()):
+		_effects.caption(reaction, style, aim + Vector3.UP * 0.9, presentation_speed)
+
 
 func _play_object_breaks(before: Dictionary,resolved: Dictionary) -> void:
 	if authoring_replay:
@@ -1347,7 +1552,7 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 			return null
 	var tween := root.create_tween()
 	tween.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-	var visual := root.get_node_or_null("CombatVisual")
+	var visual := _combat_actor_visual(str(root.get_meta("combatUnitId", "")))
 	if visual != null and not visual.has_method("play_combat_clip"):
 		visual = null
 	var planned_start := root.position
@@ -1377,7 +1582,7 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 		if visual != null:
 			if segment_count == 0 or glide != sliding:
 				tween.tween_callback(visual.play_combat_clip.bind(&"idle" if glide else &"walk"))
-			tween.tween_callback(visual.face_combat_direction.bind(destination - segment_start))
+			tween.tween_callback(visual.face_combat_direction.bind(to_global(destination) - to_global(segment_start)))
 		sliding = glide
 		if charge or visual != null or glide:
 			var duration := 0.09 if charge else (MOVE_DURATION_PER_CELL if glide else 0.22)
@@ -1396,6 +1601,8 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 		return null
 	if visual != null:
 		tween.tween_callback(visual.play_combat_clip.bind(&"idle"))
+	if _presentation_busy:
+		tween.set_speed_scale(presentation_speed)
 	return tween
 
 

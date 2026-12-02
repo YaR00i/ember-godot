@@ -914,6 +914,8 @@ static func _apply_area(
 	var ice_slides := {}
 	var direct_hits := {}
 	var reactions := PackedStringArray()
+	var contacts := {}
+	var conduction_sources := {}
 	for cell: Vector2i in projection.cells:
 		var target := _area_target(state, action, actor, cell)
 		if target.is_empty() and terrain_steps.is_empty() and EffectRules.impacts(action) == 0:
@@ -927,8 +929,15 @@ static func _apply_area(
 			if id not in conduction:
 				direct_hits[id] = true
 				result.damage[id] = contact.damage[id]
-			elif id not in direct_hits:
-				result.damage[id] = maxi(int(result.damage.get(id, 0)), int(contact.damage[id]))
+				conduction_sources.erase(id)
+				contacts[id] = contact.get("contactEvents", {}).get(id, "hit")
+			elif id not in direct_hits and int(contact.damage[id]) >= int(result.damage.get(id, 0)):
+				result.damage[id] = contact.damage[id]
+				contacts[id] = contact.get("contactEvents", {}).get(id, "hit")
+				conduction_sources[id] = contact.get("conductionSources", {}).get(id, cell)
+		for id in contact.get("contactEvents", {}):
+			if id not in contacts:
+				contacts[id] = contact.contactEvents[id]
 		var reaction := str(contact.get("reaction", ""))
 		if not reaction.is_empty() and reaction not in reactions:
 			reactions.append(reaction)
@@ -945,6 +954,8 @@ static func _apply_area(
 	if not ice_slides.is_empty():
 		result["iceSlides"] = ice_slides
 	result["reaction"] = " · ".join(reactions)
+	result["contactEvents"] = contacts
+	result["conductionSources"] = conduction_sources
 	var breach := action_definition("break_barrier")
 	for barrier: Vector2i in projection.barriers:
 		EffectRules.apply_authored_effects(state, result, actor, {}, breach, barrier)
@@ -1115,6 +1126,7 @@ static func _preview_application(
 		result["critRoll"] = critical_roll
 		result["critical"] = bool(result["hit"]) and critical_chance > 0 and critical_roll <= critical_chance
 		if not bool(result["hit"]):
+			result["contactEvents"] = {target_id: "miss"}
 			(result["notes"] as Array).append("Промах. Предмет расходуется и действие заканчивается."
 				if not item_cost.is_empty() else "Атака не попадает; MP и ход всё равно расходуются.")
 			if not world_throw:
@@ -1270,7 +1282,7 @@ static func _application_power(state: Dictionary, actor: Dictionary, action: Dic
 
 static func _apply_elemental_contact(
 	state: Dictionary, result: Dictionary, action: Dictionary, actor: Dictionary,
-	target: Dictionary, cell: Vector2i, power: int, area_contact: bool,
+	target: Dictionary, cell: Vector2i, power: int, _area_contact: bool,
 ) -> void:
 	var mask := EffectRules.impacts(action)
 	if mask == 0:
@@ -1316,10 +1328,12 @@ static func _apply_elemental_contact(
 		var is_center: bool = ground and chained.get("cell", INVALID_CELL) == cell
 		var chained_power := power if is_center else maxi(1, power - 1)
 		_set_damage(result, str(chained.id), chained_power)
-		if area_contact:
-			var conduction: Dictionary = result.get("conductedDamage", {})
-			conduction[str(chained.id)] = true
-			result["conductedDamage"] = conduction
+		var conduction: Dictionary = result.get("conductedDamage", {})
+		conduction[str(chained.id)] = true
+		result["conductedDamage"] = conduction
+		var sources: Dictionary = result.get("conductionSources", {})
+		sources[str(chained.id)] = source.get("cell", INVALID_CELL)
+		result["conductionSources"] = sources
 
 
 static func _apply_unit_effects(unit: Dictionary, resolved: Dictionary) -> void:
@@ -3229,21 +3243,26 @@ static func _finalize_action_damage(
 ) -> void:
 	var damage: Dictionary = resolved.get("damage", {})
 	var fixed_damage: Dictionary = resolved.get("fixedDamage", {})
+	var contacts: Dictionary = resolved.get("contactEvents", {})
 	for raw_id in damage.keys():
 		var unit_id := str(raw_id)
 		var fixed_amount := maxi(0, int(fixed_damage.get(unit_id, 0)))
 		var action_power := maxi(0, int(damage.get(unit_id, 0)) - fixed_amount)
 		var scaled := 0
 		if action_power > 0:
+			var target := unit_definition(state, unit_id)
 			scaled = _scaled_action_damage(
 				actor,
-				unit_definition(state, unit_id),
+				target,
 				action,
 				action_power,
 				bool(resolved.get("critical", false)),
 			)
+			var resistance := int(target.get("resistances", {}).get(str(action.get("element", "physical")), 0))
+			contacts[unit_id] = "immune" if resistance >= 100 else "hit"
 		damage[unit_id] = scaled + fixed_amount
 	resolved["damage"] = damage
+	resolved["contactEvents"] = contacts
 
 
 static func _scaled_action_damage(
@@ -3418,6 +3437,10 @@ static func _apply_guard_preview(state: Dictionary, resolved: Dictionary) -> voi
 		if not _has_status(unit, "guard"):
 			StatusRules.remove_after_damage(resolved, unit, int(damage[unit_id]))
 			continue
+		if int(damage[unit_id]) > 0:
+			var contacts: Dictionary = resolved.get("contactEvents", {})
+			contacts[unit_id] = "guard"
+			resolved["contactEvents"] = contacts
 		damage[unit_id] = ceili(float(damage[unit_id]) * 0.5)
 		_remove_status(resolved, unit_id, "guard")
 		(resolved.get("notes", []) as Array).append("Защита уменьшает входящий урон.")

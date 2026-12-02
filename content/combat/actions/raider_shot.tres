@@ -9,4 +9,5 @@ requirements_text = "Нужна открытая линия выстрела."
 power = 4
 accuracy_modifier = 5
 range_cells = 4
+presentation = 2
 ui_color = Color(0.97, 0.77, 0.43, 1)
