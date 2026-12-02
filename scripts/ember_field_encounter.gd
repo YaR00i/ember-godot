@@ -8,6 +8,7 @@ const MAX_WADING_DEPTH_M := 0.45
 ## CombatTransition and ExploreState retain all results, loot and saves.
 
 signal battle_returned(victory: bool)
+var victory_receipt := {}
 
 @export var encounter_id := "shore_boar"
 @export var field_corner := Vector3(-304, 12, 256)

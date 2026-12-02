@@ -214,6 +214,15 @@ static func finish(
 				})
 		progress.save_autosave()
 		if not is_instance_valid(host): progress.arm_saved_spawn_restore()
+	if is_instance_valid(host) and host.get("victory_receipt") is Dictionary:
+		host.set("victory_receipt", {
+			"encounterId": encounter.encounter_id,
+			"name": encounter.display_name,
+			"turns": int(combat_state.get("turn", 1)),
+			"defeated": (report.get("defeatedEnemyIds", []) as Array).size(),
+			"xpRows": report.get("xpRows", []),
+			"loot": _return_rewards.duplicate(true),
+		})
 	_return_action_id = encounter.action_for_outcome(outcome).strip_edges()
 	var return_path := _return_scene_path
 	_active_encounter = null

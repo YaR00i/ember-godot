@@ -7,6 +7,19 @@ const FieldEnemy := preload("res://prefabs/combat_fields/field_enemy.tscn")
 const SurfaceGrid := preload("res://scripts/prototypes/ember_combat_surface_grid.gd")
 const RoomType := preload("res://scenes/ember_dungeon/dungeon_room_type.gd")
 const PressureCache := preload("res://scenes/ember_dungeon/dungeon_pressure_cache.gd")
+const CombatResult := preload("res://scripts/prototypes/ember_combat_result.gd")
+
+class RunExitRegion extends EmberRegion:
+	var show_summary: Callable
+
+	func prompt() -> String:
+		return "F — открыть итоги забега"
+
+	func activate() -> String:
+		if is_in_group("ember_interact"):
+			show_summary.call()
+		return ""
+
 enum GalleryMode { SEEDED, DRY, WET }
 const MIN_SEED := 1
 const MAX_SEED := 2147483647
@@ -38,6 +51,13 @@ var gates: Array[StaticBody3D] = []
 var cleared_count := 0
 var chosen_branch_slot := -1
 var completed := false
+var _victories: Array[Dictionary] = []
+var _chest_loot: Array[Dictionary] = []
+var _run_exit: RunExitRegion
+var _exit_label: Label3D
+var _exit_marker: MeshInstance3D
+var _run_summary: ConfirmationDialog
+var _leaving := false
 var _status: Label
 var _seed_input: LineEdit
 var _gallery_picker: OptionButton
@@ -68,6 +88,8 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	super._ready()
 	_install_controls()
+	_install_summary()
+	_progress().chest_rewards_granted.connect(_on_chest_rewards)
 	print("Dungeon playtest: seed=%d layout=v%d loop=%s rooms=%s" % [run_seed, Layout.REVISION, plan.loop, _room_labels])
 
 func _prepare_rooms() -> void:
@@ -295,15 +317,18 @@ func _install_rooms() -> void:
 		light.omni_range = 7.0
 		props.add_child(light)
 
-	var exit_zone := Area3D.new()
-	exit_zone.name = "RunExit"
-	exit_zone.collision_layer = 0
-	exit_zone.collision_mask = 2
-	exit_zone.position = _point(rooms[Layout.EXIT_SLOT].center, 0.8)
-	_add_shape(exit_zone, Vector3.ZERO, Vector3(3.2, 1.6, 3.2))
-	exit_zone.body_entered.connect(_on_exit)
-	props.add_child(exit_zone)
-	_add_box_mesh(props, _point(rooms[Layout.EXIT_SLOT].center, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
+	var exit_cell: Vector2i = rooms[Layout.EXIT_SLOT].center
+	_run_exit = RunExitRegion.new()
+	_run_exit.name = "RunExit"
+	_run_exit.collision_layer = 0
+	_run_exit.collision_mask = 0
+	_run_exit.monitoring = false
+	_run_exit.monitorable = false
+	_run_exit.position = _point(exit_cell)
+	_run_exit.show_summary = _open_run_summary
+	props.add_child(_run_exit)
+	_exit_marker = _add_box_mesh(props, _point(exit_cell, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
+	_exit_label = _add_label(props, _point(exit_cell, 1.5), "Выход закрыт", Color("#b9c9da"))
 
 func _install_field_roster(
 	host: FieldEncounter, encounter: EmberEncounterResource, room: Dictionary, units: Dictionary, slot: int,
@@ -518,8 +543,12 @@ func _update_status() -> void:
 		_status.text = _setup_error
 		return
 	var total := Layout.BATTLE_STAGES.size()
-	_status.text = "Забег завершён · %d/%d" % [cleared_count, total] if completed \
-		else "Подземелье · бои %d/%d" % [cleared_count, total]
+	if completed:
+		_status.text = "Забег завершён · выход открыт"
+	elif cleared_count == total:
+		_status.text = "Все встречи пройдены · выход открыт"
+	else:
+		_status.text = "Подземелье · бои %d/%d" % [cleared_count, total]
 
 func _start_entered_seed() -> void:
 	var value := _seed_input.text.strip_edges()
@@ -558,6 +587,9 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 	var active_stage: Array = Layout.BATTLE_STAGES[cleared_count]
 	if slot not in active_stage:
 		return
+	var receipt: Dictionary = hosts[index].victory_receipt.duplicate(true)
+	receipt["slot"] = slot
+	_victories.append(receipt)
 	for active_slot: int in active_stage:
 		var active_host := hosts[_fight_slots.find(active_slot)]
 		active_host.field_enabled = false
@@ -569,6 +601,8 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 		for next_slot: int in Layout.BATTLE_STAGES[cleared_count]:
 			var next_host := hosts[_fight_slots.find(next_slot)]
 			next_host.field_enabled = true
+	else:
+		_unlock_run_exit()
 	_update_status()
 
 func _resolve_branch(slot: int) -> void:
@@ -586,10 +620,99 @@ func _resolve_branch(slot: int) -> void:
 	get_node("Map/Regions").add_child(chest)
 	chest.refresh_chest_visual(1.0)
 
-func _on_exit(body: Node3D) -> void:
-	if body is EmberPlayer and _setup_error.is_empty() and cleared_count == Layout.BATTLE_STAGES.size():
-		completed = true
-		_update_status()
+func _unlock_run_exit() -> void:
+	_run_exit.add_to_group("ember_interact")
+	_exit_marker.material_override = _material(Color("#65b99e"))
+	_exit_label.text = "Выход открыт\nF — итоги забега"
+	_exit_label.modulate = Color("#c4f6df")
+
+
+func _install_summary() -> void:
+	_run_summary = ConfirmationDialog.new()
+	_run_summary.name = "DungeonRunSummary"
+	_run_summary.title = "Итоги забега"
+	_run_summary.ok_button_text = "Вернуться на исходную карту"
+	_run_summary.cancel_button_text = "Остаться в подземелье"
+	_run_summary.exclusive = true
+	_run_summary.process_mode = Node.PROCESS_MODE_ALWAYS
+	_run_summary.confirmed.connect(_leave_completed_run)
+	_run_summary.visibility_changed.connect(func() -> void:
+		if is_inside_tree() and not _run_summary.visible and not _leaving:
+			get_tree().paused = false)
+	$CanvasLayer.add_child(_run_summary)
+
+
+func _open_run_summary() -> void:
+	if _leaving or _run_summary.visible or cleared_count != Layout.BATTLE_STAGES.size() or _progress().combat_party_locked:
+		return
+	completed = true
+	_update_status()
+	var tree := get_tree()
+	_run_summary.get_ok_button().disabled = not EmberMapTransition.has_dungeon_return(tree)
+	_run_summary.dialog_text = _summary_text()
+	_run_summary.popup_centered(Vector2i(610, 0))
+	tree.paused = true
+
+
+func _on_chest_rewards(reward_map: String, _region: String, rewards: Dictionary) -> void:
+	if reward_map != map_id:
+		return
+	var items: Dictionary = EmberInteractionContent.item_definitions()
+	var received: Array[Dictionary] = []
+	for id: String in rewards:
+		received.append({"itemId": id, "nameRu": items.get(id, {}).get("nameRu", id), "count": rewards[id]})
+	_chest_loot = CombatResult.merge_rewards(_chest_loot, received)
+
+
+func _summary_text() -> String:
+	var turns := 0
+	var defeated := 0
+	var names := PackedStringArray()
+	var party := {}
+	var loot := _chest_loot
+	for receipt: Dictionary in _victories:
+		names.append(str(receipt.get("name", receipt.get("encounterId", "Встреча"))))
+		turns += int(receipt.get("turns", 0))
+		defeated += int(receipt.get("defeated", 0))
+		loot = CombatResult.merge_rewards(loot, receipt.get("loot", []))
+		for row: Dictionary in receipt.get("xpRows", []):
+			var total: Dictionary = party.get(row.heroId, {"name": row.nameRu, "before": row.levelBefore, "xp": 0})
+			total["after"] = row.levelAfter
+			total["xp"] += int(row.xpGained)
+			party[row.heroId] = total
+	var hero_lines := PackedStringArray()
+	for hero: Dictionary in party.values():
+		hero_lines.append("%s · +%d опыта · ур. %s" % [
+			hero.name, hero.xp, str(hero.after) if hero.before == hero.after else "%d → %d" % [hero.before, hero.after]])
+	var item_lines := PackedStringArray()
+	for row: Dictionary in loot:
+		item_lines.append("%s × %d" % [row.nameRu, row.count])
+	var seconds := int(_progress().playtime_seconds)
+	var lines := PackedStringArray([
+		"Сид %d · %d:%02d" % [run_seed, seconds / 60, seconds % 60],
+		"Встречи %d/%d · противники %d · ходы %d" % [cleared_count, Layout.BATTLE_STAGES.size(), defeated, turns],
+		"\n".join(names),
+		"",
+		"Опыт и уровни",
+		"\n".join(hero_lines) if not hero_lines.is_empty() else "Данных об опыте нет",
+		"",
+		"Добыча",
+		", ".join(item_lines) if not item_lines.is_empty() else "Добычи нет",
+	])
+	return "\n".join(lines)
+
+
+func _leave_completed_run() -> void:
+	if _leaving or not completed:
+		return
+	var tree := get_tree()
+	_leaving = true
+	if EmberMapTransition.return_from_dungeon(tree, _progress()) == OK:
+		tree.paused = false
+	else:
+		_leaving = false
+		tree.paused = false
+		_status.text = "Не удалось вернуться на исходную карту. Открой итоги и попробуй снова."
 
 func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()

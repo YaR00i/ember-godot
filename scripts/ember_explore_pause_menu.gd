@@ -32,6 +32,8 @@ var _test_destinations: OptionButton
 var _test_note: Label
 var _return_from_dungeon_button: Button
 var _restart_test_button: Button
+var _dungeon_leave_confirmation: ConfirmationDialog
+var _dungeon_leave_destination := ""
 
 
 func _ready() -> void:
@@ -488,10 +490,18 @@ func _build_location_test(content: VBoxContainer) -> void:
 	row.add_child(visit)
 	_return_from_dungeon_button = Button.new()
 	_return_from_dungeon_button.name = "ExploreReturnFromDungeon"
-	_return_from_dungeon_button.text = "Вернуться в игру"
+	_return_from_dungeon_button.text = "Выйти из забега"
 	_return_from_dungeon_button.hide()
-	_return_from_dungeon_button.pressed.connect(_return_from_dungeon)
+	_return_from_dungeon_button.pressed.connect(_confirm_dungeon_leave)
 	_test_panel.add_child(_return_from_dungeon_button)
+	_dungeon_leave_confirmation = ConfirmationDialog.new()
+	_dungeon_leave_confirmation.name = "ExploreDungeonLeaveConfirmation"
+	_dungeon_leave_confirmation.title = "Выйти из забега?"
+	_dungeon_leave_confirmation.dialog_text = "Ты вернёшься на исходную карту. Прогресс тестового забега будет сброшен."
+	_dungeon_leave_confirmation.ok_button_text = "Выйти"
+	_dungeon_leave_confirmation.cancel_button_text = "Остаться"
+	_dungeon_leave_confirmation.confirmed.connect(_return_from_dungeon)
+	add_child(_dungeon_leave_confirmation)
 	var compare := CheckButton.new()
 	compare.text = "Камера сравнения из общего пресета"
 	compare.button_pressed = EmberFollowCamera.comparison_enabled
@@ -561,14 +571,27 @@ func _visit_test_location() -> void:
 		return
 	var tree := get_tree()
 	var map_id := str(_test_destinations.get_item_metadata(index))
+	if EmberMapTransition.has_dungeon_return(tree):
+		_confirm_dungeon_leave(map_id)
+		return
 	if EmberMapTransition.visit_test_location(tree, _progress(), map_id) == OK:
 		tree.paused = false
 	else:
 		_feedback.text = "Не удалось открыть тестовую локацию."
 
+func _confirm_dungeon_leave(destination := "") -> void:
+	_dungeon_leave_destination = destination
+	_dungeon_leave_confirmation.popup_centered()
+
+
 func _return_from_dungeon() -> void:
 	var tree := get_tree()
-	if EmberMapTransition.return_from_dungeon(tree, _progress()) == OK:
+	var result := (
+		EmberMapTransition.return_from_dungeon(tree, _progress())
+		if _dungeon_leave_destination.is_empty()
+		else EmberMapTransition.visit_test_location(tree, _progress(), _dungeon_leave_destination)
+	)
+	if result == OK:
 		tree.paused = false
 	else:
 		_feedback.text = "Не удалось вернуться на исходную карту."

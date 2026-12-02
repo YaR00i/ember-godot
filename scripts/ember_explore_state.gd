@@ -14,6 +14,7 @@ signal progress_changed
 signal saved(path: String)
 signal party_follow_mode_changed(mode: String)
 signal exploration_leader_changed(hero_id: String)
+signal chest_rewards_granted(map_id: String, region_id: String, rewards: Dictionary)
 
 const SAVE_VERSION := 2
 const LEGACY_SAVE_VERSION := 1
@@ -281,11 +282,17 @@ func open_chest(
 		if not item_id.is_empty() and item_id not in unique_loot:
 			unique_loot.append(item_id)
 	var items := _items()
+	var before := inventory
 	inventory = EmberEconomy.grant_items(inventory, unique_loot, items)
 	var names: Array[String] = []
+	var granted := {}
 	for item_id in unique_loot:
 		var item: Dictionary = items.get(item_id, {})
 		names.append(str(item.get("nameRu", item.get("name", item_id))))
+		var added := int(inventory.get(item_id, 0)) - int(before.get(item_id, 0))
+		if added > 0:
+			granted[item_id] = added
+	chest_rewards_granted.emit(map_id, region_id, granted)
 	economy_changed.emit()
 	progress_changed.emit()
 	save_autosave()

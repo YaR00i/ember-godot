@@ -215,8 +215,21 @@ func _run() -> void:
 	player.reset_physics_interpolation()
 	for frame in range(16):
 		await physics_frame
-	if not _check(dungeon.completed and FileAccess.get_sha256(save_path) == hash_before, "finish without modifying original autosave"):
+	if not _check(not dungeon.completed and player._nearest() == exit_area
+			and FileAccess.get_sha256(save_path) == hash_before, "final victory exposes F and preserves original autosave"):
 		return
+	player._try_interact()
+	var summary := dungeon.find_child("DungeonRunSummary", true, false) as ConfirmationDialog
+	if not _check(dungeon.completed and summary.visible and "Опыт и уровни" in summary.dialog_text
+			and "Добыча" in summary.dialog_text and dungeon._victories.size() == 3, "F presents actual run results"):
+		return
+	summary.hide()
+	var after_result := progress.capture_save()
+	player._try_interact()
+	if not _check(summary.visible and progress.inventory == after_result.inventory
+			and progress.capture_save().party == after_result.party, "reopening the results does not pay twice"):
+		return
+	summary.hide()
 	var old_plan: Dictionary = dungeon.plan
 	dungeon._restart(pressure_seed)
 	await scene_changed
@@ -340,6 +353,18 @@ func _run() -> void:
 	if not _check(return_button != null and return_button.is_visible_in_tree(), "return offered in same Esc menu"):
 		return
 	return_button.pressed.emit()
+	var leave := dungeon.find_child("ExploreDungeonLeaveConfirmation", true, false) as ConfirmationDialog
+	if not _check(leave.visible and current_scene == dungeon, "early return requests confirmation"):
+		return
+	leave.hide()
+	await _escape()
+	summary = dungeon.find_child("DungeonRunSummary", true, false) as ConfirmationDialog
+	if not _check(current_scene == dungeon and not paused, "cancel early return keeps exploration"):
+		return
+	dungeon._open_run_summary()
+	if not _check(summary.visible and not summary.get_ok_button().disabled, "final results can return to origin"):
+		return
+	summary.get_ok_button().pressed.emit()
 	await scene_changed
 	if not _check(current_scene.scene_file_path == _fixture_path and not paused \
 			and progress.persistence_enabled and progress.restore_enabled and not EmberMapTransition.test_mode(progress), "return restores source world and save mode"):
@@ -1183,7 +1208,7 @@ func _run_alternate_battles(dungeon: Node, branch: int, check_retry := false) ->
 	player.reset_physics_interpolation()
 	for frame in range(16):
 		await physics_frame
-	return _check(dungeon.completed and dungeon.cleared_count == 3
+	return _check(exit_area.is_in_group("ember_interact") and dungeon.cleared_count == 3
 			and (check_retry or ("lake_beetle_pass" in ids and "workshop_lakeside_boar" in ids)),
 			"three chosen battles reach the shared exit; both alternate fields run on the other seed")
 
