@@ -25,6 +25,7 @@ const StaffProfile = preload("res://scripts/ember_staff_profile.gd")
 const StairFlight = preload("res://scripts/ember_stair_flight.gd")
 const MiraSlots = preload("res://scripts/ember_mira_locomotion_slots.gd")
 const StockLocomotion = preload("res://addons/animation_workshop/stock_locomotion.gd")
+const ActorFacing = preload("res://scripts/ember_actor_facing.gd")
 var _grounded_stock := {}
 const Clavicles = preload("res://addons/animation_workshop/humanoid_clavicles.gd")
 const WristVolume = preload("res://scripts/ember_mira_wrist_volume.gd")
@@ -87,6 +88,8 @@ var _staff_native_release_time := -1.0
 var _battle_staff := false
 var _battle_previous_process_mode := Node.PROCESS_MODE_INHERIT
 var _combat_pose_active := false
+var _exploration_visual_yaw := 0.0
+var _exploration_step_debug := false
 var _combat_pose_mode := Node.PROCESS_MODE_INHERIT
 var _combat_idle: Animation
 var _combat_attack := &""
@@ -981,7 +984,7 @@ func prepare_crate_magic(direction: Vector3) -> bool:
 	return false
 
 func face_crate(direction: Vector3) -> void:
-	rotation.y = atan2(direction.x, direction.z)
+	rotation.y = ActorFacing.local_yaw(self, direction)
 
 func _apply_crate_magic(box: CollisionShape3D, pushing: bool, dt: float) -> void:
 	for point: MeshInstance3D in _crate_magic_points: point.hide()
@@ -2500,7 +2503,7 @@ func _face_jog_reversal(dt: float) -> float:
 		_jog_reverse_direction = 0.0
 		_jog_reverse_rate = 0.0
 		return 0.0
-	var target := atan2(_jog_turn_input.x, _jog_turn_input.z)
+	var target := ActorFacing.local_yaw(self, _jog_turn_input)
 	var error := angle_difference(rotation.y, target)
 	if _jog_reverse_direction == 0.0:
 		if absf(error) < deg_to_rad(135.0):
@@ -2920,10 +2923,12 @@ func enter_combat_pose() -> void:
 	if _combat_pose_active or not loaded or motion == null:
 		return
 	_combat_pose_mode = process_mode
+	_exploration_visual_yaw = rotation.y
 	_combat_pose_active = true
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_suspend_crowd_pose(false)
 	_animation_lod.flush(motion)
+	_release_exploration_pose()
 	speed_mps = 0.0
 	_strike_after_staff_draw = false
 	_staff_overlay_time = -1.0
@@ -2943,19 +2948,98 @@ func leave_combat_pose() -> void:
 		return
 	finish_combat_cue()
 	_combat_pose_active = false
+	# Followers own their heading on the parent. The controlled hero owns it here.
+	if not actor is CharacterBody3D:
+		rotation.y = _exploration_visual_yaw
+	if is_instance_valid(_step_debug_view):
+		_step_debug_view.visible = _exploration_step_debug
+	_animation_lod.sample_next_frame()
 	process_mode = _combat_pose_mode
 	current_motion = ""
 
 
-func play_combat_clip(clip: StringName) -> void:
+func _release_exploration_pose() -> void:
+	if is_instance_valid(_action_layer):
+		_action_layer.clear()
+	wait_for_gait_stop_contact(false)
+	set_gait_braking(false)
+	clear_gait_tempo()
+	_clear_tempo_plant()
+	_gait_stop_elapsed = -1.0
+	_gait_rendered_frame = -1
+	_jog_has_last_origin = false
+	_jog_reverse_direction = 0.0
+	_jog_reverse_rate = 0.0
+	_jog_turn_input = Vector3.ZERO
+	if _jog_turn_chest >= 0:
+		skeleton.set_bone_pose_rotation(_jog_turn_chest, _jog_turn_chest_base)
+		_jog_turn_chest = -1
+	if _mantle_active:
+		finish_mantle()
+	sample_stance_support(false)
+	sample_terrain_step(Vector3.ZERO, Vector3.UP, 0.0, false)
+	_terrain_step_weight = Vector2.ZERO
+	_terrain_step_offset = Vector2.ZERO
+	_terrain_pelvis_offset = 0.0
+	_stance_weight = 0.0
+	_stance_pelvis_offset = 0.0
+	_swim_visual_offset = 0.0
+	avatar.position -= _crate_body_clearance
+	_crate_body_clearance = Vector3.ZERO
+	avatar.position.y = _avatar_base_y
+	position.y -= _low_step_offset
+	_low_step_offset = 0.0
+	for ik in _gait_leg_ik:
+		ik.influence = 0.0
+	for constraint in _stance_rotations:
+		constraint.influence = 0.0
+	_restore_interaction_bone_offsets()
+	for hand in _wall_hands:
+		hand.ik.influence = 0.0
+		hand.rotation.influence = 0.0
+	if is_instance_valid(_step_debug_view):
+		_exploration_step_debug = _step_debug_view.visible
+		_step_debug_mesh.clear_surfaces()
+		_step_debug_view.hide()
+		_step_debug_label.hide()
+
+
+func _restore_interaction_bone_offsets() -> void:
+	for hand in _wall_hands:
+		for finger: int in hand.finger_base:
+			skeleton.set_bone_pose_rotation(finger, hand.finger_base[finger])
+		hand.finger_base.clear()
+		if hand.clavicle_overlaid:
+			skeleton.set_bone_pose_rotation(hand.clavicle, hand.clavicle_base)
+			hand.clavicle_overlaid = false
+
+
+func play_combat_clip(clip: StringName, world_speed := 0.0) -> void:
 	if not _combat_pose_active or not is_instance_valid(motion):
 		return
 	var chosen := &"battle/idle" if motion.has_animation(&"battle/idle") else &"idle"
-	if clip == &"walk" and motion.has_animation(&"walk"):
-		chosen = &"walk"
+	speed_mps = world_speed / unit if clip == &"walk" else 0.0
+	if is_instance_valid(animation_runtime):
+		animation_runtime.set_context(animation_context(), animation_action_occupied())
+	var clip_speed := 0.0
+	if clip == &"walk":
+		var gait := str(animation_profile.get("contexts", {}).get(animation_context(), _locomotion_clip()))
+		var equipped_gait := _staff_motion_variant(gait)
+		if motion.has_animation(equipped_gait):
+			chosen = StringName(equipped_gait)
+		elif motion.has_animation(gait):
+			chosen = StringName(gait)
+		elif motion.has_animation(&"walk"):
+			chosen = &"walk"
+		match _gait_band(String(chosen)):
+			"jog": clip_speed = _jog_clip_speed
+			"run": clip_speed = _run_clip_speed
+			_: clip_speed = _walk_clip_speed
 	if not motion.has_animation(chosen):
 		return
-	motion.speed_scale = 1.0 if clip == &"idle" else _combat_rate * 1.6
+	motion.speed_scale = clampf(speed_mps / clip_speed, 0.45, 1.8) if clip_speed > 0.0 else 1.0
+	if motion.current_animation == chosen and motion.is_playing():
+		return
 	current_motion = String(chosen)
 	motion.play(chosen, 0.12)
 	motion.advance(0.0)
@@ -2963,6 +3047,10 @@ func play_combat_clip(clip: StringName) -> void:
 
 func face_combat_direction(direction: Vector3) -> void:
 	face_crate(direction)
+
+
+func combat_forward() -> Vector3:
+	return ActorFacing.world_forward(self)
 
 
 func begin_combat_cue(style: String, direction: Vector3, aim: Vector3, speed: float) -> bool:
@@ -3073,7 +3161,7 @@ func begin_staff_action(direction: Vector3, strike: bool) -> bool:
 		_strike_after_staff_draw = draw and strike
 		return true
 	_spell_released = false
-	rotation.y = atan2(direction.x, direction.z)
+	face_crate(direction)
 	wait_for_gait_stop_contact(false)
 	set_gait_braking(false)
 	_animation_lod.flush(motion)
@@ -3224,6 +3312,8 @@ func _set_staff_grip(grip: float) -> void:
 	(skeleton.get_node("LeftGripRotation") as SkeletonModifier3D).influence = 0.0
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _combat_pose_active:
+		return
 	if not loaded or not visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.physical_keycode == KEY_K and motion.has_animation(&"idle_alt"):
@@ -3370,6 +3460,9 @@ func play_animation_action(clip_name: StringName, previous: Dictionary = {}, ble
 	return _action_layer.request(motion.get_animation(clip_name), animation_action_context(), animation_action_occupied())
 
 func animation_context()->StringName:
+	if _combat_pose_active:
+		if speed_mps >= 1.8: return &"run"
+		return &"walk" if speed_mps > 0.08 else &"stand"
 	if _mantle_active or _cable_weight>0.0:return &"unavailable"
 	if _swimming_pose:return &"swim"
 	if _falling:return &"fall"
@@ -3418,9 +3511,11 @@ func _suspend_crowd_pose(value: bool) -> void:
 
 
 func _process(dt:float)->void:
-	if _combat_pose_active and (not _battle_staff or has_shared_staff()):
+	if _combat_pose_active:
+		var legacy_staff := not has_shared_staff() and has_trial_staff()
+		var motion_delta := dt * _combat_rate if _battle_staff and legacy_staff else dt
 		if motion.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
-			motion.advance(dt)
+			motion.advance(motion_delta)
 		if _battle_staff:
 			_update_staff(dt * _combat_rate)
 		elif not _combat_attack.is_empty() and animation_runtime.active_id == animation_runtime.equipped_visual:
@@ -3429,6 +3524,9 @@ func _process(dt:float)->void:
 			if not drawing:
 				animation_runtime.play(_combat_attack)
 				_combat_attack = &""
+		if legacy_staff:
+			_apply_staff_overlay()
+			_stage_staff_palm()
 		if skeleton.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL:
 			skeleton.advance(minf(dt, 0.1))
 		return
@@ -3465,13 +3563,7 @@ func _process(dt:float)->void:
 	if _jog_turn_chest >= 0:
 		skeleton.set_bone_pose_rotation(_jog_turn_chest, _jog_turn_chest_base)
 		_jog_turn_chest = -1
-	for hand: WallHand in _wall_hands:
-		for finger: int in hand.finger_base:
-			skeleton.set_bone_pose_rotation(finger, hand.finger_base[finger])
-		hand.finger_base.clear()
-		if hand.clavicle_overlaid:
-			skeleton.set_bone_pose_rotation(hand.clavicle, hand.clavicle_base)
-			hand.clavicle_overlaid = false
+	_restore_interaction_bone_offsets()
 	_update_staff(dt)
 	_moving_land_left = maxf(0.0, _moving_land_left - dt)
 	age+=dt
@@ -3486,7 +3578,7 @@ func _process(dt:float)->void:
 	var pushing_with_magic: bool = actor.has_method("magic_push_active") and actor.magic_push_active()
 	var turn := _face_jog_reversal(dt) if uses_gait_transitions() and not pushing_with_magic and not _mantle_active else 0.0
 	if body != null and not _mantle_active and _jog_reverse_direction == 0.0 and velocity.length()>0.08 and not staff_strike_active() and not pushing_with_magic and _cable_weight <= 0.0:
-		var heading := atan2(velocity.x, velocity.z)
+		var heading := ActorFacing.local_yaw(self, velocity)
 		turn = angle_difference(rotation.y, heading)
 		if uses_gait_transitions():
 			_sample_jog_turn(turn)

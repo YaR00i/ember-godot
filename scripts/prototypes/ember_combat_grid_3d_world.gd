@@ -9,6 +9,7 @@ signal cell_hovered(cell: Vector2i, unit_id: String)
 signal lift_presentation_finished
 signal action_phase(phase: StringName, resolved: Dictionary)
 signal action_presentation_finished
+signal projected_actor_moved(unit_id: String)
 signal _presentation_frame(delta: float)
 
 const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
@@ -255,11 +256,7 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 	_selected_target = target
 	_target_cell = cell
 	_secondary_cell = secondary
-	for child in _overlay_root.get_children():
-		if child.name in ["WorldSurfaceStates", "WorldSurfacePreview", "WorldCellEdges"]:
-			continue
-		(child as Node3D).visible = false
-	_add_overlays()
+	_refresh_field_overlays()
 	var surface_changes: Dictionary = _preview.get("cellChanges", {})
 	if surface_changes != _surface_preview_changes:
 		var refresh_fire := _quench_preview(_surface_preview_changes) or _quench_preview(surface_changes)
@@ -572,7 +569,8 @@ func _rebuild_projection() -> void:
 		for x in int(grid.get("width", Grid.WIDTH)):
 			var cell := Vector2i(x, y)
 			_grid_map.set_cell_item(_map_cell(cell), _item_for(cell))
-			_add_cell_label(cell)
+			if not existing_world_surface or authoring_replay:
+				_add_cell_label(cell)
 	_refresh_visual_surface()
 	if existing_world_surface:
 		_grid_map.visible = false
@@ -1019,21 +1017,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 				visual.set_meta("combat_authoring_replay", true)
 			root.add_child(visual)
 			if visual.has_method("face_combat_direction"):
-				var facing_id := ""
-				var nearest := INF
-				for other_id: String in _state.units:
-					var other: Dictionary = _state.units[other_id]
-					if other.team == unit.team or int(other.hp) <= 0 or other.has("worldItemId"):
-						continue
-					var distance := cell.distance_squared_to(other.cell)
-					if distance < nearest:
-						nearest = distance
-						facing_id = other_id
-				var warning: Dictionary = _state.get("charges", {}).get(unit_id, {})
-				if not warning.get("cells", []).is_empty():
-					visual.face_combat_direction(_world_position(warning.cells[-1], UNIT_Y_OFFSET) - final_position)
-				elif not facing_id.is_empty():
-					visual.face_combat_direction(_position_for_unit(_state, facing_id) - final_position)
+				visual.face_combat_direction(_formation_heading(_state, unit_id))
 		var water_contact: Node3D = WaterContact.new()
 		water_contact.name = "WaterContact"
 		water_contact.set("radius_blocks", 0.27)
@@ -1060,6 +1044,34 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 				elif child is Node3D and not child is Label3D and child.name != "WaterContact": child.visible = false
 			label.position.y = float(external_label_offsets.get(unit_id,0.7))
 		_add_status_badges(root, unit_id, unit)
+
+
+func face_battle_formation(snapshot: Dictionary = {}) -> void:
+	var formation := _state if snapshot.is_empty() else snapshot
+	for id in actor_visuals:
+		var visual := _combat_actor_visual(id)
+		if is_instance_valid(visual) and visual.has_method("face_combat_direction"):
+			visual.face_combat_direction(_formation_heading(formation, id))
+
+
+func _formation_heading(formation: Dictionary, id: String) -> Vector3:
+	var unit := Combat.unit_definition(formation, id)
+	if int(unit.get("hp", 0)) <= 0 or unit.has("worldItemId") or not unit.has("cell"):
+		return Vector3.ZERO
+	var origin: Vector2i = unit.cell
+	var nearest := INF
+	var target := origin
+	for other: Dictionary in formation.units.values():
+		if other.team == unit.team or int(other.hp) <= 0 or other.has("worldItemId") or not other.has("cell"):
+			continue
+		var distance := origin.distance_squared_to(other.cell)
+		if distance < nearest:
+			nearest = distance
+			target = other.cell
+	var warning: Dictionary = formation.get("charges", {}).get(id, {})
+	if not warning.get("cells", []).is_empty():
+		target = warning.cells[-1]
+	return to_global(_world_position(target, UNIT_Y_OFFSET)) - to_global(_world_position(origin, UNIT_Y_OFFSET))
 
 
 func _is_lift_selection_active() -> bool:
@@ -1296,11 +1308,11 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 
 func _play_windup(visual: Node, actor_root: Node3D, style: String, from: Vector3, aim: Vector3, generation: int) -> bool:
 	_release_origin = Vector3.INF
-	var direction := (aim - from).slide(Vector3.UP)
+	var direction := (to_global(aim) - to_global(from)).slide(Vector3.UP)
 	if direction.is_zero_approx():
-		direction = Vector3.BACK
+		direction = visual.combat_forward() if is_instance_valid(visual) and visual.has_method("combat_forward") else Vector3.ZERO
 	if is_instance_valid(visual) and visual.has_method("face_combat_direction"):
-		visual.face_combat_direction(to_global(direction) - global_position)
+		visual.face_combat_direction(direction)
 	if is_instance_valid(visual) and visual.has_method("begin_combat_cue"):
 		var marker := func(id: StringName, _clip: StringName):
 			if id == &"impact" and not _release_origin.is_finite():
@@ -1311,7 +1323,7 @@ func _play_windup(visual: Node, actor_root: Node3D, style: String, from: Vector3
 		_cue_visual = visual
 		_cue_marker = marker
 		_cue_release = release
-		var started: bool = visual.begin_combat_cue(style, to_global(direction) - global_position, to_global(aim), presentation_speed)
+		var started: bool = visual.begin_combat_cue(style, direction, to_global(aim), presentation_speed)
 		if started:
 			var authored_delay: float = visual.combat_release_delay()
 			var remaining := (authored_delay + 0.35) / presentation_speed
@@ -1423,12 +1435,15 @@ func _play_displacements(before: Dictionary, resolved: Dictionary, generation: i
 
 
 func _apply_projected_contact(after: Dictionary, resolved: Dictionary) -> void:
+	var threat_changed: bool = _state.get("charges", {}) != after.get("charges", {})
 	var old_coordinates := {}
 	for patch: Dictionary in resolved.get("cellChanges", {}).values():
 		var cell: Vector2i = patch.get("cell", Combat.INVALID_CELL)
 		if Grid.is_inside(_state, cell):
 			old_coordinates[cell] = _map_cell(cell)
 	_state = after
+	if threat_changed:
+		_refresh_field_overlays()
 	for id in resolved.get("restoreHp", {}):
 		if int(resolved.restoreHp[id]) > 0 and _presentation_root(id) == null:
 			_add_units({}, true)
@@ -1555,10 +1570,10 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 	var visual := _combat_actor_visual(str(root.get_meta("combatUnitId", "")))
 	if visual != null and not visual.has_method("play_combat_clip"):
 		visual = null
+	var forward: Vector3 = visual.combat_forward() if visual != null else Vector3.ZERO
 	var planned_start := root.position
 	var terrain := _state if before.is_empty() else before
 	var segment_count := 0
-	var sliding := false
 	var path_start := 0
 	if not charge:
 		for index in range(1, raw_path.size()):
@@ -1579,14 +1594,21 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 			continue
 		var segment_start := planned_start
 		var glide := not charge and Terrain.is_ice_slide_step(terrain, raw_path, index)
+		var step_time := 0.09 if charge else (MOVE_DURATION_PER_CELL if glide else 0.22)
+		var step_distance := (destination - segment_start).slide(Vector3.UP).length()
+		var duration := maxf(0.06, step_time * step_distance / CELL_SIZE)
 		if visual != null:
-			if segment_count == 0 or glide != sliding:
-				tween.tween_callback(visual.play_combat_clip.bind(&"idle" if glide else &"walk"))
-			tween.tween_callback(visual.face_combat_direction.bind(to_global(destination) - to_global(segment_start)))
-		sliding = glide
+			var displacement := to_global(destination) - to_global(segment_start)
+			var heading := displacement.slide(Vector3.UP).normalized()
+			var rate := presentation_speed if _presentation_busy else 1.0
+			var speed := displacement.slide(Vector3.UP).length() * rate / duration
+			if not glide and not heading.is_zero_approx() and forward.dot(heading) < 0.985:
+				tween.tween_callback(_start_route_step.bind(visual, Vector3.ZERO, 0.0, true))
+				tween.tween_method(_face_route_heading.bind(visual, forward, heading), 0.0, 1.0, 0.07)
+			tween.tween_callback(_start_route_step.bind(visual, heading, speed, glide))
+			forward = heading
 		if charge or visual != null or glide:
-			var duration := 0.09 if charge else (MOVE_DURATION_PER_CELL if glide else 0.22)
-			tween.tween_property(root, "position", destination, duration).set_trans(Tween.TRANS_LINEAR)
+			tween.tween_method(_set_route_position.bind(root, segment_start, destination), 0.0, 1.0, duration).set_trans(Tween.TRANS_LINEAR)
 		else:
 			tween.tween_method(
 				_set_arc_position.bind(root, segment_start, destination, 0.16),
@@ -1600,10 +1622,32 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 		tween.kill()
 		return null
 	if visual != null:
-		tween.tween_callback(visual.play_combat_clip.bind(&"idle"))
+		tween.tween_callback(_start_route_step.bind(visual, Vector3.ZERO, 0.0, true))
 	if _presentation_busy:
 		tween.set_speed_scale(presentation_speed)
 	return tween
+
+
+func _face_route_heading(weight: float, visual: Node, from: Vector3, to: Vector3) -> void:
+	if not is_instance_valid(visual):
+		return
+	var yaw := lerp_angle(atan2(from.x, from.z), atan2(to.x, to.z), weight)
+	visual.face_combat_direction(Vector3(sin(yaw), 0.0, cos(yaw)))
+
+
+func _start_route_step(visual: Node, heading: Vector3, speed: float, sliding: bool) -> void:
+	if is_instance_valid(visual):
+		if not heading.is_zero_approx():
+			visual.face_combat_direction(heading)
+		visual.play_combat_clip(&"idle" if sliding else &"walk", speed)
+
+
+func _set_route_position(weight: float, root: Node3D, from: Vector3, to: Vector3) -> void:
+	if is_instance_valid(root):
+		root.position = from.lerp(to, weight)
+		var id := str(root.get_meta("combatUnitId", ""))
+		if actor_visuals.has(id):
+			projected_actor_moved.emit(id)
 
 
 func _arc_tween_to(root: Node3D, destination: Vector3, duration: float, height: float) -> Tween:
@@ -1661,15 +1705,6 @@ func _pulse_tween(root: Node3D, amount: float) -> Tween:
 	tween.tween_property(root, "scale", Vector3(amount, 2.0 - amount, amount), 0.1)
 	tween.tween_property(root, "scale", Vector3.ONE, 0.14)
 	return tween
-
-
-func _position_for_unit(snapshot: Dictionary, unit_id: String) -> Vector3:
-	var unit := Combat.unit_definition(snapshot, unit_id)
-	return (
-		_world_position(unit.get("cell", Vector2i.ZERO), UNIT_Y_OFFSET)
-		if unit.has("cell")
-		else Vector3.INF
-	)
 
 
 func _set_arc_position(
@@ -1822,6 +1857,37 @@ func _add_deployment_marker(cell: Vector2i, text: String, color: Color) -> void:
 	root.add_child(label)
 
 
+func _refresh_field_overlays() -> void:
+	for child in _overlay_root.get_children():
+		if child.name not in ["WorldSurfaceStates", "WorldSurfacePreview", "WorldCellEdges", "CombatThreatLabels"]:
+			(child as Node3D).hide()
+	_add_overlays()
+
+
+func _refresh_threat_labels(charges: Dictionary) -> void:
+	var labels := _overlay_root.get_node_or_null("CombatThreatLabels") as Node3D
+	if labels != null and labels.get_meta("charges") == charges:
+		return
+	if labels != null:
+		_overlay_root.remove_child(labels)
+		labels.queue_free()
+	if charges.is_empty():
+		return
+	labels = Node3D.new()
+	labels.name = "CombatThreatLabels"
+	labels.set_meta("charges", charges.duplicate(true))
+	_overlay_root.add_child(labels)
+	for intent: Dictionary in charges.values():
+		var cells: Array = intent.get("cells", [])
+		if cells.is_empty():
+			continue
+		if intent.has("openCell"):
+			_add_threat_label(labels, cells[0], "Закроется", Color("ff855a"))
+			_add_threat_label(labels, intent.openCell, "Откроется", Color("72f3d1"))
+		else:
+			_add_threat_label(labels, cells[0], "Угроза · " + str(intent.get("name", "Подготовка")), Color("ff9f91"))
+
+
 func _add_overlays() -> void:
 	var surface_grid := _overlay_root.get_node_or_null("WorldCellEdges")
 	if surface_grid != null: surface_grid.begin_cells()
@@ -1830,39 +1896,42 @@ func _add_overlays() -> void:
 		return
 	var active_id := Combat.current_unit_id(_state)
 	var active := Combat.unit_definition(_state, active_id)
-	var reachable: Array = _preview.get("movementCells", [])
-	if not _preview.has("movementCells"):
+	var preview := {} if _presentation_busy else _preview
+	var reachable: Array = preview.get("movementCells", [])
+	if not _presentation_busy and (_move_mode or not _selected_action.is_empty()) and not preview.has("movementCells"):
 		reachable = Grid.reachable_cells(_state, active_id)
-	var ice_entries: Array = _preview.get("iceMoveCells", [])
+	var ice_entries: Array = preview.get("iceMoveCells", [])
 	var show_walkable: bool = (
 		surface_grid != null and surface_grid.has_terrain3d and active.get("team") == "hero"
 		and Combat.outcome(_state) == "active"
 	)
 	var walkable_color := Color(0.16, 0.86, 0.94, 0.42)
-	var valid_targets := _valid_targets_from_staged_state()
-	var valid_target_cells := _valid_target_cells_from_staged_state()
-	var approach_destination: Vector2i = _preview.get(
+	var valid_targets: Array[String] = []
+	var valid_target_cells: Array[Vector2i] = []
+	if not _presentation_busy:
+		valid_targets = _valid_targets_from_staged_state()
+		valid_target_cells = _valid_target_cells_from_staged_state()
+	var approach_destination: Vector2i = preview.get(
 		"approachDestination", Combat.INVALID_CELL
 	)
-	var approach_fallback := bool(_preview.get("approachFallbackDefend", false))
+	var approach_fallback := bool(preview.get("approachFallbackDefend", false))
 	var approach_path: Array[Vector2i] = []
-	for raw_cell in _preview.get("approachPath", []):
+	for raw_cell in preview.get("approachPath", []):
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
 	var ice_move_preview := _move_mode and Terrain.path_slides(_state, approach_path)
-	var reactions: Dictionary = _preview.get("elementalIntent", {}).get("cellKinds", {})
-	var secondary_cells: Array = _preview.get("secondaryCells", [])
-	if not _preview.has("secondaryCells") and str(Combat.command_definition(_state, _selected_action).get("effect", "")) == "lift_throw" and not _selected_target.is_empty():
+	var reactions: Dictionary = preview.get("elementalIntent", {}).get("cellKinds", {})
+	var secondary_cells: Array = preview.get("secondaryCells", [])
+	if not _presentation_busy and not preview.has("secondaryCells") and str(Combat.command_definition(_state, _selected_action).get("effect", "")) == "lift_throw" and not _selected_target.is_empty():
 		secondary_cells = Grid.approach_secondary_cells(_state, _selected_action, _selected_target, _pending_cell)
 
 	var danger := Combat.charge_cells(_state) if Combat.outcome(_state) == "active" else {}
 	var opening := Combat.INVALID_CELL
-	if Combat.outcome(_state) == "active":
-		for intent: Dictionary in _state.get("charges", {}).values():
-			if intent.has("openCell"):
-				opening = intent.openCell
-				_add_passage_hint(intent.cells[0], "Закроется", Color("ff855a"))
-				_add_passage_hint(opening, "Откроется", Color("72f3d1"))
+	var charges: Dictionary = _state.get("charges", {}) if Combat.outcome(_state) == "active" else {}
+	_refresh_threat_labels(charges)
+	for intent: Dictionary in charges.values():
+		if intent.has("openCell"):
+			opening = intent.openCell
 	for y in int((_state.get("grid", {}) as Dictionary).get("height", Grid.HEIGHT)):
 		for x in int((_state.get("grid", {}) as Dictionary).get("width", Grid.WIDTH)):
 			var cell := Vector2i(x, y)
@@ -1880,7 +1949,7 @@ func _add_overlays() -> void:
 					color = Color(0.58, 0.52, 0.92, 0.24) if approach_fallback else Color(0.30, 0.78, 0.52, 0.22)
 			elif _is_changed_cell(cell):
 				color = Color(0.58, 0.86, 1.0, 0.52)
-			elif cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
+			elif not _presentation_busy and cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
 				color = Color(1.0, 0.78, 0.25, 0.56)
 			elif (_move_mode or not _selected_action.is_empty()) and cell in reachable and not Grid.is_focus_cell(_state, cell):
 				color = walkable_color if show_walkable else Color(0.35, 0.95, 0.57, 0.36)
@@ -1898,11 +1967,11 @@ func _add_overlays() -> void:
 					if cell == _target_cell
 					else Color(0.72, 0.57, 0.25, 0.30)
 				)
-			if color.a <= 0.0 and cell in _preview.get("castCells", []):
+			if color.a <= 0.0 and cell in preview.get("castCells", []):
 				color = Color(0.45, 0.61, 0.90, 0.14)
 			if color.a > 0.0 and EffectRules.burning_surface(Grid.cell_definition(_state, cell).get("tags", [])):
 				color = Color(1.0, 0.28, 0.08, 0.62)
-			if cell in _preview.get("footprint", []):
+			if cell in preview.get("footprint", []):
 				color = Color(0.95, 0.69, 0.28, 0.42)
 				match reactions.get(cell, ""):
 					"thaw", "soak", "quench_oil", "quench_leaves":
@@ -1911,7 +1980,7 @@ func _add_overlays() -> void:
 						color = Color(0.48, 0.77, 1.0, 0.72)
 					"ignite_oil", "ignite_leaves":
 						color = Color(1.0, 0.32, 0.1, 0.65)
-			if cell == _preview.get("applicationCell", Combat.INVALID_CELL) and not bool(_preview.get("ok", true)):
+			if cell == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 				color = Color(0.95, 0.22, 0.28, 0.50)
 			var occupant := _display_occupant(cell)
 			if not occupant.is_empty() and occupant in valid_targets:
@@ -1921,8 +1990,6 @@ func _add_overlays() -> void:
 				var projected_tags: Array = _projected_cell_definition(cell).get("tags", [])
 				shows_surface = "frozen" in projected_tags or "wet" in projected_tags or "oil" in projected_tags \
 					or EffectRules.burning_surface(projected_tags)
-			if show_walkable and color.a <= 0.0 and cell != active.get("cell") and cell in reachable:
-				color = walkable_color
 			if danger.has(cell):
 				_add_overlay(cell, Color(1.0, 0.26, 0.13, 0.72))
 			elif cell == opening:
@@ -1940,6 +2007,8 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 	if prior != null:
 		_overlay_root.remove_child(prior)
 		prior.queue_free()
+	if _presentation_busy:
+		return
 	var markers := Node3D.new()
 	markers.name = "CombatActionMarkers"
 	_overlay_root.add_child(markers)
@@ -2158,7 +2227,7 @@ func _add_overlay(cell: Vector2i, color: Color) -> void:
 	instance.visible = true
 
 
-func _add_passage_hint(cell: Vector2i, text: String, color: Color) -> void:
+func _add_threat_label(parent: Node3D, cell: Vector2i, text: String, color: Color) -> void:
 	var hint := Label3D.new()
 	hint.text = text
 	hint.font_size = 32
@@ -2167,7 +2236,7 @@ func _add_passage_hint(cell: Vector2i, text: String, color: Color) -> void:
 	hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	hint.modulate = color
 	hint.position = _world_position(cell, 0.93)
-	_overlay_root.add_child(hint)
+	parent.add_child(hint)
 
 
 func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool) -> void:

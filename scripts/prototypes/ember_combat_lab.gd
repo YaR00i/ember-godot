@@ -1308,6 +1308,8 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 	_manual_move_selected = false
 	_pending_cell = Vector2i(-1, -1)
 	_transition_in_progress = false
+	if retry_confirmed and is_instance_valid(_external_3d_world):
+		_external_3d_world.call("face_battle_formation", _state)
 	if not _deployment_active and not entry_transition_active: _advance_enemy_turns()
 	_refresh()
 	if _deployment_ready:
@@ -1443,6 +1445,8 @@ func _confirm_deployment() -> bool:
 	_deployment_selected_hero_id = ""
 	_deployment_selecting_cell = false
 	_hover_cell = Combat.INVALID_CELL
+	if is_instance_valid(_external_3d_world):
+		_external_3d_world.call("face_battle_formation", _state)
 	_advance_enemy_turns()
 	_refresh()
 	call_deferred("_focus_first_radial_button")
@@ -1819,6 +1823,11 @@ func _public_field_preview(field_action: String) -> Dictionary:
 	# Cell/state deltas in the internal preview depend on the hidden hit result.
 	# Sending them to either field projection would reveal that result visually.
 	var result := {}
+	var intent_action := "__move" if _move_mode else _selected_action
+	var owns_intent: bool = not intent_action.is_empty() \
+		and _action_plan.get("requestedActionId") == intent_action \
+		and _action_plan.get("actorId") == Combat.current_unit_id(_state) \
+		and _action_plan.get("stateHash") == _plan_context(intent_action).get("stateHash")
 	if _field_preview_move_mode():
 		var movement := _plan_context("__move")
 		result["movementCells"] = movement.movementCells
@@ -1832,22 +1841,18 @@ func _public_field_preview(field_action: String) -> Dictionary:
 		var context := _plan_context(field_action)
 		result["movementCells"] = context.get("movementCells", [])
 		result["castCells"] = context.get("castCells", [])
-		if field_action == _selected_action or _move_mode:
+		if owns_intent and field_action == intent_action:
 			for key in ["applicationCell", "effectCell", "footprint", "elementalIntent", "ok", "reason", "commitRule"]:
 				if _action_plan.has(key):
 					result[key] = _action_plan[key]
-	for key in [
-		"requestedActionId",
-		"approachTargetId",
-		"approachTargetCell",
-		"approachDestination",
-		"approachAttackPosition",
-		"approachPath",
-		"approachWillExecute",
-		"approachFallbackDefend",
-	]:
-		if _current_preview.has(key):
-			result[key] = _current_preview[key]
+	if owns_intent and _current_preview.get("requestedActionId") == intent_action:
+		for key in [
+			"requestedActionId", "approachTargetId", "approachTargetCell",
+			"approachDestination", "approachAttackPosition", "approachPath",
+			"approachWillExecute", "approachFallbackDefend",
+		]:
+			if _current_preview.has(key):
+				result[key] = _current_preview[key]
 	result["pickUnits"] = _targets_unit()
 	var action := Combat.command_definition(_selection_state(), field_action)
 	result["hybridAim"] = result.pickUnits and Combat.aims_at_cells(action)
@@ -3193,6 +3198,8 @@ func _confirm_action() -> void:
 func _clear_selected_action_state() -> void:
 	_locked_lift_plan = {}
 	_action_plan = {}
+	_current_preview = {}
+	_pair_hover_action = ""
 	_hover_cell = Combat.INVALID_CELL
 	_selected_action = ""
 	_selected_target = ""

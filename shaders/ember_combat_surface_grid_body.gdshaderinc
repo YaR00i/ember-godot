@@ -64,8 +64,8 @@ void fragment() {
 		float hatch = smoothstep(0.06, 0.20, stripe) * (1.0 - smoothstep(0.30, 0.44, stripe));
 		float inset = smoothstep(0.025, 0.10, edge);
 		float mark = max(wall * 0.92, obstacle.r * inset * (0.26 + 0.56 * hatch));
-		vec3 warning = vec3(0.96, 0.40, 0.23);
-		pigment = pigment * (1.0 - mark) + warning * mark;
+		vec3 obstacle_color = vec3(0.60, 0.65, 0.70);
+		pigment = pigment * (1.0 - mark) + obstacle_color * mark;
 		alpha = alpha * (1.0 - mark) + mark;
 	}
 	if (wave_enabled) {

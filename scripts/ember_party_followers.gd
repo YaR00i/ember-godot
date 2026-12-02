@@ -11,6 +11,7 @@ const PartyState := preload("res://scripts/ember_party_state.gd")
 const HeroScale := preload("res://scripts/ember_exploration_hero_scale.gd")
 const WaterContact := preload("res://scripts/ember_water_contact_3d.gd")
 const HeroVisual := preload("res://scripts/ember_hoshi_visual.gd")
+const ActorFacing := preload("res://scripts/ember_actor_facing.gd")
 
 const FORMATION_SPACING := 0.56
 const REST_DELAY := 0.8
@@ -678,7 +679,7 @@ func _keeps_clear(at: Vector3, next: Vector3, actor: Vector3, clearance: float) 
 func _face_motion(follower: Node3D, previous: Vector3, delta: float) -> void:
 	var motion := follower.global_position - previous
 	if Vector2(motion.x, motion.z).length() > tile_size * 0.0006:
-		var desired_yaw := atan2(motion.x, motion.z)
+		var desired_yaw := ActorFacing.local_yaw(follower, motion)
 		follower.rotation.y = lerp_angle(follower.rotation.y, desired_yaw, 1.0 - exp(-9.0 * delta))
 
 

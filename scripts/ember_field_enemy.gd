@@ -1,6 +1,8 @@
 @tool
 class_name EmberFieldEnemy
 extends CharacterBody3D
+
+const ActorFacing = preload("res://scripts/ember_actor_facing.gd")
 ## An exploration actor. Its unit supplies battle data, and the parent
 ## EmberFieldEncounter owns group entry, combat and the result.
 
@@ -465,7 +467,7 @@ func _face(direction: Vector3, dt: float) -> void:
 		return
 	_facing = direction.normalized()
 	_visual.rotation.y = lerp_angle(_visual.rotation.y,
-		atan2(-_facing.x, -_facing.z) - global_rotation.y, minf(1.0, 14.0 * dt))
+		ActorFacing.local_yaw(_visual, _facing, -1.0), minf(1.0, 14.0 * dt))
 
 
 func _play_walk(speed: float) -> void:
@@ -507,15 +509,19 @@ func leave_combat_pose() -> void:
 		_motion.process_mode = _combat_motion_mode
 
 
-func play_combat_clip(clip: StringName) -> void:
-	_play_animation(String(clip), 2.4 if clip == &"attack" else 1.4 if clip == &"walk" else 1.0)
+func play_combat_clip(clip: StringName, world_speed := 0.0) -> void:
+	var walk_rate := clampf(world_speed / maxf(0.1, _profile.patrol_speed * field_scale), 0.65, 2.2)
+	_play_animation(String(clip), 2.4 if clip == &"attack" else walk_rate if clip == &"walk" else 1.0)
 	if is_instance_valid(_motion):
 		_motion.advance(0.0)
 
 
 func face_combat_direction(direction: Vector3) -> void:
-	if Vector2(direction.x, direction.z).length_squared() > 0.0001:
-		_visual.rotation.y = atan2(-direction.x, -direction.z) - global_rotation.y
+	_visual.rotation.y = ActorFacing.local_yaw(_visual, direction, -1.0)
+
+
+func combat_forward() -> Vector3:
+	return ActorFacing.world_forward(_visual, -1.0)
 
 
 func _refresh_prompt(player: EmberPlayer) -> void:

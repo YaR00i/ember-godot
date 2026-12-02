@@ -469,6 +469,8 @@ func _install_visible_battle() -> void:
 
 func _settle_into_battle() -> void:
 	_arena = battle.get_node("Arena") as EmberCombatGrid3DWorld
+	_arena.projected_actor_moved.connect(_sync_world_actor)
+	_arena.face_battle_formation()
 	for unit_id in _world_actors:
 		var actor: Node3D = _world_actors[unit_id]
 		for path in ["Status","Prompt"]:
@@ -536,11 +538,18 @@ func _sync_world_actors() -> void:
 		if is_instance_valid(circuit):
 			circuit.present_battle_projection(projected_mechanisms.get(id, {}))
 	for unit_id in _world_actors:
-		var actor: Variant = _world_actors[unit_id]
-		if not is_instance_valid(actor): continue
-		var projected := _arena._presentation_root(unit_id)
-		actor.visible = projected != null and projected.visible
-		if projected != null: actor.global_position = projected.to_global(Vector3(0,-0.36,0))
+		_sync_world_actor(unit_id)
+
+func _sync_world_actor(unit_id: String) -> void:
+	if not _bindings_ready or not is_instance_valid(_arena):
+		return
+	var actor: Variant = _world_actors.get(unit_id)
+	if not is_instance_valid(actor):
+		return
+	var projected := _arena._presentation_root(unit_id)
+	actor.visible = projected != null and projected.visible
+	if projected != null:
+		actor.global_position = projected.to_global(Vector3(0, -0.36, 0))
 
 func _impact_ring(at: Vector3) -> void:
 	var ring := MeshInstance3D.new()
@@ -608,18 +617,9 @@ func finish_in_place() -> void:
 	_entry_retry_at = Time.get_ticks_msec() + 1200
 	_bindings_ready = false
 	_arena = null
-	if is_instance_valid(_hud):
-		_hud.release_world_presentation()
-		for visual in _hud.in_place_context.get("actorVisuals", {}).values():
-			if is_instance_valid(visual):
-				visual.leave_combat_pose()
+	_release_world_visuals()
 	if is_instance_valid(battle): battle.queue_free()
 	battle = null
-	for entry in _held:
-		if not is_instance_valid(entry.node): continue
-		entry.node.process_mode = entry.mode
-		if entry.node is Node3D or entry.node is CanvasLayer: entry.node.visible = entry.visible
-	_held.clear()
 	for id in _world_items:
 		var entry: Dictionary=_world_items[id]
 		var body: Node3D=entry.body
@@ -636,6 +636,26 @@ func finish_in_place() -> void:
 		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
 	if world.has_method("_resume_combat_return_action"): world._resume_combat_return_action()
 	battle_returned.emit(_battle_won)
+
+
+func _release_world_visuals() -> void:
+	if is_instance_valid(_hud):
+		_hud.release_world_presentation()
+		for visual in _hud.in_place_context.get("actorVisuals", {}).values():
+			if is_instance_valid(visual):
+				visual.leave_combat_pose()
+		_hud.in_place_context.erase("actorVisuals")
+	for entry in _held:
+		if not is_instance_valid(entry.node): continue
+		entry.node.process_mode = entry.mode
+		if entry.node is Node3D or entry.node is CanvasLayer: entry.node.visible = entry.visible
+	_held.clear()
+
+
+func _exit_tree() -> void:
+	if not _held.is_empty():
+		_release_world_visuals()
+
 
 func _bind_authored_terrain_camera(camera: Camera3D) -> void:
 	var world := get_tree().current_scene
