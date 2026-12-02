@@ -31,6 +31,8 @@ signal battle_returned(victory: bool)
 
 var battle: Node3D
 var battle_seed := 0
+## A scenario can lock this encounter until its current stage opens.
+var field_enabled := true
 ## A generated arena may project surface data without altering the shared encounter Resource.
 var battlefield_override: EmberBattlefieldResource
 var restart_battle_session: Callable
@@ -95,7 +97,7 @@ func _on_spawn_zone_body(body: Node3D) -> void:
 
 
 func field_spawn_is_open() -> bool:
-	return _spawn_condition_met and _spawn_area_is_open()
+	return field_enabled and _spawn_condition_met and _spawn_area_is_open()
 
 
 func _spawn_area_is_open() -> bool:
@@ -161,7 +163,7 @@ func field_entry_ready() -> bool:
 	var state := _progress()
 	var world := get_tree().current_scene
 	return (
-		state != null and not state.combat_party_locked and world != null
+		field_enabled and state != null and not state.combat_party_locked and world != null
 		and battle == null and Time.get_ticks_msec() >= _entry_retry_at
 		and (not world.has_method("is_world_preparation_complete") or world.is_world_preparation_complete())
 	)

@@ -202,14 +202,15 @@ func _install_rooms() -> void:
 		var guide := host.get_node_or_null("Guide")
 		if guide != null:
 			guide.free()
-		var battle_entry := host.get_node("BattleEntry") as Area3D
-		battle_entry.position.x = room.bounds.position.x + 1.8 - host.position.x
-		battle_entry.position.z = room.center.y - host.position.z
-		var entry_shape := battle_entry.get_node("Shape") as CollisionShape3D
-		var trigger := BoxShape3D.new()
-		trigger.size = Vector3(0.9, 2.0, room.size.y)
-		entry_shape.shape = trigger
-		battle_entry.monitoring = slot in Layout.BATTLE_STAGES[0] and _setup_error.is_empty()
+		var battle_entry := host.get_node_or_null("BattleEntry") as Area3D
+		if battle_entry != null:
+			battle_entry.position.x = room.bounds.position.x + 1.8 - host.position.x
+			battle_entry.position.z = room.center.y - host.position.z
+			var entry_shape := battle_entry.get_node("Shape") as CollisionShape3D
+			var trigger := BoxShape3D.new()
+			trigger.size = Vector3(0.9, 2.0, room.size.y)
+			entry_shape.shape = trigger
+		_set_encounter_enabled(host, slot in Layout.BATTLE_STAGES[0] and _setup_error.is_empty())
 		props.add_child(host)
 		gates.append(_add_gate(props, room.gate, "Gate%d" % (index + 1)))
 
@@ -440,7 +441,7 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 		return
 	for active_slot: int in active_stage:
 		var active_host := hosts[_fight_slots.find(active_slot)]
-		active_host.get_node("BattleEntry").set_deferred("monitoring", false)
+		_set_encounter_enabled(active_host, false)
 	gates[index].queue_free()
 	if slot in Layout.BRANCH_SLOTS:
 		_resolve_branch(slot)
@@ -448,8 +449,17 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 	if cleared_count < Layout.BATTLE_STAGES.size():
 		for next_slot: int in Layout.BATTLE_STAGES[cleared_count]:
 			var next_host := hosts[_fight_slots.find(next_slot)]
-			next_host.get_node("BattleEntry").set_deferred("monitoring", true)
+			_set_encounter_enabled(next_host, true)
 	_update_status()
+
+func _set_encounter_enabled(host: FieldEncounter, enabled: bool) -> void:
+	host.field_enabled = enabled
+	var entry := host.get_node_or_null("BattleEntry") as Area3D
+	if entry != null:
+		if entry.is_inside_tree():
+			entry.set_deferred("monitoring", enabled)
+		else:
+			entry.monitoring = enabled
 
 func _resolve_branch(slot: int) -> void:
 	chosen_branch_slot = slot

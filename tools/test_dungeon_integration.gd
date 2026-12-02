@@ -136,10 +136,7 @@ func _run() -> void:
 		if index == gallery_index:
 			gallery_entry = progress.capture_save()
 		var host: Node = dungeon.hosts[index]
-		var entry: Area3D = host.get_node("BattleEntry")
-		player.global_position = Vector3(entry.global_position.x, 0.12, entry.global_position.z)
-		player.reset_physics_interpolation()
-		dungeon._party_followers.reset_to_leader()
+		_place_for_field_contact(dungeon, host)
 		for frame in range(350):
 			if host.battle != null and host.presentation_complete:
 				break
@@ -277,10 +274,8 @@ func _run() -> void:
 	if not _check(_gallery_is_wet(dungeon, gallery_index) and dungeon.plan == old_plan, "defeat restarts the selected gallery case"):
 		return
 	var first_host: Node = dungeon.hosts[0]
-	var first_entry := first_host.get_node("BattleEntry") as Area3D
 	player = dungeon._player
-	player.global_position = Vector3(first_entry.global_position.x, 0.12, first_entry.global_position.z)
-	player.reset_physics_interpolation()
+	_place_for_field_contact(dungeon, first_host)
 	for frame in range(350):
 		if first_host.battle != null and first_host.presentation_complete:
 			break
@@ -925,10 +920,19 @@ func _route_indices(dungeon: Node, branch: int) -> Array[int]:
 
 func _entries_match(dungeon: Node, active: Array) -> bool:
 	for index in dungeon.hosts.size():
-		var entry := dungeon.hosts[index].get_node("BattleEntry") as Area3D
-		if entry.monitoring != (dungeon._fight_slots[index] in active):
+		var host: Node = dungeon.hosts[index]
+		var entry := host.get_node_or_null("BattleEntry") as Area3D
+		var enabled: bool = dungeon._fight_slots[index] in active
+		if host.field_spawn_is_open() != enabled or (entry != null and entry.monitoring != enabled):
 			return false
 	return true
+
+func _place_for_field_contact(dungeon: Node, host: Node) -> void:
+	var entry := host.get_node_or_null("BattleEntry") as Area3D
+	var point := entry.global_position if entry != null else (host.get_node("Boar") as Node3D).global_position + Vector3.LEFT * 0.8
+	dungeon._player.global_position = Vector3(point.x, 0.12, point.z)
+	dungeon._player.reset_physics_interpolation()
+	dungeon._party_followers.reset_to_leader()
 
 func _check_fork(dungeon: Node, capture := false) -> bool:
 	var props := dungeon.get_node("Map/Props")
@@ -1029,10 +1033,7 @@ func _run_alternate_battles(dungeon: Node, branch: int, check_retry := false) ->
 			return false
 		var index: int = route[phase]
 		var host: Node = dungeon.hosts[index]
-		var entry := host.get_node("BattleEntry") as Area3D
-		player.global_position = Vector3(entry.global_position.x, 0.12, entry.global_position.z)
-		player.reset_physics_interpolation()
-		dungeon._party_followers.reset_to_leader()
+		_place_for_field_contact(dungeon, host)
 		for frame in range(350):
 			if host.battle != null and host.presentation_complete:
 				break

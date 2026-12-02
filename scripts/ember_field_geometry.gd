@@ -163,6 +163,14 @@ static func sample(
 			var next: Vector3 = open_centers[neighbor]
 			var middle := (center + next) * 0.5
 			var hit := _support(space, middle, corner.y, excluded, world_scale, floor_tolerance)
+			if hit.is_empty():
+				# An exact ray at a coplanar box seam can report the side face.
+				# Accept support on both sides only, then still sweep the full body below.
+				var seam_offset := Vector3(offset.x, 0, offset.y) * cell_size * 0.001
+				var near := _support(space, middle - seam_offset, corner.y, excluded, world_scale, floor_tolerance)
+				var far := _support(space, middle + seam_offset, corner.y, excluded, world_scale, floor_tolerance)
+				if not near.is_empty() and not far.is_empty() and is_equal_approx(float(near.position.y), float(far.position.y)):
+					hit = near
 			if hit.is_empty() or float(hit.position.y) < minf(floors[cell], floors[neighbor]) - 0.5 * world_scale \
 					or float(hit.position.y) > maxf(floors[cell], floors[neighbor]) + 0.5 * world_scale:
 				edges[Terrain.world_edge_key(cell, neighbor)] = true

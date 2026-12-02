@@ -1,24 +1,19 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://scripts/ember_field_encounter.gd" id="1"]
-[ext_resource type="PackedScene" path="res://prefabs/items/shore_boar_visual.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://prefabs/items/workshop_lakeside_boar.tscn" id="1"]
 
-[sub_resource type="BoxShape3D" id="EntryShape"]
-size = Vector3(1.7, 2, 1.7)
+[node name="BoarHall" instance=ExtResource("1")]
+respawn_slot_id = "dungeon_boar_hall"
+field_respawn_enabled = false
 
-[node name="BoarHall" type="Node3D"]
-script = ExtResource("1")
-encounter_id = "workshop_lakeside_boar"
-field_corner = Vector3(0, 0, 0)
-field_corner_local = true
-cell_size = 1.0
-deployment_ground_band = 0.65
-unit_visual_scenes = {"shore_boar": ExtResource("2")}
+[node name="Boar" parent="." index="0"]
+position = Vector3(2.5, 0.12, 4.5)
+available_flag_id = ""
+encounter_member_index = 0
+patrol_points = Array[NodePath]([NodePath("../PatrolStart"), NodePath("../PatrolEnd")])
 
-[node name="BattleEntry" type="Area3D" parent="."]
-position = Vector3(0.5, 0.9, 2.5)
-collision_layer = 0
-collision_mask = 2
+[node name="PatrolStart" type="Marker3D" parent="."]
+position = Vector3(2.5, 0, 4.5)
 
-[node name="Shape" type="CollisionShape3D" parent="BattleEntry"]
-shape = SubResource("EntryShape")
+[node name="PatrolEnd" type="Marker3D" parent="."]
+position = Vector3(2.5, 0, 0.5)
