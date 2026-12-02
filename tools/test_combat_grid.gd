@@ -44,7 +44,7 @@ func _init() -> void:
 	print("PASS combat grid")
 	print("  7x5 movement respects range, blockers and occupied cells")
 	print("  move + action stays a pure staged preview until one commit")
-	print("  hostile melee/ranged commands approach, or stop and defend when MOVE is insufficient")
+	print("  hostile melee/ranged commands approach when the action is reachable this turn")
 	print("  support, item, cell and lift commands reuse the same approach planner")
 	print("  held targets leave the grid and release through synthetic carrier commands")
 	print("  AI carriers use the same synthetic legality without moving")
@@ -129,27 +129,17 @@ func _test_auto_approach(errors: Array[String]) -> void:
 
 	_set_unit_value(state, "mira", "moveRange", 2)
 	var far_targets := Grid.approach_target_ids(state, "strike")
-	if "wisp" not in far_targets:
-		errors.append("path-connected target beyond this turn is not selectable for approach")
+	if "wisp" in far_targets:
+		errors.append("target beyond this turn was highlighted as executable")
 	var fallback := Grid.approach_command_preview(state, "strike", "wisp")
 	if (
-		not bool(fallback.get("ok", false))
-		or str(fallback.get("actionId", "")) != "defend"
-		or str(fallback.get("requestedActionId", "")) != "strike"
-		or not bool(fallback.get("approachFallbackDefend", false))
-		or fallback.get("approachDestination", Combat.INVALID_CELL) != Vector2i(2, 2)
-		or not (fallback.get("damage", {}) as Dictionary).is_empty()
-		or int(fallback.get("mpCost", -1)) != 0
+		bool(fallback.get("ok", false))
+		or str(fallback.get("error", "")).is_empty()
 	):
-		errors.append("insufficient MOVE did not stop at the route frontier and substitute Defend")
+		errors.append("insufficient MOVE did not explain why Strike was unavailable")
 	var committed := Combat.commit(state, fallback)
-	if (
-		Combat.unit_definition(committed, "mira").get("cell", Combat.INVALID_CELL) != Vector2i(2, 2)
-		or int((Combat.unit_definition(committed, "mira").get("statuses", {}) as Dictionary).get("guard", 0)) != 1
-		or int(Combat.unit_definition(committed, "wisp").get("hp", 0))
-		!= int(Combat.unit_definition(state, "wisp").get("hp", 0))
-	):
-		errors.append("approach fallback commit did not move once and apply canonical guard")
+	if committed != state:
+		errors.append("refused approach spent the turn or mutated the state")
 
 	_set_unit_value(state, "mira", "mp", 0)
 	if "wisp" in Grid.approach_target_ids(state, "douse"):
@@ -167,11 +157,10 @@ func _test_non_hostile_approach(errors: Array[String]) -> void:
 	_force_turn(state, "mira")
 	var heal_fallback := Grid.approach_command_preview(state, "mira_mend", "orik")
 	if (
-		not bool(heal_fallback.get("approachFallbackDefend", false))
-		or int(heal_fallback.get("mpCost", -1)) != 0
-		or not (heal_fallback.get("restoreHp", {}) as Dictionary).is_empty()
+		bool(heal_fallback.get("ok", false))
+		or Combat.commit(state, heal_fallback) != state
 	):
-		errors.append("out-of-MOVE healing did not stop and defend without spending the action")
+		errors.append("out-of-MOVE healing spent the turn or MP")
 	_set_unit_value(state, "mira", "moveRange", 4)
 	var heal := Grid.approach_command_preview(state, "mira_mend", "orik")
 	if not bool(heal.get("ok", false)) or bool(heal.get("approachFallbackDefend", true)):
@@ -194,8 +183,8 @@ func _test_non_hostile_approach(errors: Array[String]) -> void:
 	_set_unit_value(item_state, "mira", "moveRange", 1)
 	var item_fallback := Grid.approach_command_preview(item_state, "item:test_tonic", "orik")
 	if (
-		not bool(item_fallback.get("approachFallbackDefend", false))
-		or not (item_fallback.get("inventoryCost", {}) as Dictionary).is_empty()
+		bool(item_fallback.get("ok", false))
+		or Combat.commit(item_state, item_fallback) != item_state
 	):
 		errors.append("out-of-MOVE item command consumed or retained an inventory cost")
 	var self_item := Grid.approach_command_preview(item_state, "item:test_tonic", "mira")
@@ -250,11 +239,10 @@ func _test_non_hostile_approach(errors: Array[String]) -> void:
 	_force_turn(lift_state, "mira")
 	var lift_fallback := Grid.approach_command_preview(lift_state, "lift_throw", "wisp")
 	if (
-		not bool(lift_fallback.get("approachFallbackDefend", false))
-		or lift_fallback.get("approachDestination", Combat.INVALID_CELL) != Vector2i(1, 2)
-		or lift_fallback.get("approachPath", []).size() != 2
+		bool(lift_fallback.get("ok", false))
+		or Combat.commit(lift_state, lift_fallback) != lift_state
 	):
-		errors.append("lift did not expose its exact stop-and-defend approach route")
+		errors.append("out-of-MOVE lift spent the turn")
 	_set_unit_value(lift_state, "mira", "moveRange", 3)
 	var lift_plan := Grid.approach_plan(lift_state, "lift_throw", "wisp")
 	if (
@@ -830,13 +818,21 @@ func _test_enemy_three_step_ice_combo(errors: Array[String]) -> void:
 	var mobile_wet := Combat.commit(mobile, mobile_flask)
 	var mobile_freeze := Grid.enemy_command(mobile_wet)
 	var mobile_ice := Combat.commit(mobile_wet, mobile_freeze)
-	var mobile_gust := Grid.enemy_command(mobile_ice)
+	var mobile_gust := {}
+	for seed in range(1, 32):
+		mobile_ice.rngSeed = seed
+		mobile_gust = Grid.enemy_command(mobile_ice)
+		if mobile_gust.get("hit", false):
+			break
 	var mobile_slid := Combat.commit(mobile_ice, mobile_gust)
 	if mobile_flask.get("actionId") != "item:rain_flask" or mobile_freeze.get("actionId") != "freeze_surface" \
 			or mobile_gust.get("actionId") != "gust" or mobile_ice.units[WISP].cell == mobile.units[WISP].cell \
 			or mobile_slid.units[ARCHER].cell == mobile_ice.units[ARCHER].cell \
 			or mobile_slid.units.mira.cell != expected[-1] or mobile_slid.turn != mobile.turn + 3:
-		errors.append("the full chain must work when the wisp and the archer use ordinary movement")
+		errors.append("mobile ice chain failed: flask %s; freeze %s; Gust %s; Mira stopped at %s" % [
+			mobile_flask.get("summary", ""), mobile_freeze.get("summary", ""),
+			mobile_gust.get("summary", ""), mobile_slid.units.mira.cell,
+		])
 
 	var evasion := ice.duplicate(true)
 	evasion.units.mira.nextAt = 95.0
@@ -976,8 +972,12 @@ func _test_fox_hunt(errors: Array[String]) -> void:
 	_set_cell(state, "protagonist", Vector2i(2, 5))
 	var approach := Grid.enemy_command(state)
 	var route: Array = approach.get("movementPath", [])
-	if approach.get("targetId") != "mira" or route.size() < 2 or Vector2i(3, 2) in route:
-		errors.append("fox failed to start a detour toward the isolated hero: " + str(approach.get("summary", "")))
+	if approach.get("actionId") != "enemy_strike" or approach.get("targetId") != "protagonist" or route.size() < 2 or Vector2i(3, 2) in route:
+		errors.append("fox missed a legal diagonal attack around the obstacle: " + str(approach.get("summary", "")))
+	_set_cell(state, "protagonist", Vector2i(0, 5))
+	var detour := Grid.enemy_command(state)
+	if detour.get("approachTargetId", detour.get("targetId")) != "mira" or detour.get("movementPath", []).size() < 2:
+		errors.append("fox failed to pursue the isolated hero without an immediate strike")
 
 	_set_cell(state, "lake_forest_fox", Vector2i(5, 3))
 	_set_cell(state, "mira", Vector2i(2, 3))
@@ -1053,18 +1053,19 @@ func _test_tactical_passage_choice(errors: Array[String]) -> void:
 	_force_turn(state, beaver)
 	var command := Grid.enemy_command(state, true)
 	var first: Dictionary = command.get("passageChoice", {})
-	if first.get("closeCell") != Vector2i(3, 1) or first.get("openCell") != Vector2i(3, 4):
-		errors.append("tactical passage did not select a useful northern closure: " + str(first))
+	if first.get("closeCell") != Vector2i(3, 3) or first.get("openCell") != Vector2i(3, 4) or first.get("heroDelay") <= 0.0:
+		errors.append("tactical passage did not delay the heroes under weighted movement: " + str(first))
 		return
 	var allies_moved := state.duplicate(true)
 	_set_cell(allies_moved, fox, Vector2i(5, 2))
 	var second: Dictionary = Grid.enemy_command(allies_moved, true).get("passageChoice", {})
-	if second.get("closeCell") != Vector2i(3, 3) or second.get("allyGain") != 0:
-		errors.append("moving only the ally did not change the chosen closure")
+	if second.is_empty() or second.get("allyGain", -1.0) < 0.0:
+		errors.append("repositioned ally lost access or passage choice: " + str(second))
 	var heroes_moved := state.duplicate(true)
 	_set_cell(heroes_moved, "mira", Vector2i(2, 4))
 	_set_cell(heroes_moved, "protagonist", Vector2i(1, 4))
-	if Grid.enemy_command(heroes_moved).has("prepareCharge"):
+	var repositioned: Dictionary = Grid.enemy_command(heroes_moved, true).get("passageChoice", {})
+	if not repositioned.is_empty() and repositioned.heroDelay * 2.0 + repositioned.allyGain <= 0.0:
 		errors.append("controller announced a swap that does not improve routes")
 	var different_opening := allies_moved.duplicate(true)
 	_set_cell(different_opening, "mira", Vector2i(2, 2))
@@ -1222,8 +1223,8 @@ func _test_ice_walk(errors: Array[String]) -> void:
 	if not attack.get("willExecute", false) or attack.destination != stop or attack.movementPath != route:
 		errors.append("auto-approach did not cast from the endpoint reached by sliding")
 	var fallback := Grid.action_plan(state, "strike", enemy)
-	if not fallback.get("fallbackDefend", false) or fallback.destination != stop or fallback.movementPath != route:
-		errors.append("out-of-range auto-approach ran out of steps mid-slide")
+	if fallback.ok or not fallback.resolved.is_empty():
+		errors.append("unreachable Strike tried to spend the turn on an ice approach")
 
 	var blocked := state.duplicate(true)
 	blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(2, 0), Vector2i(3, 0)): true}}

@@ -4,7 +4,7 @@ extends SubViewportContainer
 ## It instantiates the same standard Node3D world used by combat_lab.tscn.
 
 signal cell_chosen(cell: Vector2i, unit_id: String)
-signal cell_hovered(cell: Vector2i)
+signal cell_hovered(cell: Vector2i, unit_id: String)
 
 const WorldScene := preload("res://scenes/prototypes/combat_grid_3d_world.tscn")
 const ITEM_NEUTRAL := 0
@@ -32,7 +32,7 @@ func _ready() -> void:
 	add_child(_viewport)
 	_world = WorldScene.instantiate() as Node3D
 	_world.cell_chosen.connect(_forward_cell_chosen)
-	_world.cell_hovered.connect(func(cell: Vector2i): cell_hovered.emit(cell))
+	_world.cell_hovered.connect(func(cell: Vector2i, unit_id: String): cell_hovered.emit(cell, unit_id))
 	_viewport.add_child(_world)
 
 

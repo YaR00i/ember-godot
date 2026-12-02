@@ -530,7 +530,7 @@ static func _unit_target_ids(
 		if state.has("grid") and check_position:
 			var actor_cell: Vector2i = actor.get("cell", Vector2i.ZERO)
 			var target_cell: Vector2i = target.get("cell", Vector2i.ZERO)
-			var distance := Terrain.action_distance(state, actor_cell, target_cell)
+			var distance := Terrain.command_distance(state, action, actor_cell, target_cell)
 			if distance > int(action.get("range", 1)):
 				continue
 			if target_team != "self" and not Area.aim_is_visible(state, action, actor_cell, target_cell):
@@ -552,6 +552,10 @@ static func has_valid_target(state: Dictionary, action_id: String) -> bool:
 
 static func valid_target_cells(state: Dictionary, action_id: String) -> Array[Vector2i]:
 	return _target_cells(state, action_id, true)
+
+
+static func can_target_cell(state: Dictionary, action_id: String, cell: Vector2i) -> bool:
+	return not _target_cells(state, action_id, true, [cell]).is_empty()
 
 
 static func eligible_target_cells(state: Dictionary, action_id: String) -> Array[Vector2i]:
@@ -1576,7 +1580,7 @@ static func enemy_command(
 			charge["aiDecision"] = {"reason": "charge", "summary": charge.summary}
 			if charge.has("passageChoice"):
 				charge.aiDecision.summary += "
-Подход героев: %+d шагов. Выигрыш союзников: %+d шагов." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
+Подход героев: %+.2f MOVE. Выигрыш союзников: %+.2f MOVE." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
 		return charge
 	var low_hp_command := (
 		{}
@@ -1612,7 +1616,7 @@ static func enemy_command(
 		var positioned_state: Dictionary = option.get("state", state)
 		var positioned_actor := unit_definition(positioned_state, actor_id)
 		var destination: Vector2i = option.get("destination", origin)
-		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
+		var movement_cost := maxf(0.0, float(option.get("movementCost", 0)))
 		var blocks_ally_chain: bool = not ally_chain_targets.is_empty()
 		for primary: Dictionary in ally_chain_targets:
 			if not _can_chain_spark(positioned_state, primary, positioned_actor, str(primary.id).is_empty()):
@@ -1675,9 +1679,9 @@ static func enemy_command(
 					var effects := resolved
 					if prepares and (builds_barrier or action.has("surfaceTag") or (item_command and patches.is_empty())):
 						effects = _ai_cell_application(positioned_state, positioned_actor, action, target_cell)
-					var detour := 0
+					var detour := 0.0
 					if builds_barrier:
-						detour = int(barrier_detour.call(positioned_state, screen.ally, effects.cellChanges))
+						detour = float(barrier_detour.call(positioned_state, screen.ally, effects.cellChanges))
 						if detour <= 0:
 							continue
 					if destination != origin:
@@ -1947,17 +1951,17 @@ static func _ai_pursuit_preview(
 				break
 		if target_id.is_empty(): return {}
 	var best_destination := origin
-	var best_distance := int(route[origin]) if not route.is_empty() else _ai_distance(state, actor, unit_definition(state, target_id))
-	var best_cost := 0
+	var best_distance := float(route[origin]) if not route.is_empty() else float(_ai_distance(state, actor, unit_definition(state, target_id)))
+	var best_cost := 0.0
 	var best_path: Array[Vector2i] = []
 	var best_fall := 0
 	var best_state := state
 	for option in positions:
 		var positioned_state: Dictionary = option.get("state", state)
 		var destination: Vector2i = option.get("destination", origin)
-		var movement_cost := maxi(0, int(option.get("movementCost", 0)))
-		var distance := int(route.get(destination, 1000000)) if not route.is_empty() else _ai_distance(
-			positioned_state, unit_definition(positioned_state, actor_id), unit_definition(positioned_state, target_id))
+		var movement_cost := maxf(0.0, float(option.get("movementCost", 0)))
+		var distance := float(route.get(destination, 1000000)) if not route.is_empty() else float(_ai_distance(
+			positioned_state, unit_definition(positioned_state, actor_id), unit_definition(positioned_state, target_id)))
 		var tied := distance == best_distance and best_destination != origin and (
 			movement_cost < best_cost or (movement_cost == best_cost and destination < best_destination))
 		if distance < best_distance or tied:

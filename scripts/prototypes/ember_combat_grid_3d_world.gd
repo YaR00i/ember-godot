@@ -5,7 +5,7 @@ extends Node3D
 ## The scene owns GridMap/camera/light nodes; combat legality stays in the resolver.
 
 signal cell_chosen(cell: Vector2i, unit_id: String)
-signal cell_hovered(cell: Vector2i)
+signal cell_hovered(cell: Vector2i, unit_id: String)
 signal lift_presentation_finished
 
 const Combat = preload("res://scripts/prototypes/ember_combat_prototype.gd")
@@ -44,6 +44,7 @@ const THROW_DURATION := 0.38
 @export var battlefield: EmberBattlefieldResource
 
 var _state: Dictionary = {}
+var _previous_staged_path: Array = []
 var authoring_replay := false
 ## Presentation only: the existing world's physics remains the sole floor.
 var existing_world_surface := false
@@ -198,6 +199,7 @@ func configure(
 	target_cell: Vector2i = Combat.INVALID_CELL,
 	deployment: Dictionary = {},
 ) -> void:
+	_previous_staged_path = _preview.get("stagedMovementPath", []) if hash(_state) == hash(state) else []
 	_state = state
 	_selected_action = selected_action
 	_selected_target = selected_target
@@ -260,6 +262,49 @@ func screen_position_for_cell(cell: Vector2i) -> Vector2:
 
 func pick_cell_at(screen_position: Vector2) -> Vector2i:
 	return _pick_cell(screen_position)
+
+
+func target_at(screen_position: Vector2, pick_units: bool) -> Dictionary:
+	if pick_units and _camera != null:
+		var ray_origin := _camera.project_ray_origin(screen_position)
+		var ray_direction := _camera.project_ray_normal(screen_position)
+		var space := _camera.get_world_3d().direct_space_state
+		var best_distance := INF
+		var best_id := ""
+		for unit_id: String in _unit_roots:
+			var root := _unit_roots[unit_id] as Node3D
+			if not is_instance_valid(root) or not root.is_visible_in_tree():
+				continue
+			var label := root.get_node_or_null("TargetName") as Label3D
+			var base := root.to_global(Vector3.DOWN * 0.25)
+			var top := label.global_position if label != null else root.global_position
+			if _camera.is_position_behind(base) or _camera.is_position_behind(top):
+				continue
+			var foot_screen := _camera.unproject_position(base)
+			var top_screen := _camera.unproject_position(top)
+			var anchor := Geometry2D.get_closest_point_to_segment(screen_position, foot_screen, top_screen)
+			var body_center := base.lerp(top, 0.45)
+			var body_side := body_center + _camera.global_basis.x * CELL_SIZE * root.global_basis.get_scale().x * 0.32
+			var projected_width := _camera.unproject_position(body_center).distance_to(_camera.unproject_position(body_side))
+			var radius := maxf(16.0, maxf(projected_width, foot_screen.distance_to(top_screen) * 0.24))
+			var label_half_width := clampf(float(label.text.get_slice("\n", 0).length()) * radius * 0.22, radius, radius * 2.7) if label != null else radius
+			var name_hit := absf(screen_position.x - top_screen.x) <= label_half_width and absf(screen_position.y - top_screen.y) <= radius * 0.55
+			if not name_hit and screen_position.distance_to(anchor) > radius:
+				continue
+			var depth := (base.lerp(top, 0.60) - ray_origin).dot(ray_direction)
+			if depth > best_distance or (is_equal_approx(depth, best_distance) and unit_id >= best_id):
+				continue
+			var clearance := 0.22 * root.global_basis.get_scale().length()
+			var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_origin + ray_direction * maxf(0.0, depth - clearance), 1)
+			if not space.intersect_ray(query).is_empty():
+				continue
+			best_id = unit_id
+			best_distance = depth
+		if not best_id.is_empty():
+			var cell: Vector2i = Combat.unit_definition(_state, best_id).get("cell", Combat.INVALID_CELL)
+			return {"cell": cell, "unitId": best_id}
+	var cell := _pick_cell(screen_position)
+	return {"cell": cell, "unitId": _display_occupant(cell)}
 
 
 func editor_pick_cell(viewport_camera: Camera3D, screen_position: Vector2) -> Vector2i:
@@ -412,11 +457,13 @@ func handle_camera_input(event: InputEvent) -> bool:
 
 
 func hover_cell_at(screen_position: Vector2) -> void:
-	cell_hovered.emit(_pick_cell(screen_position))
+	var target := target_at(screen_position, bool(_preview.get("pickUnits", false)))
+	cell_hovered.emit(target.cell, target.unitId)
 
 
 func choose_cell_at(screen_position: Vector2) -> bool:
-	var cell := _pick_cell(screen_position)
+	var target := target_at(screen_position, bool(_preview.get("pickUnits", false)))
+	var cell: Vector2i = target.cell
 	if not Grid.is_inside(_state, cell):
 		return false
 	if _deployment_active:
@@ -435,7 +482,7 @@ func choose_cell_at(screen_position: Vector2) -> bool:
 			or Grid.is_focus_cell(_state, cell)
 		):
 			return false
-	cell_chosen.emit(cell, _display_occupant(cell))
+	cell_chosen.emit(cell, target.unitId)
 	return true
 
 
@@ -950,6 +997,7 @@ func _add_units(previous_positions: Dictionary = {}) -> void:
 		water_contact.set("feet_offset_blocks", -0.30)
 		root.add_child(water_contact)
 		var label := Label3D.new()
+		label.name = "TargetName"
 		label.text = "%s%s\n%d/%d" % [
 			str(unit.get("name", unit_id)),
 			(" · удерживается" if not carrier_id.is_empty() else (" · план" if planned else "")),
@@ -1107,13 +1155,18 @@ func _animate_changed_units(generation: int) -> void:
 		return
 	var active_id := Combat.current_unit_id(_state)
 	var staged_path: Array = _preview.get("stagedMovementPath", [])
+	var travel := staged_path
+	if not _previous_staged_path.is_empty() and _previous_staged_path != staged_path:
+		travel = _previous_staged_path.duplicate()
+		travel.reverse()
+		travel.append_array(staged_path.slice(1))
 	for raw_id in _unit_roots:
 		var unit_id := str(raw_id)
 		var root := _unit_roots[raw_id] as Node3D
 		var destination: Vector3 = _unit_target_positions.get(unit_id, root.position)
 		if is_instance_valid(root) and root.position.distance_to(destination) > 0.01:
-			if unit_id == active_id and not staged_path.is_empty():
-				_path_tween(root, staged_path)
+			if unit_id == active_id and not travel.is_empty():
+				_path_tween(root, travel)
 			else:
 				_arc_tween_to(root, destination, STAGED_MOVE_DURATION, 0.18)
 
@@ -1295,7 +1348,17 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 	var terrain := _state if before.is_empty() else before
 	var segment_count := 0
 	var sliding := false
-	for index in raw_path.size():
+	var path_start := 0
+	if not charge:
+		for index in range(1, raw_path.size()):
+			if not raw_path[index - 1] is Vector2i or not raw_path[index] is Vector2i:
+				continue
+			var start := _world_position(raw_path[index - 1], UNIT_Y_OFFSET)
+			var end := _world_position(raw_path[index], UNIT_Y_OFFSET)
+			if Geometry3D.get_closest_point_to_segment(planned_start, start, end).distance_to(planned_start) <= 0.02:
+				path_start = index
+				break
+	for index in range(path_start, raw_path.size()):
 		var raw_cell: Variant = raw_path[index]
 		if not (raw_cell is Vector2i):
 			continue
@@ -1652,7 +1715,69 @@ func _add_overlays() -> void:
 				_add_overlay(cell, color)
 	if approach_destination != Combat.INVALID_CELL and Grid.is_inside(_state, approach_destination):
 		_add_approach_stop_marker(approach_destination, approach_fallback)
+	_refresh_action_markers(approach_path, valid_targets)
 	if surface_grid != null: surface_grid.commit_cells()
+
+
+func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]) -> void:
+	var prior := _overlay_root.get_node_or_null("CombatActionMarkers")
+	if prior != null:
+		_overlay_root.remove_child(prior)
+		prior.queue_free()
+	var markers := Node3D.new()
+	markers.name = "CombatActionMarkers"
+	_overlay_root.add_child(markers)
+	var route_color := Color("67eedb")
+	for index in range(1, path.size()):
+		_add_preview_segment(markers, _world_position(path[index - 1], 0.16),
+			_world_position(path[index], 0.16), route_color, 0.028)
+	var target_color := Color("ffd87a") if _preview.get("ok", true) else Color("ff6f80")
+	for raw_id in _unit_roots:
+		var unit_id := str(raw_id)
+		var selected := unit_id == _selected_target
+		if not selected and unit_id not in valid_targets:
+			continue
+		var root := _unit_roots[unit_id] as Node3D
+		var ring := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = CELL_SIZE * (0.25 if selected else 0.29)
+		torus.outer_radius = CELL_SIZE * 0.32
+		torus.rings = 16
+		torus.ring_segments = 5
+		torus.material = _material(target_color if selected else Color("c29b55"), true)
+		ring.mesh = torus
+		markers.add_child(ring)
+		ring.global_position = root.to_global(Vector3.DOWN * 0.27)
+	var application: Vector2i = _preview.get("effectCell", Combat.INVALID_CELL)
+	var attack_from: Vector2i = _preview.get("approachAttackPosition", Combat.INVALID_CELL)
+	if _move_mode or not _preview.get("ok", false) or not Grid.is_inside(_state, attack_from) or not Grid.is_inside(_state, application) or attack_from == application:
+		return
+	var origin := _world_position(attack_from, 0.30)
+	var end := _world_position(application, 0.30)
+	var direction := (end - origin).normalized()
+	var side := direction.cross(Vector3.UP).normalized() * 0.15
+	var tip := end - direction * 0.20
+	_add_preview_segment(markers, origin, tip, target_color, 0.035)
+	_add_preview_segment(markers, tip - direction * 0.25 + side, tip, target_color, 0.035)
+	_add_preview_segment(markers, tip - direction * 0.25 - side, tip, target_color, 0.035)
+
+
+func _add_preview_segment(parent: Node3D, from: Vector3, to: Vector3, color: Color, radius: float) -> void:
+	var offset := to - from
+	if offset.length_squared() < 0.001:
+		return
+	var segment := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = offset.length()
+	mesh.radial_segments = 6
+	mesh.rings = 0
+	mesh.material = _material(color, true)
+	segment.mesh = mesh
+	segment.position = (from + to) * 0.5
+	segment.quaternion = Quaternion(Vector3.UP, offset.normalized())
+	parent.add_child(segment)
 
 
 func _refresh_pair_context() -> void:

@@ -12,6 +12,30 @@ const VERTICAL_10X8_FIELD := preload("res://content/combat/battlefields/vertical
 const STRESS_16X12_FIELD := preload("res://content/combat/battlefields/vertical_forge_16x12.tres")
 const WIDTH := 7
 const HEIGHT := 5
+const MOVE_UNIT := 100
+const DIAGONAL_COST := 141
+
+
+class MovementFrontier:
+	# All costs are small non-negative integers. Scan cost buckets once in
+	# ascending order and preserve insertion order inside each cost.
+	var cost := 0
+	var pending := 0
+	var buckets := {}
+
+	func push(cell: Vector2i, distance: int) -> void:
+		if not buckets.has(distance):
+			buckets[distance] = []
+		buckets[distance].append(cell)
+		pending += 1
+
+	func pop_bucket() -> Array:
+		while not buckets.has(cost):
+			cost += 1
+		var cells: Array = buckets[cost]
+		buckets.erase(cost)
+		pending -= cells.size()
+		return cells
 
 
 static func initial_state(
@@ -244,8 +268,11 @@ static func _navigation_field(
 	var previous := {}
 	var slide_segments := {}
 	var ice_entries := {}
-	var queue: Array[Vector2i] = [start]
-	var head := 0
+	var frontier := MovementFrontier.new()
+	frontier.push(start, 0)
+	var batch: Array = []
+	var danger := {start: 0}
+	var limit := max_distance * MOVE_UNIT
 	var jump_height := maxi(0, int(unit.get("jumpHeight", Terrain.MAX_STEP_HEIGHT)))
 	# This field is also used for long approach routes on 16x12 arenas. Resolve
 	# dense cell/occupancy lookups once instead of duplicating Resources and unit
@@ -271,17 +298,23 @@ static func _navigation_field(
 		if int(other.get("hp", 0)) > 0 and other.has("cell"):
 			occupied[cell_key(other.get("cell", Combat.INVALID_CELL))] = true
 	var can_slide_to := func(cell: Vector2i) -> bool: return cell != focus_cell and not occupied.has(cell_key(cell))
-	while head < queue.size():
-		var cell := queue[head]
-		head += 1
-		var distance := int(result.get(cell, 0))
-		if max_distance >= 0 and distance >= max_distance:
+	while not batch.is_empty() or frontier.pending > 0:
+		if batch.is_empty():
+			batch = frontier.pop_bucket()
+			batch.reverse()
+		var cell: Vector2i = batch.pop_back()
+		var distance := frontier.cost
+		if int(result[cell]) != distance or (max_distance >= 0 and distance >= limit):
 			continue
 		var cell_height := int(physical_levels.get(cell, (cells.get(cell_key(cell), {}) as Dictionary).get("elevation", 0)))
 		for neighbor in _neighbors(cell):
+			var flanks := Terrain.diagonal_flanks(cell, neighbor)
+			var step_cost := MOVE_UNIT if flanks.is_empty() else DIAGONAL_COST
+			var next_cost := distance + step_cost
 			var key := cell_key(neighbor)
 			if (
-				neighbor.x < 0
+				(max_distance >= 0 and next_cost > limit)
+				or neighbor.x < 0
 				or neighbor.y < 0
 				or neighbor.x >= width
 				or neighbor.y >= height
@@ -290,7 +323,7 @@ static func _navigation_field(
 				continue
 			var definition := cells.get(key, {}) as Dictionary
 			var icy: bool = "frozen" in definition.get("tags", [])
-			if not collect_edges and result.has(neighbor) and not icy:
+			if not collect_edges and int(result.get(neighbor, 2147483647)) < next_cost and not icy:
 				continue
 			if (
 				(not passages[neighbor] if passages.has(neighbor) else bool(definition.get("blocked", true)))
@@ -301,24 +334,49 @@ static func _navigation_field(
 				or occupied.has(key)
 			):
 				continue
+			if not flanks.is_empty():
+				if not Terrain.can_step(state, cell, neighbor, jump_height):
+					continue
+				if flanks.any(func(flank: Vector2i) -> bool: return not can_slide_to.call(flank)):
+					continue
 			var landing := neighbor
 			var run: Array[Vector2i] = []
 			if icy:
 				run = Terrain.ice_run(state, neighbor, neighbor - cell, can_slide_to)
 				landing = run[-1]
 			if collect_edges:
-				if not incoming.has(landing): incoming[landing] = []
-				incoming[landing].append(cell)
-			if not result.has(landing):
-				result[landing] = distance + 1
-				previous[landing] = cell
-				queue.append(landing)
-				if run.size() > 1:
-					slide_segments[landing] = run
-					for index in range(run.size() - 1):
-						if not ice_entries.has(run[index]):
-							ice_entries[run[index]] = landing
-	return {"costs": result, "previous": previous, "slideSegments": slide_segments, "iceEntries": ice_entries}
+				if not incoming.has(landing): incoming[landing] = {}
+				incoming[landing][cell] = mini(step_cost, int(incoming[landing].get(cell, step_cost)))
+			var old_cost: int = result.get(landing, 2147483647)
+			if next_cost > old_cost:
+				continue
+			var next_danger: int = danger[cell]
+			for visited_cell in ([neighbor] if run.is_empty() else run):
+				next_danger += _surface_risk(cells.get(cell_key(visited_cell), {}))
+			if next_cost == old_cost and next_danger >= danger[landing]:
+				continue
+			if next_cost < old_cost:
+				frontier.push(landing, next_cost)
+			result[landing] = next_cost
+			danger[landing] = next_danger
+			previous[landing] = cell
+			slide_segments.erase(landing)
+			if run.size() > 1:
+				slide_segments[landing] = run
+	for landing in slide_segments:
+		var segment: Array = slide_segments[landing]
+		for index in range(segment.size() - 1):
+			if not ice_entries.has(segment[index]) or result[landing] < result[ice_entries[segment[index]]]:
+				ice_entries[segment[index]] = landing
+	var move_costs := {}
+	for cell in result:
+		move_costs[cell] = float(result[cell]) / MOVE_UNIT
+	return {"costs": move_costs, "danger": danger, "previous": previous, "slideSegments": slide_segments, "iceEntries": ice_entries}
+
+
+static func _surface_risk(cell: Dictionary) -> int:
+	var tags: Array = Array(cell.get("tags", []))
+	return int("burning_oil" in tags or "burning_leaves" in tags or "ember" in tags)
 
 
 static func movement_path(
@@ -366,26 +424,29 @@ static func _pursuit_routes(state: Dictionary, actor_id: String) -> Dictionary:
 		if unit.get("team") != "hero" or int(unit.get("hp", 0)) <= 0 or not unit.has("cell"): continue
 		var target: Vector2i = unit.cell
 		var distance := {}
-		var queue: Array[Vector2i] = []
+		var frontier := MovementFrontier.new()
 		for cell in _neighbors(target):
-			if not reachable.has(cell) or Terrain.world_edge_blocked(state, cell, target): continue
+			if not reachable.has(cell) or not _is_melee_approach(state, cell, target): continue
 			distance[cell] = 0
-			queue.append(cell)
-		var head := 0
-		while head < queue.size():
-			var cell := queue[head]
-			head += 1
-			for predecessor: Vector2i in incoming.get(cell, []):
-				if distance.has(predecessor): continue
-				distance[predecessor] = int(distance[cell]) + 1
-				queue.append(predecessor)
+			frontier.push(cell, 0)
+		while frontier.pending > 0:
+			for cell: Vector2i in frontier.pop_bucket():
+				if distance[cell] != frontier.cost: continue
+				var links: Dictionary = incoming.get(cell, {})
+				for predecessor: Vector2i in links:
+					var next: int = frontier.cost + links[predecessor]
+					if next >= int(distance.get(predecessor, 2147483647)): continue
+					distance[predecessor] = next
+					frontier.push(predecessor, next)
+		for cell in distance:
+			distance[cell] = float(distance[cell]) / MOVE_UNIT
 		result[str(unit.id)] = distance
 	return result
 
 
 static func _barrier_detour(
 	state: Dictionary, protected_cell: Vector2i, changes: Dictionary, cache: Dictionary,
-) -> int:
+) -> float:
 	# Look for longer routes to any legal melee approach, using the same
 	# directed edges, occupancy, gates and jump limits as actual movement.
 	var defender_id := Combat.current_unit_id(state)
@@ -414,24 +475,28 @@ static func _barrier_detour(
 	if affected.is_empty():
 		return 0
 	var fenced := Terrain.apply_cell_changes(state, changes)
-	var benefit := 0
+	var benefit := 0.0
 	for id in affected:
 		var after := _nearest_approach(fenced, protected_cell, _navigation_field(fenced, id).costs)
 		if after.is_empty():
 			return 0
-		benefit += maxi(0, int(after.distance) - int(cache[destination][id].distance))
+		benefit += maxf(0.0, float(after.distance) - float(cache[destination][id].distance))
 	return benefit
 
 
 static func _nearest_approach(state: Dictionary, target: Vector2i, costs: Dictionary) -> Dictionary:
 	var result := {}
-	var best := 1000000
+	var best := 1000000.0
 	for cell in _neighbors(target):
-		var cost := int(costs.get(cell, 1000000))
-		if cost < best and not Terrain.world_edge_blocked(state, cell, target):
+		var cost := float(costs.get(cell, 1000000))
+		if cost < best and _is_melee_approach(state, cell, target):
 			best = cost
 			result = {"cell": cell, "distance": cost}
 	return result
+
+
+static func _is_melee_approach(state: Dictionary, cell: Vector2i, target: Vector2i) -> bool:
+	return Terrain.command_distance(state, {"id": "strike"}, cell, target) <= 1 and Terrain.open_corner(state, cell, target)
 
 
 static func _choose_passage_pair(state: Dictionary, pairs: Array[Dictionary]) -> Dictionary:
@@ -450,15 +515,15 @@ static func _choose_passage_pair(state: Dictionary, pairs: Array[Dictionary]) ->
 	var guarded: Array = allies if not allies.is_empty() else [controller]
 	var base := _passage_routes(state, heroes, guarded, allies)
 	var best := {}
-	var best_score := 0
+	var best_score := 0.0
 	for pair in pairs:
 		var swapped := Terrain.apply_cell_changes(state, {
 			cell_key(pair.closeCell): {"blocked": true},
 			cell_key(pair.openCell): {"blocked": false},
 		})
 		var next := _passage_routes(swapped, heroes, guarded, allies)
-		var hero_delay := 0
-		var ally_gain := 0
+		var hero_delay := 0.0
+		var ally_gain := 0.0
 		var sealed := false
 		for id in base:
 			if base[id] < 0:
@@ -470,9 +535,9 @@ static func _choose_passage_pair(state: Dictionary, pairs: Array[Dictionary]) ->
 				sealed = true
 				break
 			if state.units[id].team == "hero":
-				hero_delay += int(next[id]) - int(base[id])
+				hero_delay += float(next[id]) - float(base[id])
 			else:
-				ally_gain += int(base[id]) - int(next[id])
+				ally_gain += float(base[id]) - float(next[id])
 		if sealed:
 			continue
 		var score := hero_delay * 2 + ally_gain
@@ -487,11 +552,11 @@ static func _passage_routes(state: Dictionary, heroes: Array, guarded: Array, al
 	for unit: Dictionary in heroes + allies:
 		var destinations := guarded if unit.team == "hero" else heroes
 		var costs: Dictionary = _navigation_field(state, unit.id).costs
-		var distance := 1000000
+		var distance := INF
 		for target: Dictionary in destinations:
 			var approach := _nearest_approach(state, target.cell, costs)
-			distance = mini(distance, int(approach.get("distance", 1000000)))
-		result[unit.id] = -1 if distance == 1000000 else distance
+			distance = minf(distance, float(approach.get("distance", INF)))
+		result[unit.id] = -1.0 if is_inf(distance) else distance
 	return result
 
 
@@ -524,7 +589,7 @@ static func enemy_command(state: Dictionary, explain := false) -> Dictionary:
 				"stateHash": hash(state), "actionId": action_id, "destination": destination, "fixedDestination": true,
 				"eligibleIds": Combat.eligible_target_ids(state, action_id), "eligibleCells": Combat.eligible_target_cells(state, action_id),
 			}
-			var plan := action_plan(state, action_id, center, destination, resolved.get("secondaryCell", Combat.INVALID_CELL), "throw", context)
+			var plan := action_plan(state, action_id, center, destination, resolved.get("secondaryCell", Combat.INVALID_CELL), "throw", context, str(resolved.get("targetId", "")))
 			var unified: Dictionary = plan.get("resolved", {})
 			if not bool(unified.get("ok", false)):
 				return {"ok": false, "error": plan.get("reason", "")}
@@ -551,7 +616,7 @@ static func _enemy_movement_options(state: Dictionary, actor: Dictionary) -> Arr
 		options.append({
 			"state": staged,
 			"destination": cell,
-			"movementCost": int(costs.get(cell, 0)),
+			"movementCost": float(costs.get(cell, 0)),
 			"movementPath": path,
 			"fallDamage": Terrain.path_fall_damage(state, path),
 		})
@@ -646,12 +711,12 @@ static func action_plan_context(state: Dictionary, action_id: String, destinatio
 		for x in int(grid.get("width", 0)):
 			var cell := Vector2i(x, y)
 			for cast_origin in origins:
-				if Terrain.action_distance(state, cast_origin, cell) <= int(action.get("range", 0)) and (action_id == Combat.HELD_THROW_COMMAND or Combat.Area.aim_is_visible(state, action, cast_origin, cell)):
+				if Terrain.command_distance(state, action, cast_origin, cell) <= int(action.get("range", 0)) and (action_id == Combat.HELD_THROW_COMMAND or Combat.Area.aim_is_visible(state, action, cast_origin, cell)):
 					envelope.append(cell)
 					break
 	return {
 		"stateHash": hash(state), "actionId": action_id, "destination": destination, "fixedDestination": fixed_destination,
-		"movementField": movement, "navigationField": _navigation_field(state, actor_id),
+		"movementField": movement,
 		"movementCells": (movement.get("costs", {}) as Dictionary).keys(),
 		"castCells": envelope,
 		"eligibleIds": Combat.eligible_target_ids(state, action_id),
@@ -663,7 +728,7 @@ static func action_plan(
 	state: Dictionary, action_id: String, cell: Vector2i,
 	destination: Vector2i = Combat.INVALID_CELL,
 	secondary_cell: Vector2i = Combat.INVALID_CELL, lift_choice: String = "hold",
-	context: Dictionary = {},
+	context: Dictionary = {}, target_override: String = "",
 ) -> Dictionary:
 	if context.get("stateHash", 0) != hash(state) or context.get("actionId", "") != action_id or context.get("destination", Combat.INVALID_CELL) != destination:
 		context = action_plan_context(state, action_id, destination, bool(context.get("fixedDestination", false)))
@@ -676,22 +741,29 @@ static func action_plan(
 		cell = Combat.unit_definition(selection, actor_id).get("cell", origin)
 	var target_id := action_occupant_id(selection, action_id, cell)
 	var cell_target := str(action.get("target", "")) == "cell"
+	if not cell_target and not target_override.is_empty() and Combat.unit_definition(selection, target_override).get("cell") == cell:
+		target_id = target_override
+	var field: Dictionary = context.get("movementField", {})
+	if field.is_empty():
+		field = movement_field(state, actor_id)
 	var plan := {
 		"stateHash": hash(state), "actorId": actor_id, "requestedActionId": action_id, "originCell": origin,
 		"applicationCell": cell, "occupantId": target_id, "cellContent": cell_definition(state, cell),
 		"destination": origin, "movementPath": [origin], "footprint": [],
 		"ok": false, "willExecute": false, "fallbackDefend": false,
 		"commitRule": "unavailable", "reason": "Эта клетка недоступна для выбранного действия.",
+		"movementCost": 0.0, "moveBudget": Combat.unit_definition(state, actor_id).get("moveRange", 0),
+		"mpCost": int(action.get("mpCost", 0)), "itemCost": 1 if Combat.is_item_command(action_id) else 0,
 		"resolved": {},
 	}
 	if action_id == "__move":
-		var field: Dictionary = context.movementField
 		var stop: Vector2i = cell if field.costs.has(cell) else field.get("iceEntries", {}).get(cell, Combat.INVALID_CELL)
 		var path := _path_from_field(origin, stop, field)
 		plan["ok"] = not path.is_empty() and not is_focus_cell(state, stop)
 		plan["willExecute"] = plan["ok"]
 		plan["destination"] = stop if plan["ok"] else origin
 		plan["movementPath"] = path
+		plan["movementCost"] = float(field.costs.get(stop, 0.0))
 		plan["reason"] = "" if plan["ok"] else "Клетка недоступна для перемещения."
 		plan["commitRule"] = "stage_move" if plan["ok"] else "unavailable"
 		plan["resolved"] = {
@@ -716,35 +788,36 @@ static func action_plan(
 			)} if not staged.is_empty() else {}
 		else:
 			approach = _approach_plan_to_cell_with_field(
-				state, action_id, "" if cell_target else target_id, cell, destination,
-				context.get("movementField", {}) if cell_target else context.get("navigationField", {}),
+				state, action_id, "" if cell_target else target_id, cell, destination, field,
 			)
-		if approach.is_empty() or (cell_target and not bool(approach.get("willExecute", false))):
-			plan["reason"] = "Не хватает перемещения или нет линии обзора к клетке применения."
+		if not bool(approach.get("willExecute", false)):
+			plan["reason"] = (
+				"Из выбранной позиции действие недоступно." if bool(context.get("fixedDestination", false))
+				else "За этот ход нет доступной позиции в дальности и с линией обзора."
+			)
 			return plan
 	else:
 		approach = {"destination": origin if destination == Combat.INVALID_CELL else destination, "willExecute": true}
 	var stop: Vector2i = approach.get("destination", origin)
-	var execute := bool(approach.get("willExecute", false))
 	var resolved := command_preview(
-		state, action_id if execute else _defend_action_id(state, actor_id),
-		target_id if execute else actor_id, stop, secondary_cell,
-		cell if cell_target and execute else Combat.INVALID_CELL, lift_choice,
+		state, action_id, target_id, stop, secondary_cell,
+		cell if cell_target else Combat.INVALID_CELL, lift_choice,
 	)
 	plan["destination"] = (resolved.get("moves", {}) as Dictionary).get(actor_id, stop) if Combat.action_moves_actor(action) else stop
 	plan["movementPath"] = resolved.get("movementPath", approach.get("movementPath", [origin]))
 	plan["ok"] = bool(resolved.get("ok", false))
+	plan["movementCost"] = float(field.costs.get(stop, 0.0))
 	if resolved.has("areaCells"):
 		plan["footprint"] = resolved.areaCells
-	plan["willExecute"] = execute and plan["ok"]
-	plan["fallbackDefend"] = not execute and plan["ok"]
-	plan["reason"] = str(resolved.get("error", "")) if not plan["ok"] else ("" if execute else "Не хватает MOVE: подход и Защита.")
-	plan["commitRule"] = ("move_action" if execute else "stop_defend") if plan["ok"] else "unavailable"
+	plan["willExecute"] = plan["ok"]
+	plan["reason"] = str(resolved.get("error", "")) if not plan["ok"] else ""
+	plan["commitRule"] = "move_action" if plan["ok"] else "unavailable"
 	# Existing animation/intent consumers retain their adapter keys.
 	resolved["requestedActionId"] = action_id
 	resolved["approachTargetId"] = target_id
 	resolved["approachTargetCell"] = cell
 	resolved["approachDestination"] = plan["destination"] if plan["ok"] else Combat.INVALID_CELL
+	resolved["approachAttackPosition"] = stop
 	resolved["approachPath"] = plan["movementPath"]
 	resolved["approachWillExecute"] = plan["willExecute"]
 	resolved["approachFallbackDefend"] = plan["fallbackDefend"]
@@ -774,7 +847,7 @@ static func approach_target_ids(
 		return Combat.valid_target_ids(state if staged.is_empty() else staged, action_id)
 	var result: Array[String] = []
 	var actor_id := Combat.current_unit_id(state)
-	var field := _navigation_field(state, actor_id)
+	var field := movement_field(state, actor_id)
 	for raw_target_id in Combat.eligible_target_ids(state, action_id):
 		var target_id := str(raw_target_id)
 		if not _approach_plan_with_field(
@@ -797,7 +870,7 @@ static func approach_plan(
 	var actor_id := Combat.current_unit_id(state)
 	return _approach_plan_with_field(
 		state, action_id, target_id, preferred_destination,
-		_navigation_field(state, actor_id),
+		movement_field(state, actor_id),
 	)
 
 
@@ -834,6 +907,7 @@ static func approach_target_cells(
 		if not raw_origin is Vector2i:
 			continue
 		var origin := raw_origin as Vector2i
+		var staged := _state_at_destination(state, actor_id, origin)
 		var min_x := maxi(0, origin.x - action_range)
 		var max_x := mini(width - 1, origin.x + action_range)
 		var min_y := maxi(0, origin.y - action_range)
@@ -843,9 +917,9 @@ static func approach_target_cells(
 				var target_cell := Vector2i(x, y)
 				if (
 					not eligible_lookup.has(target_cell)
+					or reachable_lookup.has(target_cell)
 					or Terrain.action_distance(state, origin, target_cell) > action_range
-					or not Combat.Area.aim_is_visible(state, action, origin, target_cell)
-					or (action.get("areaShape") == "line" and origin == target_cell)
+					or not Combat.can_target_cell(staged, action_id, target_cell)
 				):
 					continue
 				reachable_lookup[target_cell] = true
@@ -917,17 +991,20 @@ static func _approach_plan_to_cell_with_field(
 	var action := Combat.command_definition(state, action_id)
 	var action_range := maxi(0, int(action.get("range", 0)))
 	var costs: Dictionary = field.get("costs", {})
+	var manual_destination := preferred_destination != Combat.INVALID_CELL and (fixed_destination or preferred_destination != origin)
+	var candidates := [preferred_destination] if manual_destination else costs.keys()
 	var best_cell := Combat.INVALID_CELL
 	var best_path: Array[Vector2i] = []
-	var best_cost := 2147483647
-	var best_fall := 2147483647
-	for raw_cell in costs:
-		if not raw_cell is Vector2i:
+	var best_cost := INF
+	var best_score := INF
+	var best_terrain_cost := 2147483647
+	for raw_cell in candidates:
+		if not raw_cell is Vector2i or not costs.has(raw_cell):
 			continue
 		var cell := raw_cell as Vector2i
 		if (
 			(not target_id.is_empty() and target_id != actor_id and cell == target_cell)
-			or Terrain.action_distance(state, cell, target_cell) > action_range
+			or Terrain.command_distance(state, action, cell, target_cell) > action_range
 			or not Combat.Area.aim_is_visible(state, action, cell, target_cell)
 			or (action.get("areaShape") == "line" and cell == target_cell)
 		):
@@ -935,64 +1012,40 @@ static func _approach_plan_to_cell_with_field(
 		var path := _path_from_field(origin, cell, field)
 		if path.is_empty():
 			continue
-		var cost := int(costs.get(cell, 0))
-		var fall := Terrain.path_fall_damage(state, path)
-		var better := (
-			cost < best_cost
-			or (cost == best_cost and fall < best_fall)
-			or (
-				cost == best_cost
-				and fall == best_fall
-				and (best_cell == Combat.INVALID_CELL or cell_key(cell) < cell_key(best_cell))
-			)
-		)
-		if better:
-			best_cell = cell
-			best_path = path
-			best_cost = cost
-			best_fall = fall
+		var cost := float(costs[cell])
+		var terrain_cost := int(field.get("danger", {}).get(cell, 0)) + Terrain.path_fall_damage(state, path)
+		var score := cost + terrain_cost
+		if is_equal_approx(score, best_score):
+			if terrain_cost >= best_terrain_cost:
+				continue
+		elif score > best_score:
+			continue
+		var staged := state if cell == origin else _state_at_destination(state, actor_id, cell)
+		var legal := Combat.can_target_cell(staged, action_id, target_cell) if target_id.is_empty() else target_id in Combat.valid_target_ids(staged, action_id)
+		if not legal:
+			continue
+		best_cell = cell
+		best_path = path
+		best_cost = cost
+		best_score = score
+		best_terrain_cost = terrain_cost
+		if cell == origin:
+			break
 	if best_cell == Combat.INVALID_CELL or best_path.is_empty():
-		return {}
-	var move_range := maxi(0, int(actor.get("moveRange", 0)))
-	var manual_destination := (
-		preferred_destination != Combat.INVALID_CELL
-		and (fixed_destination or preferred_destination != origin)
-	)
-	var destination := best_cell
-	var planned_path := best_path.duplicate()
-	var will_execute := best_cost <= move_range
-	if manual_destination:
-		var manual_path := movement_path(state, actor_id, preferred_destination)
-		if manual_path.is_empty():
-			return {}
-		destination = preferred_destination
-		planned_path = manual_path
-		var staged := stage_move(state, destination)
-		will_execute = not staged.is_empty() and (
-			target_cell in Combat.valid_target_cells(staged, action_id)
-			if target_id.is_empty()
-			else target_id in Combat.valid_target_ids(staged, action_id)
-		)
-	elif not will_execute:
-		var previous: Dictionary = field.previous
-		while int(costs[destination]) > move_range:
-			destination = previous[destination]
-		planned_path = _path_from_field(origin, destination, field)
-	if not will_execute and _defend_action_id(state, actor_id).is_empty():
 		return {}
 	return {
 		"ok": true,
 		"actorId": actor_id,
 		"targetId": target_id,
 		"requestedActionId": action_id,
-		"destination": destination,
+		"destination": best_cell,
 		"attackPosition": best_cell,
-		"movementPath": planned_path,
-		"willExecute": will_execute,
-		"fallbackDefend": not will_execute,
+		"movementPath": best_path,
+		"willExecute": true,
+		"fallbackDefend": false,
 		"manualDestination": manual_destination,
 		"fullDistance": best_cost,
-		"moveRange": move_range,
+		"moveRange": actor.get("moveRange", 0),
 	}
 
 
@@ -1005,7 +1058,7 @@ static func approach_command_preview(
 	lift_choice: String = "throw",
 ) -> Dictionary:
 	var cell: Vector2i = Combat.unit_definition(state, target_id).get("cell", Combat.INVALID_CELL)
-	var plan := action_plan(state, action_id, cell, preferred_destination, secondary_cell, lift_choice)
+	var plan := action_plan(state, action_id, cell, preferred_destination, secondary_cell, lift_choice, {}, target_id)
 	var resolved: Dictionary = plan.get("resolved", {})
 	return resolved if not resolved.is_empty() else {"ok": false, "error": plan.get("reason", ""), "summary": plan.get("reason", "")}
 
@@ -1019,15 +1072,6 @@ static func approach_cell_command_preview(
 	var plan := action_plan(state, action_id, target_cell, preferred_destination)
 	var resolved: Dictionary = plan.get("resolved", {})
 	return resolved if not resolved.is_empty() else {"ok": false, "error": plan.get("reason", ""), "summary": plan.get("reason", "")}
-
-
-static func _defend_action_id(state: Dictionary, actor_id: String) -> String:
-	var actor := Combat.unit_definition(state, actor_id)
-	for raw_action_id in actor.get("actions", []):
-		var candidate := str(raw_action_id)
-		if str(Combat.command_definition(state, candidate).get("effect", "")) == "defend":
-			return candidate
-	return ""
 
 
 ## Target lookup includes eligible fallen units for revival, while navigation
@@ -1104,6 +1148,10 @@ static func _neighbors(cell: Vector2i) -> Array[Vector2i]:
 		cell + Vector2i.RIGHT,
 		cell + Vector2i.UP,
 		cell + Vector2i.DOWN,
+		cell + Vector2i(-1, -1),
+		cell + Vector2i(1, -1),
+		cell + Vector2i(-1, 1),
+		cell + Vector2i(1, 1),
 	]
 
 

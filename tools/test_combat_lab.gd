@@ -432,24 +432,22 @@ func _run_and_quit() -> void:
 		hud.call("_preview_target_at", world.call("screen_position_for_cell", Vector2i(6, 2)))
 		await process_frame
 		preview = lab.find_child("CombatPreview", true, false) as RichTextLabel
-		var stop_label := lab.find_child("CombatApproachStopLabel", true, false) as Label3D
-		var approach_preview := hud.get("_current_preview") as Dictionary
+		var plan := hud.get("_action_plan") as Dictionary
 		var untouched_state := hud.call("state_snapshot") as Dictionary
 		if (
-			str(approach_preview.get("actionId", "")) != "defend"
-			or not bool(approach_preview.get("approachFallbackDefend", false))
-			or approach_preview.get("approachDestination", Combat.INVALID_CELL) != Vector2i(2, 2)
+			plan.get("ok", true)
+			or not plan.get("resolved", {}).is_empty()
+			or plan.get("occupantId", "") != "wisp"
 		):
-			errors.append("far target hover did not plan the visible movement + Defend fallback")
+			errors.append("far target hover failed to produce a rejected plan for the picked enemy")
 		if (
 			preview == null
-			or "Остановка: C3" not in preview.text
-			or "ЗАЩИТА" not in preview.text
-			or "не расходует ресурсы" not in preview.text
+			or "нет доступной позиции" not in preview.text
 		):
-			errors.append("far target preview does not plainly explain stop cell and Defend fallback")
-		if stop_label == null or "ЗАЩИТА" not in stop_label.text or "C3" not in stop_label.text:
-			errors.append("3D field does not mark the exact fallback stop cell with a shield state")
+			errors.append("far target preview did not explain why MOVE is insufficient")
+		world.choose_cell_at(world.screen_position_for_cell(Vector2i(6, 2)))
+		if hud.call("state_snapshot") != untouched_state:
+			errors.append("clicking a rejected target spent the turn")
 		if (
 			Combat.unit_definition(untouched_state, "mira").get("cell", Combat.INVALID_CELL)
 			!= Vector2i(0, 2)

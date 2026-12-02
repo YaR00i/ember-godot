@@ -157,9 +157,12 @@ func _runtime() -> void:
 	_check(ai.get("ok", false) and ai.actorId == b, "aliased enemy instance AI failed")
 	for id in fresh.units: fresh.units[id].nextAt = 0.0 if id == "mira" else 1000.0
 	fresh.units.mira.actions = ["strike", "defend"]
+	# All instances must be within one turn for this identity check.
+	fresh.units.mira.moveRange = int(fresh.grid.width) + int(fresh.grid.height)
 	for row in rows:
 		_check(row.id in Combat.eligible_target_ids(fresh, "strike"), "instance absent from target list")
-		_check(Grid.action_plan(fresh, "strike", fresh.units[row.id].cell).ok, "instance approach target failed")
+		var plan := Grid.action_plan(fresh, "strike", fresh.units[row.id].cell)
+		_check(plan.ok and plan.occupantId == row.id and plan.resolved.targetId == row.id, "instance approach target failed for " + row.id)
 	# Every defeated instance gets its own roll/context and tag counter.
 	for row in rows: fresh.units[row.id].hp = 0
 	var report := Result.build(_encounter, fresh, "victory")

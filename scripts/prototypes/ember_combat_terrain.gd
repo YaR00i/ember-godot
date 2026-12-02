@@ -30,6 +30,22 @@ static func world_edge_blocked(state: Dictionary, from_cell: Vector2i, to_cell: 
 		or edges.has(world_edge_key(from_cell, cross_z)) or edges.has(world_edge_key(cross_z, to_cell))
 
 
+static func diagonal_flanks(from_cell: Vector2i, to_cell: Vector2i) -> Array[Vector2i]:
+	var offset := (to_cell - from_cell).abs()
+	if offset != Vector2i.ONE:
+		return []
+	return [Vector2i(to_cell.x, from_cell.y), Vector2i(from_cell.x, to_cell.y)]
+
+
+static func open_corner(state: Dictionary, from_cell: Vector2i, to_cell: Vector2i) -> bool:
+	if world_edge_blocked(state, from_cell, to_cell):
+		return false
+	for flank in diagonal_flanks(from_cell, to_cell):
+		if cell_definition(state, flank).get("blocked", true):
+			return false
+	return true
+
+
 static func cell_definition(state: Dictionary, cell: Vector2i) -> Dictionary:
 	var definition := (((state.get("grid", {}) as Dictionary).get("cells", {}) as Dictionary).get(
 		cell_key(cell), {}
@@ -57,7 +73,16 @@ static func can_step(
 ) -> bool:
 	## Going up is limited by the unit's Jump. A downward step remains legal so
 	## the same path can preview a fall instead of silently making cliffs walls.
-	return not world_edge_blocked(state, from_cell, to_cell) and (
+	if not open_corner(state, from_cell, to_cell):
+		return false
+	for flank in diagonal_flanks(from_cell, to_cell):
+		if not _can_ascend(state, from_cell, flank, jump_height) or not _can_ascend(state, flank, to_cell, jump_height):
+			return false
+	return _can_ascend(state, from_cell, to_cell, jump_height)
+
+
+static func _can_ascend(state: Dictionary, from_cell: Vector2i, to_cell: Vector2i, jump_height: int) -> bool:
+	return (
 		elevation(state, to_cell) - elevation(state, from_cell) <= maxi(0, jump_height)
 		or state.get("fieldGeometry", {}).get("walkEdges", {}).has(world_edge_key(from_cell, to_cell))
 	)
@@ -66,7 +91,12 @@ static func can_step(
 static func can_force_move(state: Dictionary, from_cell: Vector2i, to_cell: Vector2i) -> bool:
 	## Pushes and throws can cross a ledge downward, but never shove a target up a
 	## vertical wall. Occupancy and map bounds stay with the grid owner.
-	return not world_edge_blocked(state, from_cell, to_cell) and elevation(state, to_cell) <= elevation(state, from_cell)
+	if not open_corner(state, from_cell, to_cell) or elevation(state, to_cell) > elevation(state, from_cell):
+		return false
+	for flank in diagonal_flanks(from_cell, to_cell):
+		if elevation(state, flank) > elevation(state, from_cell):
+			return false
+	return true
 
 
 static func is_ice(state: Dictionary, cell: Vector2i) -> bool:
@@ -84,6 +114,8 @@ static func ice_run(
 		var next := cell + direction
 		if not bounds.has_point(next) or not available.call(next) \
 				or cell_definition(state, next).get("blocked", true) or not can_force_move(state, cell, next):
+			break
+		if diagonal_flanks(cell, next).any(func(flank: Vector2i) -> bool: return not available.call(flank)):
 			break
 		path.append(next)
 		cell = next
@@ -128,10 +160,20 @@ static func action_distance(state: Dictionary, from_cell: Vector2i, to_cell: Vec
 	return planar + maxi(0, absi(elevation(state, from_cell) - elevation(state, to_cell)) - 1)
 
 
+static func command_distance(state: Dictionary, action: Dictionary, from_cell: Vector2i, to_cell: Vector2i) -> int:
+	# The ordinary strike reaches eight adjacent cells. Authored areas, throws,
+	# directional mechanics and longer ranged commands retain their own metric.
+	if action.get("id") in ["strike", "enemy_strike"] and (from_cell - to_cell).abs() == Vector2i.ONE:
+		return action_distance(state, from_cell, to_cell) - 1
+	return action_distance(state, from_cell, to_cell)
+
+
 static func has_line_of_sight(state: Dictionary, from_cell: Vector2i, to_cell: Vector2i) -> bool:
 	if from_cell == to_cell:
 		return true
 	var cells := line_cells(from_cell, to_cell)
+	if cells.size() == 2 and not open_corner(state, from_cell, to_cell):
+		return false
 	if not state.get("fieldGeometry", {}).get("edges", {}).is_empty():
 		for index in range(1, cells.size()):
 			if world_edge_blocked(state, cells[index - 1], cells[index]):

@@ -1582,7 +1582,7 @@ func _ensure_selection() -> void:
 		_selected_action in actions
 		or _selected_action in item_commands
 	)
-	if not command_owned or not _action_has_valid_target(_selected_action):
+	if not command_owned:
 		_clear_selected_action_state()
 		return
 	var selected_definition := Combat.command_definition(selection_state, _selected_action)
@@ -1632,34 +1632,49 @@ func _refresh_timeline() -> void:
 		var unit := Combat.unit_definition(_state, unit_id)
 		var intent: Dictionary = pending.get(unit_id, {})
 		pending.erase(unit_id)
-		var badge := PanelContainer.new()
+		var badge := Button.new()
 		badge.custom_minimum_size = Vector2(0, 42)
 		badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		badge.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		var team_color := _unit_color(unit)
 		var has_threat := not intent.is_empty()
 		var border := Color("ffac87") if has_threat else team_color if index == 0 else team_color.darkened(0.25)
 		badge.add_theme_stylebox_override(
-			"panel",
+			"normal",
 			_panel_style(team_color.darkened(0.72), border),
 		)
-		var label := Label.new()
-		label.text = "%d · %s" % [index + 1, str(unit.get("name", "?"))]
-		label.clip_text = true
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.tooltip_text = "%s · speed %d · t %.1f" % [
+		badge.add_theme_stylebox_override("hover", _panel_style(team_color.darkened(0.55), border.lightened(0.3)))
+		badge.text = "%d · %s" % [index + 1, str(unit.get("name", "?"))]
+		badge.tooltip_text = "%s · speed %d · t %.1f" % [
 			str(unit.get("name", "?")), int(unit.get("speed", 0)), float(entry.get("at", 0.0)),
 		]
 		if has_threat:
 			badge.name = "CombatTimelineThreat_" + unit_id
 			var detail := str(intent.get("hint", ""))
 			var name := str(intent.get("name", ""))
-			label.text = "%d · %s" % [index + 1, name] if intent.has("preparedAction") else "! " + label.text
-			label.tooltip_text = "%s · %s" % [unit.get("name", "?"), name] + ("\n" + detail if not detail.is_empty() else "")
-			badge.tooltip_text = label.tooltip_text
-		badge.add_child(label)
+			badge.text = "%d · %s" % [index + 1, name] if intent.has("preparedAction") else "! " + badge.text
+			badge.tooltip_text = "%s · %s" % [unit.get("name", "?"), name] + ("\n" + detail if not detail.is_empty() else "")
+		badge.focus_mode = Control.FOCUS_ALL if _targets_unit() else Control.FOCUS_NONE
+		badge.mouse_entered.connect(_timeline_target.bind(unit_id, false))
+		badge.focus_entered.connect(_timeline_target.bind(unit_id, false))
+		badge.pressed.connect(_timeline_target.bind(unit_id, true))
 		_timeline_row.add_child(badge)
+
+
+func _targets_unit() -> bool:
+	if not _radial_targeting or _move_mode or _selected_action.is_empty() or not _lifted_target_id.is_empty():
+		return false
+	var target := str(Combat.command_definition(_state, _selected_action).get("target", ""))
+	return target not in ["", "self", "cell"]
+
+
+func _timeline_target(unit_id: String, confirm: bool) -> void:
+	if not _targets_unit():
+		return
+	var cell: Vector2i = Combat.unit_definition(_selection_state(), unit_id).get("cell", Combat.INVALID_CELL)
+	_on_grid_cell_hovered(cell, unit_id)
+	if confirm:
+		_on_grid_cell_chosen(cell, unit_id)
 
 
 func _refresh_field() -> void:
@@ -1792,7 +1807,7 @@ func _public_field_preview(field_action: String) -> Dictionary:
 	if _manual_move_selected and not _deployment_active:
 		var movement_field: Dictionary = _plan_context("__move").movementField
 		var path := Grid.movement_path(_state, Combat.current_unit_id(_state), _pending_cell, movement_field)
-		if Terrain.path_slides(_state, path):
+		if path.size() > 1:
 			result["stagedMovementPath"] = path
 	if not field_action.is_empty():
 		var context := _plan_context(field_action)
@@ -1814,6 +1829,7 @@ func _public_field_preview(field_action: String) -> Dictionary:
 	]:
 		if _current_preview.has(key):
 			result[key] = _current_preview[key]
+	result["pickUnits"] = _targets_unit()
 	var action := Combat.command_definition(_selection_state(), field_action)
 	if str(action.get("target", "")) == "cell":
 		result["validTargetCells"] = _action_target_cells(field_action)
@@ -1844,6 +1860,12 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 		if raw_cell is Vector2i:
 			labels.append(Grid.cell_label(raw_cell))
 	var route_copy := "Маршрут: %s" % " → ".join(labels) if labels.size() > 1 else "Без перемещения"
+	var costs := "Движение %.2f / %d" % [float(_action_plan.get("movementCost", 0.0)), int(_action_plan.get("moveBudget", 0))]
+	var mp := int(_action_plan.get("mpCost", 0))
+	if mp > 0:
+		costs += " · %d MP" % mp
+	if int(_action_plan.get("itemCost", 0)) > 0:
+		costs += " · 1 предмет"
 	if bool(preview.get("approachFallbackDefend", false)):
 		return "%s\nОстановка: %s · ◆ ЗАЩИТА\nВыбранная команда не достанет цель и не расходует ресурсы." % [
 			route_copy, Grid.cell_label(destination),
@@ -1851,10 +1873,10 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 	var requested_action := str(preview.get("requestedActionId", preview.get("actionId", "")))
 	if requested_action == "__move":
 		var ice_copy := " · скольжение по льду" if Terrain.path_slides(_state, preview.get("approachPath", [])) else ""
-		return "%s\nОстановка: %s%s" % [route_copy, Grid.cell_label(destination), ice_copy]
+		return "%s\nОстановка: %s%s\n%s" % [route_copy, Grid.cell_label(destination), ice_copy, costs]
 	var action_name := str(Combat.command_definition(_state, requested_action).get("name", requested_action))
-	return "%s\nОстановка: %s · затем %s" % [
-		route_copy, Grid.cell_label(destination), action_name,
+	return "%s\nОстановка: %s · затем %s\n%s" % [
+		route_copy, Grid.cell_label(destination), action_name, costs,
 	]
 
 
@@ -1880,10 +1902,8 @@ func _inspect_unit_at(screen_position: Vector2) -> void:
 	if _external_3d_world == null:
 		_set_inspected_enemy("")
 		return
-	var cell := _external_3d_world.call("pick_cell_at", screen_position) as Vector2i
-	var unit_id := ""
-	if Grid.is_inside(_state, cell):
-		unit_id = str(_external_3d_world.call("projected_occupant_at", cell))
+	var pick: Dictionary = _external_3d_world.call("target_at", screen_position, true)
+	var unit_id := str(pick.get("unitId", ""))
 	var unit := Combat.unit_definition(_state, unit_id)
 	if unit.is_empty() or str(unit.get("team", "")) != "enemy":
 		unit_id = ""
@@ -1932,14 +1952,14 @@ func _rebuild_action_plan() -> void:
 		}
 	_action_plan = Grid.action_plan(
 		_state, _selected_action, cell, destination, _selected_secondary_cell,
-		"hold" if _lift_choice.is_empty() else _lift_choice, context,
+		"hold" if _lift_choice.is_empty() else _lift_choice, context, _selected_target,
 	)
 	_current_preview = _action_plan.get("resolved", {})
 	if _current_preview.is_empty():
 		_current_preview = {"ok": false, "error": _action_plan.get("reason", ""), "summary": _action_plan.get("reason", "")}
 
 
-func _on_grid_cell_hovered(cell: Vector2i) -> void:
+func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 	if _staff_action_playing:
 		return
 	if _deployment_editing:
@@ -1949,7 +1969,12 @@ func _on_grid_cell_hovered(cell: Vector2i) -> void:
 		return
 	if _deployment_active:
 		return
-	if _canceling_lift or not _radial_targeting or (not _move_mode and _selected_action.is_empty()) or cell == _hover_cell:
+	if _canceling_lift or not _radial_targeting or (not _move_mode and _selected_action.is_empty()):
+		return
+	var occupant := ""
+	if _targets_unit():
+		occupant = unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+	if cell == _hover_cell and occupant == _selected_target:
 		return
 	_hover_cell = cell
 	if _move_mode:
@@ -1963,7 +1988,7 @@ func _on_grid_cell_hovered(cell: Vector2i) -> void:
 		_selected_secondary_cell = cell
 	else:
 		_selected_target_cell = cell
-		_selected_target = Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+		_selected_target = occupant
 	_rebuild_action_plan()
 	_preview_label.text = Combat.describe_intent(_state, _selected_action, _selected_target,
 		_action_plan.get("destination", _pending_cell), _selection_state(), _selected_target_cell, _current_preview)
@@ -2332,7 +2357,7 @@ func _refresh_commands() -> void:
 		button.expand_icon = true
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.custom_minimum_size = Vector2(0, 54)
-		button.disabled = not _action_has_valid_target(action_id)
+		button.disabled = not _can_open_action_targeting(action_id)
 		button.modulate = _action_color(action)
 		button.pressed.connect(_select_action.bind(action_id))
 		button.mouse_entered.connect(_focus_and_browse_entry.bind(button, {"id": action_id}))
@@ -2524,7 +2549,7 @@ func _refresh_radial_actions() -> void:
 		button.add_theme_stylebox_override("hover", _panel_style(Color(entry_color.darkened(0.68), 0.98), entry_color))
 		button.add_theme_stylebox_override("pressed", _panel_style(Color(entry_color.darkened(0.58), 1.0), entry_color.lightened(0.18)))
 		if not entry_id.begins_with("__"):
-			button.disabled = not _action_has_valid_target(entry_id)
+			button.disabled = not _can_open_action_targeting(entry_id)
 		button.pressed.connect(_activate_radial_entry.bind(entry))
 		button.mouse_entered.connect(_focus_and_browse_entry.bind(button, entry))
 		button.focus_entered.connect(_browse_radial_entry.bind(entry))
@@ -2576,7 +2601,7 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 		button.text = "%s   %s" % [str(entry.get("shortcut", "")), str(entry.get("label", entry_id))]
 		if not availability.is_empty():
 			button.text += "\n%s" % availability
-		button.disabled = not availability.is_empty()
+		button.disabled = not _can_open_action_targeting(entry_id)
 		button.tooltip_text = str(action.get("conditionsRu", availability))
 		var entry_color := _radial_entry_color(entry_id)
 		button.add_theme_color_override("font_color", COLOR_TEXT)
@@ -3060,10 +3085,6 @@ func _select_action(action_id: String) -> void:
 		if str(action.get("target", "")) == "self"
 		else ""
 	)
-	if not _action_has_valid_target(action_id):
-		_clear_selected_action_state()
-		_refresh()
-		return
 	_radial_targeting = str(action.get("target", "")) != "self"
 	_refresh()
 	if (
@@ -3113,6 +3134,9 @@ func _confirm_action() -> void:
 	if _external_3d_world != null:
 		_external_3d_world.call("finish_lift_presentation")
 	if not bool(_current_preview.get("ok", false)) or Combat.outcome(_state) != "active":
+		return
+	if _current_preview.has("stateHash") and _current_preview.stateHash != hash(_state):
+		_refresh()
 		return
 	var resolved := _current_preview
 	var committed := Combat.commit(_state, resolved)
@@ -3208,6 +3232,15 @@ func _action_has_valid_target(action_id: String) -> bool:
 	if str(action.get("target", "")) == "cell":
 		return not _action_target_cells(action_id).is_empty()
 	return not _action_target_ids(action_id).is_empty()
+
+
+func _can_open_action_targeting(action_id: String) -> bool:
+	if _action_has_valid_target(action_id):
+		return true
+	if not Grid.supports_auto_approach(_state, action_id):
+		return false
+	var context := _plan_context(action_id)
+	return not context.get("eligibleIds", []).is_empty() or not context.get("eligibleCells", []).is_empty()
 
 
 func _lift_input_busy() -> bool:
@@ -3486,7 +3519,10 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 			_confirm_action()
 		return
 	var occupant := Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+	if _targets_unit() and not unit_id.is_empty() and Combat.unit_definition(_selection_state(), unit_id).get("cell") == cell:
+		occupant = unit_id
 	if not occupant.is_empty():
+		_on_grid_cell_hovered(cell, occupant)
 		_select_target(occupant)
 
 
@@ -3577,7 +3613,7 @@ func _describe_enemy_decision(actor: Dictionary, decision: Dictionary) -> String
 				var score := "%d баллов" % option.score
 				if option.movementCost > 0:
 					var destination: Vector2i = option.destination
-					score += ", шагов: %d, до клетки %d,%d" % [option.movementCost, destination.x + 1, destination.y + 1]
+					score += ", движение: %.2f, до клетки %d,%d" % [option.movementCost, destination.x + 1, destination.y + 1]
 				if option.reactionPreferred: score += ", стихийная реакция"
 				if option.friendlyRisk > 0: score += ", риск для своих: %d" % option.friendlyRisk
 				if decision.get("allyChainAvailable", false):
