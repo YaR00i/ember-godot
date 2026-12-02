@@ -108,7 +108,7 @@ static func set_hostile_status(
 	var resistance := int(
 		(target.get("statusResistances", {}) as Dictionary).get(status_id, 0)
 	)
-	var applied_duration := maxi(0, duration_for(status_id, duration) - resistance)
+	var applied_duration := adjusted_duration(target, status_id, duration)
 	if applied_duration <= 0:
 		(resolved.get("notes", []) as Array).append(
 			"Устойчивость цели блокирует эффект %s." % display_name(status_id)
@@ -122,6 +122,10 @@ static func set_hostile_status(
 			]
 		)
 	return bool(resolved.get("ok", true))
+
+
+static func adjusted_duration(target: Dictionary, status_id: String, duration: int) -> int:
+	return maxi(0, duration_for(status_id, duration) - int(target.get("statusResistances", {}).get(status_id, 0)))
 
 
 static func remove_status(resolved: Dictionary, unit_id: String, status_id: String, cancel_pending := false) -> void:

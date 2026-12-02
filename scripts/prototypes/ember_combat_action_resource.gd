@@ -25,6 +25,7 @@ const SCALING_LABELS := ["Без характеристики", "Сила", "М�
 const MENU_GROUP_IDS := ["basic", "skill", "magic"]
 const MENU_GROUP_LABELS := ["Основное", "Умение", "Магия"]
 const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
+const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
 
 @export_group("Действие")
 @export var action_id := ""
@@ -35,6 +36,8 @@ const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditi
 
 @export_group("Правила")
 @export_enum("Физический", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля") var element: int = Element.PHYSICAL
+## Impact is independent of the damage element. Empty means no elemental impact.
+@export_flags("По базовому действию", "Намокание", "Тушение", "Охлаждение", "Проводимость", "Нагрев", "Воспламенение") var elemental_impacts := 1
 @export_enum("Враг", "Союзник", "На себя", "Любой боец", "Клетка") var target: int = Target.ENEMY
 @export_enum("Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов", "Заморозить поверхность") var effect: int = Effect.DAMAGE
 @export_range(0, 999, 1) var power := 0
@@ -138,6 +141,7 @@ func to_definition() -> Dictionary:
 		"id": action_id.strip_edges(),
 		"name": display_name.strip_edges(),
 		"element": element_id(),
+		"elementalImpacts": elemental_impacts,
 		"target": target_id(),
 		"effect": effect_id(),
 		"power": power,
@@ -216,17 +220,23 @@ func validation_errors() -> Array[String]:
 	}.get(effect, -1))
 	if expected_element >= 0 and element != expected_element:
 		errors.append("Стихия не соответствует выбранному эффекту.")
+	var preset := EffectRules.Impact.PRESET
+	if elemental_impacts < 0 or elemental_impacts > EffectRules.ALL_IMPACTS or ((elemental_impacts & preset) != 0 and elemental_impacts != preset):
+		errors.append("Выбери свойства воздействия вручную или оставь базовый вариант.")
+	var impacts := EffectRules.impacts({"elementalImpacts": elemental_impacts, "effect": effect_id()})
+	if (impacts & EffectRules.Impact.CONDUCT) and power == 0:
+		errors.append("Для проводимости нужна сила прямого урона.")
 	var custom_area := area_shape != AreaShape.LEGACY
 	if area_shape < 0 or area_shape > AreaShape.RADIUS or area_anchor < 0 or area_anchor > AreaAnchor.ACTOR \
 		or area_walls < 0 or area_walls > AreaWalls.BREAK or area_teams < 0 or area_teams > AreaTeams.ALLIES:
 		errors.append("Выберите допустимые форму, привязку, правило стен и стороны зоны.")
-	var ground_spark := effect == Effect.SPARK and target == Target.CELL and not custom_area
+	var ground_spark := (impacts & EffectRules.Impact.CONDUCT) != 0 and target == Target.CELL and not custom_area
 	var expected_target: int = int({
 		Effect.GUARD: Target.ALLY,
 		Effect.DEFEND: Target.SELF,
 		Effect.LIFT_THROW: Target.UNIT,
 		Effect.FREEZE_SURFACE: Target.CELL,
-	}.get(effect, -1 if ground_spark or effect == Effect.EFFECT_CHAIN or (custom_area and effect == Effect.DAMAGE) else Target.ENEMY))
+	}.get(effect, -1 if ground_spark or effect == Effect.EFFECT_CHAIN or (effect == Effect.DAMAGE and (custom_area or impacts != 0)) else Target.ENEMY))
 	if expected_target >= 0 and target != expected_target:
 		errors.append("Тип цели не соответствует выбранному эффекту.")
 	if effect == Effect.LIFT_THROW:
@@ -238,7 +248,7 @@ func validation_errors() -> Array[String]:
 		errors.append("Дальность броска и вес используются только эффектом Подъём и бросок.")
 	if effect not in [Effect.GUST, Effect.KINDLE, Effect.STEAM_BREACH] and force != 0:
 		errors.append("Сила отбрасывания используется только Порывом, Угольком и Паровым пробоем.")
-	if effect == Effect.EFFECT_CHAIN and effect_steps.is_empty():
+	if effect == Effect.EFFECT_CHAIN and effect_steps.is_empty() and impacts == 0:
 		errors.append("Для цепочки добавьте хотя бы один эффект из библиотеки.")
 	if windup < 0 or windup > 999:
 		errors.append("Подготовка должна быть от 0 до 999.")
@@ -269,11 +279,11 @@ func validation_errors() -> Array[String]:
 	if effect == Effect.FREEZE_SURFACE and power != 0:
 		errors.append("Заморозка поверхности не наносит прямой урон.")
 	if target == Target.CELL and not ground_spark and effect != Effect.FREEZE_SURFACE:
-		if effect_steps.is_empty() and not custom_area:
+		if effect_steps.is_empty() and not custom_area and impacts == 0:
 			errors.append("Действию по клетке нужен эффект из библиотеки.")
 		if power != 0 and not custom_area:
 			errors.append("Прямой урон по клетке пока не поддерживается; используйте шаг эффекта.")
-	if custom_area and power == 0 and effect_steps.is_empty() and area_walls != AreaWalls.BREAK:
+	if custom_area and power == 0 and effect_steps.is_empty() and area_walls != AreaWalls.BREAK and impacts == 0:
 		errors.append("У зоны должно быть действие: урон, шаг из библиотеки или пробой стены.")
 	var is_duo := effect in [Effect.DUO_PULSE, Effect.STEAM_BREACH]
 	if is_duo:
@@ -301,7 +311,7 @@ func content_signature() -> String:
 		step_signatures.append(str(step.call("content_signature")) if step != null else "null")
 	return "|".join([
 		action_id, display_name, hint, requirements_text, menu_group_id(),
-		element_id(), target_id(), effect_id(),
+		element_id(), target_id(), effect_id(), str(elemental_impacts),
 		str(power), str(mp_cost), str(accuracy_modifier), scaling_id(),
 		str(delay), str(range_cells), str(throw_range_cells),
 		str(max_lift_weight), str(force), partner_unit_id, str(partner_range_cells),
@@ -315,6 +325,12 @@ func content_signature() -> String:
 func behavior_summary() -> String:
 	var lines: Array[String] = ["%s · %s · %s. Стоимость %d MP, задержка %d, дальность %d." % [menu_group_label(), element_label(), target_label(), mp_cost, delay, range_cells],
 		"Базовое действие: %s." % effect_label()]
+	var impacts := PackedStringArray()
+	var labels := ["По базовому действию", "Намокание", "Тушение", "Охлаждение", "Проводимость", "Нагрев", "Воспламенение"]
+	for index in labels.size():
+		if elemental_impacts & (1 << index):
+			impacts.append(labels[index])
+	lines.append("Стихийное воздействие: %s." % (", ".join(impacts) if not impacts.is_empty() else "нет"))
 	if power > 0: lines.append("Сила %d, характеристика: %s. Попадание и итоговый урон рассчитывает бой." % [power, scaling_label()])
 	if windup > 0:
 		lines.append("Время подготовки %d · восстановление %d." % [windup, delay])

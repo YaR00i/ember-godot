@@ -10,6 +10,7 @@ hint = "Связанная лужа замерзает. Лёд прерывае�
 requirements_text = "Нужна видимая мокрая клетка в пределах 3 клеток."
 menu_group = 1
 element = 2
+elemental_impacts = 8
 target = 4
 effect = 12
 scaling = 0

@@ -116,6 +116,20 @@ func _authoring() -> void:
 	_session.set_value("effect_steps", _steps([_effect]))
 	_session.set_value("range_cells", 6)
 	_session.set_value("accuracy_modifier", 50)
+	_mount()
+	var heat := _form.find_child("DraftImpact_" + str(Rules.Impact.HEAT), true, false) as CheckBox
+	_check(heat != null, "elemental impact checkbox missing from the action form")
+	if heat != null:
+		heat.button_pressed = true
+		_check(_session.draft.elemental_impacts == Rules.Impact.HEAT, "explicit choice did not replace the legacy preset")
+		_form.call("_undo_draft")
+		_check(_session.draft.elemental_impacts == Rules.Impact.PRESET, "impact Undo failed")
+		_form.call("_redo_draft")
+		_check(_session.draft.elemental_impacts == Rules.Impact.HEAT, "impact Redo failed")
+		_check(_session.save(), "explicit elemental impact could not be saved")
+		_check(_session.open("action", {"path": Store.path_for("action", ID), "resource": null})
+			and Rules.has_impact(_session.draft.to_definition(), Rules.Impact.HEAT), "explicit elemental impact lost on reopen")
+		_session.set_value("elemental_impacts", Rules.Impact.PRESET)
 	_check(_session.save(), "action Save failed: " + _session.last_error)
 	_action = Store.Catalog.Actions.resource(ID)
 	_effect = _action.effect_steps[0]

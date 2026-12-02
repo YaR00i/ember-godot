@@ -10,6 +10,7 @@ hint = "Проводит разряд по мокрой поверхности �
 requirements_text = "Нужна видимая мокрая клетка или мокрый враг в пределах 3 клеток."
 menu_group = 1
 element = 3
+elemental_impacts = 16
 target = 4
 effect = 3
 power = 6

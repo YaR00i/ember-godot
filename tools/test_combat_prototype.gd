@@ -461,9 +461,8 @@ func _test_prepared_pair_and_cell(errors: Array[String]) -> void:
 	puddle.units.wisp.actions.append("chill")
 	puddle.units.wisp.mp = 5
 	var chill := Combat.action_definition("chill")
-	chill.merge({"id": "freeze_surface", "effect": "freeze_surface", "target": "cell", "surfaceTag": "wet",
-		"power": 0, "range": 3, "windup": 30}, true)
-	puddle["authoringActions"] = {"freeze_surface": chill}
+	chill.merge({"range": 3, "windup": 30}, true)
+	puddle["authoringActions"] = {"chill": chill}
 	puddle.grid.focus = {}
 	for x in [3, 4]:
 		var tile: Dictionary = puddle.grid.cells["%d:2" % x]
@@ -471,7 +470,7 @@ func _test_prepared_pair_and_cell(errors: Array[String]) -> void:
 	var mark := Grid.enemy_command(puddle)
 	var warned := Combat.commit(puddle, mark)
 	var finish := Combat.commit(warned, Grid.enemy_command(warned))
-	if mark.get("actionId") != "freeze_surface" or not mark.has("prepareCharge") \
+	if mark.get("actionId") != "chill" or mark.get("aimMode") != "cell" or not mark.has("prepareCharge") \
 			or not Combat.charge_cells(warned).has_all([Vector2i(3, 2), Vector2i(4, 2)]) \
 			or mark.get("cellChanges", {}) != {} or not "frozen" in finish.grid.cells["4:2"].tags:
 		errors.append("the enemy's prepared cell action did not mark and freeze linked water")

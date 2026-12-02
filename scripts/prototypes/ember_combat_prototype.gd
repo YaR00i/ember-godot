@@ -83,6 +83,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		var action := action_definition("chill").duplicate(true)
 		action.merge({"id": command_id, "name": "Заморозить поверхность", "target": "cell",
 			"effect": command_id, "power": 0, "surfaceTag": "wet", "baseActionId": "chill",
+			"elementalImpacts": EffectRules.Impact.CHILL,
 			"hint": "Связанный мокрый участок покроется льдом.",
 			"requirements": "Нужна видимая мокрая клетка в пределах досягаемости."}, true)
 		return action
@@ -94,6 +95,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		var action := action_definition("spark").duplicate(true)
 		action.merge({"id": command_id, "name": "Искра по поверхности", "target": "cell",
 			"surfaceTag": "wet", "baseActionId": "spark",
+			"elementalImpacts": EffectRules.Impact.CONDUCT,
 			"hint": "Пускает разряд по связанной воде. Он задевает всех бойцов в луже.",
 			"requirements": "Нужна видимая мокрая клетка в пределах досягаемости."}, true)
 		return action
@@ -106,6 +108,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		var action := action_definition(base_id).duplicate(true)
 		action.merge({"id": command_id, "name": "Нагреть поверхность" if ignite else "Потушить огонь",
 			"target": "cell", "effect": command_id, "power": 0,
+			"elementalImpacts": EffectRules.Impact.HEAT | EffectRules.Impact.IGNITE if ignite else EffectRules.Impact.QUENCH,
 			"surfaceTag": "dry_leaves" if ignite else "burning_leaves", "baseActionId": base_id,
 			"hint": "Превращает связанный лёд в проводящую лужу или поджигает сухие листья и масло." if ignite
 				else "Огонь погаснет, на клетке останется мокрая поверхность.",
@@ -287,9 +290,6 @@ static func command_ids_for_current_actor(state: Dictionary, include_items := tr
 		result.append(str(raw_id))
 	if not eligible_target_ids(state, "push_world_item").is_empty():
 		result.append("push_world_item")
-	for action_id in ["ignite_leaves", "quench_leaves", "freeze_surface", SURFACE_SPARK]:
-		if not eligible_target_cells(state, action_id).is_empty():
-			result.append(action_id)
 	if not eligible_target_cells(state, "break_barrier").is_empty():
 		result.append("break_barrier")
 	if include_items:
@@ -562,6 +562,12 @@ static func eligible_target_cells(state: Dictionary, action_id: String) -> Array
 	return _target_cells(state, action_id, false)
 
 
+static func aims_at_cells(action: Dictionary) -> bool:
+	var target := str(action.get("target", ""))
+	return target == "cell" or (target in ["enemy", "ally", "unit"] and EffectRules.impacts(action) != 0
+		and str(action.get("partnerId", "")).is_empty())
+
+
 static func _target_cells(
 	state: Dictionary, action_id: String, check_position: bool, candidates: Array[Vector2i] = [], paid := false,
 ) -> Array[Vector2i]:
@@ -574,7 +580,7 @@ static func _target_cells(
 	if (
 		actor.is_empty()
 		or action.is_empty()
-		or str(action.get("target", "")) != "cell"
+		or not aims_at_cells(action)
 		or not state.has("grid")
 		or (action_id == "break_barrier" and actor.get("team") != "hero")
 		or (not item_command and not synthetic_throw and not action.has("surfaceTag")
@@ -586,6 +592,8 @@ static func _target_cells(
 	):
 		return result
 	if not action_condition_reason(state, action_id).is_empty(): return result
+	if action.get("target") != "cell" and not ActionConditions.pair_reason(actor, {}, action.get("applicationConditions", {})).is_empty():
+		return result
 	var actor_cell: Vector2i = actor.get("cell", INVALID_CELL)
 	var grid: Dictionary = state.get("grid", {})
 	var width := int(grid.get("width", 0))
@@ -620,26 +628,31 @@ static func _cell_accepts_action(state: Dictionary, action: Dictionary, cell: Ve
 		var entry_definition := Terrain.cell_definition(state, cell)
 		if not entry_definition.get("tags", []).has("breakable_barrier") or state.get("fieldGeometry", {}).get("blocked", {}).has(cell):
 			return false
-	if action.get("effect", "") == "spark":
+	var hybrid: bool = action.get("target") != "cell"
+	var reaction := EffectRules.surface_reaction_kind(state, action, cell)
+	if hybrid:
+		return not reaction.is_empty() or _spark_uses_surface(state, action, cell)
+	var actor := unit_definition(state, current_unit_id(state))
+	var conducts := EffectRules.has_impact(action, EffectRules.Impact.CONDUCT) and _application_power(state, actor, action) > 0
+	if conducts and not _has_authored_area(action):
 		var target := unit_definition(state, _grid_occupant(state, cell))
 		var wet_surface := _spark_uses_surface(state, action, cell)
 		if action.get("id") == SURFACE_SPARK:
 			return wet_surface and not _grid_cell_definition(state, cell).get("blocked", true)
-		var wet_enemy: bool = int(target.get("hp", 0)) > 0 and target.get("team", "") == "enemy" \
+		var wet_enemy: bool = int(target.get("hp", 0)) > 0 and target.get("team", "") != actor.get("team", "") and not target.has("worldItemId") \
 			and not is_held(state, str(target.get("id", ""))) and _has_status(target, "wet")
 		return not _grid_cell_definition(state, cell).get("blocked", false) and (wet_surface or wet_enemy)
 	if _has_authored_area(action):
 		return not is_item_command(str(action.get("id", ""))) or action.get("areaWalls", "") == "break" \
 			or not _grid_cell_definition(state, cell).get("blocked", false)
 	if not action.has("surfaceTag"):
-		return _effect_steps_apply_to_cell(state, action, cell)
+		return not reaction.is_empty() or not EffectRules.surface_reaction_kind(state, action, cell, true).is_empty() or _effect_steps_apply_to_cell(state, action, cell)
 	var definition := Terrain.cell_definition(state, cell)
 	if definition.get("blocked", true):
 		return false
 	var tags: Array = definition.get("tags", [])
-	match str(action.get("effect", "")):
-		"ignite_leaves": return "frozen" in tags or "dry_leaves" in tags or "oil" in tags
-		"quench_leaves": return EffectRules.burning_surface(tags)
+	if EffectRules.impacts(action) != 0:
+		return not reaction.is_empty()
 	return action.surfaceTag in tags
 
 
@@ -764,11 +777,12 @@ static func preview(
 	var action := command_definition(state, action_id)
 	if state.get("charges", {}).get(actor_id, {}).has("preparedAction"):
 		return _invalid_preview("Сейчас срабатывает подготовленный приём.")
-	var cell_target := str(action.get("target", "")) == "cell"
+	var hybrid_ground: bool = target_id.is_empty() and target_cell != INVALID_CELL and action.get("target") != "cell" and aims_at_cells(action)
+	var cell_target: bool = str(action.get("target", "")) == "cell" or hybrid_ground
 	var cell_is_valid := cell_target and not _target_cells(state, action_id, true, [target_cell]).is_empty()
 	var resolved_target_id := target_id
 	if cell_target:
-		if action.has("surfaceTag") or _spark_uses_surface(state, action, target_cell):
+		if hybrid_ground or action.has("surfaceTag") or _spark_uses_surface(state, action, target_cell):
 			resolved_target_id = ""
 		elif cell_is_valid:
 			resolved_target_id = _grid_occupant(state, target_cell)
@@ -813,13 +827,16 @@ static func preview(
 			return _invalid_preview("Зона не достигает ни одной клетки.")
 	if int(action.get("windup", 0)) > 0:
 		var selection := {"targetId": "" if cell_target else target_id, "aim": aim,
-			"secondaryCell": secondary_cell, "liftChoice": lift_choice}
+			"secondaryCell": secondary_cell, "liftChoice": lift_choice, "aimMode": "cell" if cell_target else "unit"}
 		return _prepare_action(state, action, actor, selection, projection)
 	if not projection.is_empty():
 		var area_result := _apply_area(state, action, actor, aim, projection)
 		if not cell_target: area_result["targetId"] = target_id
+		area_result["aimMode"] = "cell" if cell_target else "unit"
 		return area_result
-	return _preview_application(state, action, actor, target, target_cell, secondary_cell, lift_choice)
+	var resolved := _preview_application(state, action, actor, target, target_cell if cell_target else INVALID_CELL, secondary_cell, lift_choice)
+	resolved["aimMode"] = "cell" if cell_target else "unit"
+	return resolved
 
 
 static func _has_authored_area(action: Dictionary) -> bool:
@@ -845,6 +862,7 @@ static func _prepare_action(
 		result.areaCells = _prepared_direct_cells(state, action, intent, selection.aim)
 	intent["cells"] = result.areaCells.duplicate()
 	result["targetId"] = selection.targetId
+	result["aimMode"] = selection.aimMode
 	result["prepareCharge"] = intent
 	result["summary"] = describe_preview(state, result)
 	return result
@@ -894,15 +912,27 @@ static func _apply_area(
 	var terrain_steps: Array = action.get("effects", []).filter(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
 	var terrain_item := is_item_command(str(action.id)) and not terrain_steps.is_empty()
 	var ice_slides := {}
+	var direct_hits := {}
+	var reactions := PackedStringArray()
 	for cell: Vector2i in projection.cells:
 		var target := _area_target(state, action, actor, cell)
-		if target.is_empty() and terrain_steps.is_empty():
+		if target.is_empty() and terrain_steps.is_empty() and EffectRules.impacts(action) == 0:
 			continue
 		var contact := _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw", true)
 		if terrain_item and not contact.get("hit", true):
 			# An occupied tile still receives the surface when the direct hit misses.
 			EffectRules.apply_authored_effects(state, contact, actor, target, {"effects": terrain_steps}, cell, true)
-		for key in ["damage", "fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp"]:
+		var conduction: Dictionary = contact.get("conductedDamage", {})
+		for id in contact.damage:
+			if id not in conduction:
+				direct_hits[id] = true
+				result.damage[id] = contact.damage[id]
+			elif id not in direct_hits:
+				result.damage[id] = maxi(int(result.damage.get(id, 0)), int(contact.damage[id]))
+		var reaction := str(contact.get("reaction", ""))
+		if not reaction.is_empty() and reaction not in reactions:
+			reactions.append(reaction)
+		for key in ["fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp"]:
 			result[key].merge(contact.get(key, {}), true)
 		for id in contact.get("moves", {}):
 			var destination: Variant = contact.moves[id]
@@ -914,6 +944,7 @@ static func _apply_area(
 			result.notes.append("%s: промах." % target.name)
 	if not ice_slides.is_empty():
 		result["iceSlides"] = ice_slides
+	result["reaction"] = " · ".join(reactions)
 	var breach := action_definition("break_barrier")
 	for barrier: Vector2i in projection.barriers:
 		EffectRules.apply_authored_effects(state, result, actor, {}, breach, barrier)
@@ -937,9 +968,9 @@ static func prepared_action(state: Dictionary) -> Dictionary:
 		if result.areaCells.is_empty():
 			result.notes.append("Зона перекрыта.")
 	elif _prepared_direct_available(state, action, intent):
-		var target_cell := aim if action.get("target") == "cell" else INVALID_CELL
+		var target_cell := aim if _prepared_targets_cell(action, intent) else INVALID_CELL
 		var target_id := str(intent.get("targetId", ""))
-		if target_cell != INVALID_CELL and not action.has("surfaceTag") and not _spark_uses_surface(state, action, target_cell):
+		if target_cell != INVALID_CELL and action.get("target") == "cell" and not action.has("surfaceTag") and not _spark_uses_surface(state, action, target_cell):
 			target_id = _grid_occupant(state, target_cell)
 		result = _preview_application(
 			state, action, actor, unit_definition(state, target_id), target_cell,
@@ -954,12 +985,17 @@ static func prepared_action(state: Dictionary) -> Dictionary:
 	result["inventoryCost"] = {}
 	result["releaseCharge"] = true
 	result["releaseAuthored"] = true
+	result["aimMode"] = "cell" if _prepared_targets_cell(action, intent) else "unit"
 	result["summary"] = describe_preview(state, result)
 	return result
 
 
+static func _prepared_targets_cell(action: Dictionary, intent: Dictionary) -> bool:
+	return intent.get("aimMode", "") == "cell" or action.get("target") == "cell"
+
+
 static func _prepared_direct_available(state: Dictionary, action: Dictionary, intent: Dictionary) -> bool:
-	if action.get("target") == "cell":
+	if _prepared_targets_cell(action, intent):
 		return not _target_cells(state, intent.preparedAction, true, [intent.aim], true).is_empty()
 	var id := str(intent.get("targetId", ""))
 	if id not in _unit_target_ids(state, intent.preparedAction, true, true, true):
@@ -972,7 +1008,8 @@ static func _prepared_direct_available(state: Dictionary, action: Dictionary, in
 static func _prepared_direct_cells(
 	state: Dictionary, action: Dictionary, intent: Dictionary, aim: Vector2i,
 ) -> Array[Vector2i]:
-	var cells := action_footprint(state, intent.preparedAction, aim)
+	var mode := "cell" if _prepared_targets_cell(action, intent) else "unit"
+	var cells := action_footprint(state, intent.preparedAction, aim, mode, str(intent.get("targetId", "")))
 	var landing: Vector2i = intent.get("secondaryCell", INVALID_CELL)
 	if action.get("effect") == "lift_throw" and intent.get("liftChoice", "throw") == "throw" \
 			and _grid_inside(state, landing) and landing not in cells:
@@ -1055,6 +1092,8 @@ static func _preview_application(
 	var terrain_item: bool = not item_cost.is_empty() and action.get("target", "") == "cell" \
 		and str(action.get("effect", "")) == "effect_chain" and int(action.get("power", 0)) == 0 \
 		and not steps.is_empty() and steps.all(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
+	var contact_cell: Vector2i = target_cell if target_cell != INVALID_CELL else target.get("cell", INVALID_CELL)
+	var surface := EffectRules.surface_reaction(state, action, contact_cell, not target.is_empty() or action.get("target") == "cell")
 	var hostile: bool = not terrain_item and not target.is_empty() and not target.has("worldItemId") \
 		and str(actor.get("team", "")) != str(target.get("team", ""))
 	result["hostile"] = hostile
@@ -1079,45 +1118,18 @@ static func _preview_application(
 			(result["notes"] as Array).append("Промах. Предмет расходуется и действие заканчивается."
 				if not item_cost.is_empty() else "Атака не попадает; MP и ход всё равно расходуются.")
 			if not world_throw:
+				if area_contact:
+					EffectRules.apply_surface_reaction(state, result, surface)
 				if not area_contact: result["summary"] = describe_preview(state, result)
 				return result
-	var power := maxi(0, int(action.get("power", 0)))
-	var element_id := str(action.get("element", ""))
-	if power > 0 and _has_status(actor, "overheated"):
-		power += 2
-		(result["notes"] as Array).append("Накал усиливает силу приёма на +2.")
-	if power > 0:
-		var bonus := StatusRules.power_bonus(actor)
-		power = maxi(0, power + bonus)
-		if bonus != 0: (result["notes"] as Array).append("Активные статусы меняют силу приёма на %+d." % bonus)
-	var field_bonus := _field_power_bonus(state, actor, element_id)
-	if field_bonus > 0:
-		power += field_bonus
-		(result["notes"] as Array).append("Жар-фокус усиливает огонь на +%d." % field_bonus)
+	var power := _application_power(state, actor, action, result.notes)
 	if power > 0 and effect_id != "lift_throw" and not world_throw and not resolved_target_id.is_empty():
 		_set_damage(result, resolved_target_id, power)
+	_apply_elemental_contact(state, result, action, actor, target, target_cell, power, area_contact)
+	EffectRules.apply_surface_reaction(state, result, surface)
 	match effect_id:
 		"mechanism_charge":
 			(result["notes"] as Array).append("Параметр предмета после хода · " + str(action.hint))
-		"freeze_surface":
-			_freeze_linked_water(state, result, target_cell)
-			result["reaction"] = "Мокрая поверхность замерзает"
-		"ignite_leaves":
-			if EffectRules.thaw_surface(state, result, target_cell):
-				result["reaction"] = "Лёд тает, образуется проводящая лужа"
-			elif not EffectRules.ignite_oil(state, result, target_cell):
-				_set_cell_tags(state, result, target_cell, ["burning_leaves"], ["dry_leaves"])
-				result["reaction"] = "Листья загорятся"
-		"quench_leaves":
-			if _grid_cell_has_tag(state, target_cell, "burning_oil"):
-				_change_linked_surface(state, result, target_cell, ["wet"], ["burning_oil"])
-				result["reaction"] = "Горящее масло погаснет"
-			elif str(_grid_cell_definition(state, target_cell).get("group", "")).begins_with("painted_burning_leaves_"):
-				_change_linked_surface(state, result, target_cell, ["wet"], ["burning_leaves"])
-				result["reaction"] = "Огонь погаснет"
-			else:
-				_set_cell_tags(state, result, target_cell, ["wet"], ["burning_leaves"])
-				result["reaction"] = "Листья погаснут"
 		"item_use":
 			var hp_restore := int(action.get("hpRestore", 0))
 			var mp_restore := int(action.get("mpRestore", 0))
@@ -1136,74 +1148,6 @@ static func _preview_application(
 					(result["restoreMp"] as Dictionary)[target_id] = mini(
 						int(target.get("maxMp", 0)), int(target.get("mp", 0)) + mp_restore
 					)
-		"douse":
-			if _has_status(target, "burning"):
-				_remove_status(result, target_id, "burning")
-				result["reaction"] = "Тушение"
-			_set_hostile_status(result, target, "wet", 2)
-			if state.has("grid") and target.has("cell"):
-				var cell: Vector2i = target.cell
-				if _grid_cell_has_tag(state, cell, "burning_oil"):
-					_change_linked_surface(state, result, cell, ["wet"], ["burning_oil"])
-				else:
-					_set_cell_tags(state, result, cell, ["wet"], ["frozen", "oil"])
-				(result["notes"] as Array).append(
-					"Клетка %s становится Wet." % _cell_label(target.get("cell", Vector2i.ZERO))
-				)
-		"chill":
-			if _is_wet(state, target):
-				_set_hostile_status(result, target, "frozen", 1)
-				_remove_status(result, target_id, "wet")
-				_set_damage(result, target_id, power + 1)
-				result["reaction"] = "Заморозка"
-				if state.has("grid") and target.has("cell") and _grid_cell_has_tag(
-					state, target.get("cell", Vector2i.ZERO), "wet"
-				):
-					_change_linked_surface(
-						state, result, target.get("cell", Vector2i.ZERO), ["frozen"], ["wet"]
-					)
-					(result["notes"] as Array).append(
-						"Связанные мокрые панели замерзают."
-					)
-		"spark":
-			var ground_spark := _spark_uses_surface(state, action, target_cell)
-			var source := {"id": "", "cell": target_cell} if ground_spark else target
-			if ground_spark or _is_wet(state, target):
-				result["reaction"] = "Проводящая цепь"
-				for raw_id in state.get("units", {}):
-					var chained_id := str(raw_id)
-					var chained := unit_definition(state, chained_id)
-					if not _can_chain_spark(state, source, chained, ground_spark):
-						continue
-					var is_center: bool = ground_spark and chained.get("cell", INVALID_CELL) == target_cell
-					_set_damage(result, chained_id, power if is_center else maxi(1, power - 1))
-				(result["notes"] as Array).append("Цепь проходит по мокрой области.")
-		"kindle":
-			var frozen_field := (
-				state.has("grid")
-				and target.has("cell")
-				and _grid_cell_has_tag(state, target.get("cell", Vector2i.ZERO), "frozen")
-			)
-			if _has_status(target, "frozen"):
-				_remove_status(result, target_id, "frozen")
-				_set_damage(result, target_id, power + 2)
-				result["reaction"] = "Паровой импульс"
-				_set_push(state, result, actor, target, int(action.get("force", 0)))
-			elif frozen_field:
-				result["reaction"] = "Оттепель"
-			elif _is_wet(state, target):
-				_remove_status(result, target_id, "wet")
-				_set_damage(result, target_id, maxi(1, power - 2))
-				result["reaction"] = "Испарение"
-			else:
-				_set_hostile_status(result, target, "burning", 2)
-			if frozen_field:
-				EffectRules.thaw_surface(state, result, target.cell)
-				(result["notes"] as Array).append(
-					"Нагрев возвращает связанным панелям Wet."
-				)
-			if target.has("cell"):
-				EffectRules.ignite_oil(state, result, target.cell)
 		"gust":
 			_set_push(state, result, actor, target, int(action.get("force", 0)))
 		"guard":
@@ -1306,6 +1250,76 @@ static func _preview_application(
 	_apply_guard_preview(state, result)
 	if not area_contact: result["summary"] = describe_preview(state, result)
 	return result
+
+
+static func _application_power(state: Dictionary, actor: Dictionary, action: Dictionary, notes: Array = []) -> int:
+	var power := maxi(0, int(action.get("power", 0)))
+	if power > 0 and _has_status(actor, "overheated"):
+		power += 2
+		notes.append("Накал усиливает силу приёма на +2.")
+	if power > 0:
+		var bonus := StatusRules.power_bonus(actor)
+		power = maxi(0, power + bonus)
+		if bonus != 0: notes.append("Активные статусы меняют силу приёма на %+d." % bonus)
+	var field_bonus := _field_power_bonus(state, actor, str(action.get("element", "")))
+	if field_bonus > 0:
+		power += field_bonus
+		notes.append("Жар-фокус усиливает огонь на +%d." % field_bonus)
+	return power
+
+
+static func _apply_elemental_contact(
+	state: Dictionary, result: Dictionary, action: Dictionary, actor: Dictionary,
+	target: Dictionary, cell: Vector2i, power: int, area_contact: bool,
+) -> void:
+	var mask := EffectRules.impacts(action)
+	if mask == 0:
+		return
+	var effect := str(action.get("effect", ""))
+	var target_id := str(target.get("id", ""))
+	if not target_id.is_empty() and not target.has("worldItemId"):
+		var wet := _is_wet(state, target)
+		var frozen := _is_frozen(state, target)
+		if (mask & EffectRules.Impact.QUENCH) and _has_status(target, "burning"):
+			_remove_status(result, target_id, "burning")
+			result["reaction"] = "Тушение"
+		if mask & EffectRules.Impact.SOAK:
+			_set_hostile_status(result, target, "wet", 2)
+		if (mask & EffectRules.Impact.CHILL) and wet:
+			_set_hostile_status(result, target, "frozen", 1)
+			_remove_status(result, target_id, "wet")
+			if effect == "chill": _set_damage(result, target_id, power + 1)
+			result["reaction"] = "Заморозка"
+		elif (mask & EffectRules.Impact.HEAT) and _has_status(target, "frozen"):
+			_remove_status(result, target_id, "frozen")
+			result["reaction"] = "Оттепель"
+			if effect == "kindle":
+				_set_damage(result, target_id, power + 2)
+				_set_push(state, result, actor, target, int(action.get("force", 0)))
+				result["reaction"] = "Паровой импульс"
+		elif (mask & EffectRules.Impact.HEAT) and effect == "kindle" and wet and not frozen:
+			_remove_status(result, target_id, "wet")
+			_set_damage(result, target_id, maxi(1, power - 2))
+			result["reaction"] = "Испарение"
+		elif (mask & EffectRules.Impact.IGNITE) and not wet and not frozen:
+			_set_hostile_status(result, target, "burning", 2)
+	if (mask & EffectRules.Impact.CONDUCT) == 0 or power <= 0:
+		return
+	var ground := target_id.is_empty() and _spark_uses_surface(state, action, cell)
+	if not ground and (target_id.is_empty() or not _is_wet(state, target) or target.has("worldItemId")):
+		return
+	result["reaction"] = "Проводящая цепь"
+	var source := {"id": "", "cell": cell} if ground else target
+	for chained: Dictionary in state.get("units", {}).values():
+		if not _can_chain_spark(state, source, chained, ground):
+			continue
+		var is_center: bool = ground and chained.get("cell", INVALID_CELL) == cell
+		var chained_power := power if is_center else maxi(1, power - 1)
+		_set_damage(result, str(chained.id), chained_power)
+		if area_contact:
+			var conduction: Dictionary = result.get("conductedDamage", {})
+			conduction[str(chained.id)] = true
+			result["conductedDamage"] = conduction
 
 
 static func _apply_unit_effects(unit: Dictionary, resolved: Dictionary) -> void:
@@ -1654,7 +1668,7 @@ static func enemy_command(
 			var action := command_definition(positioned_state, action_id)
 			if action.is_empty():
 				continue
-			if str(action.get("target", "")) == "cell":
+			if aims_at_cells(action):
 				var builds_barrier: bool = role == "defender" and action.get("effects", []).any(func(effect: Dictionary) -> bool: return effect.get("blockMode") == "block")
 				if builds_barrier and (screen.is_empty() or not barrier_detour.is_valid()):
 					continue
@@ -1675,9 +1689,11 @@ static func enemy_command(
 					)
 					if not bool(resolved.get("ok", false)):
 						continue
+					if _ai_area_conducts_through_ally(positioned_state, positioned_actor, action, resolved):
+						continue
 					var prepares: bool = resolved.get("prepareCharge", {}).has("preparedAction")
 					var effects := resolved
-					if prepares and (builds_barrier or action.has("surfaceTag") or (item_command and patches.is_empty())):
+					if prepares and (builds_barrier or EffectRules.impacts(action) != 0 or (item_command and patches.is_empty())):
 						effects = _ai_cell_application(positioned_state, positioned_actor, action, target_cell)
 					var detour := 0.0
 					if builds_barrier:
@@ -1699,9 +1715,11 @@ static func enemy_command(
 					var occupant := unit_definition(positioned_state, _grid_occupant(positioned_state, target_cell))
 					var ground_spark := _spark_uses_surface(positioned_state, action, target_cell)
 					var primary := {"id": "", "cell": target_cell} if ground_spark else occupant
-					if action_id == "ignite_leaves":
+					var reaction := EffectRules.surface_reaction_kind(positioned_state, action, target_cell)
+					var heats := reaction in ["thaw", "ignite_oil", "ignite_leaves"]
+					if heats:
 						surface_score = _ai_heat_score(positioned_state, positioned_actor, effects, ready_surfaces)
-					elif action_id == "freeze_surface":
+					elif reaction == "freeze" and not item_command:
 						if not freeze_gains.has(target_cell):
 							var freeze_gain := _ai_ice_setup_gain(positioned_state, positioned_actor, effects, ready_surfaces, movement_options)
 							for patch: Dictionary in effects.cellChanges.values():
@@ -1718,10 +1736,10 @@ static func enemy_command(
 						surface_score = _ai_item_surface_score(
 							positioned_state, positioned_actor, action, effects, ready_surfaces, movement_options,
 						)
-					if (action_id == "ignite_leaves" or item_command) and surface_score <= 0:
+					if (heats or item_command) and surface_score <= 0:
 						continue
 					var reacts: bool = bool(profile.get("preferReactions", false)) and (
-						ground_spark or (action.has("surfaceTag") and not effects.get("cellChanges", {}).is_empty())
+						ground_spark or (not reaction.is_empty() and not effects.get("cellChanges", {}).is_empty())
 						or (not occupant.is_empty() and _has_reaction_setup(positioned_state, occupant, action)))
 					var tactics := _ai_tactical_score(positioned_state, positioned_actor, primary, action, profile, reacts, ground_spark)
 					if tactics.friendlyRisk > 0 or (ground_spark and tactics.chainFoes == 0):
@@ -1741,7 +1759,7 @@ static func enemy_command(
 						],
 						"resolved": resolved,
 					})
-				continue
+				if action.get("target") == "cell": continue
 			for target_id in valid_target_ids(positioned_state, action_id):
 				var target := unit_definition(positioned_state, target_id)
 				if (
@@ -1749,7 +1767,7 @@ static func enemy_command(
 					and str(target.get("team", "")) == str(positioned_actor.get("team", ""))
 				):
 					continue
-				if action.get("effect") == "kindle" and target.has("cell") and _grid_cell_has_tag(positioned_state, target.cell, "oil"):
+				if EffectRules.has_impact(action, EffectRules.Impact.IGNITE) and target.has("cell") and _grid_cell_has_tag(positioned_state, target.cell, "oil"):
 					var fire_cells := linked_surface_cells(positioned_state, target.cell)
 					if _ai_fire_pressure(positioned_state, positioned_actor, fire_cells) < 0:
 						continue
@@ -1759,6 +1777,8 @@ static func enemy_command(
 				for secondary_cell in secondary_cells:
 					var resolved := preview(positioned_state, action_id, target_id, secondary_cell)
 					if not bool(resolved.get("ok", false)):
+						continue
+					if _ai_area_conducts_through_ally(positioned_state, positioned_actor, action, resolved):
 						continue
 					if destination != origin:
 						var path: Array[Vector2i] = []
@@ -2300,12 +2320,11 @@ static func _ai_ally_chain_targets(state: Dictionary, actor: Dictionary) -> Arra
 	for caster in _ai_surface_units(state):
 		if caster.id == actor.id or caster.team != actor.team or _has_status(caster, "frozen"):
 			continue
-		var spark_actions: Array = caster.get("actions", []).filter(
-			func(action_id: String) -> bool: return action_definition(action_id).get("effect") == "spark",
-		)
+		var view := _ai_turn_view(state, caster)
+		var spark_actions := _ai_impact_actions(view, caster, EffectRules.Impact.CONDUCT)
 		if spark_actions.is_empty():
 			continue
-		var view := _ai_turn_view(state, caster)
+		var checked := {}
 		for action_id: String in spark_actions:
 			for target_id in valid_target_ids(view, action_id):
 				var primary: Dictionary = state.units[target_id]
@@ -2314,17 +2333,25 @@ static func _ai_ally_chain_targets(state: Dictionary, actor: Dictionary) -> Arra
 				var count := _ai_spark_chain(state, caster, primary, false, actor.id)
 				if count.x > 0 and count.y == 0:
 					primaries.append(primary)
-		var checked := {}
-		for cell in valid_target_cells(view, SURFACE_SPARK):
-			if checked.has(cell):
-				continue
-			for wet_cell in linked_surface_cells(state, cell):
-				checked[wet_cell] = true
-			var primary := {"id": "", "cell": cell}
-			var count := _ai_spark_chain(state, caster, primary, true, actor.id)
-			if count.x > 1 and count.y == 0:
-				primaries.append(primary)
+			for cell in valid_target_cells(view, action_id):
+				if checked.has(cell) or not _grid_cell_has_tag(state, cell, "wet"):
+					continue
+				for wet_cell in linked_surface_cells(state, cell):
+					checked[wet_cell] = true
+				var primary := {"id": "", "cell": cell}
+				var count := _ai_spark_chain(state, caster, primary, true, actor.id)
+				if count.x > 1 and count.y == 0:
+					primaries.append(primary)
 	return primaries
+
+
+static func _ai_impact_actions(state: Dictionary, caster: Dictionary, impact: int) -> Array[String]:
+	var result: Array[String] = []
+	for action_id: String in caster.get("actions", []):
+		var action := command_definition(state, action_id)
+		if aims_at_cells(action) and EffectRules.has_impact(action, impact):
+			result.append(action_id)
+	return result
 
 
 static func _ai_cell_application(
@@ -2333,7 +2360,7 @@ static func _ai_cell_application(
 	if _has_authored_area(action):
 		return _apply_area(state, action, actor, cell, Area.project(state, action, actor.cell, cell))
 	var target := {}
-	if not action.has("surfaceTag") and not _spark_uses_surface(state, action, cell):
+	if action.get("target") == "cell" and not action.has("surfaceTag") and not _spark_uses_surface(state, action, cell):
 		target = unit_definition(state, _grid_occupant(state, cell))
 	return _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw")
 
@@ -2428,7 +2455,7 @@ static func _ai_water_to_ice_gain(
 	projected.units[pusher.id] = pusher
 	var best := 0
 	for freezer in units:
-		if not _ai_can_follow(state, freezer, actor) or "chill" not in freezer.actions \
+		if not _ai_can_follow(state, freezer, actor) or _ai_impact_actions(state, freezer, EffectRules.Impact.CHILL).is_empty() \
 				or not _ai_acts_before(freezer, pusher):
 			continue
 		var view := _ai_turn_view(projected, freezer)
@@ -2456,15 +2483,18 @@ static func _ai_freeze_for_push(
 ) -> int:
 	var checked := {}
 	var best := 0
-	for aim in _target_cells(state, "freeze_surface", true, water):
-		if checked.has(aim):
-			continue
-		var frozen := {"cellChanges": {}, "notes": []}
-		_freeze_linked_water(state, frozen, aim)
-		for patch: Dictionary in frozen.cellChanges.values():
-			checked[patch.cell] = true
-		var ice := Terrain.project_cell_changes(state, frozen.cellChanges)
-		best = maxi(best, _ai_ice_push_from_positions(ice, pusher, commands, movement_options, true))
+	var freezer := unit_definition(state, current_unit_id(state))
+	for action_id in _ai_impact_actions(state, freezer, EffectRules.Impact.CHILL):
+		var action := command_definition(state, action_id)
+		for aim in _target_cells(state, action_id, true, water):
+			if checked.has(aim):
+				continue
+			var frozen := {"cellChanges": {}, "notes": []}
+			EffectRules.apply_surface_reaction(state, frozen, EffectRules.surface_reaction(state, action, aim))
+			for patch: Dictionary in frozen.cellChanges.values():
+				checked[patch.cell] = true
+			var ice := Terrain.project_cell_changes(state, frozen.cellChanges)
+			best = maxi(best, _ai_ice_push_from_positions(ice, pusher, commands, movement_options, true))
 	return best
 
 
@@ -2624,26 +2654,27 @@ static func _ai_surface_followup_score(
 	for caster in units:
 		if caster.id == actor.id or caster.team != actor.team or _has_status(caster, "frozen"):
 			continue
-		var actions: Array = caster.get("actions", [])
-		var sparks := wet_foes >= min_chain_targets and "spark" in actions
-		var heats := not oil.is_empty() and "kindle" in actions
-		if not sparks and not heats:
+		var sparks: Array[String] = []
+		var heats: Array[String] = []
+		if wet_foes >= min_chain_targets: sparks = _ai_impact_actions(state, caster, EffectRules.Impact.CONDUCT)
+		if not oil.is_empty(): heats = _ai_impact_actions(state, caster, EffectRules.Impact.IGNITE)
+		if sparks.is_empty() and heats.is_empty():
 			continue
 		if projected.is_empty():
 			projected = Terrain.project_cell_changes(state, resolved.cellChanges)
 		var view := _ai_turn_view(projected, caster)
-		if sparks:
-			var ready_targets := _ai_ready_surface_score(state, caster, SURFACE_SPARK, ready_surfaces)
+		for command: String in sparks:
+			var ready_targets := _ai_ready_surface_score(state, caster, command, ready_surfaces, true)
 			if ready_targets < wet_foes:
-				for cell in _target_cells(view, SURFACE_SPARK, true, wet):
+				for cell in _target_cells(view, command, true, wet):
 					var count := _ai_spark_chain(projected, caster, {"id": "", "cell": cell}, true)
 					if count.x >= min_chain_targets and count.x > ready_targets and count.y == 0:
 						score = maxi(score, 27000 + (count.x - ready_targets) * 4500)
 						if count.x == wet_foes:
 							break
-		if heats:
-			var ready_heat := _ai_ready_surface_score(state, caster, "ignite_leaves", ready_surfaces)
-			for cell in _target_cells(view, "ignite_leaves", true, oil):
+		for command: String in heats:
+			var ready_heat := _ai_ready_surface_score(state, caster, command, ready_surfaces, false)
+			for cell in _target_cells(view, command, true, oil):
 				var pressure := _ai_fire_pressure(projected, caster, linked_surface_cells(projected, cell))
 				if pressure > ready_heat:
 					score = maxi(score, mini(45000, 17000 + pressure - ready_heat))
@@ -2651,9 +2682,9 @@ static func _ai_surface_followup_score(
 
 
 static func _ai_ready_surface_score(
-	state: Dictionary, caster: Dictionary, command: String, ready_surfaces: Dictionary,
+	state: Dictionary, caster: Dictionary, command: String, ready_surfaces: Dictionary, conducts: bool,
 ) -> int:
-	var cache_key := "%s:%s" % [caster.id, command]
+	var cache_key := "%s:%s:%s" % [caster.id, command, conducts]
 	if ready_surfaces.has(cache_key):
 		return int(ready_surfaces[cache_key])
 	var ready_score := 0
@@ -2661,12 +2692,12 @@ static func _ai_ready_surface_score(
 	for cell in valid_target_cells(_ai_turn_view(state, caster), command):
 		if cell in checked:
 			continue
-		if command != SURFACE_SPARK and not _grid_cell_has_tag(state, cell, "oil"):
+		if not _grid_cell_has_tag(state, cell, "wet" if conducts else "oil"):
 			continue
 		var linked := linked_surface_cells(state, cell)
 		for linked_cell in linked:
 			checked[linked_cell] = true
-		if command == SURFACE_SPARK:
+		if conducts:
 			var chain := _ai_spark_chain(state, caster, {"id": "", "cell": cell}, true)
 			if chain.y == 0:
 				ready_score = maxi(ready_score, chain.x)
@@ -2699,7 +2730,7 @@ static func _ai_tactical_score(
 	var score := 1000000 if reacts else 0
 	var distance_bonus := 0
 	var chain := Vector2i.ZERO
-	if not target.is_empty() and action.get("effect") == "spark" and (ground_spark or _is_wet(state, target)):
+	if not target.is_empty() and EffectRules.has_impact(action, EffectRules.Impact.CONDUCT) and (ground_spark or _is_wet(state, target)):
 		chain = _ai_spark_chain(state, actor, target, ground_spark)
 		if reacts:
 			score += chain.x * 1500
@@ -2723,6 +2754,17 @@ static func _ai_area_score(state: Dictionary, actor: Dictionary, resolved: Dicti
 		elif target.team != "object":
 			score += 220
 	return score
+
+
+static func _ai_area_conducts_through_ally(state: Dictionary, actor: Dictionary, action: Dictionary, resolved: Dictionary) -> bool:
+	if not _has_authored_area(action) or not EffectRules.has_impact(action, EffectRules.Impact.CONDUCT):
+		return false
+	var intent := elemental_intent(state, action, resolved.get("targetCell", INVALID_CELL),
+		str(resolved.get("aimMode", "")), str(resolved.get("targetId", "")))
+	for id in intent.get("conductedTargets", []):
+		if unit_definition(state, id).get("team") == actor.team:
+			return true
+	return false
 
 
 static func _ai_action_score(
@@ -2817,7 +2859,7 @@ static func describe_intent(
 		subject_id = _grid_occupant(intent_state, target_cell)
 	var target := unit_definition(intent_state, subject_id)
 	var parts: Array[String] = [str(action.get("name", action_id))]
-	if action.get("effect") == "ignite_leaves" and Terrain.is_ice(intent_state, target_cell):
+	if EffectRules.has_impact(action, EffectRules.Impact.HEAT) and Terrain.is_ice(intent_state, target_cell):
 		parts.append("Связанный лёд растает. По воде снова можно пустить разряд.")
 	if int(action.get("windup", 0)) > 0:
 		parts.append("Подготовка · отметка срабатывания в очереди")
@@ -2845,10 +2887,14 @@ static func describe_intent(
 			parts.append("При попадании Порыв сдвинет цель и сорвёт подготовку.")
 	var effect_copy := EffectRules.conditional_intent(action, target, not subject_id.is_empty() or target_cell != INVALID_CELL)
 	if not effect_copy.is_empty(): parts.append(effect_copy)
+	var target_kind := str(action.get("target", "enemy"))
+	var target_label := _target_label(target_kind)
+	if target_kind != "cell" and aims_at_cells(action):
+		target_label += " или подходящая поверхность"
 	parts.append("%s · %s · цель: %s · дальность: %d" % [
 		str(action.get("menuGroupLabel", "Действие")),
 		_element_label(str(action.get("element", "physical"))),
-		_target_label(str(action.get("target", "enemy"))),
+		target_label,
 		int(action.get("range", 0)),
 	])
 	var mp_cost := int(action.get("mpCost", 0))
@@ -2889,7 +2935,9 @@ static func describe_intent(
 	var ending_hint := StatusRules.turn_end_hint(actor)
 	if not ending_hint.is_empty(): parts.append(ending_hint)
 	var end_cell: Vector2i = destination if destination != INVALID_CELL else actor.get("cell", INVALID_CELL)
-	if _on_burning_surface(state, end_cell) and (action_id != "quench_leaves" or end_cell not in action_footprint(state, action_id, target_cell)):
+	var surface := EffectRules.surface_reaction(intent_state, action, target_cell)
+	var quenched: bool = surface.get("kind", "") in ["quench_oil", "quench_leaves"] and end_cell in surface.get("cells", [])
+	if _on_burning_surface(state, end_cell) and not quenched:
 		parts.append("Опасная клетка: −2 HP в конце хода.")
 	return "\n".join(parts)
 
@@ -3106,8 +3154,12 @@ static func _is_wet(state: Dictionary, unit: Dictionary) -> bool:
 
 
 static func _spark_uses_surface(state: Dictionary, action: Dictionary, cell: Vector2i) -> bool:
-	return action.get("target", "") == "cell" and action.get("effect", "") == "spark" \
-		and "wet" in _grid_cell_definition(state, cell).get("tags", [])
+	if cell == INVALID_CELL or not EffectRules.has_impact(action, EffectRules.Impact.CONDUCT):
+		return false
+	var definition := _grid_cell_definition(state, cell)
+	if definition.get("blocked", true) or "wet" not in definition.get("tags", []):
+		return false
+	return _application_power(state, unit_definition(state, current_unit_id(state)), action) > 0
 
 
 static func _can_chain_spark(state: Dictionary, primary: Dictionary, unit: Dictionary, ground_spark := false) -> bool:
@@ -3135,13 +3187,14 @@ static func _has_reaction_setup(
 	target: Dictionary,
 	action: Dictionary,
 ) -> bool:
+	var mask := EffectRules.impacts(action)
+	if (mask & EffectRules.Impact.QUENCH) and _has_status(target, "burning"):
+		return true
+	if (mask & (EffectRules.Impact.CHILL | EffectRules.Impact.CONDUCT)) and _is_wet(state, target):
+		return true
+	if (mask & EffectRules.Impact.HEAT) and (_is_frozen(state, target) or (action.get("effect") == "kindle" and _is_wet(state, target))):
+		return true
 	match str(action.get("effect", "")):
-		"douse":
-			return _has_status(target, "burning")
-		"chill", "spark":
-			return _is_wet(state, target)
-		"kindle":
-			return _is_wet(state, target) or _is_frozen(state, target)
 		"duo_pulse":
 			return _is_wet(state, target)
 		"steam_breach":
@@ -3262,32 +3315,8 @@ static func _grid_cell_has_tag(state: Dictionary, cell: Vector2i, tag: String) -
 	return tag in _grid_cell_definition(state, cell).get("tags", [])
 
 
-static func _freeze_linked_water(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> void:
-	_change_linked_surface(state, resolved, cell, ["frozen"], ["wet"])
-
-
-static func _change_linked_surface(
-	state: Dictionary,
-	resolved: Dictionary,
-	origin: Vector2i,
-	add_tags: Array[String],
-	remove_tags: Array[String],
-) -> void:
-	EffectRules.change_linked_surface(state, resolved, origin, add_tags, remove_tags)
-
-
 static func linked_surface_cells(state: Dictionary, origin: Vector2i) -> Array[Vector2i]:
 	return EffectRules.linked_surface_cells(state, origin)
-
-
-static func _set_cell_tags(
-	state: Dictionary,
-	resolved: Dictionary,
-	cell: Vector2i,
-	add_tags: Array[String],
-	remove_tags: Array[String],
-) -> void:
-	EffectRules.set_cell_tags(state, resolved, cell, add_tags, remove_tags)
 
 
 static func _effect_steps_apply_to_cell(
@@ -3426,37 +3455,103 @@ static func target_unavailable_reason(state: Dictionary, action_id: String, _cel
 	return "Состояние цели или условия действия не позволяют применить его."
 
 
-static func action_footprint(state: Dictionary, action_id: String, center: Vector2i) -> Array[Vector2i]:
+static func elemental_intent(state: Dictionary, action: Dictionary, center: Vector2i, aim_mode: String, target_id := "") -> Dictionary:
+	var mask := EffectRules.impacts(action)
+	if mask == 0 or not _grid_inside(state, center):
+		return {}
+	var actor := unit_definition(state, current_unit_id(state))
+	var area := _has_authored_area(action)
+	var centers: Array[Vector2i] = [center]
+	if area:
+		centers.assign(Area.project(state, action, actor.get("cell", INVALID_CELL), center).cells)
+	var kinds := PackedStringArray()
+	var labels := PackedStringArray()
+	var cells := {}
+	var cell_kinds := {}
+	var participants := {}
+	var conducted := {}
+	var conducts := (mask & EffectRules.Impact.CONDUCT) != 0 and _application_power(state, actor, action) > 0
+	for cell in centers:
+		var target := _area_target(state, action, actor, cell) if area else unit_definition(state, target_id)
+		if not area and target.is_empty() and aim_mode == "cell" and action.get("target") == "cell" \
+				and not action.has("surfaceTag") and not _spark_uses_surface(state, action, cell):
+			target = unit_definition(state, _grid_occupant(state, cell))
+		var kind := EffectRules.surface_reaction(state, action, cell, not target.is_empty() or action.get("target") == "cell")
+		if not kind.is_empty():
+			if kind.kind not in kinds: kinds.append(kind.kind)
+			if kind.label not in labels: labels.append(kind.label)
+			for patch_cell: Vector2i in kind.cells:
+				cells[patch_cell] = true
+				cell_kinds[patch_cell] = kind.kind
+		if not target.is_empty() and not target.has("worldItemId"):
+			var unit_labels := PackedStringArray()
+			var wet := _is_wet(state, target)
+			var frozen := _is_frozen(state, target)
+			if (mask & EffectRules.Impact.SOAK) and StatusRules.adjusted_duration(target, "wet", 2) > 0:
+				unit_labels.append("Намокание")
+			if (mask & EffectRules.Impact.QUENCH) and _has_status(target, "burning"):
+				unit_labels.append("Тушение")
+			if (mask & EffectRules.Impact.CHILL) and wet:
+				unit_labels.append("Заморозка" if StatusRules.adjusted_duration(target, "frozen", 1) > 0 else "Снятие намокания")
+			if (mask & EffectRules.Impact.HEAT) and _has_status(target, "frozen"):
+				unit_labels.append("Паровой импульс" if action.get("effect") == "kindle" else "Оттепель")
+			elif (mask & EffectRules.Impact.HEAT) and action.get("effect") == "kindle" and wet and not frozen:
+				unit_labels.append("Испарение")
+			elif (mask & EffectRules.Impact.IGNITE) and not wet and not frozen and StatusRules.adjusted_duration(target, "burning", 2) > 0:
+				unit_labels.append("Горение")
+			if not unit_labels.is_empty():
+				participants[str(target.id)] = true
+				cells[cell] = true
+				for label in unit_labels:
+					if label not in labels: labels.append(label)
+		var ground := target.is_empty() and (aim_mode == "cell" or area) and _spark_uses_surface(state, action, cell)
+		if conducts and (ground or (not target.is_empty() and _is_wet(state, target) and not target.has("worldItemId"))):
+			var source := {"id": "", "cell": cell} if ground else target
+			if "Проводящая цепь" not in labels: labels.append("Проводящая цепь")
+			if ground:
+				for wet_cell in linked_surface_cells(state, cell):
+					if _grid_cell_has_tag(state, wet_cell, "wet"): cells[wet_cell] = true
+			else:
+				participants[str(target.id)] = true
+			for chained: Dictionary in state.get("units", {}).values():
+				if _can_chain_spark(state, source, chained, ground):
+					participants[str(chained.id)] = true
+					conducted[str(chained.id)] = true
+					if chained.has("cell"): cells[chained.cell] = true
+	return {"labels": labels, "kinds": kinds, "cells": cells.keys(), "cellKinds": cell_kinds,
+		"targets": participants.keys(), "conductedTargets": conducted.keys()}
+
+
+static func action_footprint(state: Dictionary, action_id: String, center: Vector2i, aim_mode := "", target_id := "", declared_intent: Dictionary = {}) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if not _grid_inside(state, center):
 		return result
 	result.append(center)
 	var action := command_definition(state, action_id)
+	var mode := aim_mode if not aim_mode.is_empty() else ("cell" if action.get("target") == "cell" else "unit")
+	var subject := target_id if mode == "cell" or not target_id.is_empty() else _grid_occupant(state, center)
+	var intent := elemental_intent(state, action, center, mode, subject) if declared_intent.is_empty() else declared_intent
+	var projected_cells: Array = intent.get("cells", [])
 	if _has_authored_area(action):
 		var actor := unit_definition(state, current_unit_id(state))
 		var projection := Area.project(state, action, actor.get("cell", INVALID_CELL), center)
 		result.assign(projection.cells + projection.barriers)
+		for cell: Vector2i in projected_cells:
+			if cell not in result: result.append(cell)
 		return result
+	for cell: Vector2i in projected_cells:
+		if cell not in result: result.append(cell)
 	var preset := str(action.get("effect", ""))
 	var tags: Array = _grid_cell_definition(state, center).get("tags", [])
-	if (preset in ["chill", "freeze_surface"] and "wet" in tags) or (preset in ["ignite_leaves", "kindle", "steam_breach"] and "frozen" in tags):
+	if preset == "steam_breach" and "frozen" in tags:
 		result = linked_surface_cells(state, center)
-	if (preset in ["ignite_leaves", "kindle"] and "oil" in tags) \
-			or (preset == "quench_leaves" and ("burning_oil" in tags
-				or str(_grid_cell_definition(state, center).get("group", "")).begins_with("painted_burning_leaves_"))):
-		result = linked_surface_cells(state, center)
-	if preset in ["spark", "duo_pulse"]:
-		var ground_spark := _spark_uses_surface(state, action, center)
-		var target := {"id": "", "cell": center} if ground_spark else unit_definition(state, _grid_occupant(state, center))
-		if ground_spark:
-			for cell in linked_surface_cells(state, center):
-				if cell not in result and "wet" in _grid_cell_definition(state, cell).get("tags", []):
-					result.append(cell)
+	if preset == "duo_pulse":
+		var target := unit_definition(state, _grid_occupant(state, center))
 		var actor := unit_definition(state, current_unit_id(state))
-		if ground_spark or (not target.is_empty() and _is_wet(state, target)):
+		if not target.is_empty() and _is_wet(state, target):
 			for raw_id in state.get("units", {}):
 				var unit := unit_definition(state, str(raw_id))
-				var chains: bool = _can_chain_spark(state, target, unit, ground_spark) if preset == "spark" else (
+				var chains: bool = (
 					not is_held(state, str(raw_id)) and int(unit.get("hp", 0)) > 0
 					and unit.get("team") != actor.get("team")
 					and _shares_conduction_area(state, target, unit) and _is_wet(state, unit)

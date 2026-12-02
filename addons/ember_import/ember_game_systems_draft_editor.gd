@@ -42,7 +42,7 @@ var _effect_selected_path := ""
 var _encounter_hosts: Array[Node3D] = []
 const RESISTANCE_LABELS := {"fire_resistance": "Огонь, %", "water_resistance": "Вода, %", "cold_resistance": "Холод, %", "lightning_resistance": "Молния, %", "air_resistance": "Воздух, %", "earth_resistance": "Земля, %", "wet_resistance": "Мокрый: сократить на ходы", "frozen_resistance": "Замёрзший: сократить на ходы", "burning_resistance": "Горение: сократить на ходы"}
 const CONTENT_LABELS := {"combat_level": "Уровень", "creature_type": "Тип существа", "weight_class": "Класс веса", "push_resistance": "Стойкость к отбрасыванию", "combat_tags": "Боевые теги (ID)", "battle_color": "Цвет бойца", "portrait": "Портрет", "prototype_roster_order": "Порядок в лаборатории", "prototype_zone": "Лабораторная зона", "prototype_next_at": "Начальная отметка очереди", "tactical_role": "Тактическая роль", "target_priority": "Приоритет цели", "action_priority": "Приоритет приёма", "prefer_elemental_reactions": "Предпочитать стихийные реакции", "avoid_ally_chains": "Освобождать место для цепных разрядов союзников", "positioning_behavior": "Выбор позиции", "low_hp_threshold_percent": "Порог здоровья, %", "low_hp_behavior": "Действие при низком здоровье", "accent_color": "Цвет карточки", "intro_text": "Вступительный текст", "party_unit_ids": "Разрешённые герои (порядок расстановки)", "enemy_unit_ids": "Враги (порядок расстановки)", "charge_unit_id": "Враг с объявляемым рывком (ID шаблона)", "charge_action": "Удар для объявляемого рывка", "passage_unit_id": "Враг, который меняет проходы", "passage_open_cell": "Изначально открытая клетка", "passage_closed_cell": "Изначально закрытая клетка", "passage_action": "Приём перестройки проходов", "passage_candidates": "Проходы для выбора ИИ", "victory_rule": "Условие победы", "defeat_rule": "Условие поражения", "victory_flag_id": "Флаг победы (ID)", "defeat_flag_id": "Флаг поражения (ID)", "victory_action_script_id": "Цепочка после победы", "defeat_action_script_id": "Цепочка после поражения", "victory_xp": "XP каждому активному герою", "repeatable": "Разрешить повторный бой"}
-const ACTION_LABELS := {"menu_group": "Раздел боевого меню", "element": "Стихия", "target": "Тип цели", "effect": "Базовое действие", "power": "Сила прямого урона", "accuracy_modifier": "Поправка к точности", "scaling": "Атакующая характеристика", "throw_range_cells": "Дальность броска", "max_lift_weight": "Допустимый вес цели", "force": "Сила отбрасывания", "partner_range_cells": "Радиус партнёра", "partner_mp_cost": "Стоимость MP партнёра", "partner_delay": "Задержка партнёра", "requirements_text": "Подсказка об условиях (текст)"}
+const ACTION_LABELS := {"menu_group": "Раздел боевого меню", "element": "Тип стихийного урона", "elemental_impacts": "Стихийные воздействия", "target": "Тип цели", "effect": "Базовое действие", "power": "Сила прямого урона", "accuracy_modifier": "Поправка к точности", "scaling": "Атакующая характеристика", "throw_range_cells": "Дальность броска", "max_lift_weight": "Допустимый вес цели", "force": "Сила отбрасывания", "partner_range_cells": "Радиус партнёра", "partner_mp_cost": "Стоимость MP партнёра", "partner_delay": "Задержка партнёра", "requirements_text": "Подсказка об условиях (текст)"}
 const AREA_LABELS := {
 	"area_shape": "Форма области", "area_anchor": "К чему привязана область",
 	"area_size": "Длина или радиус в клетках", "area_walls": "Как область встречает стены",
@@ -478,6 +478,25 @@ func _field(property: Dictionary, value: Variant) -> Control:
 			index += 1
 		options.item_selected.connect(func(at: int) -> void: _set_value(key, options.get_item_id(at)))
 		return options
+	if int(property.hint) == PROPERTY_HINT_FLAGS and key == "elemental_impacts":
+		var rows := VBoxContainer.new()
+		var labels := str(property.hint_string).split(",")
+		for index in labels.size():
+			var bit := 1 << index
+			var toggle := CheckBox.new()
+			toggle.name = "DraftImpact_" + str(bit)
+			toggle.text = labels[index]
+			toggle.button_pressed = (int(value) & bit) != 0
+			rows.add_child(toggle)
+			toggle.toggled.connect(func(enabled: bool) -> void:
+				var current := int(_session.draft.get(key))
+				var next := ((current & ~1) | bit) if enabled else (current & ~bit)
+				if enabled and bit == 1: next = 1
+				_set_value(key, next)
+				for other in rows.get_child_count():
+					(rows.get_child(other) as CheckBox).set_pressed_no_signal((next & (1 << other)) != 0)
+			)
+		return rows
 	if int(property.type) in [TYPE_INT, TYPE_FLOAT]:
 		var number := SpinBox.new()
 		number.min_value = -999999

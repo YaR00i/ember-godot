@@ -7,6 +7,103 @@ const StatusRules := preload("res://scripts/prototypes/ember_combat_status_rules
 const DamageRules := preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
 const INVALID_CELL := Vector2i(-999999, -999999)
 
+enum Impact { PRESET = 1, SOAK = 2, QUENCH = 4, CHILL = 8, CONDUCT = 16, HEAT = 32, IGNITE = 64 }
+const ALL_IMPACTS := 127
+const PRESET_IMPACTS := {
+	"douse": Impact.SOAK | Impact.QUENCH,
+	"chill": Impact.CHILL,
+	"freeze_surface": Impact.CHILL,
+	"spark": Impact.CONDUCT,
+	"kindle": Impact.HEAT | Impact.IGNITE,
+	"ignite_leaves": Impact.HEAT | Impact.IGNITE,
+	"quench_leaves": Impact.QUENCH,
+}
+
+
+static func impacts(action: Dictionary) -> int:
+	var mask := int(action.get("elementalImpacts", Impact.PRESET))
+	if mask == Impact.PRESET:
+		return PRESET_IMPACTS.get(action.get("effect", ""), 0)
+	return mask
+
+
+static func has_impact(action: Dictionary, impact: int) -> bool:
+	return (impacts(action) & impact) != 0
+
+
+static func surface_reaction_kind(state: Dictionary, action: Dictionary, cell: Vector2i, soak_contact := false) -> String:
+	var mask := impacts(action)
+	if mask == 0 or not _grid_inside(state, cell):
+		return ""
+	var tile := Terrain.cell_definition(state, cell)
+	if tile.get("blocked", true):
+		return ""
+	var tags: Array = tile.get("tags", [])
+	if (mask & Impact.HEAT) and "frozen" in tags:
+		return "thaw"
+	if (mask & Impact.CHILL) and "wet" in tags:
+		return "freeze"
+	if (mask & Impact.IGNITE) and "oil" in tags:
+		return "ignite_oil"
+	if (mask & Impact.IGNITE) and "dry_leaves" in tags:
+		return "ignite_leaves"
+	if (mask & Impact.QUENCH) and burning_surface(tags):
+		return "quench_oil" if "burning_oil" in tags else "quench_leaves"
+	if soak_contact and (mask & Impact.SOAK) and "wet" not in tags and "frozen" not in tags:
+		return "soak"
+	return ""
+
+
+static func surface_reaction(state: Dictionary, action: Dictionary, cell: Vector2i, soak_contact := false) -> Dictionary:
+	var kind := surface_reaction_kind(state, action, cell, soak_contact)
+	var label: String
+	var source: String
+	var output: String
+	var linked := true
+	match kind:
+		"thaw":
+			label = "Лёд тает, образуется проводящая лужа"
+			source = "frozen"
+			output = "wet"
+		"freeze":
+			label = "Мокрая поверхность замерзает"
+			source = "wet"
+			output = "frozen"
+		"ignite_oil":
+			label = "Масло загорится"
+			source = "oil"
+			output = "burning_oil"
+		"ignite_leaves":
+			label = "Листья загорятся"
+			source = "dry_leaves"
+			output = "burning_leaves"
+			linked = false
+		"quench_oil", "quench_leaves":
+			source = "burning_oil" if kind == "quench_oil" else "burning_leaves"
+			label = "Горящее масло погаснет" if kind == "quench_oil" else "Огонь погаснет"
+			output = "wet"
+			linked = kind == "quench_oil" or str(Terrain.cell_definition(state, cell).get("group", "")).begins_with("painted_burning_leaves_")
+		"soak":
+			label = "Намокание поверхности"
+			source = "oil"
+			output = "wet"
+			linked = false
+		_:
+			return {}
+	var cells: Array[Vector2i] = [cell]
+	if linked:
+		cells = linked_surface_cells(state, cell, source)
+	return {"kind": kind, "label": label, "cells": cells, "add": output, "remove": source}
+
+
+static func apply_surface_reaction(state: Dictionary, result: Dictionary, reaction: Dictionary) -> void:
+	if reaction.is_empty():
+		return
+	for cell: Vector2i in reaction.cells:
+		set_cell_tags(state, result, cell, [reaction.add], [reaction.remove])
+	if str(result.get("reaction", "")).is_empty() or reaction.kind == "ignite_oil":
+		result["reaction"] = reaction.label
+
 
 static func supports_enemy_consumable(item: Dictionary, action: Dictionary) -> bool:
 	if item.get("kind") != "consumable" or item.get("useIn") != "arena" \
@@ -134,13 +231,13 @@ static func field_power_bonus(state: Dictionary, actor: Dictionary, element: Str
 	return maxi(0, int(focus.get("bonus", 0)))
 
 
-static func linked_surface_cells(state: Dictionary, origin: Vector2i) -> Array[Vector2i]:
-	var tags: Array = _grid_cell_definition(state, origin).get("tags", [])
-	var surface := ""
-	for tag in ["wet", "frozen", "oil", "burning_oil"]:
-		if tag in tags:
-			surface = tag
-			break
+static func linked_surface_cells(state: Dictionary, origin: Vector2i, surface := "") -> Array[Vector2i]:
+	if surface.is_empty():
+		var tags: Array = _grid_cell_definition(state, origin).get("tags", [])
+		for tag in ["wet", "frozen", "oil", "burning_oil"]:
+			if tag in tags:
+				surface = tag
+				break
 	var cells: Dictionary = state.get("grid", {}).get("cells", {})
 	var affected: Array[Vector2i] = [origin]
 	var visited := {origin: true}
@@ -167,7 +264,7 @@ static func linked_surface_cells(state: Dictionary, origin: Vector2i) -> Array[V
 					continue
 				visited[member] = true
 				affected.append(member)
-		if surface.is_empty() or tile.get("blocked", true):
+		if surface in ["", "burning_leaves"] or tile.get("blocked", true):
 			continue
 		# Dynamic surface joins neighboring cells on the same level.
 		for direction in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
@@ -208,33 +305,15 @@ static func set_cell_tags(
 	resolved["cellChanges"] = changes
 
 
-static func change_linked_surface(
-	state: Dictionary,
-	resolved: Dictionary,
-	origin: Vector2i,
-	add_tags: Array[String],
-	remove_tags: Array[String],
-) -> void:
-	for cell in linked_surface_cells(state, origin):
-		set_cell_tags(state, resolved, cell, add_tags, remove_tags)
-
-
 static func burning_surface(tags: Array) -> bool:
 	return "burning_leaves" in tags or "burning_oil" in tags
 
 
 static func thaw_surface(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> bool:
-	if not Terrain.is_ice(state, cell):
+	var reaction := surface_reaction(state, {"elementalImpacts": Impact.HEAT}, cell)
+	if reaction.is_empty():
 		return false
-	change_linked_surface(state, resolved, cell, ["wet"], ["frozen"])
-	return true
-
-
-static func ignite_oil(state: Dictionary, resolved: Dictionary, cell: Vector2i) -> bool:
-	if "oil" not in _grid_cell_definition(state, cell).get("tags", []):
-		return false
-	change_linked_surface(state, resolved, cell, ["burning_oil"], ["oil"])
-	resolved["reaction"] = "Масло загорится"
+	apply_surface_reaction(state, resolved, reaction)
 	return true
 
 
@@ -274,7 +353,7 @@ static func conditions_hash(action: Dictionary) -> int:
 	var rules: Array = []
 	for effect in action.get("effects", []):
 		rules.append([effect.get("id", ""), effect.get("targetRequiredStatusIds", []), effect.get("targetForbiddenStatusIds", [])])
-	return hash(rules)
+	return hash([impacts(action), rules])
 
 
 static func _has_base_effect(action: Dictionary, state: Dictionary) -> bool:
@@ -378,7 +457,7 @@ static func apply_authored_effects(
 				if not target.is_empty():
 					set_push(state, resolved, actor, target, int(effect.get("force", 0)))
 			"cell_patch":
-				if area_contact and not _cell_patch_available(state, cell, effect, _grid_cell_definition(state, cell), _grid_occupant(state, cell)):
+				if (area_contact or impacts(action) != 0) and not _cell_patch_available(state, cell, effect, _grid_cell_definition(state, cell), _grid_occupant(state, cell)):
 					continue
 				_apply_cell_patch_effect(state, resolved, cell, effect)
 			"spread":

@@ -455,7 +455,7 @@ func _test_enemy_surface_preference(errors: Array[String]) -> void:
 	var command := Grid.enemy_command(state, true)
 	var trace: Dictionary = command.get("aiDecision", {})
 	var alternatives: Array = trace.get("alternatives", [])
-	if command.get("actionId") != "freeze_surface" or alternatives.is_empty() or not alternatives[0].reactionPreferred:
+	if command.get("actionId") != "chill" or alternatives.is_empty() or not alternatives[0].reactionPreferred:
 		errors.append("elemental profile ignored a valid surface reaction: " + str(alternatives))
 	if state != before or Grid.enemy_command(state, true) != command:
 		errors.append("enemy explanation changed state or was not deterministic")
@@ -499,16 +499,16 @@ func _test_lake_storm_wisp(errors: Array[String]) -> void:
 	_set_cell(state, "protagonist", Vector2i(4, 2))
 	_set_cell(state, "lake_marksman", Vector2i(5, 1))
 	var safe := Grid.enemy_command(state, true)
-	if safe.get("actionId") not in ["spark", Combat.SURFACE_SPARK] or not safe.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+	if safe.get("actionId") not in ["spark"] or not safe.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
 		errors.append("storm wisp did not take a safe chain: " + str(safe.get("summary", "")))
 	_set_cell(state, "lake_marksman", Vector2i(3, 3))
 	var risk := Grid.enemy_command(state, true)
-	if risk.get("actionId") in ["spark", Combat.SURFACE_SPARK] or not risk.get("ok", false):
+	if risk.get("actionId") in ["spark"] or not risk.get("ok", false):
 		errors.append("storm wisp chose a chain through its ally: " + str(risk.get("summary", "")))
 	_set_cell(state, "lake_marksman", Vector2i(5, 1))
 	_set_cell(state, "lake_storm_wisp", Vector2i(3, 3))
 	var self_risk := Grid.enemy_command(state)
-	if self_risk.get("actionId") in ["spark", Combat.SURFACE_SPARK]:
+	if self_risk.get("actionId") in ["spark"]:
 		errors.append("storm wisp ignored itself in the chain")
 
 
@@ -540,7 +540,7 @@ func _test_lake_enemy_coordination(errors: Array[String]) -> void:
 	var following := Combat.commit(state, paired)
 	_force_turn(following, "lake_storm_wisp")
 	var spark := Grid.enemy_command(following, true)
-	if spark.get("actionId") not in ["spark", Combat.SURFACE_SPARK] or not spark.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
+	if spark.get("actionId") not in ["spark"] or not spark.get("aiDecision", {}).get("alternatives", [{}])[0].get("reactionPreferred", false):
 		errors.append("wisp could not use the opening created by the marksman")
 
 
@@ -570,22 +570,22 @@ func _test_enemy_surface_combos(errors: Array[String]) -> void:
 	var before := wet.duplicate(true)
 	var spark := Grid.enemy_command(wet, true)
 	var shocked := Combat.commit(wet, spark)
-	if spark.get("actionId") != Combat.SURFACE_SPARK or spark.get("targetCell") != Vector2i(2, 2) \
+	if spark.get("actionId") != "spark" or spark.get("targetCell") != Vector2i(2, 2) \
 			or wet != before or shocked.units.mira.hp >= wet.units.mira.hp \
 			or shocked.units.protagonist.hp >= wet.units.protagonist.hp \
 			or shocked.units[WISP].mp != wet.units[WISP].mp - int(Combat.action_definition("spark").mpCost):
 		errors.append("wisp did not use a legal empty wet cell to reach both out-of-range heroes: " + str(spark.get("summary", "")))
 	var risk := wet.duplicate(true)
 	_set_cell(risk, ARCHER, Vector2i(3, 2))
-	if Grid.enemy_command(risk).get("actionId") in ["spark", Combat.SURFACE_SPARK]:
+	if Grid.enemy_command(risk).get("actionId") in ["spark"]:
 		errors.append("wisp shocked its ally on the connected water")
 	var blocked := wet.duplicate(true)
 	blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(3, 2), Vector2i(4, 2)): true}}
-	if Grid.enemy_command(blocked).get("actionId") == Combat.SURFACE_SPARK:
+	if Grid.enemy_command(blocked).get("actionId") == "spark":
 		errors.append("wisp spent ground lightning on water separated from the heroes")
 	var exhausted := wet.duplicate(true)
 	_set_unit_value(exhausted, WISP, "mp", 0)
-	if Grid.enemy_command(exhausted).get("actionId") == Combat.SURFACE_SPARK:
+	if Grid.enemy_command(exhausted).get("actionId") == "spark":
 		errors.append("wisp cast lightning after spending all of its MP")
 
 	var oil := state.duplicate(true)
@@ -594,7 +594,7 @@ func _test_enemy_surface_combos(errors: Array[String]) -> void:
 	oil.grid.cells["2:2"].tags = ["oil"]
 	var heat := Grid.enemy_command(oil, true)
 	var burning := Combat.commit(oil, heat)
-	if heat.get("actionId") != "ignite_leaves" or heat.get("targetCell") != Vector2i(2, 2) \
+	if heat.get("actionId") != "kindle" or heat.get("targetCell") != Vector2i(2, 2) \
 			or "burning_oil" not in Terrain.cell_definition(burning, Vector2i(2, 2)).tags \
 			or burning.units[ARCHER].mp != 0:
 		errors.append("the archer did not select and commit a nearby oil ignition: " + str(heat.get("summary", "")))
@@ -614,13 +614,13 @@ func _test_enemy_surface_combos(errors: Array[String]) -> void:
 	for x in range(2, 6):
 		ice.grid.cells[Terrain.cell_key(Vector2i(x, 2))].tags = ["frozen"]
 	var melt := Grid.enemy_command(ice, true)
-	if melt.get("actionId") != "ignite_leaves":
+	if melt.get("actionId") != "kindle":
 		errors.append("the archer did not open a useful thaw for the wisp")
 		return
 	var melted := Combat.commit(ice, melt)
 	_force_turn(melted, WISP)
 	var followup := Grid.enemy_command(melted)
-	if followup.get("actionId") != Combat.SURFACE_SPARK or not followup.get("damage", {}).has_all(["mira", "protagonist"]):
+	if followup.get("actionId") != "spark" or not followup.get("damage", {}).has_all(["mira", "protagonist"]):
 		errors.append("the wisp could not follow the archer's thaw with the shared surface lightning")
 	_set_unit_value(ice, WISP, "mp", 0)
 	if Grid.enemy_command(ice).get("actionId") != "raider_shot":
@@ -648,7 +648,7 @@ func _test_enemy_created_surfaces(errors: Array[String]) -> void:
 		var state := base.duplicate(true)
 		var maker := ARCHER if item == FLASK else WISP
 		var caster := WISP if item == FLASK else ARCHER
-		var reaction := Combat.SURFACE_SPARK if item == FLASK else "ignite_leaves"
+		var reaction := "spark" if item == FLASK else "kindle"
 		_set_cell(state, WISP, Vector2i(0, 3) if item == FLASK else Vector2i(0, 1))
 		_set_cell(state, "mira", Vector2i(4, 2) if item == FLASK else Vector2i(3, 2))
 		_set_cell(state, "protagonist", Vector2i(3, 3) if item == FLASK else Vector2i(5, 4))
@@ -729,7 +729,7 @@ func _test_enemy_ice_combo(errors: Array[String]) -> void:
 	var baseline := state.duplicate(true)
 	var setup := Grid.enemy_command(state, true)
 	var frozen := Combat.commit(state, setup)
-	if setup.get("actionId") != "freeze_surface" or frozen.turn != state.turn + 1 \
+	if setup.get("actionId") != "chill" or frozen.turn != state.turn + 1 \
 			or not Terrain.is_ice(frozen, Vector2i(3, 2)) or not Terrain.is_ice(frozen, Vector2i(4, 2)) \
 			or Terrain.is_ice(state, Vector2i(3, 2)) or state != baseline:
 		errors.append("the wisp did not prepare connected ice for an ally that must move first: " + str(setup.get("summary", "")))
@@ -757,7 +757,7 @@ func _test_enemy_ice_combo(errors: Array[String]) -> void:
 			"wall": blocked["fieldGeometry"] = {"edges": {Terrain.world_edge_key(Vector2i(3, 2), Vector2i(4, 2)): true}}
 			"target_first": blocked.units.mira.nextAt = 0.5
 		var command := Grid.enemy_command(blocked, true)
-		if command.get("actionId") == "freeze_surface" and int(command.aiDecision.alternatives[0].score) >= scored_setup:
+		if command.get("actionId") == "chill" and int(command.aiDecision.alternatives[0].score) >= scored_setup:
 			errors.append("the wisp scored a coordinated slide with no legal follow-up: " + obstacle)
 
 
@@ -794,7 +794,7 @@ func _test_enemy_three_step_ice_combo(errors: Array[String]) -> void:
 		return
 	var freeze := Grid.enemy_command(wet)
 	var ice := Combat.commit(wet, freeze)
-	if freeze.get("actionId") != "freeze_surface" or Combat.current_unit_id(ice) != ARCHER \
+	if freeze.get("actionId") != "chill" or Combat.current_unit_id(ice) != ARCHER \
 			or not Terrain.is_ice(ice, Vector2i(3, 2)) or not Terrain.is_ice(ice, Vector2i(5, 2)):
 		errors.append("the wisp did not freeze the archer's new puddle: " + str(freeze.get("summary", "")))
 		return
@@ -825,7 +825,7 @@ func _test_enemy_three_step_ice_combo(errors: Array[String]) -> void:
 		if mobile_gust.get("hit", false):
 			break
 	var mobile_slid := Combat.commit(mobile_ice, mobile_gust)
-	if mobile_flask.get("actionId") != "item:rain_flask" or mobile_freeze.get("actionId") != "freeze_surface" \
+	if mobile_flask.get("actionId") != "item:rain_flask" or mobile_freeze.get("actionId") != "chill" \
 			or mobile_gust.get("actionId") != "gust" or mobile_ice.units[WISP].cell == mobile.units[WISP].cell \
 			or mobile_slid.units[ARCHER].cell == mobile_ice.units[ARCHER].cell \
 			or mobile_slid.units.mira.cell != expected[-1] or mobile_slid.turn != mobile.turn + 3:

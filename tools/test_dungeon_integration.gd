@@ -5,7 +5,7 @@ const Fixture := preload("res://tools/fixtures/ember_exploration_test_fixture.gd
 const Dungeon := preload("res://scenes/ember_dungeon/ember_dungeon.gd")
 const Combat := preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
-const HEAT := "ignite_leaves"
+const HEAT := "kindle"
 const FLASK := "item:rain_flask"
 const CHARGE := "item:storm_charge"
 const FROST_SALT := "item:frost_salt"
@@ -436,7 +436,7 @@ func _check_gallery_consumable_ai(hud: Node, opening: Dictionary) -> bool:
 		var maker := ARCHER if water else WISP
 		var caster := WISP if water else ARCHER
 		var item_id := "rain_flask" if water else "lamp_oil"
-		var cast := "Искра по поверхности" if water else "Нагреть поверхность"
+		var cast := "Искра" if water else "Уголёк"
 		var setup_name := "Фляга ливня" if water else "Ламповое масло"
 		var turns := PackedStringArray(after.log.slice(-2))
 		if not _check(after.turn == fixture.turn + 3 and turns.size() == 2
@@ -501,7 +501,7 @@ func _check_gallery_three_step_ai(hud: Node, opening: Dictionary) -> bool:
 	var ice: Dictionary = hud.state_snapshot()
 	var turns := PackedStringArray(ice.log.slice(-2))
 	if not _check(ice.turn == fixture.turn + 3 and turns.size() == 2 and "Фляга ливня" in turns[0]
-			and "Заморозить поверхность" in turns[1] and not ice.units[ARCHER].carriedItems.has("rain_flask")
+			and "Холодный укол" in turns[1] and not ice.units[ARCHER].carriedItems.has("rain_flask")
 			and ice.inventory == opening.inventory and not Terrain.is_ice(ice, expected[0]),
 			"the normal enemy turns create a puddle and turn it into ice: " + str(turns)):
 		return false
@@ -565,7 +565,7 @@ func _check_gallery_ice_combo(hud: Node, opening: Dictionary) -> bool:
 	var after: Dictionary = hud.state_snapshot()
 	var turns := PackedStringArray(after.log.slice(-2))
 	if not _check(after.turn == fixture.turn + 3 and turns.size() == 2
-			and "Заморозить поверхность" in turns[0] and "Порыв" in turns[1]
+			and "Холодный укол" in turns[0] and "Порыв" in turns[1]
 			and "скользит по льду до A4" in turns[1] and after.units.mira.cell == expected[-1]
 			and after.units[WISP].mp == fixture.units[WISP].mp - int(Combat.action_definition("chill").mpCost)
 			and after.units[ARCHER].mp == fixture.units[ARCHER].mp - int(Combat.action_definition("gust").mpCost),
@@ -745,10 +745,10 @@ func _check_ice_and_oil_in_combat(hud: Node, aim: Vector2i, capture: bool) -> bo
 	if Combat.current_unit_id(oiled) != "protagonist":
 		hud._select_action("defend")
 		oiled = hud.state_snapshot()
-	if not _check(Combat.current_unit_id(oiled) == "protagonist" and oil_cell in hud._action_target_cells("ignite_leaves"),
+	if not _check(Combat.current_unit_id(oiled) == "protagonist" and oil_cell in hud._action_target_cells("kindle"),
 			"Kai can aim the common ignition command at oil"):
 		return false
-	hud._select_action("ignite_leaves")
+	hud._select_action("kindle")
 	hud._on_grid_cell_hovered(oil_cell)
 	if not _check("burning_oil" in hud._current_preview.get("cellChanges", {}).get(Terrain.cell_key(oil_cell), {}).get("tags", []),
 			"ignition previews the change from oil to ground fire"):

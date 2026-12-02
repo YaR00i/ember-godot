@@ -1588,6 +1588,7 @@ func _ensure_selection() -> void:
 	var selected_definition := Combat.command_definition(selection_state, _selected_action)
 	if str(selected_definition.get("target", "")) == "cell":
 		_selected_target = ""
+	if Combat.aims_at_cells(selected_definition):
 		var valid_cells := _action_target_cells(_selected_action)
 		if _selected_target_cell not in valid_cells:
 			_selected_target_cell = Combat.INVALID_CELL
@@ -1599,7 +1600,8 @@ func _ensure_selection() -> void:
 		or _lifted_target_id not in targets
 	):
 		_lifted_target_id = ""
-	if _selected_target not in targets:
+	var ground_selected := _selected_target.is_empty() and _selected_target_cell != Combat.INVALID_CELL and Combat.aims_at_cells(selected_definition)
+	if _selected_target not in targets and not ground_selected:
 		_selected_target = (
 			""
 			if _radial_targeting and str(Combat.command_definition(selection_state, _selected_action).get("target", "")) != "self"
@@ -1814,7 +1816,7 @@ func _public_field_preview(field_action: String) -> Dictionary:
 		result["movementCells"] = context.get("movementCells", [])
 		result["castCells"] = context.get("castCells", [])
 		if field_action == _selected_action or _move_mode:
-			for key in ["applicationCell", "effectCell", "footprint", "ok", "reason", "commitRule"]:
+			for key in ["applicationCell", "effectCell", "footprint", "elementalIntent", "ok", "reason", "commitRule"]:
 				if _action_plan.has(key):
 					result[key] = _action_plan[key]
 	for key in [
@@ -1831,9 +1833,10 @@ func _public_field_preview(field_action: String) -> Dictionary:
 			result[key] = _current_preview[key]
 	result["pickUnits"] = _targets_unit()
 	var action := Combat.command_definition(_selection_state(), field_action)
-	if str(action.get("target", "")) == "cell":
+	result["hybridAim"] = result.pickUnits and Combat.aims_at_cells(action)
+	if Combat.aims_at_cells(action):
 		result["validTargetCells"] = _action_target_cells(field_action)
-	elif not field_action.is_empty():
+	if not field_action.is_empty() and action.get("target") != "cell":
 		result["validTargetIds"] = _action_target_ids(field_action)
 	if not result.has("validTargetIds"):
 		result["validTargetIds"] = []
@@ -1875,9 +1878,19 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 		var ice_copy := " · скольжение по льду" if Terrain.path_slides(_state, preview.get("approachPath", [])) else ""
 		return "%s\nОстановка: %s%s\n%s" % [route_copy, Grid.cell_label(destination), ice_copy, costs]
 	var action_name := str(Combat.command_definition(_state, requested_action).get("name", requested_action))
-	return "%s\nОстановка: %s · затем %s\n%s" % [
+	var copy := "%s\nОстановка: %s · затем %s\n%s" % [
 		route_copy, Grid.cell_label(destination), action_name, costs,
 	]
+	var elemental: Dictionary = _action_plan.get("elementalIntent", {})
+	var reaction_labels: PackedStringArray = elemental.get("labels", PackedStringArray())
+	if not reaction_labels.is_empty():
+		var prefix := "При попадании: " if _action_plan.get("aimMode") == "unit" and preview.get("hostile", false) else "Воздействие: "
+		copy += "\n" + prefix + " · ".join(reaction_labels)
+		var names := PackedStringArray()
+		for id in elemental.get("targets", []):
+			names.append(str(Combat.unit_definition(_state, id).get("name", id)))
+		if not names.is_empty(): copy += "\nМожет затронуть: " + ", ".join(names)
+	return copy
 
 
 func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
@@ -1950,9 +1963,10 @@ func _rebuild_action_plan() -> void:
 			"stateHash": hash(_state), "actionId": _selected_action, "destination": destination, "fixedDestination": true,
 			"eligibleIds": [_locked_lift_plan.occupantId], "eligibleCells": [],
 		}
+	var has_ground_target := _selected_target.is_empty() and cell in _action_target_cells(_selected_action)
 	_action_plan = Grid.action_plan(
 		_state, _selected_action, cell, destination, _selected_secondary_cell,
-		"hold" if _lift_choice.is_empty() else _lift_choice, context, _selected_target,
+		"hold" if _lift_choice.is_empty() else _lift_choice, context, _selected_target, "cell" if has_ground_target else "",
 	)
 	_current_preview = _action_plan.get("resolved", {})
 	if _current_preview.is_empty():
@@ -1974,6 +1988,8 @@ func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 	var occupant := ""
 	if _targets_unit():
 		occupant = unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+		if Combat.aims_at_cells(Combat.command_definition(_state, _selected_action)) and (unit_id.is_empty() or occupant not in _action_target_ids(_selected_action)) and cell in _action_target_cells(_selected_action):
+			occupant = ""
 	if cell == _hover_cell and occupant == _selected_target:
 		return
 	_hover_cell = cell
@@ -3229,8 +3245,8 @@ func _action_target_cells(action_id: String) -> Array[Vector2i]:
 
 func _action_has_valid_target(action_id: String) -> bool:
 	var action := Combat.command_definition(_selection_state(), action_id)
-	if str(action.get("target", "")) == "cell":
-		return not _action_target_cells(action_id).is_empty()
+	if Combat.aims_at_cells(action) and not _action_target_cells(action_id).is_empty():
+		return true
 	return not _action_target_ids(action_id).is_empty()
 
 
@@ -3493,10 +3509,9 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		_refresh()
 		call_deferred("_focus_first_radial_button")
 		return
-	if (
-		str(Combat.command_definition(_selection_state(), _selected_action).get("target", "")) == "cell"
-		and cell in _action_target_cells(_selected_action)
-	):
+	var clicked_action := Combat.command_definition(_selection_state(), _selected_action)
+	var clicked_unit := unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+	if Combat.aims_at_cells(clicked_action) and (unit_id.is_empty() or clicked_unit not in _action_target_ids(_selected_action)) and cell in _action_target_cells(_selected_action):
 		_selected_target = ""
 		_selected_target_cell = cell
 		_radial_targeting = false

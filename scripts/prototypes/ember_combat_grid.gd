@@ -583,13 +583,14 @@ static func enemy_command(state: Dictionary, explain := false) -> Dictionary:
 			if Combat.action_moves_actor(action):
 				destination = actor.get("cell", Combat.INVALID_CELL)
 			var center: Vector2i = resolved.get("targetCell", Combat.INVALID_CELL)
-			if str(action.get("target", "")) != "cell":
+			var aim_mode := str(resolved.get("aimMode", "cell" if action.get("target") == "cell" else "unit"))
+			if aim_mode == "unit":
 				center = Combat.unit_definition(state, str(resolved.get("targetId", ""))).get("cell", Combat.INVALID_CELL)
 			var context := {
 				"stateHash": hash(state), "actionId": action_id, "destination": destination, "fixedDestination": true,
 				"eligibleIds": Combat.eligible_target_ids(state, action_id), "eligibleCells": Combat.eligible_target_cells(state, action_id),
 			}
-			var plan := action_plan(state, action_id, center, destination, resolved.get("secondaryCell", Combat.INVALID_CELL), "throw", context, str(resolved.get("targetId", "")))
+			var plan := action_plan(state, action_id, center, destination, resolved.get("secondaryCell", Combat.INVALID_CELL), "throw", context, str(resolved.get("targetId", "")), aim_mode)
 			var unified: Dictionary = plan.get("resolved", {})
 			if not bool(unified.get("ok", false)):
 				return {"ok": false, "error": plan.get("reason", "")}
@@ -728,7 +729,7 @@ static func action_plan(
 	state: Dictionary, action_id: String, cell: Vector2i,
 	destination: Vector2i = Combat.INVALID_CELL,
 	secondary_cell: Vector2i = Combat.INVALID_CELL, lift_choice: String = "hold",
-	context: Dictionary = {}, target_override: String = "",
+	context: Dictionary = {}, target_override: String = "", aim_override: String = "",
 ) -> Dictionary:
 	if context.get("stateHash", 0) != hash(state) or context.get("actionId", "") != action_id or context.get("destination", Combat.INVALID_CELL) != destination:
 		context = action_plan_context(state, action_id, destination, bool(context.get("fixedDestination", false)))
@@ -740,15 +741,18 @@ static func action_plan(
 	if str(action.get("target", "")) == "self":
 		cell = Combat.unit_definition(selection, actor_id).get("cell", origin)
 	var target_id := action_occupant_id(selection, action_id, cell)
-	var cell_target := str(action.get("target", "")) == "cell"
-	if not cell_target and not target_override.is_empty() and Combat.unit_definition(selection, target_override).get("cell") == cell:
+	if not target_override.is_empty() and Combat.unit_definition(selection, target_override).get("cell") == cell:
 		target_id = target_override
+	var cell_target := str(action.get("target", "")) == "cell"
+	if not cell_target and Combat.aims_at_cells(action):
+		cell_target = aim_override == "cell" or (aim_override.is_empty() and target_id not in context.get("eligibleIds", []) and cell in context.get("eligibleCells", []))
+	var aim_mode := "cell" if cell_target else "unit"
 	var field: Dictionary = context.get("movementField", {})
 	if field.is_empty():
 		field = movement_field(state, actor_id)
 	var plan := {
 		"stateHash": hash(state), "actorId": actor_id, "requestedActionId": action_id, "originCell": origin,
-		"applicationCell": cell, "occupantId": target_id, "cellContent": cell_definition(state, cell),
+		"applicationCell": cell, "occupantId": target_id, "cellContent": cell_definition(state, cell), "aimMode": aim_mode,
 		"destination": origin, "movementPath": [origin], "footprint": [],
 		"ok": false, "willExecute": false, "fallbackDefend": false,
 		"commitRule": "unavailable", "reason": "Эта клетка недоступна для выбранного действия.",
@@ -775,7 +779,6 @@ static func action_plan(
 	if not is_inside(state, cell) or action.is_empty():
 		return plan
 	plan["effectCell"] = secondary_cell if str(action.get("effect", "")) == "lift_throw" and lift_choice == "throw" else cell
-	plan["footprint"] = Combat.action_footprint(selection, action_id, plan["effectCell"])
 	var approach := {}
 	if supports_auto_approach(state, action_id):
 		if (cell_target and cell not in context.get("eligibleCells", [])) or (not cell_target and target_id not in context.get("eligibleIds", [])):
@@ -800,15 +803,21 @@ static func action_plan(
 		approach = {"destination": origin if destination == Combat.INVALID_CELL else destination, "willExecute": true}
 	var stop: Vector2i = approach.get("destination", origin)
 	var resolved := command_preview(
-		state, action_id, target_id, stop, secondary_cell,
+		state, action_id, "" if cell_target else target_id, stop, secondary_cell,
 		cell if cell_target else Combat.INVALID_CELL, lift_choice,
 	)
 	plan["destination"] = (resolved.get("moves", {}) as Dictionary).get(actor_id, stop) if Combat.action_moves_actor(action) else stop
 	plan["movementPath"] = resolved.get("movementPath", approach.get("movementPath", [origin]))
 	plan["ok"] = bool(resolved.get("ok", false))
 	plan["movementCost"] = float(field.costs.get(stop, 0.0))
-	if resolved.has("areaCells"):
-		plan["footprint"] = resolved.areaCells
+	if plan["ok"]:
+		var applied_from := _state_at_destination(state, actor_id, stop)
+		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
+		var intent := Combat.elemental_intent(applied_from, action, plan["effectCell"], aim_mode, subject)
+		plan["elementalIntent"] = intent
+		plan["footprint"] = Combat.action_footprint(applied_from, action_id, plan["effectCell"], aim_mode, subject, intent)
+		for affected: Vector2i in resolved.get("areaCells", []):
+			if affected not in plan["footprint"]: plan["footprint"].append(affected)
 	plan["willExecute"] = plan["ok"]
 	plan["reason"] = str(resolved.get("error", "")) if not plan["ok"] else ""
 	plan["commitRule"] = "move_action" if plan["ok"] else "unavailable"
@@ -1069,7 +1078,7 @@ static func approach_cell_command_preview(
 	target_cell: Vector2i,
 	preferred_destination: Vector2i = Combat.INVALID_CELL,
 ) -> Dictionary:
-	var plan := action_plan(state, action_id, target_cell, preferred_destination)
+	var plan := action_plan(state, action_id, target_cell, preferred_destination, Combat.INVALID_CELL, "hold", {}, "", "cell")
 	var resolved: Dictionary = plan.get("resolved", {})
 	return resolved if not resolved.is_empty() else {"ok": false, "error": plan.get("reason", ""), "summary": plan.get("reason", "")}
 

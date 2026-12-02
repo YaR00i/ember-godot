@@ -302,9 +302,9 @@ func target_at(screen_position: Vector2, pick_units: bool) -> Dictionary:
 			best_distance = depth
 		if not best_id.is_empty():
 			var cell: Vector2i = Combat.unit_definition(_state, best_id).get("cell", Combat.INVALID_CELL)
-			return {"cell": cell, "unitId": best_id}
+			return {"cell": cell, "unitId": best_id, "onUnit": true}
 	var cell := _pick_cell(screen_position)
-	return {"cell": cell, "unitId": _display_occupant(cell)}
+	return {"cell": cell, "unitId": _display_occupant(cell), "onUnit": false}
 
 
 func editor_pick_cell(viewport_camera: Camera3D, screen_position: Vector2) -> Vector2i:
@@ -458,7 +458,7 @@ func handle_camera_input(event: InputEvent) -> bool:
 
 func hover_cell_at(screen_position: Vector2) -> void:
 	var target := target_at(screen_position, bool(_preview.get("pickUnits", false)))
-	cell_hovered.emit(target.cell, target.unitId)
+	cell_hovered.emit(target.cell, _pointer_unit(target))
 
 
 func choose_cell_at(screen_position: Vector2) -> bool:
@@ -482,8 +482,14 @@ func choose_cell_at(screen_position: Vector2) -> bool:
 			or Grid.is_focus_cell(_state, cell)
 		):
 			return false
-	cell_chosen.emit(cell, target.unitId)
+	cell_chosen.emit(cell, _pointer_unit(target))
 	return true
+
+
+func _pointer_unit(target: Dictionary) -> String:
+	if _preview.get("hybridAim", false) and not target.onUnit and target.cell in _preview.get("validTargetCells", []):
+		return ""
+	return str(target.unitId)
 
 
 func focus_active_unit(smooth: bool = true) -> bool:
@@ -1637,7 +1643,7 @@ func _add_overlays() -> void:
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
 	var ice_move_preview := _move_mode and Terrain.path_slides(_state, approach_path)
-	var thaw_preview := _selected_action == "ignite_leaves" and Terrain.is_ice(_state, _preview.get("effectCell", Combat.INVALID_CELL))
+	var reactions: Dictionary = _preview.get("elementalIntent", {}).get("cellKinds", {})
 	var secondary_cells: Array = _preview.get("secondaryCells", [])
 	if not _preview.has("secondaryCells") and str(Combat.command_definition(_state, _selected_action).get("effect", "")) == "lift_throw" and not _selected_target.is_empty():
 		secondary_cells = Grid.approach_secondary_cells(_state, _selected_action, _selected_target, _pending_cell)
@@ -1691,10 +1697,13 @@ func _add_overlays() -> void:
 				color = Color(1.0, 0.28, 0.08, 0.62)
 			if cell in _preview.get("footprint", []):
 				color = Color(0.95, 0.69, 0.28, 0.42)
-				if _selected_action == "ignite_leaves":
-					color = Color(0.15, 0.58, 1.0, 0.69) if thaw_preview else Color(1.0, 0.32, 0.1, 0.65)
-				elif _selected_action == "quench_leaves":
-					color = Color(0.18, 0.73, 1.0, 0.65)
+				match reactions.get(cell, ""):
+					"thaw", "soak", "quench_oil", "quench_leaves":
+						color = Color(0.18, 0.73, 1.0, 0.65)
+					"freeze":
+						color = Color(0.48, 0.77, 1.0, 0.72)
+					"ignite_oil", "ignite_leaves":
+						color = Color(1.0, 0.32, 0.1, 0.65)
 			if cell == _preview.get("applicationCell", Combat.INVALID_CELL) and not bool(_preview.get("ok", true)):
 				color = Color(0.95, 0.22, 0.28, 0.50)
 			var occupant := _display_occupant(cell)
@@ -1732,10 +1741,11 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		_add_preview_segment(markers, _world_position(path[index - 1], 0.16),
 			_world_position(path[index], 0.16), route_color, 0.028)
 	var target_color := Color("ffd87a") if _preview.get("ok", true) else Color("ff6f80")
+	var reaction_targets: Array = _preview.get("elementalIntent", {}).get("targets", [])
 	for raw_id in _unit_roots:
 		var unit_id := str(raw_id)
 		var selected := unit_id == _selected_target
-		if not selected and unit_id not in valid_targets:
+		if not selected and unit_id not in valid_targets and unit_id not in reaction_targets:
 			continue
 		var root := _unit_roots[unit_id] as Node3D
 		var ring := MeshInstance3D.new()
@@ -1744,7 +1754,8 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		torus.outer_radius = CELL_SIZE * 0.32
 		torus.rings = 16
 		torus.ring_segments = 5
-		torus.material = _material(target_color if selected else Color("c29b55"), true)
+		var marker_color := Color("7fe5e7") if unit_id in reaction_targets else Color("c29b55")
+		torus.material = _material(target_color if selected else marker_color, true)
 		ring.mesh = torus
 		markers.add_child(ring)
 		ring.global_position = root.to_global(Vector3.DOWN * 0.27)
