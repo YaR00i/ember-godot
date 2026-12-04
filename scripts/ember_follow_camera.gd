@@ -214,6 +214,10 @@ func _ready() -> void:
 	_install_camera_test_label()
 
 
+func camera_test_overlay() -> CanvasLayer:
+	return _camera_test_label.get_parent() as CanvasLayer if is_instance_valid(_camera_test_label) else null
+
+
 func _install_camera_test_label() -> void:
 	if camera_test_keys:
 		var overlay := CanvasLayer.new()

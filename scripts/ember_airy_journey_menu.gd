@@ -4,6 +4,7 @@ extends Control
 
 const Art := preload("res://scripts/ember_storybook_ui.gd")
 const Actions := preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
+const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 const TABS := [&"party", &"hero", &"bag", &"equipment"]
 const TITLES := {
 	&"party": "Отряд", &"hero": "Персонаж", &"bag": "Сумка", &"equipment": "Экипировка",
@@ -28,6 +29,7 @@ var can_open: Callable
 var drop_item: Callable
 var run_options: Callable
 signal script_requested(id: String)
+signal input_device_changed(device: String)
 
 var current_page: StringName
 var hero_id := ""
@@ -92,6 +94,7 @@ var _remove_button: Button
 var _save_rows: Dictionary[StringName, VBoxContainer] = {}
 var _save_signature: Dictionary = {}
 var _quit: Button
+var _hud_preference_picker: OptionButton
 
 
 func _ready() -> void:
@@ -112,9 +115,7 @@ func open_page(page: StringName = &"party") -> bool:
 	if not _available():
 		return false
 	if is_open():
-		if current_page == page:
-			back()
-		else:
+		if current_page != page:
 			_show_page(page)
 		return true
 	if get_tree().paused or (can_open.is_valid() and not can_open.call()):
@@ -185,13 +186,17 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventJoypadButton and event.pressed:
 		_set_device("pad")
-		if _native_popup_open():
+		if _handle_popup(event.button_index in [JOY_BUTTON_START, JOY_BUTTON_BACK, JOY_BUTTON_B]):
 			return
 		match event.button_index:
 			JOY_BUTTON_START:
-				_handle_open_input(&"system")
+				_toggle_system()
 			JOY_BUTTON_BACK:
-				_handle_open_input(&"party")
+				_toggle_adventure()
+			JOY_BUTTON_X:
+				_handle_open_input(&"bag")
+			JOY_BUTTON_Y:
+				_handle_open_input(&"journal")
 			JOY_BUTTON_B:
 				if is_open():
 					back()
@@ -203,19 +208,19 @@ func _input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_set_device("keyboard")
-		if _native_popup_open():
+		if _handle_popup(event.physical_keycode == KEY_ESCAPE):
 			return
 		if is_open() and get_viewport().gui_get_focus_owner() is LineEdit and event.physical_keycode != KEY_ESCAPE:
 			return
 		match event.physical_keycode:
 			KEY_ESCAPE:
-				if is_open():
+				_toggle_system()
+			KEY_U:
+				_toggle_adventure()
+			KEY_BACKSPACE:
+				if is_open() and not _history.is_empty():
 					back()
 					get_viewport().set_input_as_handled()
-				else:
-					_handle_open_input(&"system")
-			KEY_U:
-				_handle_open_input(&"party")
 			KEY_I:
 				_handle_open_input(&"bag")
 			KEY_Q:
@@ -231,15 +236,42 @@ func _handle_open_input(page: StringName) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _native_popup_open() -> bool:
+func _toggle_system() -> void:
+	if is_open():
+		close()
+		get_viewport().set_input_as_handled()
+	else:
+		_handle_open_input(&"system")
+
+
+func _toggle_adventure() -> void:
+	if is_open() and (current_page in TABS or current_page == &"journal"):
+		close()
+		get_viewport().set_input_as_handled()
+	else:
+		_handle_open_input(&"party")
+
+
+func _handle_popup(cancel: bool) -> bool:
+	var popup := _active_popup()
+	if popup == null:
+		return false
+	if cancel:
+		_pending_confirm = Callable()
+		popup.hide()
+		get_viewport().set_input_as_handled()
+	return true
+
+
+func _active_popup() -> Window:
 	if is_instance_valid(_dialog) and _dialog.visible:
-		return true
+		return _dialog
 	if is_instance_valid(_recipient) and _recipient.visible:
-		return true
+		return _recipient
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is OptionButton and focused.get_popup().visible:
-		return true
-	return is_instance_valid(pause_owner) and pause_owner.journey_popup_open()
+		return focused.get_popup()
+	return pause_owner.journey_popup() if is_instance_valid(pause_owner) else null
 
 
 func _show_page(page: StringName, push := true, focus := true) -> void:
@@ -324,6 +356,8 @@ func _refresh_page() -> void:
 			_refresh_saves(current_page)
 		&"system":
 			_quit.text = pause_owner.journey_quit_label()
+		&"settings":
+			_hud_preference_picker.select(_hud_preference_picker.get_item_index(HudTrial.selected(progress)))
 
 
 func _hero() -> Dictionary:
@@ -358,6 +392,7 @@ func _refresh_hero_picker() -> void:
 func _set_device(device: String) -> void:
 	if _device != device:
 		_device = device
+		input_device_changed.emit(device)
 		if is_open():
 			_rebuild_legend()
 
@@ -367,9 +402,10 @@ func _rebuild_legend() -> void:
 	_back_button.text = "←" if not _history.is_empty() else "×"
 	_back_button.tooltip_text = "Назад" if not _history.is_empty() else "Продолжить"
 	var confirm := "A" if _device == "pad" else ("ЛКМ" if _device == "mouse" else "Enter")
-	var cancel := "B" if _device == "pad" else "Esc"
 	_legend_key(confirm, "Открыть героя" if current_page == &"party" else "Выбрать")
-	_legend_key(cancel, "Назад" if not _history.is_empty() else "Продолжить")
+	_legend_key("Menu" if _device == "pad" else "Esc", "Продолжить")
+	if not _history.is_empty():
+		_legend_key("B" if _device == "pad" else "⌫", "Назад")
 	if _device == "pad" and current_page in TABS:
 		_legend_key("LB · RB", "Разделы")
 
@@ -1223,8 +1259,8 @@ func _build_system() -> void:
 	_build_reference(&"controls", [
 		["Исследование", "WASD — движение · Tab — смена лидера · F — взаимодействие · ПКМ — камера"],
 		["Игровые меню", "U — отряд · I — сумка · Q — журнал · Esc — пауза · F8 — инструменты проверки"],
-		["Клавиатура и мышь", "Стрелки и Tab — фокус · Enter или ЛКМ — выбор · Esc — назад"],
-		["Геймпад", "Start — пауза · View — отряд · крестовина — фокус · A — выбрать · B — назад · LB/RB — вкладки"],
+		["Клавиатура и мышь", "Стрелки и Tab — фокус · Enter или ЛКМ — выбор · Backspace — назад · Esc — вернуться в игру"],
+		["Геймпад", "Menu — пауза / игра · View — отряд · крестовина — фокус · A — выбрать · B — назад · LB/RB — вкладки"],
 	])
 	_build_reference(&"help", [
 		["Отряд", "Выбранный здесь герой открывает свои характеристики и экипировку. Лидер в мире остаётся прежним."],
@@ -1253,11 +1289,17 @@ func _build_settings() -> void:
 	page.add_theme_constant_override("separation", 14)
 	_register_page(&"settings", page)
 	var scale := OptionButton.new()
+	scale.name = "JourneyUiScale"
 	scale.add_item("100%")
 	scale.add_item("125%")
 	scale.select(1 if get_tree().root.content_scale_factor > 1.1 else 0)
 	scale.item_selected.connect(func(index: int) -> void:
-		get_tree().root.content_scale_factor = 1.25 if index == 1 else 1.0)
+		var factor := 1.25 if index == 1 else 1.0
+		if progress.set_ui_preference("scale", factor) == OK:
+			get_tree().root.content_scale_factor = factor
+		else:
+			scale.select(1 if get_tree().root.content_scale_factor > 1.1 else 0)
+			_notify("Не удалось сохранить масштаб."))
 	_setting_row(page, "Масштаб интерфейса", scale)
 	_entry_focus[&"settings"] = scale
 	var window := OptionButton.new()
@@ -1275,7 +1317,16 @@ func _build_settings() -> void:
 		AudioServer.set_bus_mute(0, is_zero_approx(value))
 		AudioServer.set_bus_volume_db(0, linear_to_db(maxf(value, 0.001))))
 	_setting_row(page, "Общая громкость", volume)
-	_prose(page, "Настройки действуют в текущем сеансе.")
+	var hud := OptionButton.new()
+	_hud_preference_picker = hud
+	hud.name = "JourneyCombatHud"
+	HudTrial.fill_picker(hud, HudTrial.selected(progress))
+	hud.item_selected.connect(func(index: int) -> void:
+		if HudTrial.store(progress, hud.get_item_id(index)) != OK:
+			hud.select(hud.get_item_index(HudTrial.selected(progress)))
+			_notify("Не удалось сохранить оформление боя."))
+	_setting_row(page, "Оформление боя", hud)
+	_prose(page, "Режим экрана и громкость действуют в текущем сеансе.")
 
 
 func _setting_row(page: VBoxContainer, title: String, control: Control) -> void:

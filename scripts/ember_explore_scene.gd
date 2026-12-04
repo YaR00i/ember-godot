@@ -5,7 +5,13 @@ const MechanismCircuit := preload("res://scripts/ember_mechanism_circuit.gd")
 const PartyFollowers := preload("res://scripts/ember_party_followers.gd")
 const WorldItem := preload("res://scripts/ember_world_item_3d.gd")
 const VictoryReceiptUI := preload("res://scripts/ember_victory_receipt_ui.gd")
+const StorybookHud := preload("res://scripts/ember_explore_storybook_hud.gd")
+const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const JourneyMenu := preload("res://scripts/ember_airy_journey_menu.gd")
+const InteractionFocus := preload("res://scripts/ember_interaction_focus.gd")
+
+static var _storybook_enabled := false
+static var _last_hud_map := ""
 
 @export var map_id := EmberMapTransition.DEFAULT_MAP_ID
 @export var starting_controlled_hero := ""
@@ -23,6 +29,11 @@ var _inventory_ui: EmberInventoryUi
 var _quest_journal_ui: EmberQuestJournalUi
 var _pause_ui: EmberExplorePauseMenu
 var _journey: JourneyMenu
+var _storybook_hud: StorybookHud
+var _storybook_gate_visible := true
+var _storybook_party_button_index := -1
+var _exploration_diagnostics := false
+var _interaction_focus: InteractionFocus
 var _party_followers
 var _party_mode_button: Button
 var _shadow_acc := 0.0
@@ -87,10 +98,12 @@ func _prepare_world() -> void:
 	recovery.character_return = _recover_fallen_character
 	add_child(recovery)
 	_map.set_physics_activity_source(recovery)
-	var focus := preload("res://scripts/ember_interaction_focus.gd").new()
+	var focus := InteractionFocus.new()
 	focus.name = "InteractionFocus"
 	focus.player = _player
 	add_child(focus)
+	_interaction_focus = focus
+	focus.set_badge_enabled(not _storybook_enabled)
 	var tracker := preload("res://scripts/ember_quest_tracker_ui.gd").new()
 	tracker.name = "QuestTrackerUI"
 	tracker.progress_state = progress
@@ -99,6 +112,11 @@ func _prepare_world() -> void:
 	_interaction_ui.combat_reward_granted.connect(tracker.show_combat_reward)
 	var journal := _player.quest_journal_ui
 	journal.visibility_changed.connect(func(): tracker.visible = not journal.is_open())
+	if is_instance_valid(_journey):
+		_install_storybook_hud()
+		_set_exploration_diagnostics("--explore-hud-diagnostics" in OS.get_cmdline_user_args())
+	elif _storybook_enabled:
+		_apply_storybook_ui(true)
 	_resume_combat_return_action()
 	_map.refresh_cutaway_runtime()
 	_add_benchmark_overlay()
@@ -415,6 +433,7 @@ func _add_pause_ui() -> void:
 		ui.reset_mechanisms = _reset_mechanisms
 	$CanvasLayer.add_child(ui)
 	_pause_ui = ui
+	ui.storybook_toggled.connect(_apply_storybook_ui)
 
 
 func _add_journey_menu() -> void:
@@ -426,13 +445,95 @@ func _add_journey_menu() -> void:
 	_journey.can_open = func() -> bool:
 		return is_instance_valid(_player) and not _player._ui_blocks_movement()
 	_journey.drop_item = _drop_inventory_item
-	if has_method("mount_journey_run_options"):
-		_journey.run_options = Callable(self, "mount_journey_run_options")
+	_journey.run_options = _mount_exploration_tools
 	_journey.script_requested.connect(func(id: String) -> void: _interaction_ui.activate_script(id))
 	$CanvasLayer.add_child(_journey)
 	_pause_ui.attach_journey(_journey.open_page.bind(&"system"))
 	_player.journey_menu_active = true
+	var saved_scale := float(_journey.progress.ui_preference("scale", 0.0))
+	if saved_scale in [1.0, 1.25]:
+		get_tree().root.content_scale_factor = saved_scale
 	JourneyMenu.Art.warm_journey_art.call_deferred()
+
+
+func _mount_exploration_tools(parent: VBoxContainer) -> void:
+	var diagnostics := CheckButton.new()
+	diagnostics.text = "Диагностика исследования"
+	diagnostics.button_pressed = _exploration_diagnostics
+	diagnostics.toggled.connect(_set_exploration_diagnostics)
+	parent.add_child(diagnostics)
+	if has_method("mount_journey_run_options"):
+		call("mount_journey_run_options", parent)
+
+
+func _set_exploration_diagnostics(enabled: bool) -> void:
+	_exploration_diagnostics = enabled
+	_hud.visible = enabled
+	_pause_ui.set_exploration_shortcut_visible(enabled)
+	_party_mode_button.visible = enabled
+	_player.set_exploration_diagnostics(enabled)
+	if is_instance_valid(_player.camera_rig):
+		var camera_overlay := _player.camera_rig.camera_test_overlay()
+		if camera_overlay != null:
+			camera_overlay.visible = enabled
+	if is_instance_valid(_party_followers):
+		_party_followers.set_exploration_diagnostics(enabled)
+	for civilian in get_tree().get_nodes_in_group("ember_civilian_activity"):
+		if is_ancestor_of(civilian):
+			civilian.set_exploration_diagnostics(enabled)
+	_interaction_focus.set_badge_enabled(false)
+
+
+func _install_storybook_hud() -> void:
+	_storybook_gate_visible = _hud.visible
+	_storybook_hud = StorybookHud.new()
+	_storybook_hud.name = "ExploreStorybookHUD"
+	_storybook_hud.progress = _progress()
+	_storybook_hud.player = _player
+	_storybook_hud.location_title = _pause_ui.journey_location()
+	_storybook_hud.show_arrival = _last_hud_map != map_id
+	_last_hud_map = map_id
+	if is_instance_valid(_journey):
+		_storybook_hud.open_party = _journey.open_page.bind(&"party")
+		_storybook_hud.open_menu = _journey.open_page.bind(&"system")
+		_storybook_hud.open_bag = _journey.open_page.bind(&"bag")
+		_storybook_hud.open_journal = _journey.open_page.bind(&"journal")
+		_storybook_hud.menu_is_open = _journey.is_open
+	else:
+		_storybook_hud.open_menu = _pause_ui.open_menu
+		_storybook_hud.open_bag = _inventory_ui.open
+		_storybook_hud.open_journal = _quest_journal_ui.open
+		_storybook_hud.menu_is_open = func(): return _pause_ui.is_open() or _inventory_ui.is_open() or _quest_journal_ui.is_open()
+	$CanvasLayer.add_child(_storybook_hud)
+	$CanvasLayer.move_child(_storybook_hud, _inventory_ui.get_index())
+	$CanvasLayer.visibility_changed.connect(func():
+		if not $CanvasLayer.visible and is_instance_valid(_storybook_hud):
+			_storybook_hud.clear_world_transients())
+	if is_instance_valid(_journey):
+		_journey.input_device_changed.connect(_storybook_hud.set_input_device)
+	var tracker := _player.quest_tracker_ui
+	tracker.adventure_changed.connect(_storybook_hud.set_adventure)
+	tracker.notice_requested.connect(_storybook_hud.notice)
+	tracker.use_storybook_presentation(true)
+
+
+func _apply_storybook_ui(enabled: bool) -> void:
+	_storybook_enabled = enabled
+	if not enabled and _storybook_hud == null:
+		return
+	if enabled and _storybook_hud == null:
+		_install_storybook_hud()
+		_storybook_party_button_index = _party_mode_button.get_index()
+	if _storybook_hud != null:
+		_storybook_hud.set_enabled(enabled)
+	_player.quest_tracker_ui.use_storybook_presentation(enabled)
+	_inventory_ui.set_storybook(enabled)
+	_pause_ui.set_storybook(enabled)
+	_hud.visible = not enabled and _storybook_gate_visible
+	_party_mode_button.theme = Storybook.theme_resource() if enabled else null
+	$CanvasLayer.move_child(_party_mode_button, _interaction_ui.get_index() if enabled else _storybook_party_button_index)
+	if _interaction_focus != null:
+		_interaction_focus.set_badge_enabled(not enabled)
 
 
 func _resettable_mechanisms() -> Array[Node]:

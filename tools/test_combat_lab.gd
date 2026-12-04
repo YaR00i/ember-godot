@@ -89,10 +89,13 @@ func _run_and_quit() -> void:
 		wheel.pressed = true
 		input_surface.gui_input.emit(wheel)
 		await process_frame
+		if camera.size >= initial_size:
+			errors.append("wheel up over the field did not zoom in with the orthographic lens")
+		wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		input_surface.gui_input.emit(wheel)
+		await process_frame
 		if not is_equal_approx(camera.size, initial_size):
-			errors.append("mouse wheel still changes combat zoom instead of remaining available to UI")
-		if bool(camera_rig.get("mouse_wheel_zoom_enabled")):
-			errors.append("combat scene did not disable runtime wheel zoom through its authored toggle")
+			errors.append("wheel down over the field did not restore the orthographic scale")
 		var initial_yaw := float(camera_rig.get("yaw_degrees"))
 		var orbit := InputEventMouseMotion.new()
 		orbit.button_mask = MOUSE_BUTTON_MASK_RIGHT
@@ -114,6 +117,17 @@ func _run_and_quit() -> void:
 		camera_rig.call("apply_settings")
 		if camera.projection != Camera3D.PROJECTION_PERSPECTIVE or not is_equal_approx(camera.fov, 55.0):
 			errors.append("Inspector projection/FOV settings did not reach Camera3D")
+		var initial_distance := float(camera_rig.get("distance"))
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		input_surface.gui_input.emit(wheel)
+		await process_frame
+		if float(camera_rig.get("distance")) >= initial_distance:
+			errors.append("wheel up over the field did not zoom in with the perspective lens")
+		wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		input_surface.gui_input.emit(wheel)
+		await process_frame
+		if not is_equal_approx(float(camera_rig.get("distance")), initial_distance):
+			errors.append("wheel down over the field did not restore the perspective distance")
 		if camera_menu == null:
 			errors.append("visible camera overview/settings controls are absent")
 		else:

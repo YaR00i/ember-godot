@@ -35,6 +35,9 @@ signal flight_collision
 @export var debug_damage_amount := 0.0
 
 var _prompt := ""
+var _prompt_executable := false
+var _hud_interaction_requested := false
+var exploration_diagnostics := true
 var _ground_leaf_steps := GroundLeafSteps.new()
 var _magic_push_body: WeakRef
 var _reaching_door: EmberInteract
@@ -709,10 +712,12 @@ func _ensure_actions() -> void:
 	_bind("move_west", KEY_A)
 	_bind("move_east", KEY_D)
 	_bind("interact", KEY_F)
+	_bind_pad(&"interact", JOY_BUTTON_A)
 	_bind("throw_item", KEY_G)
 	_bind("inventory", KEY_I)
 	_bind("quest_journal", KEY_Q)
 	_bind("companion_direction", KEY_J)
+	_bind_pad(&"companion_direction", JOY_BUTTON_RIGHT_STICK)
 	_bind("party_follow_toggle", KEY_T)
 	_bind("party_leader_next", KEY_TAB)
 	_bind("health_test", KEY_H)
@@ -729,6 +734,14 @@ func _bind(action: String, key: Key) -> void:
 	var ev := InputEventKey.new()
 	ev.physical_keycode = key
 	InputMap.action_add_event(action, ev)
+
+
+func _bind_pad(action: StringName, button: JoyButton) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = -1
+	event.button_index = button
+	if not InputMap.action_has_event(action, event):
+		InputMap.action_add_event(action, event)
 
 
 func _physics_process(dt: float) -> void:
@@ -754,7 +767,7 @@ func _physics_process(dt: float) -> void:
 		move_and_slide()
 		if Input.is_action_just_pressed("respawn"):
 			request_respawn()
-		if interact_hud:
+		if interact_hud and interact_hud.visible:
 			interact_hud.text = _hud_text()
 		return
 	var crate := carried_crate()
@@ -919,7 +932,9 @@ func _physics_process(dt: float) -> void:
 			and not (is_instance_valid(inventory_ui) and inventory_ui.is_open())
 		):
 			quest_journal_ui.toggle()
-	if Input.is_action_just_pressed("interact"):
+	var interact_requested := _hud_interaction_requested
+	_hud_interaction_requested = false
+	if Input.is_action_just_pressed("interact") or interact_requested:
 		if is_instance_valid(interaction_ui) and interaction_ui.is_open():
 			interaction_ui.advance()
 		elif is_instance_valid(inventory_ui) and inventory_ui.is_open():
@@ -936,7 +951,7 @@ func _physics_process(dt: float) -> void:
 		and Input.is_action_just_pressed("health_test")
 	):
 		_apply_debug_damage()
-	if interact_hud:
+	if interact_hud and interact_hud.visible:
 		interact_hud.text = _hud_text()
 
 
@@ -968,7 +983,7 @@ func end_wing_flight() -> void:
 	get_node("Shape").position.y = get_node("Shape").shape.height * 0.5
 	get_node("Viz").show()
 	get_node("Facing").show()
-	_status_label.show()
+	_status_label.visible = exploration_diagnostics
 	_refresh_active_visual()
 	if is_instance_valid(camera_rig):
 		camera_rig.wing_flight_view = false
@@ -1679,14 +1694,37 @@ func _nearest() -> Node3D:
 
 func _nearest_prompt() -> String:
 	var area := _nearest()
+	_prompt_executable = area != null
 	if area == null:
 		return ""
 	if area is EmberInteract:
 		var target := area.get_parent()
 		if uses_crate_magic() and target.has_method("is_heavy_crate") and target.is_heavy_crate():
-			return "F — толкнуть посохом"
+			return "Толкнуть посохом"
+		_prompt_executable = area.hero_restriction(controlled_hero_id).is_empty()
 		return (area as EmberInteract).prompt_for(controlled_hero_id)
 	return (area as EmberRegion).prompt()
+
+
+func exploration_prompt() -> Dictionary:
+	if _defeated:
+		return {"text": "Вернуться к точке входа · R", "enabled": false}
+	return {"text": _prompt, "enabled": _prompt_executable}
+
+
+func request_world_interaction() -> void:
+	if _prompt_executable and not _ui_blocks_movement():
+		_hud_interaction_requested = true
+
+
+func exploration_feedback() -> Dictionary:
+	return {"id": _action_message_until_ms, "text": _action_message} if Time.get_ticks_msec() < _action_message_until_ms else {}
+
+
+func set_exploration_diagnostics(enabled: bool) -> void:
+	exploration_diagnostics = enabled
+	if is_instance_valid(_status_label):
+		_status_label.visible = enabled and flight_motion == null
 
 func begin_magic_crate_push(body: RigidBody3D) -> String:
 	if _magic_push_body != null:
@@ -2207,7 +2245,7 @@ func _tick_door_reach(dt: float) -> bool:
 	return false
 
 
-func ask_mira_direction() -> bool:
+func can_ask_mira_direction() -> bool:
 	var progress := _progress()
 	if _ui_blocks_movement() or progress == null or progress.combat_party_locked or flight_motion != null:
 		return false
@@ -2215,8 +2253,13 @@ func ask_mira_direction() -> bool:
 		return false
 	if not is_instance_valid(quest_tracker_ui) or not is_instance_valid(interaction_ui):
 		return false
-	var direction: String = quest_tracker_ui.current_direction()
-	return interaction_ui.show_companion_direction("Мира", direction)
+	return not str(quest_tracker_ui.current_direction()).is_empty()
+
+
+func ask_mira_direction() -> bool:
+	if not can_ask_mira_direction():
+		return false
+	return interaction_ui.show_companion_direction("Мира", quest_tracker_ui.current_direction())
 
 
 func _ui_blocks_movement() -> bool:

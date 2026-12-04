@@ -6,6 +6,7 @@ const CivilianCard := preload("res://scripts/ember_civilian_card.gd")
 const HoshiVisual := preload("res://scripts/ember_hoshi_visual.gd")
 const ActorAnimations = preload("res://scripts/ember_actor_animations.gd")
 const HOSHI_LOCOMOTION := ActorAnimations.CIVILIAN_LIBRARY
+const RUNTIME_GROUP := &"ember_civilian_activity"
 
 @export var map_path: NodePath
 @export var talk_path := NodePath("Talk")
@@ -85,6 +86,7 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		set_physics_process(false)
 		return
+	add_to_group(RUNTIME_GROUP)
 	# Route markers under the NPC still describe fixed places in the world.
 	for path: NodePath in route + next_route:
 		var marker := get_node_or_null(path) as Marker3D
@@ -369,6 +371,11 @@ func _show_activity() -> void:
 		if civilian_card == null and caption.is_empty() and Engine.is_editor_hint():
 			return
 		_activity_label.text = caption
+
+
+func set_exploration_diagnostics(enabled: bool) -> void:
+	if is_instance_valid(_activity_label):
+		_activity_label.visible = enabled
 
 
 func _ground(candidate: Vector3) -> Dictionary:

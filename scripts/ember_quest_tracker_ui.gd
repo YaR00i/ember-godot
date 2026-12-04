@@ -2,6 +2,8 @@ extends Control
 ## Read-only HUD over QuestCatalog.projection. The journal and action scripts
 ## remain the only quest definition/progress path; nothing new is serialized.
 var progress_state: EmberExploreState
+signal adventure_changed(title: String, objective: String)
+signal notice_requested(message: String)
 var _card: PanelContainer
 var _title: Label
 var _objective: Label
@@ -16,6 +18,9 @@ var _reward_toast: PanelContainer
 var _reward_text: Label
 var _reward_tween: Tween
 var _reward_items: Dictionary = {}
+var _storybook_presentation := false
+var _adventure_title := ""
+var _adventure_objective := ""
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -93,21 +98,30 @@ func refresh() -> void:
 	if selected.is_empty() and not previous_id.is_empty():
 		for entry in entries:
 			if entry.id == previous_id: selected = entry; break
-	_card.visible = not selected.is_empty() and selected.status == "active"
+	var tracking: bool = not selected.is_empty() and selected.status == "active"
+	_card.visible = tracking and not _storybook_presentation
 	var current: Dictionary = {}
 	for objective in selected.get("objectives",[]):
 		if objective.get("available",false): current = objective;break
-	_current_direction = str(current.get("directionRu", "")).strip_edges() if _card.visible else ""
+	_current_direction = str(current.get("directionRu", "")).strip_edges() if tracking else ""
 	_tracked_id = str(selected.get("id",""))
 	var signature := "%s|%s|%s" % [_tracked_id,selected.get("status",""),current.get("id","")]
-	if _card.visible:
-		_title.text = str(selected.titleRu)
+	var next_title := ""
+	var next_objective := ""
+	if tracking:
+		next_title = str(selected.titleRu)
 		var objective_text := str(current.get("textRu", ""))
 		if str(current.get("progressMode", "flag")) in ["counter", "purchase", "handover", "world_action"]:
 			objective_text += " · %d/%d" % [int(current.get("currentCount", 0)), int(current.get("requiredCount", 1))]
+		next_objective = objective_text
+		_title.text = next_title
 		_objective.text = "Этап %d/%d · %s\nQ — журнал заданий" % [mini(int(selected.completed)+1,int(selected.required)),int(selected.required),objective_text]
 		if not _current_direction.is_empty() and "mira" in progress_state.active_hero_ids and progress_state.exploration_leader_id != "mira":
 			_objective.text += "\nJ — спросить Миру"
+	if next_title != _adventure_title or next_objective != _adventure_objective:
+		_adventure_title = next_title
+		_adventure_objective = next_objective
+		adventure_changed.emit(next_title, next_objective)
 	if _initialized and signature != _signature and not selected.is_empty():
 		var heading := "Задание выполнено" if selected.status == "done" else ("Новое задание" if previous_id != _tracked_id else "Цель обновлена")
 		show_update(heading + " · " + str(selected.titleRu) + ("\n"+str(current.get("textRu","")) if not current.is_empty() else ""))
@@ -118,7 +132,21 @@ func refresh() -> void:
 func current_direction() -> String:
 	return _current_direction
 
+
+func use_storybook_presentation(enabled: bool) -> void:
+	_storybook_presentation = enabled
+	if enabled:
+		_toast.hide()
+		_reward_toast.hide()
+	refresh()
+	if enabled:
+		adventure_changed.emit(_adventure_title, _adventure_objective)
+
+
 func show_update(message: String) -> void:
+	if _storybook_presentation:
+		notice_requested.emit(message)
+		return
 	if _toast_tween != null: _toast_tween.kill()
 	_toast_text.text = message
 	_toast_tween = _show_notification(_toast, 3.5)
@@ -129,6 +157,13 @@ func show_combat_reward(item: Dictionary) -> void:
 
 
 func show_combat_rewards(items: Array) -> void:
+	if _storybook_presentation:
+		if not items.is_empty():
+			var captions := PackedStringArray()
+			for item in items:
+				captions.append("%s ×%d" % [item.nameRu, item.count])
+			notice_requested.emit("Награда за бой · " + ", ".join(captions))
+		return
 	if not _reward_toast.visible:
 		_reward_items.clear()
 	for item in items:

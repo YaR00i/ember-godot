@@ -13,7 +13,8 @@ func distance_to_world(world: Vector3) -> float:
 
 func prompt() -> String:
 	if get_parent().carryable:
-		return ("F поставить · G бросить: " if get_parent().is_carried() else "Взять: ") + str(get_parent().display_name)
+		var title := str(get_parent().display_name)
+		return "Поставить: %s · G — бросить" % title if get_parent().is_carried() else "Взять: " + title
 	if get_parent().pushable: return "Тяжёлый ящик · толкай движением"
 	return "Подобрать: " + str(get_parent().display_name)
 

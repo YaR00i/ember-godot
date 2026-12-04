@@ -242,7 +242,7 @@ func _quest_card(entry: Dictionary) -> Control:
 		var reset := Button.new()
 		reset.name = "ResetQuestProgress_%s" % str(entry.get("id", ""))
 		reset.text = "Начать задание заново"
-		reset.tooltip_text = "Сбрасывает статус и цели задания. Предметы и награды остаются. Сохранения отключаются до выхода из игры."
+		reset.tooltip_text = "Сбрасывает статус и цели задания в тестовом режиме. Предметы и награды остаются."
 		reset.pressed.connect(_reset_quest_progress.bind(flag_ids))
 		body.add_child(reset)
 	return panel
@@ -254,7 +254,7 @@ func _reset_quest_progress(flag_ids: Array[String]) -> void:
 	EmberMapTransition.enable_test_mode(progress_state)
 	progress_state.clear_flags(flag_ids, false)
 	_status_filter.select(0)
-	_feedback.text = "Задание снова доступно. Сохранения отключены до выхода из игры."
+	_feedback.text = "Задание снова доступно для проверки. В сюжетную игру можно вернуться через Карты → Островная деревня."
 	_refresh()
 
 

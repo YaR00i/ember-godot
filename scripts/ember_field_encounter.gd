@@ -40,6 +40,7 @@ var encounter_override: EmberEncounterResource
 ## A generated arena may project surface data without altering the shared encounter Resource.
 var battlefield_override: EmberBattlefieldResource
 var restart_battle_session: Callable
+var dungeon_test_context: Callable
 var _battle_won := false
 var _held: Array[Dictionary] = []
 var _camera: Camera3D
@@ -358,7 +359,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 			_mechanism_circuits[id] = entry.circuit
 			entry.circuit.begin_battle_projection(entry.snapshot)
 		item_snapshot["mechanisms"] = snapshots
-	var held_nodes: Array = [world.get("_player"), world.get("_party_followers"), world.get_node_or_null("CanvasLayer"), world.get("_player").camera_rig]
+	var camera_rig := leader.camera_rig
+	var held_nodes: Array = [leader, world.get("_party_followers"), world.get_node_or_null("CanvasLayer"), camera_rig]
+	if is_instance_valid(camera_rig):
+		held_nodes.append(camera_rig.camera_test_overlay())
 	held_nodes.append_array(get_tree().get_nodes_in_group("ember_field_enemies"))
 	for node in held_nodes:
 		if not is_instance_valid(node): continue
@@ -475,6 +479,8 @@ func _install_visible_battle() -> void:
 		_hud.in_place_context["battleSeed"] = battle_seed
 	if restart_battle_session.is_valid():
 		_hud.in_place_context["restartBattleSession"] = restart_battle_session
+	if dungeon_test_context.is_valid():
+		_hud.in_place_context["dungeonTestContext"] = dungeon_test_context
 	for entry in _held:
 		if is_instance_valid(entry.node) and entry.node is CanvasLayer: entry.node.visible = false
 	battle.get_node("CombatHUDLayer").visible = false
@@ -484,6 +490,10 @@ func _settle_into_battle() -> void:
 	_arena = battle.get_node("Arena") as EmberCombatGrid3DWorld
 	_arena.projected_actor_moved.connect(_sync_world_actor)
 	_arena.face_battle_formation()
+	for label: Node3D in get_tree().get_nodes_in_group("ember_battle_redundant_labels"):
+		if get_tree().current_scene.is_ancestor_of(label):
+			_held.append({"node": label, "mode": label.process_mode, "visible": label.visible})
+			label.hide()
 	for unit_id in _world_actors:
 		var actor: Node3D = _world_actors[unit_id]
 		for path in ["Status","Prompt"]:

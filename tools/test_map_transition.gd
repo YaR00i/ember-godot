@@ -41,6 +41,8 @@ func _run() -> void:
 		_test_saved_scenes()
 		Transition.clear_for_test()
 		await _test_live_routes()
+		if _errors.is_empty():
+			await _test_story_island_menu(progress)
 	Transition.clear_for_test()
 	for path in _scene_hashes:
 		_check(FileAccess.get_sha256(path) == _scene_hashes[path], "runtime changed the saved fixture scene")
@@ -58,6 +60,7 @@ func _run() -> void:
 	print("  five real door -> nested entry -> exit -> matching return routes")
 	print("  real exploration/player/HUD/water-contact owners, no runtime substitutes")
 	print("  one-shot destination, wrong-map handoff, missing scene cleanup and 1200 ms arrival guard")
+	print("  story island slots, load from test maps and isolated dungeon checkpoint")
 	quit(0)
 
 
@@ -144,6 +147,123 @@ func _test_live_routes() -> void:
 
 func _same_xz(a: Vector3, b: Vector3) -> bool:
 	return Vector2(a.x, a.z).is_equal_approx(Vector2(b.x, b.z))
+
+
+func _test_story_island_menu(progress: EmberExploreState) -> void:
+	const ISLAND := Transition.DEFAULT_MAP_ID
+	const TEST_MAP := "ember_workshop_lake"
+	var island := load(Transition.scene_path(ISLAND)) as PackedScene if "--real-story-island" in OS.get_cmdline_user_args() else Fixture.save_map(ISLAND, _directory)
+	var test_map := Fixture.save_map(TEST_MAP, _directory)
+	if not _check(island != null and test_map != null, "island menu fixtures"):
+		return
+	progress.persistence_enabled = true
+	progress.restore_enabled = true
+	if not await _visit_menu_map(ISLAND):
+		return
+	var pause: Control = current_scene._pause_ui
+	pause.open_menu()
+	var save := pause.find_child("ExploreSaveSlot1", true, false) as Button
+	if not _check(save.is_visible_in_tree() and not save.disabled and not Transition.test_mode(progress),
+			"selecting the main island in Escape → Maps keeps the story save slots available"):
+		return
+	pause.close_menu()
+	progress.set_flag("island_story_probe", "story", false)
+	if not _check(progress.save_slot(0), "write a real isolated story slot"):
+		return
+	var original := FileAccess.get_file_as_bytes(progress.save_path(0))
+	if not await _visit_menu_map(TEST_MAP):
+		return
+	pause = current_scene._pause_ui
+	pause.open_menu()
+	pause.find_child("ExploreStorySaves", true, false).pressed.emit()
+	save = pause.find_child("ExploreSaveSlot1", true, false) as Button
+	var test_load := pause.find_child("ExploreLoadSlot1", true, false) as Button
+	if not _check(save.is_visible_in_tree() and save.disabled and test_load.is_visible_in_tree() and not test_load.disabled,
+			"the test menu keeps story saves readable and loadable"):
+		return
+	pause.close_menu()
+	progress.set_flag("island_story_probe", "test", false)
+	progress.save_slot(0)
+	if not _check(Transition.test_mode(progress) and not progress.persistence_enabled
+			and original == FileAccess.get_file_as_bytes(progress.save_path(0)), "test world cannot write to the story slot"):
+		return
+	if not await _visit_menu_map(ISLAND):
+		return
+	pause = current_scene._pause_ui
+	pause.open_menu()
+	if "--real-story-island" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(_directory.path_join("island-save-menu.png"))
+	save = pause.find_child("ExploreSaveSlot1", true, false) as Button
+	_check(save.is_visible_in_tree() and not save.disabled and progress.persistence_enabled
+		and not Transition.test_mode(progress) and progress.flags.get("island_story_probe") == "story",
+		"return to the main island restores the story session and enables saving")
+	save.pressed.emit()
+	var load_button := pause.find_child("ExploreLoadSlot1", true, false) as Button
+	progress.set_flag("island_story_probe", "pending", false)
+	load_button.pressed.emit()
+	await scene_changed
+	_check(progress.flags.get("island_story_probe") == "story", "the restored story slot can be loaded again")
+	if not await _visit_menu_map(TEST_MAP):
+		return
+	progress.set_flag("island_story_probe", "second test", false)
+	pause = current_scene._pause_ui
+	pause.open_menu()
+	pause.find_child("ExploreStorySaves", true, false).pressed.emit()
+	pause.find_child("ExploreLoadSlot1", true, false).pressed.emit()
+	await scene_changed
+	if not _check(not Transition.test_mode(progress) and progress.persistence_enabled and progress.restore_enabled
+			and progress.flags.get("island_story_probe") == "story", "loading a story slot directly from a test map resumes the campaign"):
+		return
+	if not "--real-story-island" in OS.get_cmdline_user_args():
+		progress.set_flag("island_autosave_probe", true, false)
+		if not _check(progress.save_autosave(), "write the isolated story autosave") or not await _visit_menu_map(TEST_MAP):
+			return
+		progress.set_flag("island_autosave_probe", false, false)
+		pause = current_scene._pause_ui
+		pause.open_menu()
+		pause.find_child("ExploreStorySaves", true, false).pressed.emit()
+		var auto_load := pause.find_child("ExploreLoadAutosave", true, false) as Button
+		if not _check(auto_load.is_visible_in_tree() and not auto_load.disabled, "the story autosave is available from the test menu"):
+			return
+		auto_load.pressed.emit()
+		await scene_changed
+		if not _check(progress.flags.get("island_autosave_probe") == true and progress.persistence_enabled,
+				"loading the story autosave restores its data and the save policy"):
+			return
+	if not await _visit_menu_map(TEST_MAP):
+		return
+	progress.set_flag("island_story_probe", "inside a test map", false)
+	if not _check(Transition.start_dungeon(self, progress, 4).get("code") == OK, "start a dungeon from a test map"):
+		return
+	await scene_changed
+	await process_frame
+	var dungeon := current_scene
+	var story_bytes := FileAccess.get_file_as_bytes(progress.save_path(0))
+	if not _check(dungeon.save_run_and_leave(ISLAND) == OK, "save and explicitly leave the dungeon for the story island"):
+		return
+	await scene_changed
+	_check(current_scene._map.map_id == ISLAND and progress.persistence_enabled and not Transition.test_mode(progress)
+		and progress.flags.get("island_story_probe") == "story"
+		and FileAccess.get_file_as_bytes(progress.save_path(0)) == story_bytes
+		and progress.read_dungeon_run().get("data", {}).get("seed") == 4,
+		"nested dungeon exit restores the story and keeps the separate run checkpoint")
+
+
+func _visit_menu_map(map_id: String) -> bool:
+	var pause: Control = current_scene._pause_ui
+	pause.open_menu()
+	var picker := pause.find_child("ExploreTestLocations", true, false) as OptionButton
+	if picker.item_count == 1:
+		pause.find_child("ExploreMaps", true, false).pressed.emit()
+	for index in picker.item_count:
+		if picker.get_item_metadata(index) == map_id and not picker.is_item_disabled(index):
+			picker.select(index)
+			picker.item_selected.emit(index)
+			pause.find_child("ExploreVisitTestLocation", true, false).pressed.emit()
+			await scene_changed
+			return _check(current_scene._map.map_id == map_id, "menu transition reached " + map_id)
+	return _check(false, "menu lists destination " + map_id)
 
 
 func _wait_scene(expected: String) -> bool:

@@ -16,6 +16,8 @@ const EncounterCatalog = preload("res://scripts/prototypes/ember_encounter_catal
 const CombatResult = preload("res://scripts/prototypes/ember_combat_result.gd")
 const ItemCatalog = preload("res://scripts/ember_item_catalog.gd")
 const ItemVisuals = preload("res://scripts/ember_item_visuals.gd")
+const Compass = preload("res://scripts/prototypes/ember_combat_compass.gd")
+const HudTrial = preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 
 const COLOR_BG := Color("111522")
 const COLOR_PANEL := Color("1d2433")
@@ -29,6 +31,7 @@ const CAMERA_MENU_INVERT_VERTICAL := 1
 const CAMERA_MENU_STEP_ROTATION := 2
 const CAMERA_MENU_LOCK_HORIZONTAL := 3
 const CAMERA_MENU_LOCK_VERTICAL := 4
+const CAMERA_MENU_CLOSE_FIELD := 5
 
 var _header_panel: PanelContainer
 var _header_title_box: VBoxContainer
@@ -117,6 +120,18 @@ var _command_drawer_title: Label
 var _command_drawer_list: VBoxContainer
 var _command_drawer_close: Button
 var _command_drawer_side := "right"
+var _hud_trial: int = HudTrial.DEFAULT
+var _compass: Compass
+var _compass_device := "keyboard"
+var _compass_last_joy := -1
+var _compass_console_open := false
+var _compass_inspected := ""
+var _compass_details := false
+var _compass_rose: Compass.CommandRose
+var _compass_command_feedback: Compass.CommandFeedback
+var _hud_trial_picker: OptionButton
+var _hud_trial_context: HudTrial
+var _battle_pad_bindings := {}
 var _ability_info_panel: PanelContainer
 var _ability_info_label: RichTextLabel
 var _enemy_info_panel: PanelContainer
@@ -134,6 +149,7 @@ var _result_load_back: Button
 var _fade_overlay: ColorRect
 var _pause_overlay: ColorRect
 var _pause_resume: Button
+var _pause_focus: WeakRef
 var _transition_in_progress := false
 var _defeat_load_open := false
 var _battle_seed_serial := 0
@@ -161,6 +177,8 @@ var in_place_context: Dictionary = {}
 var entry_transition_active := false
 
 func _exit_tree() -> void:
+	for action in _battle_pad_bindings:
+		InputMap.action_erase_event(action, _battle_pad_bindings[action])
 	release_world_presentation()
 
 
@@ -395,6 +413,10 @@ func _build_ui() -> void:
 
 	_build_ability_info_panel()
 	_build_enemy_info_panel()
+	if _hud_trial_picker != null:
+		_hud_trial_context = HudTrial.new()
+		add_child(_hud_trial_context)
+		_hud_trial_context.hide()
 
 	_footer = Label.new()
 	_footer.modulate = COLOR_MUTED
@@ -407,6 +429,21 @@ func _build_ui() -> void:
 	_footer.offset_bottom = -16
 	_footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_footer)
+	_compass = Compass.new()
+	_compass.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_compass)
+	_compass.hide()
+	_compass.set_art(_compass_art())
+	if _external_3d_world != null and _uses_field_dock():
+		_external_3d_world.set_storybook_art(_compass_art())
+	_compass.unit_browsed.connect(_compass_unit_browsed)
+	_compass.unit_activated.connect(_compass_unit_activated)
+	_compass.unit_departed.connect(_compass_unit_departed)
+	_compass.move_requested.connect(_toggle_move_mode)
+	_compass.unstage_requested.connect(_cancel_pending_move)
+	_compass.details_requested.connect(_toggle_compass_details)
+	if _uses_field_dock():
+		_bind_battle_pad()
 	_build_radial_menu()
 	_build_result_overlay()
 	_build_pause_overlay()
@@ -421,11 +458,24 @@ func _fit_hud_layout() -> void:
 	if _header_panel == null or not is_inside_tree(): return
 	var screen := get_viewport_rect().size
 	var compact := screen.x < 1440.0
+	_header_panel.visible = not _compass_visible() or _deployment_active
+	_header_title_box.visible = not _compass_visible() or _deployment_active
+	if _compass_visible() and not _camera_menu.has_theme_stylebox_override("normal"):
+		_style_compass_button(_camera_menu)
+	elif not _compass_visible() and _camera_menu.has_theme_stylebox_override("normal"):
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			_camera_menu.remove_theme_stylebox_override(state)
+		for property in ["font_color", "font_hover_color", "font_pressed_color"]:
+			_camera_menu.remove_theme_color_override(property)
+	_header_panel.offset_left = maxf(12.0, screen.x - (495.0 if _hud_trial_picker != null else 342.0)) if _compass_visible() else 14.0
+	_header_panel.add_theme_stylebox_override("panel", Compass.panel_style(Color.TRANSPARENT, Color.TRANSPARENT, 0)
+		if _compass_visible() else _panel_style(Color(0.04, 0.07, 0.12, 0.88), Color(0.24, 0.31, 0.43, 0.8)))
 	_header_title_box.custom_minimum_size.x = 180.0 if compact else 360.0
 	_mode_picker.custom_minimum_size.x = 180.0 if compact else 270.0
 	_view_picker.custom_minimum_size.x = 110.0 if compact else 150.0
 	_outcome_label.visible = not compact and not _uses_field_dock()
-	_header_panel.offset_bottom = 12.0 + maxf(72.0, _header_panel.get_combined_minimum_size().y)
+	_header_panel.offset_top = 12.0
+	_header_panel.offset_bottom = _header_panel.offset_top + maxf(72.0, _header_panel.get_combined_minimum_size().y)
 	_title_label.tooltip_text = _title_label.text
 	_subtitle_label.tooltip_text = _subtitle_label.text
 	_field_heading.tooltip_text = _field_heading.text
@@ -455,11 +505,31 @@ func _uses_field_dock() -> bool:
 	return in_place_context.has("fieldView")
 
 
+func _field_walk_active() -> bool:
+	if not _uses_field_dock() or not _is_grid_mode() or _deployment_active or _radial_page != "root":
+		return false
+	if _radial_targeting or not _selected_action.is_empty() or _canceling_lift or not _lifted_target_id.is_empty():
+		return false
+	var actor_id := Combat.current_unit_id(_state)
+	return Combat.outcome(_state) == "active" and Combat.unit_definition(_state, actor_id).get("team") == "hero" \
+		and Combat.held_target_id(_state, actor_id).is_empty()
+
+
+func _moving_on_field() -> bool:
+	return _move_mode or _field_walk_active()
+
+
 func _field_dock_width() -> float:
 	return clampf(get_viewport_rect().size.x * 0.23, 248.0, 336.0)
 
 
 func _field_hud_margin() -> Vector2:
+	if _compass_visible():
+		return Vector2(322, 143)
+	if _hud_trial == HudTrial.Layout.SIDE:
+		return Vector2(_trial_width() + 24.0, 100.0)
+	if _hud_trial == HudTrial.Layout.STRIP:
+		return Vector2(260.0, 218.0)
 	return Vector2(_field_dock_width() + 32.0, 100.0)
 
 
@@ -486,9 +556,97 @@ func _fit_field_dock(screen: Vector2) -> void:
 	_footer.offset_right = -right_width - 28.0
 	_footer.offset_top = -36.0
 	_footer.offset_bottom = -6.0
+	if _compass_visible():
+		_console_panel.offset_right = 404.0
+		_console_panel.offset_bottom = -113.0
+		_console_panel.offset_top = -113.0 - console_height
+		_compass.fit()
+	else:
+		_console_panel.offset_bottom = -18.0
+	if _trial_visible():
+		_fit_trial_context(screen)
 	_position_radial_menu()
 	if _external_3d_world != null:
 		_external_3d_world.call("set_field_hud_margin", _field_hud_margin())
+
+
+func _test_run() -> Dictionary:
+	var provider: Callable = in_place_context.get("dungeonTestContext", Callable())
+	return provider.call() if provider.is_valid() else {}
+
+
+func _bind_battle_pad() -> void:
+	# Use Godot GUI accept/cancel during this battle, then restore InputMap.
+	var bindings := {"ui_accept": JOY_BUTTON_A, "ui_cancel": JOY_BUTTON_B}
+	for binding in bindings:
+		var event := InputEventJoypadButton.new()
+		event.device = -1
+		event.button_index = bindings[binding]
+		if not InputMap.action_has_event(binding, event):
+			InputMap.action_add_event(binding, event)
+			_battle_pad_bindings[binding] = event
+
+
+func _trial_visible() -> bool:
+	return _hud_trial_context != null and _hud_trial in [HudTrial.Layout.SIDE, HudTrial.Layout.STRIP] and _uses_field_dock()
+
+
+func _compass_visible() -> bool:
+	return _compass != null and _uses_field_dock() and _is_grid_mode() and _field_view_mode == "3d" and _hud_trial >= HudTrial.Layout.COMPASS
+
+
+func _compass_art() -> Compass.Art:
+	match _hud_trial:
+		HudTrial.Layout.FAITHFUL: return Compass.Art.FAITHFUL
+		HudTrial.Layout.AIRY: return Compass.Art.AIRY
+		HudTrial.Layout.POLISHED: return Compass.Art.POLISHED
+		HudTrial.Layout.REFINED: return Compass.Art.REFINED
+	return Compass.Art.ORIGINAL
+
+
+func _trial_width() -> float:
+	var width := get_viewport_rect().size.x
+	return clampf(width * 0.22, 318.0, 375.0) if _hud_trial == HudTrial.Layout.SIDE else minf(width * 0.64, 900.0)
+
+
+func _fit_trial_context(screen: Vector2) -> void:
+	var width := _trial_width()
+	var top := _header_panel.offset_bottom + 12.0
+	var left := screen.x - width - 16.0
+	if _hud_trial == HudTrial.Layout.STRIP:
+		left = (screen.x - width) * 0.5
+		top = screen.y - 302.0
+	_hud_trial_context.position = Vector2(left, top)
+	_hud_trial_context.size = Vector2(width, maxf(120.0, _hud_trial_context.get_combined_minimum_size().y))
+
+
+func _select_hud_trial(index: int) -> void:
+	if _hud_trial_picker == null or index < 0 or index >= _hud_trial_picker.item_count:
+		return
+	if _action_presenting() or entry_transition_active:
+		_hud_trial_picker.select(_hud_trial_picker.get_item_index(_hud_trial))
+		return
+	var choice: Callable = _test_run().get("selectHud", Callable())
+	_hud_trial = _hud_trial_picker.get_item_id(index)
+	if choice.is_valid():
+		choice.call(_hud_trial)
+	elif _hud_trial >= HudTrial.Layout.COMPASS:
+		HudTrial.store(get_node_or_null("/root/EmberExploreProgress") as EmberExploreState, _hud_trial)
+	_hud_trial_picker.select(index)
+	_compass.set_art(_compass_art())
+	if _external_3d_world != null:
+		_external_3d_world.set_storybook_art(_compass_art() if _compass_visible() else Compass.Art.ORIGINAL)
+	_refresh(false)
+	if _pause_overlay.visible:
+		return
+	if _field_walk_active():
+		_focus_walk_field()
+	elif _radial_targeting:
+		_hud_trial_picker.release_focus()
+	elif _radial_page == "root":
+		_focus_first_radial_button.call_deferred()
+	else:
+		_focus_first_command_button.call_deferred()
 
 
 func _build_deployment_panel() -> void:
@@ -660,9 +818,11 @@ func _build_header() -> Control:
 	_camera_menu = MenuButton.new()
 	_camera_menu.name = "CombatCameraMenu"
 	_camera_menu.text = "Камера ▾"
-	_camera_menu.tooltip_text = "Обзор, плавные стороны, инверсия и отдельная блокировка каждой оси"
+	_camera_menu.tooltip_text = "Колесо над полем — масштаб. Home — весь план."
 	var camera_popup := _camera_menu.get_popup()
 	camera_popup.add_item("Весь план", CAMERA_MENU_OVERVIEW)
+	if _uses_field_dock():
+		camera_popup.add_check_item("Приближённый обзор · проба", CAMERA_MENU_CLOSE_FIELD)
 	camera_popup.add_separator()
 	camera_popup.add_check_item("Инверсия по вертикали", CAMERA_MENU_INVERT_VERTICAL)
 	camera_popup.add_check_item("Поворот по сторонам · плавно", CAMERA_MENU_STEP_ROTATION)
@@ -671,6 +831,17 @@ func _build_header() -> Control:
 	camera_popup.add_check_item("Блокировать вертикальный наклон", CAMERA_MENU_LOCK_VERTICAL)
 	camera_popup.id_pressed.connect(_on_camera_menu_pressed)
 	header.add_child(_camera_menu)
+	var test_run := _test_run()
+	if _uses_field_dock():
+		_hud_trial_picker = OptionButton.new()
+		_hud_trial_picker.name = "CombatHudTrialPicker" if not test_run.is_empty() else "CombatCompassAppearancePicker"
+		_hud_trial_picker.tooltip_text = "Сравнение оформления боя"
+		_hud_trial = HudTrial.selected(get_node_or_null("/root/EmberExploreProgress") as EmberExploreState)
+		var diagnostic_layout := int(test_run.get("hud", -1))
+		if diagnostic_layout >= 0 and diagnostic_layout < HudTrial.Layout.COMPASS:
+			_hud_trial = diagnostic_layout
+		HudTrial.fill_picker(_hud_trial_picker, _hud_trial, not test_run.is_empty())
+		_hud_trial_picker.item_selected.connect(_select_hud_trial)
 	_outcome_label = Label.new()
 	_outcome_label.add_theme_font_size_override("font_size", 18)
 	_outcome_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -937,6 +1108,9 @@ func _build_radial_menu() -> void:
 	_radial_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_radial_menu.visible = false
 	add_child(_radial_menu)
+	_compass_command_feedback = Compass.CommandFeedback.new()
+	_compass_command_feedback.name = "CompassCommandFeedback"
+	add_child(_compass_command_feedback)
 
 	_radial_ring = Panel.new()
 	_radial_ring.name = "CombatRadialRing"
@@ -951,6 +1125,15 @@ func _build_radial_menu() -> void:
 	ring_style.set_corner_radius_all(96)
 	_radial_ring.add_theme_stylebox_override("panel", ring_style)
 	_radial_menu.add_child(_radial_ring)
+	_compass_rose = Compass.CommandRose.new()
+	_compass_rose.name = "CompassRose"
+	_compass_rose.position = Vector2(117, 97)
+	_compass_rose.size = Vector2(38, 38)
+	_compass_rose.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_compass_rose.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_rose.texture = _compass.icon("rose")
+	_compass_rose.hide()
+	_radial_menu.add_child(_compass_rose)
 
 	_radial_confirm = Button.new()
 	_radial_confirm.name = "CombatRadialConfirm"
@@ -1125,7 +1308,7 @@ func _build_pause_overlay() -> void:
 	var panel := PanelContainer.new()
 	panel.name = "CombatPausePanel"
 	panel.custom_minimum_size = Vector2(430, 360)
-	panel.add_theme_stylebox_override("panel", _panel_style(Color("182234"), COLOR_HERO))
+	panel.add_theme_stylebox_override("panel", Compass.panel_style(Color("332839"), Compass.GOLD) if _uses_field_dock() else _panel_style(Color("182234"), COLOR_HERO))
 	center.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"]:
@@ -1144,6 +1327,9 @@ func _build_pause_overlay() -> void:
 	hint.text = "Бой остановлен. Esc — продолжить."
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = COLOR_MUTED
+	var test_run := _test_run()
+	if not test_run.is_empty():
+		hint.text = _test_run_diagnostics(test_run)
 	content.add_child(hint)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1160,6 +1346,31 @@ func _build_pause_overlay() -> void:
 	retry.custom_minimum_size = Vector2(0, 50)
 	retry.pressed.connect(_restart_from_pause)
 	content.add_child(retry)
+	if _uses_field_dock():
+		var settings := VBoxContainer.new()
+		settings.name = "CombatPauseDisplaySettings"
+		settings.add_theme_constant_override("separation", 6)
+		content.add_child(settings)
+		var heading := Label.new()
+		heading.text = "Оформление и камера"
+		heading.add_theme_color_override("font_color", Compass.GOLD)
+		settings.add_child(heading)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		settings.add_child(row)
+		_camera_menu.reparent(row, false)
+		_camera_menu.flat = false
+		row.add_child(_hud_trial_picker)
+		_hud_trial_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_view_picker.reparent(settings, false)
+
+	if not test_run.is_empty():
+		var restore := Button.new()
+		restore.name = "CombatTrialRestoreVitals"
+		restore.text = "Восстановить HP / MP в этом бою"
+		restore.custom_minimum_size.y = 42.0
+		restore.pressed.connect(_restore_test_combat_vitals)
+		content.add_child(restore)
 	var quit := Button.new()
 	quit.name = "CombatPauseQuit"
 	quit.text = "Закрыть игру"
@@ -1509,10 +1720,13 @@ func _refresh(refresh_world := true) -> void:
 		_refresh_field()
 		refresh_world = false
 	if _action_presenting():
+		_refresh_compass()
 		_result_overlay.hide()
 		_radial_menu.hide()
 		_command_drawer.hide()
 		_ability_info_panel.hide()
+		if _hud_trial_context != null:
+			_hud_trial_context.hide()
 		return
 	_refresh_timeline()
 	_refresh_commands()
@@ -1525,13 +1739,16 @@ func _refresh(refresh_world := true) -> void:
 	_refresh_result_overlay()
 	_sync_camera_controls()
 	_refresh_deployment_ui()
-	_timeline_panel.visible = not _deployment_active
-	_console_panel.visible = not _deployment_active
-	_command_panel.visible = not _deployment_active
+	var compass := _compass_visible()
+	_timeline_panel.visible = not _deployment_active and not compass
+	_console_panel.visible = not _deployment_active and (not compass or _compass_console_open)
+	_command_panel.visible = not _deployment_active and not _trial_visible() and not compass
 	_reset_button.visible = not _deployment_active and _authored_encounter == null
 	_ability_info_panel.visible = not _deployment_active and _ability_info_panel.visible
 	_enemy_info_panel.visible = not _deployment_active and _enemy_info_panel.visible
-	_footer.visible = not _deployment_active
+	_footer.visible = not _deployment_active and not _trial_visible() and not compass
+	_refresh_trial_context()
+	_refresh_compass()
 	_fit_hud_layout.call_deferred()
 
 
@@ -1568,11 +1785,14 @@ func _ensure_selection() -> void:
 		_browsed_command_id = ""
 		_selection_origin_page = "root"
 		_selection_origin_action = ""
+		if _uses_field_dock():
+			_radial_page = "root"
 	if _is_grid_mode():
 		var reachable := Grid.reachable_cells(_state, actor_id)
 		if _pending_actor_id != actor_id or _pending_cell not in reachable:
 			_pending_actor_id = actor_id
 			_pending_cell = actor.get("cell", Vector2i.ZERO)
+			_manual_move_selected = false
 			_move_mode = false
 	if str(actor.get("team", "")) != "hero":
 		_clear_selected_action_state()
@@ -1644,6 +1864,8 @@ func _ensure_selection() -> void:
 
 
 func _refresh_timeline() -> void:
+	if _compass_visible():
+		return
 	_clear(_timeline_row)
 	var entries := Combat.timeline(_state, 8)
 	var pending: Dictionary = _state.get("charges", {}).duplicate()
@@ -1666,6 +1888,8 @@ func _refresh_timeline() -> void:
 		)
 		badge.add_theme_stylebox_override("hover", _panel_style(team_color.darkened(0.55), border.lightened(0.3)))
 		badge.text = "%d · %s" % [index + 1, str(unit.get("name", "?"))]
+		if _trial_visible() and index == 0:
+			badge.text = "Сейчас · %s" % str(unit.get("name", "?"))
 		badge.tooltip_text = "%s · speed %d · t %.1f" % [
 			str(unit.get("name", "?")), int(unit.get("speed", 0)), float(entry.get("at", 0.0)),
 		]
@@ -1703,7 +1927,7 @@ func _refresh_field() -> void:
 		_field_heading.text = "ПОЛЕ · %d×%d" % [_state.grid.width, _state.grid.height]
 	var field_action := _selected_action
 	var field_target := _selected_target
-	var field_move_mode := _move_mode
+	var field_move_mode := _moving_on_field()
 	if _external_3d_world != null:
 		var show_standard_world := _is_grid_mode() and _field_view_mode == "3d"
 		_external_3d_world.visible = show_standard_world
@@ -1808,21 +2032,24 @@ func _deployment_projection() -> Dictionary:
 func _public_field_preview(field_action: String) -> Dictionary:
 	# Cell/state deltas in the internal preview depend on the hidden hit result.
 	# Sending them to either field projection would reveal that result visually.
-	var result := {"intentMode": "move" if _move_mode else "neutral"}
-	var intent_action := "__move" if _move_mode else _selected_action
+	var walking := _moving_on_field()
+	var result := {"intentMode": "move" if walking else "neutral"}
+	var intent_action := "__move" if walking else _selected_action
 	var owns_intent: bool = not intent_action.is_empty() \
 		and _action_plan.get("requestedActionId") == intent_action \
 		and _action_plan.get("actorId") == Combat.current_unit_id(_state) \
 		and _action_plan.get("stateHash") == _plan_context(intent_action).get("stateHash")
-	if _move_mode:
+	if walking:
 		var movement := _plan_context("__move")
 		result["movementCells"] = movement.movementCells
 		result["iceMoveCells"] = movement.iceMoveCells
+		result["fieldWalk"] = _uses_field_dock()
 	if _manual_move_selected and not _deployment_active:
 		var movement_field: Dictionary = _plan_context("__move").movementField
 		var path := Grid.movement_path(_state, Combat.current_unit_id(_state), _pending_cell, movement_field)
 		if path.size() > 1:
 			result["stagedMovementPath"] = path
+			result["markStagedMove"] = _uses_field_dock()
 	var projection_action := field_action if field_action == _selected_action else ""
 	var selection := _selection_state()
 	var action := Combat.command_definition(selection, projection_action)
@@ -1850,7 +2077,7 @@ func _public_field_preview(field_action: String) -> Dictionary:
 		var path: Array = _current_preview.get("approachPath", [])
 		if mobility and _action_plan.get("ok", false):
 			result["specialDestination"] = _action_plan.destination
-		elif path.size() > 1 and (_move_mode or not _manual_move_selected):
+		elif path.size() > 1 and (walking or not _manual_move_selected):
 			result["approachPath"] = path
 			result["approachDestination"] = _current_preview.get("approachDestination", Combat.INVALID_CELL)
 	result["pickUnits"] = _targets_unit()
@@ -1935,6 +2162,9 @@ func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
 	if _action_presenting() or _external_3d_world == null:
 		return
 	if bool(_external_3d_world.call("handle_camera_input", event)):
+		if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_inspect_unit_at(event.global_position)
+			_preview_target_at(event.global_position)
 		surface.accept_event()
 		return
 	if event is InputEventMouseMotion:
@@ -1945,6 +2175,9 @@ func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
 		return
 	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
 		return
+	if _field_walk_active() and _radial_has_focus():
+		_focus_walk_field()
+		_refresh_compass_context()
 	if bool(_external_3d_world.call("choose_cell_at", event.global_position)):
 		surface.accept_event()
 
@@ -2021,7 +2254,8 @@ func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 		return
 	if _deployment_active:
 		return
-	if _canceling_lift or not _radial_targeting or (not _move_mode and _selected_action.is_empty()):
+	var walking := _moving_on_field()
+	if _canceling_lift or (not walking and (not _radial_targeting or _selected_action.is_empty())):
 		return
 	if _self_area(Combat.command_definition(_state, _selected_action)):
 		return
@@ -2033,12 +2267,14 @@ func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 	if cell == _hover_cell and occupant == _selected_target:
 		return
 	_hover_cell = cell
-	if _move_mode:
+	if walking:
 		_action_plan = Grid.action_plan(_state, "__move", cell, _pending_cell, Combat.INVALID_CELL, "hold", _plan_context("__move"))
 		_current_preview = _action_plan.get("resolved", {})
 		_preview_label.text = _approach_intent_copy(_current_preview) + str(_action_plan.get("reason", ""))
 		_target_hint.text = _preview_label.text
 		_update_hover_projection(_public_field_preview("__move"))
+		_refresh_trial_context()
+		_refresh_compass_context()
 		return
 	if _lift_choice == "throw" and not _lifted_target_id.is_empty():
 		_selected_secondary_cell = cell
@@ -2058,6 +2294,7 @@ func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 	_refresh_predicted_timeline()
 	_refresh_ability_info()
 	_update_hover_projection(_public_field_preview(_selected_action))
+	_refresh_trial_context()
 
 
 func _update_deployment_cursor_projection(cell: Vector2i) -> void:
@@ -2116,6 +2353,10 @@ func _build_unit_button(unit_id: String, unit: Dictionary) -> Button:
 
 func _refresh_enemy_info() -> void:
 	if _enemy_info_panel == null or _enemy_info_label == null:
+		return
+	if _compass_visible():
+		_enemy_info_panel.hide()
+		_refresh_compass_inspector()
 		return
 	var unit := Combat.unit_definition(_state, _hovered_unit_id)
 	if unit.is_empty() or str(unit.get("team", "")) != "enemy":
@@ -2206,7 +2447,7 @@ func _refresh_ability_info() -> void:
 		return
 	var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
 	_ability_info_panel.visible = (
-		Combat.outcome(_state) == "active" and str(actor.get("team", "")) == "hero"
+		not _trial_visible() and not _compass_visible() and Combat.outcome(_state) == "active" and str(actor.get("team", "")) == "hero"
 	)
 	if not _ability_info_panel.visible:
 		return
@@ -2277,13 +2518,96 @@ func _browse_radial_entry(entry: Dictionary) -> void:
 	if entry_id.begins_with("__lift_finish_"):
 		_show_radial_entry_help(entry)
 		return
+	if _browsed_command_id != entry_id:
+		_compass_details = false
 	_browsed_command_id = entry_id
+	if _compass_visible() and entry_id.begins_with("__"):
+		var refusal := str(entry.get("reason", ""))
+		if not refusal.is_empty():
+			_compass.notify(refusal)
 	_sync_browsed_button_states()
 	_show_radial_entry_help(entry)
+	_refresh_trial_context()
+
+
+func _refresh_trial_context() -> void:
+	if _compass_visible():
+		_refresh_compass_context()
+	if _hud_trial_context == null:
+		return
+	_hud_trial_context.visible = _trial_visible() and not _deployment_active and Combat.outcome(_state) == "active"
+	if not _hud_trial_context.visible:
+		return
+	var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	var vitals := "HP %d/%d  ·  MP %d/%d" % [actor.get("hp", 0), actor.get("maxHp", 0), actor.get("mp", 0), actor.get("maxMp", 0)]
+	var phase := "Выбери действие"
+	var plan := ""
+	var detail := ""
+	var invalid := false
+	if _manual_move_selected:
+		var origin: Vector2i = actor.get("cell", Combat.INVALID_CELL)
+		var movement: Dictionary = _plan_context("__move").movementField
+		plan = "План MOVE · %s → %s · %.2f" % [
+			Grid.cell_label(origin), Grid.cell_label(_pending_cell), float(movement.costs.get(_pending_cell, 0.0))]
+		plan += " · применится с действием"
+	if _moving_on_field():
+		phase = "Движение · выбери остановку"
+		if Grid.is_inside(_state, _hover_cell):
+			invalid = not _action_plan.get("ok", false)
+			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %.2f MOVE" % [
+				Grid.cell_label(_action_plan.destination), _action_plan.movementCost]
+	elif not _selected_action.is_empty():
+		var selection := _selection_state()
+		var action := Combat.command_definition(selection, _selected_action)
+		phase = str(_radial_action_entry(_selected_action, "").label)
+		var target := str(Combat.unit_definition(_state, _selected_target).get("name", ""))
+		var center: Vector2i = _action_plan.get("applicationCell", Combat.INVALID_CELL)
+		if _lift_finish_menu_active():
+			detail = "Цель поднята · выбери, чем закончить действие."
+		elif Grid.is_inside(_state, center) and (Grid.is_inside(_state, _hover_cell) or _self_area(action)):
+			invalid = not _action_plan.get("ok", false)
+			if invalid:
+				detail = str(_action_plan.get("reason", "Цель недоступна"))
+			elif _action_plan.get("fallbackDefend", false):
+				detail = "Цель вне досягаемости. Подход закончится Защитой."
+			elif Combat.action_moves_actor(action):
+				var launch: Vector2i = _current_preview.get("approachAttackPosition", actor.cell)
+				detail = "Старт %s → посадка %s" % [Grid.cell_label(launch), Grid.cell_label(_action_plan.destination)]
+			else:
+				detail = "Цель · " + (target if not target.is_empty() else Grid.cell_label(center))
+				if not _manual_move_selected and _action_plan.get("movementPath", []).size() > 1:
+					detail += " · подход к " + Grid.cell_label(_action_plan.destination)
+				var effects: PackedStringArray = _action_plan.get("elementalIntent", {}).get("labels", PackedStringArray())
+				if not effects.is_empty():
+					detail += "\n" + " · ".join(effects)
+		else:
+			var choices := PackedStringArray()
+			if Combat.aims_at_cells(action):
+				choices.append("клеток %d" % _action_target_cells(_selected_action).size())
+			if _targets_unit():
+				choices.append("бойцов %d" % _action_target_ids(_selected_action).size())
+			detail = "Выбери цель на поле"
+			if not choices.is_empty():
+				detail += " · " + " · ".join(choices)
+	elif not _browsed_command_id.is_empty() and not _browsed_command_id.begins_with("__"):
+		phase = str(_radial_action_entry(_browsed_command_id, "").label)
+		detail = _command_availability_copy(_browsed_command_id, _selection_state())
+		invalid = not detail.is_empty()
+		if not invalid:
+			detail = str(Combat.command_definition(_selection_state(), _browsed_command_id).get("hint", ""))
+	else:
+		match _radial_page:
+			"skill": phase = "Умения"
+			"magic": phase = "Магия"
+			"item": phase = "Предметы"
+	if str(actor.get("team", "")) != "hero":
+		phase = "Противник выбирает действие"
+	_hud_trial_context.present("Ход · " + str(actor.get("name", "")), vitals, phase, plan, detail, invalid)
+	_fit_trial_context(get_viewport_rect().size)
 
 
 func _focus_and_browse_entry(button: Button, entry: Dictionary) -> void:
-	if button != null and not button.disabled:
+	if not _compass_visible() and not _field_walk_active() and button != null and not button.disabled:
 		button.grab_focus()
 	_browse_radial_entry(entry)
 
@@ -2299,6 +2623,7 @@ func _sync_browsed_button_states() -> void:
 			var command_id := str(button.get_meta("combat_command_id"))
 			button.button_pressed = (
 				command_id == _selected_action
+				or (_compass_visible() and command_id == "__skills" and _radial_page == "compass")
 				or (_selected_action.is_empty() and command_id == _browsed_command_id)
 			)
 
@@ -2352,8 +2677,8 @@ func _refresh_commands() -> void:
 		and Combat.held_target_id(_state, actor_id).is_empty()
 	)
 	if _movement_row.visible:
-		_move_button.button_pressed = _move_mode
-		_move_button.text = "Выберите клетку…" if _move_mode else "Перемещение по клеткам · M"
+		_move_button.button_pressed = _moving_on_field()
+		_move_button.text = "Выберите клетку…" if _moving_on_field() else "Перемещение по клеткам · M"
 		var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
 		_cancel_move_button.visible = _pending_cell != origin
 	_turn_label.text = "Ход: %s" % str(actor.get("name", "?"))
@@ -2404,7 +2729,7 @@ func _refresh_commands() -> void:
 		button.focus_entered.connect(_browse_radial_entry.bind({"id": action_id}))
 		_action_list.add_child(button)
 	if _selected_action.is_empty():
-		_target_hint.text = "Выбери остановку." if _move_mode else ("Выбери действие или клетку." if _uses_field_dock() else "Выбери действие.")
+		_target_hint.text = "Выбери остановку." if _moving_on_field() else "Выбери действие."
 	else:
 		_target_hint.text = "Цель: %s" % [
 			(
@@ -2432,12 +2757,12 @@ func _refresh_commands() -> void:
 			_target_hint.text += " · Esc/B — назад к списку"
 		if _self_area(Combat.command_definition(selection_state, _selected_action)):
 			_target_hint.text = "Область вокруг себя · нажми Enter или выбери свою клетку."
-	if _manual_move_selected and not _move_mode:
+	if _manual_move_selected:
 		_target_hint.text = _staged_position_copy() + "\n" + _target_hint.text
 	if _selected_action.is_empty():
 		_current_preview = {
 			"ok": false,
-			"summary": "Выберите клетку движения: M → клик по полю. После этого появятся доступные действия.",
+			"summary": "Выбери клетку на поле или команду." if _uses_field_dock() else "Выбери клетку движения через M.",
 		}
 	else:
 		if _is_grid_mode():
@@ -2493,7 +2818,7 @@ func _refresh_radial_actions() -> void:
 		and _command_drawer.is_ancestor_of(focus_owner)
 	)
 	for child in _radial_menu.get_children():
-		if child != _radial_ring and child != _radial_confirm:
+		if child != _radial_ring and child != _radial_confirm and child != _compass_rose:
 			_radial_menu.remove_child(child)
 			child.queue_free()
 	var outcome := Combat.outcome(_state)
@@ -2519,14 +2844,21 @@ func _refresh_radial_actions() -> void:
 	if actor_id != _radial_actor_id:
 		_radial_actor_id = actor_id
 		_radial_page = "root"
-	_radial_menu.visible = true
-	var entries := _lift_finish_entries() if lift_finish_menu else _radial_entries(actor)
+	var compass := _compass_visible()
+	var trial_drawer := (_trial_visible() or compass) and _radial_page != "root" and not lift_finish_menu
+	_radial_menu.visible = not trial_drawer
+	_radial_ring.visible = not _uses_field_dock() and not compass
+	_compass_rose.visible = compass and not lift_finish_menu
+	var entries := _lift_finish_entries() if lift_finish_menu else (_compass_entries(actor) if compass else _radial_entries(actor))
 	var radius := 137.0 if entries.size() > 4 else 122.0
 	for index in entries.size():
 		var entry: Dictionary = entries[index]
 		var angle := -PI * 0.5 + TAU * float(index) / float(entries.size())
-		var button := Button.new()
 		var entry_id := str(entry.get("id", ""))
+		if compass:
+			_build_compass_entry(entry)
+			continue
+		var button := Button.new()
 		button.name = "CombatRadial_%s" % entry_id.trim_prefix("__").replace(":", "_")
 		button.set_meta("combat_command_id", entry_id)
 		var button_size := Vector2(132, 64) if lift_finish_menu else Vector2(108, 50)
@@ -2555,6 +2887,9 @@ func _refresh_radial_actions() -> void:
 				),
 			]
 		button.add_theme_font_size_override("font_size", 13)
+		if _trial_visible():
+			button.add_theme_font_size_override("font_size", 16)
+			button.alignment = HORIZONTAL_ALIGNMENT_LEFT if _hud_trial == HudTrial.Layout.SIDE else HORIZONTAL_ALIGNMENT_CENTER
 		button.toggle_mode = true
 		button.button_pressed = (
 			_move_mode if entry_id == "__move"
@@ -2580,6 +2915,8 @@ func _refresh_radial_actions() -> void:
 		button.add_theme_stylebox_override("pressed", _panel_style(Color(entry_color.darkened(0.58), 1.0), entry_color.lightened(0.18)))
 		if not entry_id.begins_with("__"):
 			button.disabled = not _can_open_action_targeting(entry_id)
+			if _trial_visible() and button.disabled:
+				button.tooltip_text = _command_availability_copy(entry_id, _selection_state())
 		button.pressed.connect(_activate_radial_entry.bind(entry))
 		button.mouse_entered.connect(_focus_and_browse_entry.bind(button, entry))
 		button.focus_entered.connect(_browse_radial_entry.bind(entry))
@@ -2600,8 +2937,16 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 	if _radial_page == "root" or _radial_targeting or not _lifted_target_id.is_empty():
 		_command_drawer.visible = false
 		return
+	var opening := not _command_drawer.visible
 	_command_drawer.visible = true
+	var scroll := _command_drawer.find_child("CombatCommandDrawerScroll", true, false) as ScrollContainer
+	var compass := _compass_visible()
+	_command_drawer.add_theme_stylebox_override("panel", Compass.panel_style() if compass else _panel_style(Color(0.025, 0.045, 0.075, 0.98), Color("536886")))
+	if scroll != null and _uses_field_dock():
+		scroll.custom_minimum_size.y = 74.0 if _hud_trial == HudTrial.Layout.STRIP else 130.0
+	_command_drawer_close.text = _compass_drawer_back() if compass else "Назад · Esc"
 	_command_drawer_title.text = {
+		"compass": "Умения и магия",
 		"skill": "УМЕНИЯ",
 		"magic": "МАГИЯ",
 		"item": "ПРЕДМЕТЫ",
@@ -2628,6 +2973,8 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 		button.icon = _command_icon(action)
 		button.expand_icon = true
 		var availability := _command_availability_copy(entry_id, selection_state)
+		if _trial_visible() and availability.is_empty():
+			button.custom_minimum_size.y = 44.0
 		button.text = "%s   %s" % [str(entry.get("shortcut", "")), str(entry.get("label", entry_id))]
 		if not availability.is_empty():
 			button.text += "\n%s" % availability
@@ -2644,8 +2991,16 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 		button.pressed.connect(_select_action.bind(entry_id))
 		button.mouse_entered.connect(_focus_and_browse_entry.bind(button, entry))
 		button.focus_entered.connect(_browse_radial_entry.bind(entry))
+		if compass:
+			button.custom_minimum_size.y = 49 if availability.is_empty() else 59
+			button.add_theme_font_size_override("font_size", 15)
+			button.tooltip_text = availability if not availability.is_empty() else _compass_ability_summary(action)
+			_style_compass_button(button)
 		_command_drawer_list.add_child(button)
 	_position_command_drawer()
+	if compass and opening:
+		_command_drawer.modulate.a = 0.8
+		create_tween().tween_property(_command_drawer, "modulate:a", 1.0, 0.12)
 
 
 func _command_availability_copy(action_id: String, selection_state: Dictionary) -> String:
@@ -2752,7 +3107,8 @@ func _drawer_entries(actor: Dictionary) -> Array[Dictionary]:
 		for raw_id in Combat.command_ids_for_current_actor(_selection_state(), false):
 			var action_id := str(raw_id)
 			var action := Combat.command_definition(_selection_state(), action_id)
-			if str(action.get("menuGroup", "basic")) == _radial_page:
+			var group := str(action.get("menuGroup", "basic"))
+			if group == _radial_page or (_radial_page == "compass" and group in ["skill", "magic"]):
 				action_ids.append(action_id)
 	var result: Array[Dictionary] = []
 	for index in action_ids.size():
@@ -2808,7 +3164,7 @@ func _activate_radial_entry(entry: Dictionary) -> void:
 		"__move":
 			_toggle_move_mode()
 		"__skills":
-			_open_radial_page("skill")
+			_open_radial_page("compass" if _compass_visible() else "skill")
 		"__magic":
 			_open_radial_page("magic")
 		"__items":
@@ -2830,12 +3186,16 @@ func _open_radial_page(page: String) -> void:
 	if not _radial_targeting:
 		_clear_selected_action_state()
 	_browsed_command_id = ""
-	_radial_page = page if page in ["root", "skill", "magic", "item"] else "root"
+	_radial_page = page if page in ["root", "skill", "magic", "item", "compass"] else "root"
 	_refresh_radial_actions()
 	_refresh_ability_info()
 	_refresh_field()
+	_refresh_trial_context()
+	_refresh_compass_context()
 	if _radial_page != "root":
 		call_deferred("_focus_first_command_button")
+	elif _field_walk_active():
+		_focus_walk_field()
 	elif was_drawer_open:
 		call_deferred("_focus_first_radial_button")
 
@@ -2845,11 +3205,14 @@ func _activate_radial_number(number: int) -> bool:
 	var entries := (
 		_lift_finish_entries()
 		if _lift_finish_menu_active()
-		else (_drawer_entries(actor) if _radial_page != "root" else _radial_entries(actor))
+		else (_drawer_entries(actor) if _radial_page != "root" else (_compass_entries(actor) if _compass_visible() else _radial_entries(actor)))
 	)
 	for entry in entries:
 		if str(entry.get("shortcut", "")) == str(number):
-			_activate_radial_entry(entry)
+			if _compass_visible():
+				_activate_compass_entry(entry)
+			else:
+				_activate_radial_entry(entry)
 			return true
 	return false
 
@@ -2868,6 +3231,17 @@ func _focus_first_radial_button() -> void:
 		):
 			button.grab_focus()
 			return
+
+
+func _radial_has_focus() -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	return focus != null and _radial_menu.is_ancestor_of(focus)
+
+
+func _focus_walk_field() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and is_ancestor_of(focus):
+		focus.release_focus()
 
 
 func _focus_first_command_button() -> void:
@@ -2930,7 +3304,17 @@ func _focus_action_list_command(command_id: String) -> void:
 
 
 func _position_radial_menu() -> void:
-	if _radial_menu == null or not _radial_menu.visible or _external_3d_world == null:
+	if _radial_menu == null or _external_3d_world == null:
+		return
+	if _compass_visible():
+		_position_compass_commands()
+		return
+	_radial_menu.scale = Vector2.ONE
+	if _trial_visible():
+		if _radial_menu.visible or _command_drawer.visible:
+			_position_trial_commands()
+		return
+	if not _radial_menu.visible:
 		return
 	if _uses_field_dock():
 		var width := _field_dock_width()
@@ -2967,6 +3351,12 @@ func _position_radial_menu() -> void:
 func _position_command_drawer() -> void:
 	if _command_drawer == null or not _command_drawer.visible or _radial_menu == null:
 		return
+	if _compass_visible():
+		_position_compass_commands()
+		return
+	if _trial_visible():
+		_position_trial_commands()
+		return
 	var gap := 14.0
 	var drawer_size := _command_drawer.size
 	if drawer_size.x <= 0.0 or drawer_size.y <= 0.0:
@@ -3000,6 +3390,25 @@ func _position_command_drawer() -> void:
 	)
 
 
+func _position_trial_commands() -> void:
+	_fit_trial_context(get_viewport_rect().size)
+	var width := _trial_width()
+	var top := _hud_trial_context.position.y + _hud_trial_context.size.y + 8.0
+	var anchor := Vector2(_hud_trial_context.position.x, top)
+	var columns := 1 if _hud_trial == HudTrial.Layout.SIDE else 4
+	var button_width := (width - 7.0 * (columns - 1)) / columns
+	_radial_menu.position = anchor
+	var index := 0
+	for child in _radial_menu.get_children():
+		if not child is Button or child == _radial_confirm:
+			continue
+		child.size = Vector2(button_width, 38.0)
+		child.position = Vector2(float(index % columns) * (child.size.x + 7.0), floorf(float(index) / columns) * 44.0)
+		index += 1
+	_command_drawer.position = anchor
+	_command_drawer.size = Vector2(width, clampf(size.y - top - 16.0, 118.0, 270.0))
+
+
 func _refresh_result_overlay() -> void:
 	if _result_overlay == null:
 		return
@@ -3018,6 +3427,14 @@ func _refresh_result_overlay() -> void:
 		_defeat_load_open = false
 	_result_title.text = "ПОБЕДА" if outcome == "victory" else "ПОРАЖЕНИЕ"
 	_result_title.modulate = COLOR_ACCENT if outcome == "victory" else COLOR_ENEMY
+	if _compass_visible():
+		_result_title.add_theme_font_override("font", _compass.title_font())
+		_result_title.modulate = Compass.GOLD if outcome == "victory" else Compass.CORAL
+		_result_overlay.color = Color(0.10, 0.075, 0.13, 0.65)
+		if not _result_overlay.has_meta("compass_style"):
+			var panel := _result_overlay.find_child("CombatResultPanel", true, false) as PanelContainer
+			panel.add_theme_stylebox_override("panel", Compass.panel_style(Compass.PANEL, Compass.GOLD))
+			_result_overlay.set_meta("compass_style", true)
 	var encounter_name := (
 		_authored_encounter.display_name if _authored_encounter != null else "Тренировочная встреча"
 	)
@@ -3111,6 +3528,7 @@ func _select_action(action_id: String) -> void:
 		return
 	_selection_origin_page = _radial_page
 	_selection_origin_action = action_id
+	_move_mode = false
 	_browsed_command_id = action_id
 	_selected_action = action_id
 	_selected_target_cell = Combat.INVALID_CELL
@@ -3189,6 +3607,17 @@ func _confirm_action() -> void:
 	if int(committed.get("turn", 0)) == int(_state.get("turn", 0)):
 		return
 	_queue_world_animation(_state, resolved, committed)
+	if _compass_visible():
+		var feedback := str(resolved.get("reaction", ""))
+		if feedback.is_empty():
+			var statuses := PackedStringArray()
+			for changes in resolved.get("setStatuses", {}).values():
+				for status in changes:
+					var display := Combat.status_name(str(status))
+					if display not in statuses:
+						statuses.append(display)
+			feedback = " · ".join(statuses)
+		_compass.notify(feedback)
 	_state = committed
 	_clear_selected_action_state()
 	_browsed_command_id = ""
@@ -3204,6 +3633,8 @@ func _confirm_action() -> void:
 
 
 func _clear_selected_action_state() -> void:
+	_compass_details = false
+	_compass_inspected = ""
 	_locked_lift_plan = {}
 	_action_plan = {}
 	_current_preview = {}
@@ -3348,6 +3779,8 @@ func _on_camera_menu_pressed(item_id: int) -> void:
 	match item_id:
 		CAMERA_MENU_OVERVIEW:
 			_show_camera_overview()
+		CAMERA_MENU_CLOSE_FIELD:
+			_external_3d_world.set_field_closeup(not bool(settings.get("fieldCloseup", false)))
 		CAMERA_MENU_INVERT_VERTICAL:
 			_external_3d_world.call(
 				"set_camera_invert_vertical", not bool(settings.get("invertVertical", false))
@@ -3378,6 +3811,9 @@ func _sync_camera_controls() -> void:
 		return
 	var settings := _external_3d_world.call("camera_control_snapshot") as Dictionary
 	var popup := _camera_menu.get_popup()
+	var close_index := popup.get_item_index(CAMERA_MENU_CLOSE_FIELD)
+	if close_index >= 0:
+		popup.set_item_checked(close_index, bool(settings.get("fieldCloseup", false)))
 	popup.set_item_checked(
 		popup.get_item_index(CAMERA_MENU_INVERT_VERTICAL),
 		bool(settings.get("invertVertical", false)),
@@ -3464,6 +3900,11 @@ func _toggle_move_mode() -> void:
 		return
 	if not Combat.held_target_id(_state, Combat.current_unit_id(_state)).is_empty():
 		return
+	if _uses_field_dock():
+		if _radial_targeting:
+			_cancel_radial_targeting()
+		_open_radial_page("root")
+		return
 	if _move_mode:
 		_cancel_radial_targeting()
 		return
@@ -3502,13 +3943,15 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 			return
 		_place_selected_hero(cell)
 		return
-	if _canceling_lift or not _radial_targeting:
+	var walking := _moving_on_field()
+	if _canceling_lift or (not walking and not _radial_targeting):
 		return
-	if _move_mode:
+	if walking:
 		var plan := Grid.action_plan(_state, "__move", cell, _pending_cell, Combat.INVALID_CELL, "hold", _plan_context("__move"))
 		if not plan.ok:
 			return
-		_manual_move_selected = true
+		var origin: Vector2i = Combat.unit_definition(_state, Combat.current_unit_id(_state)).cell
+		_manual_move_selected = plan.destination != origin
 		_pending_cell = plan.destination
 		_move_mode = false
 		_radial_targeting = false
@@ -3519,7 +3962,10 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		if _selected_target not in valid_targets:
 			_selected_target = valid_targets[0] if not valid_targets.is_empty() else ""
 		_refresh()
-		call_deferred("_focus_first_radial_button")
+		if _field_walk_active():
+			_focus_walk_field()
+		else:
+			call_deferred("_focus_first_radial_button")
 		return
 	var clicked_action := Combat.command_definition(_selection_state(), _selected_action)
 	if _self_area(clicked_action):
@@ -3584,10 +4030,12 @@ func _cancel_radial_targeting() -> void:
 	_move_mode = false
 	_clear_selected_action_state()
 	_browsed_command_id = restore_action
-	_radial_page = restore_page if restore_page in ["root", "skill", "magic", "item"] else "root"
+	_radial_page = restore_page if restore_page in ["root", "skill", "magic", "item", "compass"] else "root"
 	_refresh()
 	if not _is_grid_mode() or _field_view_mode != "3d":
 		call_deferred("_focus_action_list_command", restore_action)
+	elif _field_walk_active():
+		_focus_walk_field()
 	elif _radial_page == "root":
 		call_deferred("_focus_radial_command", restore_action)
 	else:
@@ -3826,6 +4274,8 @@ func _load_defeat_save(save_kind: String, slot: int) -> void:
 func _open_pause_menu() -> void:
 	if _pause_overlay == null or _pause_overlay.visible or _transition_in_progress:
 		return
+	var focus := get_viewport().gui_get_focus_owner()
+	_pause_focus = weakref(focus) if focus != null else null
 	_pause_overlay.visible = true
 	get_tree().paused = true
 	_pause_resume.call_deferred("grab_focus")
@@ -3836,9 +4286,25 @@ func _close_pause_menu() -> void:
 		return
 	_pause_overlay.visible = false
 	get_tree().paused = false
+	var focus := _pause_focus.get_ref() as Control if _pause_focus != null else null
+	_pause_focus = null
+	if is_instance_valid(focus) and focus.is_visible_in_tree() and not focus.is_queued_for_deletion():
+		focus.grab_focus()
+	elif _field_walk_active():
+		_focus_walk_field()
+	elif not _radial_targeting and _radial_page == "root":
+		_focus_first_radial_button.call_deferred()
+	elif not _radial_targeting:
+		_focus_first_command_button.call_deferred()
 
 
 func _restart_from_pause() -> void:
+	if not _test_run().is_empty():
+		if _action_presenting() or entry_transition_active:
+			return
+		_close_pause_menu()
+		_retry_encounter()
+		return
 	_close_pause_menu()
 	_reset_lab()
 
@@ -3852,6 +4318,23 @@ func _push_console_message(message: String) -> void:
 	_console_messages.append(message)
 	if _console_messages.size() > 16:
 		_console_messages.pop_front()
+
+
+func _test_run_diagnostics(test_run: Dictionary) -> String:
+	return "Сид %d · план v%d · этап %d/%d\n%s · сид встречи %d" % [
+		test_run.seed, test_run.layout, test_run.stage, test_run.stages, test_run.room, test_run.battleSeed]
+
+
+func _restore_test_combat_vitals() -> void:
+	if _test_run().is_empty() or _deployment_active or entry_transition_active or _action_presenting() or Combat.outcome(_state) != "active":
+		return
+	_close_pause_menu()
+	var ids := _console_target_ids("heroes")
+	for id in ids:
+		var unit: Dictionary = _state.units[id]
+		unit["hp"] = int(unit.maxHp)
+		unit["mp"] = int(unit.maxMp)
+	_finish_console_mutation("HP и MP восстановлены у бойцов: %d." % ids.size())
 
 
 func _console_target_ids(selector: String) -> Array[String]:
@@ -3928,7 +4411,16 @@ func _submit_console_command(raw_command: String) -> void:
 		_push_console_message("help · units · kill <id|heroes|enemies> · heal <цель> [HP]")
 		_push_console_message("add hp <цель> <HP> · add status <цель> <status> [ходы]")
 		_push_console_message("victory · defeat · turn <id> · reset · clear")
+		if not _test_run().is_empty():
+			_push_console_message("run — сид и этап · refill — HP и MP героев")
 		_refresh_log()
+		return
+	if verb == "run" and not _test_run().is_empty():
+		_push_console_message(_test_run_diagnostics(_test_run()))
+		_refresh_log()
+		return
+	if verb == "refill" and not _test_run().is_empty():
+		_restore_test_combat_vitals()
 		return
 	if verb in ["clear", "очистить"]:
 		_console_messages.clear()
@@ -4061,6 +4553,19 @@ func _input(event: InputEvent) -> void:
 	if _transition_in_progress and _continuous_victory().is_valid():
 		get_viewport().set_input_as_handled()
 		return
+	if _compass_visible():
+		_update_compass_device(event)
+	if _handle_field_walk_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if _compass_visible():
+		if _handle_compass_direct_input(event):
+			get_viewport().set_input_as_handled()
+			return
+	if (_hud_trial_picker != null or _compass_visible()) and _console_input.has_focus() and _cancel_input(event):
+		_release_console_focus()
+		get_viewport().set_input_as_handled()
+		return
 	if not _action_presenting():
 		return
 	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.keycode == KEY_ESCAPE):
@@ -4069,11 +4574,59 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _cell_input_direction(event: InputEvent) -> Vector2i:
+	if event.is_action_pressed("ui_left"):
+		return Vector2i.LEFT
+	if event.is_action_pressed("ui_right"):
+		return Vector2i.RIGHT
+	if event.is_action_pressed("ui_up"):
+		return Vector2i.UP
+	if event.is_action_pressed("ui_down"):
+		return Vector2i.DOWN
+	return Vector2i.ZERO
+
+
+func _handle_field_walk_input(event: InputEvent) -> bool:
+	if not _field_walk_active() or entry_transition_active or _pause_overlay.visible or _console_input.has_focus() or _action_presenting():
+		return false
+	var key := event as InputEventKey
+	var pad := event as InputEventJoypadButton
+	var commands := (key != null and key.pressed and not key.echo and key.keycode == KEY_TAB) \
+		or (pad != null and pad.pressed and pad.button_index == JOY_BUTTON_RIGHT_SHOULDER)
+	if commands and _radial_menu.visible:
+		if _radial_has_focus():
+			_focus_walk_field()
+		else:
+			_focus_first_radial_button()
+		_refresh_compass_context()
+		return true
+	if _cancel_input(event):
+		if _radial_has_focus():
+			_focus_walk_field()
+			_refresh_compass_context()
+			return true
+		if _manual_move_selected:
+			_cancel_pending_move()
+			return true
+		return pad != null # Start owns pause on the gamepad.
+	if _radial_has_focus():
+		return false
+	var direction := _cell_input_direction(event)
+	if direction != Vector2i.ZERO:
+		var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else _pending_cell
+		if Grid.is_inside(_state, cursor + direction):
+			_on_grid_cell_hovered(cursor + direction)
+		return true
+	if event.is_action_pressed("ui_accept"):
+		if Grid.is_inside(_state, _hover_cell):
+			_on_grid_cell_chosen(_hover_cell, "")
+		return true
+	return false
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if entry_transition_active: return
-	var cancel_requested: bool = event.is_action_pressed("ui_cancel") or (
-		event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE
-	)
+	var cancel_requested := _cancel_input(event)
 	if _action_presenting() and not cancel_requested:
 		return
 	if _deployment_active:
@@ -4083,15 +4636,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if _deployment_editing and _deployment_selecting_cell:
-			var deployment_direction := Vector2i.ZERO
-			if event.is_action_pressed("ui_left"):
-				deployment_direction = Vector2i.LEFT
-			elif event.is_action_pressed("ui_right"):
-				deployment_direction = Vector2i.RIGHT
-			elif event.is_action_pressed("ui_up"):
-				deployment_direction = Vector2i.UP
-			elif event.is_action_pressed("ui_down"):
-				deployment_direction = Vector2i.DOWN
+			var deployment_direction := _cell_input_direction(event)
 			if deployment_direction != Vector2i.ZERO:
 				var cursor := _hover_cell
 				if not Grid.is_inside(_state, cursor):
@@ -4117,7 +4662,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _defeat_load_open:
 			_close_defeat_load_choices()
 		elif _console_input != null and get_viewport().gui_get_focus_owner() == _console_input:
-			_console_input.release_focus()
+			_release_console_focus()
 		elif Combat.outcome(_state) == "active" and (
 			_radial_targeting or not _lifted_target_id.is_empty()
 		):
@@ -4133,15 +4678,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_confirm_action()
 			get_viewport().set_input_as_handled()
 			return
-		var direction := Vector2i.ZERO
-		if event.is_action_pressed("ui_left"):
-			direction = Vector2i.LEFT
-		elif event.is_action_pressed("ui_right"):
-			direction = Vector2i.RIGHT
-		elif event.is_action_pressed("ui_up"):
-			direction = Vector2i.UP
-		elif event.is_action_pressed("ui_down"):
-			direction = Vector2i.DOWN
+		var direction := _cell_input_direction(event)
 		if direction != Vector2i.ZERO:
 			var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else (Combat.unit_definition(_state, Combat.current_unit_id(_state)).get("cell", Vector2i.ZERO) as Vector2i)
 			if Grid.is_inside(_state, cursor + direction):
@@ -4162,6 +4699,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_console_input != null
 		and (event.keycode == KEY_QUOTELEFT or event.physical_keycode == KEY_QUOTELEFT or event.unicode == 96)
 	):
+		if _compass_visible():
+			_compass_console_open = true
+			_console_panel.show()
 		_console_input.grab_focus()
 		get_viewport().set_input_as_handled()
 		return
@@ -4220,6 +4760,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				handled = true
 		if handled:
 			get_viewport().set_input_as_handled()
+
+
+func _cancel_input(event: InputEvent) -> bool:
+	return event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE)
+
+
+func _release_console_focus() -> void:
+	_console_input.release_focus()
+	if _compass_visible():
+		_compass_console_open = false
+		_console_panel.hide()
+	if (_hud_trial_picker == null and not _compass_visible()) or _radial_targeting:
+		return
+	if _field_walk_active():
+		_focus_walk_field()
+	elif _radial_page == "root":
+		_focus_first_radial_button.call_deferred()
+	else:
+		_focus_first_command_button.call_deferred()
 
 
 func _status_text(unit: Dictionary) -> String:
@@ -4287,3 +4846,525 @@ func _clear(container: Node) -> void:
 	for child in container.get_children():
 		container.remove_child(child)
 		child.queue_free()
+
+func _compass_entries(_actor: Dictionary) -> Array[Dictionary]:
+	var state := _selection_state()
+	var commands := Combat.command_ids_for_current_actor(state, false)
+	var attack := ""
+	var guard := ""
+	var skills := false
+	var extras: Array[Dictionary] = []
+	for command_id in commands:
+		var action := Combat.command_definition(state, command_id)
+		var group := str(action.get("menuGroup", "basic"))
+		if action.get("effect") == "defend" or command_id == Combat.HELD_GUARD_COMMAND:
+			guard = command_id
+		elif group in ["skill", "magic"]:
+			skills = true
+		elif attack.is_empty():
+			attack = command_id
+		else:
+			extras.append(_radial_action_entry(command_id, str(extras.size() + 4)))
+	var has_items := not Combat.combat_item_ids(state).is_empty() and Combat.held_target_id(state, Combat.current_unit_id(state)).is_empty()
+	var entries: Array[Dictionary] = [
+		{"id": "__skills", "label": "Умения", "shortcut": "2", "petal": "skills", "slot": 0, "pad": JOY_BUTTON_Y,
+			"reason": "" if skills else "Нет доступных умений"},
+		{"id": attack if not attack.is_empty() else "__no_attack", "label": "Атака", "shortcut": "1", "petal": "attack", "slot": 1, "pad": -1,
+			"reason": "" if not attack.is_empty() else "Обычная атака недоступна в этом состоянии"},
+		{"id": guard if not guard.is_empty() else "__no_guard", "label": "Защита", "shortcut": "G", "petal": "guard", "slot": 2, "pad": -1,
+			"reason": "" if not guard.is_empty() else "Защита недоступна в этом состоянии"},
+		{"id": "__items", "label": "Предметы", "shortcut": "3", "petal": "items", "slot": 3, "pad": JOY_BUTTON_X,
+			"reason": "" if has_items else "Нельзя использовать предметы в этом состоянии" if not Combat.held_target_id(state, Combat.current_unit_id(state)).is_empty() else "В сумке нет боевых расходников"},
+	]
+	entries.append_array(extras)
+	return entries
+
+
+func _style_compass_button(button: Control) -> void:
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		button.add_theme_stylebox_override(state, Compass.button_style(state))
+	for property in ["font_color", "font_hover_color", "font_pressed_color"]:
+		button.add_theme_color_override(property, Compass.CREAM)
+
+
+func _compass_entry_reason(entry: Dictionary) -> String:
+	var id := str(entry.id)
+	var reason := str(entry.get("reason", ""))
+	if reason.is_empty() and not id.begins_with("__") and not _can_open_action_targeting(id):
+		reason = _command_availability_copy(id, _selection_state())
+	return reason
+
+
+func _activate_compass_entry(entry: Dictionary) -> void:
+	if _action_presenting() or entry_transition_active:
+		return
+	var reason := _compass_entry_reason(entry)
+	if not reason.is_empty():
+		_compass.notify(reason)
+		return
+	if entry.has("slot") and _radial_menu.visible and _compass_art() == Compass.Art.REFINED:
+		# A command can replace its button immediately with a drawer or the field aim.
+		for child in _radial_menu.get_children():
+			if child is Compass.Petal and child.joined and child.direction == int(entry.slot):
+				_compass_command_feedback.play(child)
+				break
+	_activate_radial_entry(entry)
+
+
+func _build_compass_entry(entry: Dictionary) -> void:
+	var id := str(entry.id)
+	var button: Button
+	if entry.has("petal"):
+		var petal := Compass.Petal.new()
+		petal.art = _compass_art()
+		petal.joined = petal.art == Compass.Art.REFINED
+		if petal.joined:
+			petal.skin = _compass.painted_texture("command-glaze.png")
+		elif petal.art >= Compass.Art.POLISHED:
+			petal.skin = _compass.painted_texture("petal-polished.png")
+		petal.direction = int(entry.slot)
+		petal.tint = [Compass.GOLD, Compass.CORAL, Color("b9d1c0"), Compass.BLUE][int(entry.slot)]
+		petal.badge = _compass_command_badge(int(entry.pad), str(entry.shortcut))
+		petal.size = petal.command_bounds().size if petal.joined else Vector2(124, 96)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			petal.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		button = petal
+		button.set_meta("compass_pad", entry.pad)
+		button.set_meta("compass_key", entry.shortcut)
+		button.set_meta("compass_slot", entry.slot)
+		var graphic := TextureRect.new()
+		graphic.position = Vector2(47, 13) if _compass_art() != Compass.Art.ORIGINAL else Vector2(50, 16)
+		graphic.size = Vector2(30, 30) if _compass_art() != Compass.Art.ORIGINAL else Vector2(24, 24)
+		if petal.joined:
+			graphic.size = Vector2(23, 23)
+			graphic.position = petal.command_content_center() - Vector2(11.5, 29)
+		graphic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		graphic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if petal.joined:
+			graphic.texture = _compass.command_icon(str(entry.petal))
+		else:
+			graphic.texture = _compass.icon(str(entry.petal) + ("_etched" if petal.art >= Compass.Art.POLISHED else ""))
+		petal.add_child(graphic)
+		var label := Label.new()
+		label.position = Vector2(0, 40)
+		label.size.x = 124
+		if petal.joined:
+			label.size.x = petal.size.x
+			label.position = petal.command_content_center() - Vector2(label.size.x * 0.5, 8)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.text = str(entry.label)
+		label.add_theme_font_override("font", _compass.title_font())
+		label.add_theme_font_size_override("font_size", 16 if petal.joined or petal.art == Compass.Art.ORIGINAL else 17)
+		label.add_theme_color_override("font_color", Compass.CREAM)
+		petal.add_child(label)
+	else:
+		button = Button.new()
+		button.text = "%s · %s" % [entry.shortcut, str(entry.label).replace("\n", " ")]
+		button.size = Vector2(258, 37)
+		_style_compass_button(button)
+	button.name = "CombatRadial_%s" % id.trim_prefix("__").replace(":", "_")
+	button.set_meta("combat_command_id", id)
+	button.tooltip_text = _compass_entry_reason(entry)
+	button.disabled = not button.tooltip_text.is_empty()
+	if button.disabled:
+		for child in button.get_children():
+			child.modulate.a = 0.84 if button is Compass.Petal and button.joined else 0.62
+	elif not id.begins_with("__"):
+		button.tooltip_text = _compass_ability_summary(Combat.command_definition(_selection_state(), id))
+	elif entry.has("help"):
+		button.tooltip_text = str(entry.help)
+	button.pressed.connect(_activate_compass_entry.bind(entry))
+	button.mouse_entered.connect(_browse_radial_entry.bind(entry))
+	button.focus_entered.connect(_browse_radial_entry.bind(entry))
+	_radial_menu.add_child(button)
+
+
+func _position_compass_commands() -> void:
+	var screen := get_viewport_rect().size
+	var art := _compass_art()
+	var scale_factor := 0.91 if art == Compass.Art.REFINED else 0.88 if art == Compass.Art.AIRY else 1.0
+	var y := maxf(121.0, screen.y * 0.26) if art == Compass.Art.ORIGINAL else screen.y - 248.0 * scale_factor - 94
+	_radial_menu.position = Vector2(screen.x - 272.0 * scale_factor - 28, y)
+	_radial_menu.scale = Vector2.ONE * scale_factor
+	var center := Vector2(136, 116)
+	_compass_rose.linked = art == Compass.Art.REFINED
+	_compass_rose.texture = null if _compass_rose.linked else _compass.painted_texture("rose-polished.png") if art == Compass.Art.POLISHED else _compass.icon("rose" if art == Compass.Art.ORIGINAL else "rose_art")
+	_compass_rose.size = Vector2.ONE * (48 if _compass_rose.linked else 58 if art == Compass.Art.POLISHED else 38)
+	_compass_rose.position = center - _compass_rose.size * 0.5
+	_radial_menu.move_child(_compass_rose, -1)
+	const PETAL_OFFSETS := [Vector2(74, 0), Vector2(153, 69), Vector2(74, 138), Vector2(-5, 69)]
+	var extra := 0
+	for child in _radial_menu.get_children():
+		if not child is Button or child == _radial_confirm:
+			continue
+		if child.has_meta("compass_slot"):
+			child.position = center + child.command_bounds().position if child is Compass.Petal and child.joined else PETAL_OFFSETS[int(child.get_meta("compass_slot"))]
+		else:
+			child.position = Vector2(6, (244 if not _lift_finish_menu_active() else 0) + extra * 41)
+			extra += 1
+	var drawer_y := y - 8 if art == Compass.Art.ORIGINAL else maxf(107.0, y - 126)
+	_command_drawer.position = Vector2(screen.x - 314, drawer_y)
+	_command_drawer.size = Vector2(290, clampf(screen.y * 0.33, 180, 266))
+
+
+func _compass_glyph(index: int, keyboard: String) -> String:
+	if _compass_device == "keyboard":
+		return keyboard
+	if _compass_device == "playstation":
+		return {JOY_BUTTON_A: "×", JOY_BUTTON_B: "○", JOY_BUTTON_X: "□", JOY_BUTTON_Y: "△",
+			JOY_BUTTON_LEFT_SHOULDER: "L1", JOY_BUTTON_RIGHT_SHOULDER: "R1"}.get(index, keyboard)
+	return {JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY_BUTTON_Y: "Y",
+		JOY_BUTTON_LEFT_SHOULDER: "LB", JOY_BUTTON_RIGHT_SHOULDER: "RB"}.get(index, keyboard)
+
+
+func _compass_cancel_glyph() -> String:
+	return _compass_glyph(JOY_BUTTON_B, "Esc")
+
+
+func _compass_command_badge(index: int, keyboard: String) -> String:
+	return "" if index < 0 and _compass_device != "keyboard" else _compass_glyph(index, keyboard)
+
+
+func _compass_drawer_back() -> String:
+	return "Назад" if _compass_art() >= Compass.Art.POLISHED else "Назад · " + _compass_cancel_glyph()
+
+
+func _update_compass_device(event: InputEvent) -> void:
+	var device := _compass_device
+	if event is InputEventJoypadButton and event.pressed or event is InputEventJoypadMotion and absf(event.axis_value) > 0.55:
+		if event.device != _compass_last_joy or device == "keyboard":
+			var pad := Input.get_joy_name(event.device).to_lower()
+			device = "playstation" if ("sony" in pad or "playstation" in pad or "dualshock" in pad or "dualsense" in pad or "ps4" in pad or "ps5" in pad) else "xbox"
+			_compass_last_joy = event.device
+	elif (event is InputEventKey and event.pressed) or (event is InputEventMouseButton and event.pressed):
+		device = "keyboard"
+	if device == _compass_device:
+		return
+	_compass_device = device
+	for child in _radial_menu.get_children():
+		if child is Compass.Petal:
+			child.badge = _compass_command_badge(int(child.get_meta("compass_pad")), str(child.get_meta("compass_key")))
+			child.queue_redraw()
+	_command_drawer_close.text = _compass_drawer_back()
+	_refresh_compass_context()
+
+
+func _handle_compass_direct_input(event: InputEvent) -> bool:
+	if entry_transition_active or _deployment_active or _action_presenting() or _console_input.has_focus() or Combat.outcome(_state) != "active":
+		return false
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		if _pause_overlay.visible:
+			_close_pause_menu()
+		else:
+			_open_pause_menu()
+		return true
+	if _pause_overlay.visible:
+		return false
+	var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	if actor.get("team") != "hero":
+		return false
+	var detail_key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I
+	var detail_pad: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_X and (_radial_targeting or _radial_page != "root")
+	if detail_key or detail_pad:
+		_toggle_compass_details()
+		return true
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB and _radial_targeting and _targets_unit():
+		_cycle_compass_target(-1 if event.shift_pressed else 1)
+		return true
+	if not event is InputEventJoypadButton or not event.pressed:
+		return false
+	if event.button_index == JOY_BUTTON_LEFT_SHOULDER and _targets_unit():
+		_cycle_compass_target(1)
+		return true
+	if event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+		_toggle_move_mode()
+		return true
+	if _radial_targeting or _radial_page != "root" or not _lifted_target_id.is_empty() or not _radial_menu.visible:
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if event.button_index == JOY_BUTTON_A and focus != null and not _radial_menu.is_ancestor_of(focus):
+		return false
+	for entry in _compass_entries(actor):
+		if entry.get("pad", -1) == event.button_index:
+			_activate_compass_entry(entry)
+			return true
+	return false
+
+
+func _toggle_compass_details() -> void:
+	_compass_details = not _compass_details
+	_refresh_compass_context()
+
+
+func _cycle_compass_target(step: int) -> void:
+	var eligible := _action_target_ids(_selected_action)
+	if eligible.is_empty():
+		return
+	var index := eligible.find(_selected_target)
+	index = (0 if step > 0 else eligible.size() - 1) if index < 0 else posmod(index + step, eligible.size())
+	_compass_unit_browsed(eligible[index])
+
+
+func _compass_unit_browsed(id: String) -> void:
+	_compass_inspected = id
+	_refresh_compass_inspector()
+	if _targets_unit() and id in _action_target_ids(_selected_action):
+		_timeline_target(id, false)
+
+
+func _compass_unit_activated(id: String) -> void:
+	if _action_presenting() or entry_transition_active:
+		return
+	_compass_unit_browsed(id)
+	if _targets_unit() and id in _action_target_ids(_selected_action):
+		_timeline_target(id, true)
+	else:
+		_compass.select_party(_selected_target if _targets_unit() else "")
+
+
+func _compass_unit_departed(id: String) -> void:
+	if _compass_inspected == id:
+		_compass_inspected = ""
+		_refresh_compass_inspector()
+
+
+func _compass_status_glyphs(unit: Dictionary) -> PackedStringArray:
+	var glyphs := PackedStringArray()
+	for id in unit.get("statuses", {}):
+		if Combat.StatusRules.remaining(unit.statuses[id]) > 0:
+			var status := Combat.status_definition(str(id))
+			glyphs.append(("%s%s" % ["+" if status.get("kind") == "buff" else "−", status.get("icon", "◇")]))
+	return glyphs
+
+
+func _compass_unit(id: String) -> Dictionary:
+	var unit := Combat.unit_definition(_state, id).duplicate()
+	unit["id"] = id
+	unit["displayName"] = unit.get("name", id)
+	if unit.get("team") == "enemy":
+		var same_name := PackedStringArray()
+		for other in _state.units:
+			if _state.units[other].get("team") == "enemy" and _state.units[other].get("name") == unit.get("name"):
+				same_name.append(str(other))
+		if same_name.size() > 1:
+			var ordinal := same_name.find(id) + 1
+			unit["ordinal"] = ordinal
+			unit["displayName"] += " · №" + str(ordinal)
+	return unit
+
+
+func _refresh_compass() -> void:
+	if _compass == null:
+		return
+	if _external_3d_world != null and _uses_field_dock():
+		_external_3d_world.set_storybook_art(_compass_art() if _compass_visible() else Compass.Art.ORIGINAL)
+	_compass.visible = _compass_visible() and not _deployment_active and Combat.outcome(_state) == "active"
+	if not _compass.visible:
+		return
+	var active := Combat.current_unit_id(_state)
+	var active_name := str(_compass_unit(active).get("displayName", ""))
+	var warning := _charge_warning.text if _charge_warning.visible else ""
+	var field_rule := _authored_encounter.intro_text if _authored_encounter != null else ""
+	_compass.present_turn(_authored_encounter.display_name if _authored_encounter != null else _title_label.text, active_name, warning, field_rule)
+	var party: Array[Dictionary] = []
+	var ids: Array[String] = _active_hero_ids_snapshot.duplicate()
+	for raw_id in _state.get("units", {}):
+		if _state.units[raw_id].get("team") == "hero" and str(raw_id) not in ids:
+			ids.append(str(raw_id))
+	for id in ids:
+		var unit := _compass_unit(id)
+		if unit.get("team") != "hero":
+			continue
+		unit["statusGlyphs"] = _compass_status_glyphs(unit)
+		unit["statusDetail"] = _status_icon_text(unit)
+		party.append(unit)
+	_compass.present_party(party, active, _action_target_ids(_selected_action) if _targets_unit() else [], _selected_target)
+	var entries: Array[Dictionary] = []
+	var pending: Dictionary = _state.get("charges", {}).duplicate()
+	var timeline := Combat.timeline(_state, 8)
+	var forecast := _radial_targeting and not _selected_action.is_empty()
+	if forecast:
+		timeline = Combat.timeline(_state, 7, _selected_action)
+		timeline.push_front({"unitId": active, "at": _state.units[active].get("nextAt", 0)})
+	for turn in timeline:
+		var id := str(turn.unitId)
+		var unit := _compass_unit(id)
+		var threat: Dictionary = pending.get(id, {})
+		pending.erase(id)
+		entries.append({"id": id, "name": unit.displayName, "team": unit.team, "templateId": unit.get("templateId", id),
+			"at": turn.at, "ordinal": unit.get("ordinal", 0), "prepared": str(turn.get("preparedName", threat.get("name", "")))})
+	_compass.present_queue(entries, forecast)
+	_refresh_compass_context()
+	_refresh_compass_inspector()
+
+
+func _refresh_compass_inspector() -> void:
+	if not _compass_visible() or not _compass.visible:
+		return
+	var id := _compass_inspected if not _compass_inspected.is_empty() else _hovered_unit_id
+	if id.is_empty() and _radial_targeting:
+		id = _selected_target
+	if id.is_empty():
+		_compass.inspect({}, "")
+		return
+	var unit := _compass_unit(id)
+	if not unit.has("team"):
+		_compass.inspect({}, "")
+		return
+	var lines := PackedStringArray(["HP %d / %d    MP %d / %d" % [unit.get("hp", 0), unit.get("maxHp", 0), unit.get("mp", 0), unit.get("maxMp", 0)]])
+	var status := _status_icon_text(unit)
+	if not status.is_empty():
+		lines.append(status)
+	if unit.get("team") == "enemy":
+		var names := {"fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля"}
+		for element in names:
+			var value := int(unit.get("resistances", {}).get(element, 0))
+			if value != 0:
+				lines.append("%s · %s" % [names[element], _resistance_copy(value)])
+		var prepared: Dictionary = _state.get("charges", {}).get(id, {})
+		if not prepared.is_empty():
+			lines.append("Угроза · " + str(prepared.get("name", "")))
+	_compass.inspect(unit, "\n".join(lines))
+
+
+func _compass_ability_summary(action: Dictionary) -> String:
+	var target := str(action.get("target", ""))
+	var label: String = {"enemy": "противник", "ally": "союзник", "self": "на себя", "cell": "клетка"}.get(target, "цель на поле")
+	var line := "%s · дальность %d" % [label.capitalize(), int(action.get("range", 0))]
+	if str(action.get("areaShape", "")) == "radius":
+		line += " · область"
+	return line + "\n" + str(action.get("hint", ""))
+
+
+func _refresh_compass_context() -> void:
+	if not _compass_visible() or not _compass.visible:
+		return
+	var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	var user_turn: bool = actor.get("team") == "hero" and not _action_presenting() and not entry_transition_active
+	var field_walk := _field_walk_active()
+	var walking := _moving_on_field()
+	var key := _compass_glyph(JOY_BUTTON_RIGHT_SHOULDER, "M")
+	var title := ""
+	var plan := ""
+	var detail := ""
+	var reaction := ""
+	var invalid := false
+	var action_icon: Texture2D
+	var remaining := float(actor.get("moveRange", 0))
+	if _manual_move_selected:
+		var field: Dictionary = _plan_context("__move").movementField
+		var cost := float(field.costs.get(_pending_cell, 0.0))
+		remaining = maxf(0, remaining - cost)
+		plan = "План · %s → %s  (−%.1f MOVE)\nВступит в силу вместе с действием." % [Grid.cell_label(actor.cell), Grid.cell_label(_pending_cell), cost]
+	if walking:
+		title = "Ходьба · %s MOVE" % str(snappedf(remaining, 0.1))
+		if Grid.is_inside(_state, _hover_cell):
+			invalid = not _action_plan.get("ok", false)
+			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %.1f MOVE" % [Grid.cell_label(_action_plan.destination), _action_plan.movementCost]
+	elif _lift_finish_menu_active():
+		title = "Цель поднята"
+		detail = "Выбери, чем закончить действие."
+	else:
+		var id := _selected_action if not _selected_action.is_empty() else _browsed_command_id
+		if not id.is_empty() and not id.begins_with("__"):
+			var action := Combat.command_definition(_selection_state(), id)
+			title = str(_radial_action_entry(id, "").label)
+			action_icon = _command_icon(action)
+			if action_icon == null:
+				action_icon = _compass.icon("skills" if action.get("menuGroup") in ["skill", "magic"] else "guard" if action.get("effect") == "defend" else "attack")
+			detail = _compass_ability_summary(action)
+			var reason := _command_availability_copy(id, _selection_state()) if not _can_open_action_targeting(id) else ""
+			if _radial_targeting and (Grid.is_inside(_state, _hover_cell) or _self_area(action)):
+				if not _action_plan.get("ok", false):
+					reason = str(_action_plan.get("reason", "Цель недоступна"))
+				elif _action_plan.get("fallbackDefend", false):
+					detail = "Цель вне досягаемости. Подход закончится Защитой."
+				else:
+					var application: Vector2i = _action_plan.get("applicationCell", Combat.INVALID_CELL)
+					var target_name := str(Combat.unit_definition(_state, _selected_target).get("name", ""))
+					var labels: PackedStringArray = _action_plan.get("elementalIntent", {}).get("labels", PackedStringArray())
+					detail = "Цель · " + (target_name if not target_name.is_empty() else Grid.cell_label(application))
+					if Combat.action_moves_actor(action):
+						var travel := "Прыжок" if action.get("effect") == "forge_leap" else "Перемещение"
+						detail = "%s · %s → %s" % [travel, Grid.cell_label(_current_preview.get("approachAttackPosition", actor.cell)), Grid.cell_label(_action_plan.destination)]
+					if not labels.is_empty():
+						if _compass_art() == Compass.Art.REFINED:
+							reaction = "Реакция · " + " · ".join(labels)
+						else:
+							detail += "\n" + " · ".join(labels)
+			if _compass_details:
+				var conditions := str(action.get("requirements", ""))
+				if not conditions.is_empty():
+					detail += "\n" + conditions
+			if not reason.is_empty():
+				detail = reason + ("\n" + detail if _compass_details else "")
+				invalid = true
+	var prompt := ""
+	if user_turn and field_walk:
+		prompt = "Tab  Команды · ЛКМ / Enter  Клетка" if _compass_device == "keyboard" else key + "  Команды · ✚ / " + _compass_glyph(JOY_BUTTON_A, "Enter") + "  Клетка"
+	elif user_turn and (_radial_targeting or _radial_page != "root"):
+		prompt = _compass_cancel_glyph() + "  Назад"
+		if _radial_targeting:
+			prompt = _compass_glyph(JOY_BUTTON_A, "ЛКМ") + "  Подтвердить  ·  " + prompt
+		if not walking and not title.is_empty():
+			prompt = _compass_glyph(JOY_BUTTON_X, "I") + "  Детали  ·  " + prompt
+		if _targets_unit():
+			prompt = _compass_glyph(JOY_BUTTON_LEFT_SHOULDER, "Tab") + "  Цель  ·  " + prompt
+	_compass.select_party(_selected_target if _targets_unit() else "")
+	var legend := _compass_legend(user_turn, action_icon != null)
+	var move_caption := "%s  MOVE %s" % [key, str(snappedf(remaining, 0.1))]
+	if _compass_art() >= Compass.Art.POLISHED:
+		move_caption = "%s  ·  Ходьба" % key
+	_compass.present_context(title, action_icon, plan, detail, invalid, {"move": move_caption,
+		"canMove": user_turn and not walking and _lifted_target_id.is_empty() and Combat.held_target_id(_state, Combat.current_unit_id(_state)).is_empty(),
+		"canUnstage": user_turn and _manual_move_selected and _lifted_target_id.is_empty(),
+		"unstage": _compass_cancel_glyph() + "  ·  Снять план" if field_walk and not _radial_has_focus() else "Снять план",
+		"prompt": prompt, "legend": legend, "reaction": reaction,
+		"commandTop": _radial_menu.position.y if _radial_menu.visible and not _lift_finish_menu_active() else INF})
+
+
+func _compass_legend(user_turn: bool, has_details: bool) -> Array:
+	var entries: Array = []
+	var polished := _compass_art() >= Compass.Art.POLISHED
+	var legal_preview := bool(_action_plan.get("ok", false))
+	var field_walk := _field_walk_active()
+	var keyboard := _compass_device == "keyboard"
+	var select_key := _compass_glyph(JOY_BUTTON_A, "ЛКМ")
+	if user_turn and field_walk:
+		if _radial_has_focus():
+			entries.append([_compass_glyph(JOY_BUTTON_A, "Enter"), "Команда", "active"])
+			entries.append([_compass_cancel_glyph(), "К полю"])
+		else:
+			entries.append(["ЛКМ / Enter" if keyboard else "✚ / " + select_key, "Клетка",
+				"active" if legal_preview else "blocked" if Grid.is_inside(_state, _hover_cell) else "normal"])
+			entries.append([_compass_glyph(JOY_BUTTON_RIGHT_SHOULDER, "Tab"), "Команды", "active"])
+			if keyboard and not _manual_move_selected:
+				entries.append(["Esc", "Пауза"])
+		if keyboard:
+			entries.append(["Колесо", "Масштаб"])
+		else:
+			entries.append(["Options" if _compass_device == "playstation" else "Menu", "Пауза"])
+		return entries
+	if user_turn:
+		if polished and _radial_targeting:
+			entries.append(["Стрелки" if _compass_device == "keyboard" else "✚", "Клетка"])
+		if _targets_unit():
+			entries.append([_compass_glyph(JOY_BUTTON_LEFT_SHOULDER, "Tab"), "Цель", "active"])
+		if _radial_targeting:
+			if polished and _compass_device == "keyboard":
+				select_key = "ЛКМ / Enter"
+			entries.append([select_key, "Запланировать" if polished and _move_mode else "Подтвердить", "active" if legal_preview else "blocked"])
+		elif _radial_page != "root":
+			entries.append([select_key, "Выбрать", "active"])
+		if has_details and not _move_mode:
+			entries.append([_compass_glyph(JOY_BUTTON_X, "I"), "Детали"])
+		if _radial_targeting or _radial_page != "root":
+			entries.append([_compass_cancel_glyph(), "Назад"])
+		elif _lift_finish_menu_active():
+			entries.append(["1–3" if _compass_device == "keyboard" else "✚", "Завершить подъём"])
+	if _compass_device != "keyboard" or not (_radial_targeting or _radial_page != "root"):
+		entries.append(["Esc" if _compass_device == "keyboard" else "Options" if _compass_device == "playstation" else "Menu", "Пауза"])
+	if polished and _compass_device == "keyboard" and not _radial_targeting and _radial_page == "root":
+		entries.append(["Колесо", "Масштаб"])
+	return entries

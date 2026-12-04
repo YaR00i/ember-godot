@@ -10,6 +10,7 @@ var _label: Label
 var _badge: PanelContainer
 var _material: ShaderMaterial
 var _mask_material: ShaderMaterial
+var _badge_enabled := true
 
 func _ready() -> void:
 	_material = ShaderMaterial.new()
@@ -70,7 +71,7 @@ func _process(_dt: float) -> void:
 	_label.text = "[F]  " + caption
 	_label.visible = true
 	var camera := get_viewport().get_camera_3d()
-	_badge.visible = camera != null and not camera.is_position_behind(anchor)
+	_badge.visible = _badge_enabled and camera != null and not camera.is_position_behind(anchor)
 	if _badge.visible:
 		_badge.reset_size()
 		var screen := camera.unproject_position(anchor) - Vector2(_badge.size.x*0.5,_badge.size.y+8)
@@ -78,6 +79,12 @@ func _process(_dt: float) -> void:
 		screen.x = clampf(screen.x,16,maxf(16,viewport_size.x-_badge.size.x-16))
 		screen.y = clampf(screen.y,160,maxf(160,viewport_size.y-_badge.size.y-16))
 		_badge.position = screen
+
+
+func set_badge_enabled(enabled: bool) -> void:
+	_badge_enabled = enabled
+	if not enabled:
+		_badge.hide()
 
 func _build() -> void:
 	var root := focused

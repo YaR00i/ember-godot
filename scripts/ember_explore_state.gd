@@ -15,6 +15,7 @@ signal saved(path: String)
 signal party_follow_mode_changed(mode: String)
 signal exploration_leader_changed(hero_id: String)
 signal chest_rewards_granted(map_id: String, region_id: String, rewards: Dictionary)
+signal world_items_received(rewards: Dictionary)
 signal test_autosave_requested
 
 const SAVE_VERSION := 2
@@ -32,6 +33,7 @@ const DEFAULT_LEGACY_STORAGE_ROOT := "user://ember-save-v1"
 var active_slot := DEFAULT_SLOT
 var storage_root := DEFAULT_STORAGE_ROOT
 var legacy_storage_root := DEFAULT_LEGACY_STORAGE_ROOT
+var ui_preferences_path := "user://ember-play-settings.cfg"
 var persistence_enabled := true
 var restore_enabled := true
 var inventory: Dictionary = {}
@@ -87,6 +89,28 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not Engine.is_editor_hint() and delta > 0.0 and is_finite(delta):
 		playtime_seconds += delta
+
+
+func ui_preference(key: String, fallback: Variant) -> Variant:
+	var config := ConfigFile.new()
+	if config.load(ui_preferences_path) != OK:
+		return fallback
+	return config.get_value("interface", key, fallback)
+
+
+func set_ui_preference(key: String, value: Variant) -> Error:
+	var config := ConfigFile.new()
+	var loaded := config.load(ui_preferences_path)
+	if loaded != OK and loaded != ERR_FILE_NOT_FOUND and loaded != ERR_CANT_OPEN:
+		return loaded
+	config.set_value("interface", key, value)
+	var temporary := "%s.%d.tmp" % [ui_preferences_path, OS.get_process_id()]
+	var result := config.save(temporary)
+	if result == OK:
+		result = DirAccess.rename_absolute(temporary, ui_preferences_path)
+	if result != OK and FileAccess.file_exists(temporary):
+		DirAccess.remove_absolute(temporary)
+	return result
 
 
 func reset_new_game() -> bool:
@@ -476,11 +500,18 @@ func install_socket_item(flag: String, item_id: String) -> bool:
 
 
 func _commit_item_exchange(preview: Dictionary, completion_flag: String, updates: Array[Dictionary], autosave: bool, completion_value: Variant = true) -> Dictionary:
+	var received := {}
+	for item_id in preview.inventory:
+		var added := int(preview.inventory[item_id]) - int(inventory.get(item_id, 0))
+		if added > 0:
+			received[item_id] = added
 	inventory = preview.inventory
 	if not completion_flag.is_empty(): flags[completion_flag] = completion_value
 	_apply_world_action_updates(updates)
 	economy_changed.emit()
 	progress_changed.emit()
+	if not received.is_empty():
+		world_items_received.emit(received)
 	if autosave: save_autosave()
 	return {"ok":true}
 
@@ -629,6 +660,7 @@ func pickup_world_item(id: String, autosave := true) -> Dictionary:
 	_apply_world_action_updates(updates)
 	economy_changed.emit()
 	progress_changed.emit()
+	world_items_received.emit({item_id: count})
 	if autosave: save_autosave()
 	return {"ok":true,"nameRu":str(item.get("nameRu",item_id)),"count":count}
 

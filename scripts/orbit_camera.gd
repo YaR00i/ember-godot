@@ -34,8 +34,7 @@ extends Node3D
 @export_group("Управление в бою")
 @export var controls_enabled := true
 @export var keyboard_pan_enabled := true
-## Keeps authored lens/zoom values editable while allowing a battle scene to
-## reserve the mouse wheel for command lists and other UI.
+## Allows a scene to disable wheel zoom while retaining other camera controls.
 @export var mouse_wheel_zoom_enabled := true
 @export var invert_vertical_axis := false
 ## Keeps horizontal orbit on the authored four isometric sides. The transition
@@ -109,6 +108,10 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if Engine.is_editor_hint():
 		return
+	# Field controls forward their own camera input. Wheel events passed up by
+	# other GUI controls, such as a scroll container at its limit, stay in UI.
+	if event is InputEventMouseButton and get_viewport().gui_get_hovered_control() != null:
+		return
 	if handle_input(event):
 		get_viewport().set_input_as_handled()
 
@@ -148,7 +151,7 @@ func handle_input(event: InputEvent) -> bool:
 			return true
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_kill_camera_tween()
-			_zoom_by(1.0 + zoom_step)
+			_zoom_by(1.0 / (1.0 - zoom_step))
 			return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_HOME:

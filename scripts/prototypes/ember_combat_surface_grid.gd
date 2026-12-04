@@ -16,6 +16,7 @@ var entry_impact: Variant
 var field_geometry: Dictionary = {}
 var has_water_surface := false
 var has_terrain3d := false
+var _storybook_art := 0
 var _terrain: Node3D
 var _water_grid_material: ShaderMaterial
 var _bounds := Rect2()
@@ -67,6 +68,7 @@ func _ready() -> void:
 		if surface_root.is_ancestor_of(node):
 			_track_mesh(node as MeshInstance3D)
 	get_tree().node_added.connect(_node_added)
+	set_storybook_art(_storybook_art)
 
 
 func _bind_obstacles() -> void:
@@ -152,22 +154,39 @@ func play_entry_wave() -> void:
 	var radius := Vector2(far_edge, far_end).length() + cell_size
 	var duration := clampf(radius / cell_size * 0.09, 0.55, 0.90)
 	var tween := create_tween()
-	tween.tween_method(func(value: float): _set_wave_parameter("wave_radius", value), -cell_size, radius, duration)
-	tween.tween_callback(_set_wave_parameter.bind("wave_enabled", false))
+	tween.tween_method(func(value: float): _set_grid_parameter("wave_radius", value), -cell_size, radius, duration)
+	tween.tween_callback(_set_grid_parameter.bind("wave_enabled", false))
 
 
 func fade_field(duration: float) -> void:
 	var fade := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	fade.tween_method(func(alpha: float): _set_wave_parameter("field_opacity", alpha), 1.0, 0.0, duration)
+	fade.tween_method(func(alpha: float): _set_grid_parameter("field_opacity", alpha), 1.0, 0.0, duration)
 
 
-func _set_wave_parameter(parameter: String, value: Variant) -> void:
+func _set_grid_parameter(parameter: String, value: Variant) -> void:
 	material.set_shader_parameter(parameter, value)
 	if _water_grid_material != null:
 		_water_grid_material.set_shader_parameter(parameter, value)
 	for record: Dictionary in _props.values():
 		if record.installed != material:
 			record.installed.set_shader_parameter(parameter, value)
+
+
+func set_storybook_art(art: int) -> void:
+	_storybook_art = art
+	if material == null:
+		return
+	var line := Color(0.84, 0.92, 0.91, 0.48) if has_terrain3d else Color(0.85, 0.94, 1.0, 0.66)
+	var strength := 0.0
+	if _storybook_art > 0:
+		line = Color(0.91, 0.90, 0.81, 0.24 if _storybook_art == 2 else 0.34)
+		strength = 0.86 if _storybook_art == 2 else 1.08
+	if _storybook_art == 4:
+		line = Color(0.85, 0.89, 0.94, 0.21 if has_terrain3d else 0.23)
+	_set_grid_parameter("line_color", line)
+	_set_grid_parameter("storybook_strength", strength)
+	_set_grid_parameter("storybook_polished", _storybook_art >= 3)
+	_set_grid_parameter("storybook_refined", _storybook_art == 4)
 
 
 func begin_cells() -> void:

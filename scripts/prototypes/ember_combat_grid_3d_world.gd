@@ -64,6 +64,12 @@ var _previous_staged_path: Array = []
 var authoring_replay := false
 ## Presentation only: the existing world's physics remains the sole floor.
 var existing_world_surface := false
+var _storybook_art := 0
+const POLISHED_STORYBOOK_ART := 3
+const REFINED_STORYBOOK_ART := 4
+var _field_closeup := false
+var _polished_route_material: ShaderMaterial
+var _storybook_route_material: StandardMaterial3D
 var world_surface_floor: Callable
 var _painted_ice_map: Node3D
 var world_water_surface: Callable
@@ -249,6 +255,20 @@ func projected_item_at(cell: Vector2i) -> int:
 	return _grid_map.get_cell_item(_map_cell(cell))
 
 
+func set_storybook_art(art: int) -> void:
+	if art == _storybook_art:
+		return
+	_storybook_art = art
+	if not is_node_ready():
+		return
+	var surface_grid := _overlay_root.get_node_or_null("WorldCellEdges")
+	if surface_grid != null:
+		surface_grid.set_storybook_art(art)
+	if not _state.is_empty() and _state.has("grid"):
+		_refresh_target_nameplates()
+		_refresh_field_overlays()
+
+
 func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, secondary: Vector2i) -> void:
 	if _presentation_busy:
 		return
@@ -322,6 +342,8 @@ func target_at(screen_position: Vector2, pick_units: bool) -> Dictionary:
 			best_distance = depth
 		if not best_id.is_empty():
 			var cell: Vector2i = Combat.unit_definition(_state, best_id).get("cell", Combat.INVALID_CELL)
+			if _shows_staged_position() and best_id == Combat.current_unit_id(_state):
+				cell = _pending_cell
 			return {"cell": cell, "unitId": best_id, "onUnit": true}
 	var cell := _pick_cell(screen_position)
 	return {"cell": cell, "unitId": _display_occupant(cell), "onUnit": false}
@@ -441,11 +463,22 @@ func show_battlefield_overview(smooth: bool = true) -> void:
 
 func camera_control_snapshot() -> Dictionary:
 	var camera_rig := get_node_or_null("CameraRig")
-	return (
+	var settings := (
 		camera_rig.call("control_snapshot") as Dictionary
 		if camera_rig != null and camera_rig.has_method("control_snapshot")
 		else {}
 	)
+	settings["fieldCloseup"] = _field_closeup
+	return settings
+
+
+func set_field_closeup(enabled: bool) -> void:
+	if _field_closeup == enabled:
+		return
+	_field_closeup = enabled
+	_camera_overview_requested = true
+	if not _state.is_empty():
+		_update_camera_context()
 
 
 func set_camera_invert_vertical(enabled: bool) -> void:
@@ -891,6 +924,7 @@ func _add_world_cell_edges() -> void:
 	overlay.entry_impact = field_entry_impact
 	overlay.field_geometry = _state.get("fieldGeometry", {})
 	overlay.has_water_surface = world_water_surface.is_valid()
+	overlay.set_storybook_art(_storybook_art)
 	_overlay_root.add_child(overlay)
 
 
@@ -966,6 +1000,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 		reachable = Grid.reachable_cells(_state, active_id)
 	var staged := (
 		not _prebattle_active and not _presentation_busy
+		and not _shows_staged_position()
 		and _pending_cell != Vector2i(-1, -1)
 		and _pending_cell != active_cell
 		and _pending_cell in reachable
@@ -1053,6 +1088,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 		label.pixel_size = 0.0043
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.modulate = Color("ffe6a6") if planned else Color.WHITE
+		label.visible = _show_target_nameplate(unit, planned or not carrier_id.is_empty())
 		root.add_child(label)
 		if unit_id in external_actor_ids:
 			for child in root.get_children():
@@ -1486,6 +1522,7 @@ func _apply_projected_contact(after: Dictionary, resolved: Dictionary) -> void:
 		var nameplate := projected.get_node_or_null("TargetName") as Label3D
 		if nameplate != null and not unit.has("worldItemId"):
 			nameplate.text = "%s\n%d/%d" % [unit.get("name", id), int(unit.get("hp", 0)), int(unit.get("maxHp", 0))]
+			nameplate.visible = _show_target_nameplate(unit, false)
 		for child in projected.get_children():
 			if child.name.begins_with("CombatStatus_"):
 				projected.remove_child(child)
@@ -1880,6 +1917,21 @@ func _refresh_field_overlays() -> void:
 	_add_overlays()
 
 
+func _refresh_target_nameplates() -> void:
+	for id in _unit_roots:
+		var root: Node3D = _unit_roots[id]
+		var label := root.get_node_or_null("TargetName") as Label3D
+		if label == null:
+			continue
+		var unit := Combat.unit_definition(_state, str(id))
+		label.visible = _show_target_nameplate(unit, label.text.contains(" · план") or label.text.contains(" · удерживается"))
+
+
+func _show_target_nameplate(unit: Dictionary, carries_context: bool) -> bool:
+	# Pointer picking still uses the nameplate position when the HUD owns the text.
+	return _storybook_art < POLISHED_STORYBOOK_ART or _deployment_active or carries_context or unit.has("worldItemId")
+
+
 func _refresh_threat_labels(charges: Dictionary) -> void:
 	var labels := _overlay_root.get_node_or_null("CombatThreatLabels") as Node3D
 	if labels != null and labels.get_meta("charges") == charges:
@@ -1922,6 +1974,12 @@ func _add_overlays() -> void:
 		and Combat.outcome(_state) == "active"
 	)
 	var walkable_color := Color(0.16, 0.86, 0.94, 0.42)
+	if _storybook_art > 0:
+		walkable_color = Color(0.21, 0.86, 0.77, 0.47)
+	if preview.get("fieldWalk", false):
+		walkable_color.a *= 0.62
+	if _storybook_art == REFINED_STORYBOOK_ART:
+		walkable_color = Color(0.25, 0.9, 0.81, 0.39 if preview.get("fieldWalk", false) else 0.52)
 	var valid_targets: Array[String] = []
 	var valid_target_cells: Array[Vector2i] = []
 	if not _presentation_busy:
@@ -1931,8 +1989,12 @@ func _add_overlays() -> void:
 		else:
 			valid_target_cells = _valid_target_cells_from_staged_state()
 	var mobility: bool = preview.get("intentMode") == "mobility"
+	var polished := _storybook_art >= POLISHED_STORYBOOK_ART
+	var refined := _storybook_art == REFINED_STORYBOOK_ART
+	var action := Combat.command_definition(_state, _selected_action)
+	var element := str(action.get("element", ""))
+	var magic := element not in ["", "physical"]
 	var special_stop: Vector2i = preview.get("specialDestination", Combat.INVALID_CELL)
-	var has_aim := Grid.is_inside(_state, preview.get("applicationCell", Combat.INVALID_CELL))
 	var approach_destination: Vector2i = preview.get(
 		"approachDestination", Combat.INVALID_CELL
 	)
@@ -1942,7 +2004,12 @@ func _add_overlays() -> void:
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
 	var ice_move_preview := _move_mode and Terrain.path_slides(_state, approach_path)
-	var reactions: Dictionary = preview.get("elementalIntent", {}).get("cellKinds", {})
+	var elemental_intent: Dictionary = preview.get("elementalIntent", {})
+	var reactions: Dictionary = elemental_intent.get("cellKinds", {})
+	var reaction_cells: Array = elemental_intent.get("cells", [])
+	var conducts := EffectRules.has_impact(action, EffectRules.Impact.CONDUCT)
+	var footprint: Array = preview.get("footprint", [])
+	var cast_cells: Array = preview.get("castCells", [])
 	var secondary_cells: Array = preview.get("secondaryCells", [])
 	if not _presentation_busy and not preview.has("secondaryCells") and str(Combat.command_definition(_state, _selected_action).get("effect", "")) == "lift_throw" and not _selected_target.is_empty():
 		secondary_cells = Grid.approach_secondary_cells(_state, _selected_action, _selected_target, _pending_cell)
@@ -1965,7 +2032,7 @@ func _add_overlays() -> void:
 				color = (
 					Color(0.66, 0.58, 1.0, 0.66)
 					if approach_fallback
-					else Color(0.36, 0.92, 0.58, 0.62)
+					else Color(0.43, 0.99, 0.83, 0.68) if _storybook_art > 0 else Color(0.36, 0.92, 0.58, 0.62)
 				)
 			elif cell in approach_path:
 				if ice_move_preview:
@@ -1977,7 +2044,7 @@ func _add_overlays() -> void:
 			elif not _presentation_busy and cell == _pending_cell and cell != active.get("cell", Vector2i(-1, -1)):
 				color = Color(1.0, 0.78, 0.25, 0.56)
 			elif _move_mode and cell in reachable and not Grid.is_focus_cell(_state, cell):
-				color = walkable_color if show_walkable else Color(0.35, 0.95, 0.57, 0.36)
+				color = walkable_color if show_walkable or _storybook_art > 0 or preview.get("fieldWalk", false) else Color(0.35, 0.95, 0.57, 0.36)
 			elif _move_mode and cell in ice_entries:
 				color = Color(0.32, 0.75, 1.0, 0.32)
 			elif cell in secondary_cells:
@@ -1988,10 +2055,20 @@ func _add_overlays() -> void:
 				)
 			elif cell == _target_cell and cell in valid_target_cells and not mobility:
 				color = Color(0.88, 0.70, 0.26, 0.70)
-			if color.a <= 0.0 and (mobility or not has_aim) and cell in preview.get("castCells", []):
-				color = Color(0.58, 0.43, 0.91, 0.29) if mobility else Color(0.39, 0.63, 0.95, 0.22)
-			if cell in preview.get("footprint", []) and not mobility:
-				color = Color(0.95, 0.69, 0.28, 0.42)
+			if color.a <= 0.0 and cell in cast_cells:
+				color = Color(0.58, 0.43, 0.91, 0.29) if mobility else Color(0.50, 0.70, 0.98, 0.30) if _storybook_art > 0 else Color(0.39, 0.63, 0.95, 0.22)
+				if polished:
+					color = Color(0.70, 0.51, 0.99, 0.34) if mobility else Color(0.41, 0.62, 0.99, 0.35) if magic else Color(0.97, 0.72, 0.32, 0.30)
+				if refined:
+					color = Color(0.73, 0.52, 1.0, 0.39) if mobility else Color(0.46, 0.65, 1.0, 0.37) if magic else Color(0.98, 0.67, 0.30, 0.35)
+			if cell in footprint and not mobility:
+				color = Color(1.0, 0.44, 0.28, 0.55) if _storybook_art > 0 else Color(0.95, 0.69, 0.28, 0.42)
+				if polished:
+					color = Color(0.45, 0.60, 1.0, 0.58) if magic else Color(1.0, 0.68, 0.32, 0.56)
+				if refined:
+					color = Color(0.51, 0.62, 1.0, 0.61) if magic else Color(1.0, 0.46, 0.30, 0.61)
+			var reactive := cell in reaction_cells
+			if not mobility and (cell in footprint or (polished and reactive)):
 				match reactions.get(cell, ""):
 					"thaw", "soak", "quench_oil", "quench_leaves":
 						color = Color(0.18, 0.73, 1.0, 0.65)
@@ -1999,10 +2076,13 @@ func _add_overlays() -> void:
 						color = Color(0.48, 0.77, 1.0, 0.72)
 					"ignite_oil", "ignite_leaves":
 						color = Color(1.0, 0.32, 0.1, 0.65)
+					_:
+						if polished and reactive:
+							color = Color(0.31, 0.95, 0.98, 0.75) if conducts else Color(0.59, 0.86, 0.96, 0.64)
 			if cell == preview.get("applicationCell", Combat.INVALID_CELL) and not bool(preview.get("ok", true)):
 				color = Color(0.95, 0.22, 0.28, 0.50)
 			var occupant := _display_occupant(cell)
-			if not occupant.is_empty() and occupant == _selected_target and occupant in valid_targets:
+			if not occupant.is_empty() and occupant == _selected_target and occupant in valid_targets and (not polished or (cell not in footprint and not reactive)):
 				color = Color(1.0, 0.80, 0.36, 0.38) if cell not in approach_path and cell != approach_destination else color
 			var shows_surface := false
 			if existing_world_surface and _is_changed_cell(cell):
@@ -2010,12 +2090,12 @@ func _add_overlays() -> void:
 				shows_surface = "frozen" in projected_tags or "wet" in projected_tags or "oil" in projected_tags \
 					or EffectRules.burning_surface(projected_tags)
 			if danger.has(cell):
-				_add_overlay(cell, Color(1.0, 0.26, 0.13, 0.72))
+				_add_overlay(cell, Color(1.0, 0.31, 0.36, 0.74) if polished else Color(1.0, 0.26, 0.13, 0.72))
 			elif cell == opening:
 				_add_overlay(cell, Color(0.13, 0.94, 0.78, 0.80))
-			elif color.a > 0.0 and not shows_surface:
+			elif color.a > 0.0 and (not shows_surface or (polished and reactive)):
 				_add_overlay(cell, color)
-	if approach_destination != Combat.INVALID_CELL and Grid.is_inside(_state, approach_destination):
+	if Grid.is_inside(_state, approach_destination) and not (_shows_staged_position() and approach_destination == _pending_cell):
 		_add_approach_stop_marker(approach_destination, approach_fallback)
 	if Grid.is_inside(_state, special_stop):
 		_add_approach_stop_marker(special_stop, false, true)
@@ -2033,10 +2113,18 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 	var markers := Node3D.new()
 	markers.name = "CombatActionMarkers"
 	_overlay_root.add_child(markers)
+	if _shows_staged_position():
+		_add_staged_position_marker(markers)
 	var route_color := Color("67eedb")
-	for index in range(1, path.size()):
-		_add_preview_segment(markers, _world_position(path[index - 1], 0.16),
-			_world_position(path[index], 0.16), route_color, 0.028)
+	if _storybook_art > 0 and path.size() > 1:
+		var points := PackedVector3Array()
+		for cell in path:
+			points.append(_world_position(cell, 0.12))
+		_storybook_route(markers, _rounded_route(points), route_color)
+	elif _storybook_art == 0:
+		for index in range(1, path.size()):
+			_add_preview_segment(markers, _world_position(path[index - 1], 0.16),
+				_world_position(path[index], 0.16), route_color, 0.028)
 	var target_color := Color("ffd87a") if _preview.get("ok", true) else Color("ff6f80")
 	var special_stop: Vector2i = _preview.get("specialDestination", Combat.INVALID_CELL)
 	if Grid.is_inside(_state, special_stop):
@@ -2067,12 +2155,125 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		return
 	var origin := _world_position(attack_from, 0.30)
 	var end := _world_position(application, 0.30)
+	if _storybook_art > 0:
+		if Grid.is_inside(_state, special_stop):
+			var travel := PackedVector3Array()
+			for index in range(13):
+				var t := float(index) / 12.0
+				travel.append(origin.lerp(end, t) + Vector3.UP * sin(PI * t) * 0.70)
+			_storybook_route(markers, travel, Color("c4a4ff"), true)
+			_storybook_glyph(markers, _world_position(attack_from, 0.14), Color("c4a4ff"), 0.20)
+		else:
+			var aim := PackedVector3Array([origin, end.lerp(origin, 0.12)])
+			_storybook_route(markers, aim, target_color)
+		return
 	var direction := (end - origin).normalized()
 	var side := direction.cross(Vector3.UP).normalized() * 0.15
 	var tip := end - direction * 0.20
 	_add_preview_segment(markers, origin, tip, target_color, 0.035)
 	_add_preview_segment(markers, tip - direction * 0.25 + side, tip, target_color, 0.035)
 	_add_preview_segment(markers, tip - direction * 0.25 - side, tip, target_color, 0.035)
+
+
+func _shows_staged_position() -> bool:
+	return _pending_focus_valid and bool(_preview.get("markStagedMove", false))
+
+
+func _add_staged_position_marker(parent: Node3D) -> void:
+	var marker := Node3D.new()
+	marker.name = "CombatStagedPosition"
+	parent.add_child(marker)
+	var gold := Color("f5cb88")
+	_storybook_glyph(marker, _world_position(_pending_cell, 0.16), gold, CELL_SIZE * 0.23)
+	_add_threat_label(marker, _pending_cell, "ПЛАН · " + Grid.cell_label(_pending_cell), gold)
+
+
+func _rounded_route(points: PackedVector3Array) -> PackedVector3Array:
+	var rounded := PackedVector3Array([points[0]])
+	for index in range(1, points.size() - 1):
+		var center := points[index]
+		var incoming := center.lerp(points[index - 1], 0.19)
+		var outgoing := center.lerp(points[index + 1], 0.19)
+		# The curve stays inside the corner cell. The path still uses the
+		# original cell centers and physical heights on either side.
+		for step in range(5):
+			var t := float(step) / 4.0
+			rounded.append(incoming.lerp(center, t).lerp(center.lerp(outgoing, t), t))
+	rounded.append(points[-1])
+	return rounded
+
+
+func _storybook_route(parent: Node3D, points: PackedVector3Array, color: Color, dashed := false) -> void:
+	if points.size() < 2:
+		return
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _route_material())
+	for index in range(1, points.size()):
+		var from := points[index - 1]
+		var to := points[index]
+		if from.distance_squared_to(to) < 0.0001:
+			continue
+		if not dashed or index % 2 == 1 or index == points.size() - 1:
+			var finish := from.lerp(to, 0.78) if dashed and index != points.size() - 1 else to
+			_route_quad(mesh, from, finish, color, 0.069)
+	var end := points[-1]
+	var direction := (end - points[-2]).normalized()
+	var side := direction.cross(Vector3.UP).normalized() * 0.13
+	var tail := end - direction * 0.24
+	_route_quad(mesh, tail + side, end, color, 0.044)
+	_route_quad(mesh, tail - side, end, color, 0.044)
+	mesh.surface_end()
+	var instance := MeshInstance3D.new()
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.mesh = mesh
+	parent.add_child(instance)
+
+
+func _route_quad(mesh: ImmediateMesh, from: Vector3, to: Vector3, color: Color, width: float) -> void:
+	var softly_lit := _storybook_art == REFINED_STORYBOOK_ART
+	if _storybook_art >= POLISHED_STORYBOOK_ART:
+		width *= 1.62 if softly_lit else 1.22
+	var side := (to - from).cross(Vector3.UP).normalized()
+	var center := 0.18 if softly_lit else 0.29
+	var widths := [-width, -width * center, width * center, width]
+	var color_strength := 0.88 if _storybook_art != 2 else 0.70
+	var light := color.lerp(Color.WHITE, 0.67 if softly_lit else 0.56)
+	var colors := [Color(color, 0.0), Color(light, color_strength), Color(light, color_strength), Color(color, 0.0)]
+	for index in 3:
+		for vertex in [0, 1, 2, 0, 2, 3]:
+			var edge := index + (1 if vertex in [1, 2] else 0)
+			mesh.surface_set_color(colors[edge])
+			mesh.surface_add_vertex((to if vertex >= 2 else from) + side * float(widths[edge]))
+
+
+func _route_material() -> Material:
+	if _storybook_art >= POLISHED_STORYBOOK_ART:
+		if _polished_route_material == null:
+			_polished_route_material = ShaderMaterial.new()
+			_polished_route_material.shader = preload("res://shaders/ember_combat_compass_route.gdshader")
+		_polished_route_material.set_shader_parameter("soft_light", _storybook_art == REFINED_STORYBOOK_ART)
+		return _polished_route_material
+	if _storybook_route_material == null:
+		_storybook_route_material = _material(Color.WHITE, false, true)
+		_storybook_route_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_storybook_route_material.vertex_color_use_as_albedo = true
+		_storybook_route_material.vertex_color_is_srgb = true
+	return _storybook_route_material
+
+
+func _storybook_glyph(parent: Node3D, center: Vector3, color: Color, radius: float) -> void:
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _route_material())
+	for quarter in 4:
+		var angle := PI * 0.5 * float(quarter)
+		var first := center + Vector3(cos(angle), 0, sin(angle)) * radius
+		var second := center + Vector3(cos(angle + PI * 0.5), 0, sin(angle + PI * 0.5)) * radius
+		_route_quad(mesh, first, second, color, 0.027)
+	mesh.surface_end()
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(instance)
 
 
 func _add_preview_segment(parent: Node3D, from: Vector3, to: Vector3, color: Color, radius: float) -> void:
@@ -2246,7 +2447,7 @@ func _add_threat_label(parent: Node3D, cell: Vector2i, text: String, color: Colo
 
 
 func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool, special := false) -> void:
-	var color := Color("b798ff") if special else Color("b5a5ff") if fallback_defend else Color("79d8a3")
+	var color := Color("b798ff") if special else Color("b5a5ff") if fallback_defend else Color("8af5df") if _storybook_art > 0 else Color("79d8a3")
 	var ring := _overlay_root.get_node_or_null("CombatApproachStopRing") as MeshInstance3D
 	if ring == null:
 		ring = MeshInstance3D.new()
@@ -2255,12 +2456,24 @@ func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool, special :=
 	ring.visible = true
 	var torus := TorusMesh.new()
 	torus.inner_radius = CELL_SIZE * (0.23 if fallback_defend else 0.30)
-	torus.outer_radius = CELL_SIZE * 0.41
+	torus.outer_radius = CELL_SIZE * (0.34 if _storybook_art > 0 else 0.41)
 	torus.rings = 24
 	torus.ring_segments = 10 if fallback_defend else 5
 	torus.material = _material(color, true, true)
 	ring.mesh = torus
 	ring.position = _world_position(cell, TILE_HEIGHT * 0.88)
+	if _storybook_art > 0:
+		var markers := _overlay_root.get_node_or_null("CombatStopGlyph") as Node3D
+		if markers != null:
+			_overlay_root.remove_child(markers)
+			markers.queue_free()
+		markers = Node3D.new()
+		markers.name = "CombatStopGlyph"
+		_overlay_root.add_child(markers)
+		markers.position = ring.position
+		_storybook_glyph(markers, Vector3.UP * 0.025, color, CELL_SIZE * 0.22)
+		markers.scale = Vector3.ONE * 0.87
+		markers.create_tween().tween_property(markers, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_SINE)
 	var label := _overlay_root.get_node_or_null("CombatApproachStopLabel") as Label3D
 	if label == null:
 		label = Label3D.new()
@@ -2275,7 +2488,7 @@ func _add_approach_stop_marker(cell: Vector2i, fallback_defend: bool, special :=
 		label.text = "ПРИЗЕМЛЕНИЕ %s" % Grid.cell_label(cell)
 	label.position = _world_position(cell, 1.28)
 	label.font_size = 30
-	label.outline_size = 8
+	label.outline_size = 3 if _storybook_art > 0 else 8
 	label.pixel_size = 0.0038
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
@@ -2477,10 +2690,13 @@ func set_field_hud_margin(margin: Vector2) -> void:
 		_update_camera_context()
 
 
-func _fit_field_hud_view(rig: OrbitCamera, center: Vector3, field_size: Vector2i) -> Vector2:
+func _fit_field_hud_view(rig: OrbitCamera, center: Vector3, field_size: Vector2i, include_actor_height := false) -> Vector2:
 	var viewport := get_viewport().get_visible_rect().size
 	var aspect := viewport.x / maxf(1.0, viewport.y)
-	var safe := (Vector2.ONE - 2.0 * field_hud_margin / viewport.max(Vector2.ONE)).max(Vector2(0.25, 0.42))
+	# The closer composition lets corners use more of the outer gutter while
+	# retaining the center lane and reserving headroom above the footprint.
+	var margin := field_hud_margin * (0.66 if include_actor_height else 1.0)
+	var safe := (Vector2.ONE - 2.0 * margin / viewport.max(Vector2.ONE)).max(Vector2(0.25, 0.42))
 	var tan_half_fov := tan(deg_to_rad(rig.fov) * 0.5)
 	var camera := rig.get_node("CombatCamera3D") as Camera3D
 	var inverse_basis := camera.global_basis.orthonormalized().inverse()
@@ -2489,11 +2705,17 @@ func _fit_field_hud_view(rig: OrbitCamera, center: Vector3, field_size: Vector2i
 	var fit := Vector2.ZERO
 	for x: float in [-half.x, half.x]:
 		for z: float in [-half.y, half.y]:
-			var edge := to_global(local_center + Vector3(x, 0, z))
-			var view := inverse_basis * (edge - center)
-			var half_height := maxf(absf(view.y) / safe.y, absf(view.x) / (safe.x * aspect))
-			fit.x = maxf(fit.x, 2.0 * half_height)
-			fit.y = maxf(fit.y, half_height / tan_half_fov + view.z)
+			var heights: Array[float] = [0.0]
+			if include_actor_height:
+				var corner := Vector2i(0 if x < 0 else field_size.x - 1, 0 if z < 0 else field_size.y - 1)
+				var ground_y := _world_position(corner, 0.0).y - local_center.y
+				heights = [ground_y, ground_y + CELL_SIZE * 0.72]
+			for y in heights:
+				var edge := to_global(local_center + Vector3(x, y, z))
+				var view := inverse_basis * (edge - center)
+				var half_height := maxf(absf(view.y) / safe.y, absf(view.x) / (safe.x * aspect))
+				fit.x = maxf(fit.x, 2.0 * half_height)
+				fit.y = maxf(fit.y, half_height / tan_half_fov + view.z)
 	return fit * 1.07
 
 
@@ -2526,6 +2748,10 @@ func _update_camera_context() -> void:
 				safe_distance = maxf(safe_distance, fit.y)
 				camera_rig.max_orthographic_size = maxf(camera_rig.max_orthographic_size, fit_size)
 				camera_rig.max_distance = maxf(camera_rig.max_distance, safe_distance)
+				if _field_closeup:
+					var close_fit := _fit_field_hud_view(camera_rig, center, field_size, true)
+					fit_size = clampf(close_fit.x, fit_size * 0.86, fit_size)
+					safe_distance = clampf(close_fit.y, safe_distance * 0.86, safe_distance)
 			camera_rig.call("set_home_view", center, fit_size, safe_distance)
 		elif camera_rig.has_method("restore_authored_home"):
 			camera_rig.call("restore_authored_home")

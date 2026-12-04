@@ -51,7 +51,6 @@ orthographic_size = 9.2
 min_orthographic_size = 4.0
 max_orthographic_size = 18.0
 keyboard_pan_speed = 6.0
-mouse_wheel_zoom_enabled = false
 axis_lock_enabled = false
 vertical_rotation_locked = true
 focus_smoothing_duration = 0.42

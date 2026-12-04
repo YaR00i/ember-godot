@@ -117,6 +117,12 @@ Owner — Inspector I3.15 «Перенос груза между картами0
   `-- --legacy-menu`. Для проверки в изолированном профиле используется
   `tools/test_airy_journey.gd`. Ручная приёмка нативного оформления и
   физического ввода открыта.
+- В исследовании `ember_explore_storybook_hud.gd` получает отряд и реальные
+  поступления от `EmberExploreState`, краткую цель от действующего трекера
+  и текущую подсказку от `EmberPlayer`. Щелчок по подсказке запрашивает ту же
+  операцию игрока, что F. Полевой бой скрывает и возвращает общий CanvasLayer.
+  Профиль интерфейса хранится в `user://ember-play-settings.cfg` через
+  текущего runtime-владельца. Сюжетные и тестовые слоты не служат настройками.
 - `scripts/ember_item_catalog.gd`, `ember_item_resource.gd`, `ember_shop_catalog.gd`, `ember_shop_resource.gd`
   в той же папке — native данные; `content/items/`, `content/item_icons/`, `content/shops/`.
 - `scripts/ember_quest_resource.gd`, `ember_quest_state.gd`, `ember_action_catalog.gd`, `ember_action_script.gd`,

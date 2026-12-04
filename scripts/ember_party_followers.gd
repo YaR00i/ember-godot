@@ -827,6 +827,13 @@ func _on_exploration_leader_changed(hero_id: String) -> void:
 	set_active_hero(hero_id)
 
 
+func set_exploration_diagnostics(enabled: bool) -> void:
+	for follower in _visuals.values():
+		var status := follower.get_node_or_null("Status") as Label3D
+		if status != null:
+			status.visible = enabled
+
+
 func _sync_active_roster() -> void:
 	var previous_roster := _followers.duplicate()
 	_followers.clear()

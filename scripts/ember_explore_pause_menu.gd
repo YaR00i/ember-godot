@@ -10,20 +10,26 @@ var map_loader: EmberMapLoader
 var map_display_name := "Локация"
 var blockers: Array[Control] = []
 var reset_mechanisms: Callable
+signal storybook_toggled(enabled: bool)
+
+const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 
 var _overlay: ColorRect
-var _shortcut: Button
 var _resume_button: Button
 var _quit_button: Button
-var _save_title: Label
+var _save_panel: VBoxContainer
+var _story_saves_button: Button
+var _story_saves_note: Label
 var _feedback: Label
 var _party_row: HBoxContainer
 var _party_toggles: Array[CheckButton] = []
 var _party_heroes: Array[OptionButton] = []
 var _slot_labels: Array[Label] = []
 var _slot_load_buttons: Array[Button] = []
+var _slot_save_buttons: Array[Button] = []
 var _slot_delete_buttons: Array[Button] = []
 var _autosave_label: Label
+var _autosave_load_button: Button
 var _autosave_delete_button: Button
 var _armed_delete_key := ""
 var _armed_delete_until_ms := 0
@@ -33,6 +39,7 @@ var _test_destinations: OptionButton
 var _test_note: Label
 var _test_camera_comparison: CheckButton
 var _return_from_dungeon_button: Button
+var _return_story_button: Button
 var _restart_test_button: Button
 var _dungeon_leave_confirmation: ConfirmationDialog
 var _dungeon_leave_destination := ""
@@ -47,6 +54,31 @@ var _dungeon_discard: Button
 var _dungeon_replace_confirmation: ConfirmationDialog
 var _dungeon_discard_confirmation: ConfirmationDialog
 var _dungeon_start_seed := 0
+var _storybook := false
+var _storybook_toggle: CheckButton
+var _shortcut: Button
+var _panel: PanelContainer
+var _panel_style: StyleBoxFlat
+var _scroll: ScrollContainer
+var _content: VBoxContainer
+var _title: Label
+var _location: Label
+var _maps_button: Button
+var _label_colors := {}
+var _paper_pad_bindings := {}
+var _margin: MarginContainer
+var _shortcuts: Label
+var _journal: VBoxContainer
+var _pause_page: HBoxContainer
+var _maps_page: HBoxContainer
+var _journal_party: GridContainer
+var _journal_party_heading: Label
+var _journal_portraits: HBoxContainer
+var _portrait_wash: TextureRect
+var _journal_island: TextureRect
+var _maps_back: Button
+var _journal_placements: Array[Dictionary] = []
+var _journal_variations: Dictionary[Button, StringName] = {}
 
 
 func _ready() -> void:
@@ -58,6 +90,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	Storybook.release_modal_pad(_paper_pad_bindings)
 	if not Engine.is_editor_hint() and get_tree() != null and get_tree().paused:
 		get_tree().paused = false
 
@@ -76,6 +109,10 @@ func attach_journey(open_system: Callable) -> void:
 	set_process_unhandled_input(false)
 
 
+func set_exploration_shortcut_visible(enabled: bool) -> void:
+	_shortcut.visible = enabled
+
+
 func journey_location(id := "") -> String:
 	var location := map_display_name if id.is_empty() else id
 	for group: Dictionary in EmberMapTransition.TEST_DESTINATIONS.values():
@@ -84,12 +121,12 @@ func journey_location(id := "") -> String:
 	return location.replace("_", " ").capitalize()
 
 
-func journey_popup_open() -> bool:
+func journey_popup() -> Window:
 	for layer in [self, get_parent()]:
 		for child in layer.get_children():
 			if child is Window and child.visible:
-				return true
-	return false
+				return child
+	return null
 
 
 func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBoxContainer) -> Control:
@@ -123,6 +160,7 @@ func refresh_journey_tools() -> void:
 	_test_panel.show()
 	_feedback.text = ""
 	_return_from_dungeon_button.visible = dungeon and EmberMapTransition.has_dungeon_return(get_tree())
+	_return_story_button.visible = testing and not dungeon and EmberMapTransition.can_resume_story(_progress())
 	_restart_test_button.visible = testing and not dungeon
 	_dungeon_seed.get_parent().visible = not dungeon
 	if _test_destinations.item_count == 1:
@@ -177,9 +215,12 @@ func open_menu() -> void:
 	_armed_delete_until_ms = 0
 	_overlay.visible = true
 	_feedback.text = ""
-	_test_panel.visible = EmberMapTransition.test_mode(_progress())
+	var testing := EmberMapTransition.test_mode(_progress())
+	_test_panel.visible = testing and not _storybook
+	_save_panel.visible = not testing
 	var in_dungeon := map_loader != null and map_loader.map_id == EmberMapTransition.DUNGEON_MAP_ID
 	_return_from_dungeon_button.visible = in_dungeon and EmberMapTransition.has_dungeon_return(get_tree())
+	_return_story_button.visible = testing and not in_dungeon and EmberMapTransition.can_resume_story(_progress())
 	_restart_test_button.visible = not in_dungeon
 	_refresh_location_test_note()
 	if _test_panel.visible and _test_destinations.item_count == 1:
@@ -190,6 +231,9 @@ func open_menu() -> void:
 	_refresh_party()
 	_refresh_save_metadata()
 	get_tree().paused = true
+	if _storybook:
+		_paper_pad_bindings = Storybook.bind_modal_pad()
+		_fit_storybook_panel.call_deferred()
 	_focus_resume.call_deferred()
 
 func _focus_resume() -> void:
@@ -202,6 +246,9 @@ func close_menu() -> void:
 		return
 	_armed_delete_key = ""
 	_armed_delete_until_ms = 0
+	if _storybook and _maps_page.visible:
+		_show_maps_page(false)
+	Storybook.release_modal_pad(_paper_pad_bindings)
 	_overlay.visible = false
 	get_tree().paused = false
 
@@ -211,7 +258,7 @@ func _save_game(slot := -1) -> void:
 	var target_slot := state.active_slot if state != null and int(slot) < 0 else int(slot)
 	_feedback.text = (
 		"Игра сохранена в слот %d." % (target_slot + 1)
-		if state != null and state.save_slot(target_slot)
+		if state != null and state.persistence_enabled and state.save_slot(target_slot)
 		else "Не удалось сохранить игру."
 	)
 	_refresh_save_metadata()
@@ -219,8 +266,9 @@ func _save_game(slot := -1) -> void:
 
 func _load_game(slot: int) -> void:
 	var state := _progress()
-	if state == null:
-		_feedback.text = "Не удалось загрузить слот %d." % (slot + 1)
+	var failure := "Не удалось загрузить автосейв." if slot < 0 else "Не удалось загрузить слот %d." % (slot + 1)
+	if state == null or state.combat_party_locked:
+		_feedback.text = failure
 		return
 	# Validate with the same detached save owner as combat before changing live
 	# progress; arm restore before scene removal and roll back on transition error.
@@ -230,9 +278,10 @@ func _load_game(slot: int) -> void:
 	staged.legacy_storage_root = state.legacy_storage_root
 	staged.persistence_enabled = state.persistence_enabled
 	staged.restore_enabled = state.restore_enabled
-	if not staged.load_slot(slot):
+	var loaded := staged.load_autosave() if slot < 0 else staged.load_slot(slot)
+	if not loaded:
 		staged.free()
-		_feedback.text = "Не удалось загрузить слот %d." % (slot + 1)
+		_feedback.text = failure
 		return
 	var target_path := staged.resume_scene_path()
 	if target_path.is_empty() or not ResourceLoader.exists(target_path):
@@ -245,6 +294,10 @@ func _load_game(slot: int) -> void:
 		_feedback.text = "Не удалось открыть сохранённую локацию."
 		return
 	var tree := get_tree()
+	if _in_dungeon() and EmberMapTransition.has_dungeon_return(tree) and not tree.current_scene.save_run_checkpoint():
+		staged.free()
+		_feedback.text = "Не удалось сохранить текущий забег перед загрузкой."
+		return
 	var previous := EmberExploreState.new()
 	previous.adopt_loaded_save(state)
 	var previous_leader := state.exploration_leader_id
@@ -260,6 +313,7 @@ func _load_game(slot: int) -> void:
 		_feedback.text = "Не удалось открыть сохранённую локацию."
 		return
 	previous.free()
+	EmberMapTransition.finish_story_load(state)
 	tree.paused = false
 	_overlay.visible = false
 
@@ -365,9 +419,11 @@ func _build_overlay() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.add_child(center)
 	var panel := PanelContainer.new()
+	_panel = panel
 	panel.name = "ExplorePausePanel"
 	panel.custom_minimum_size = Vector2(900, 640)
 	var panel_style := StyleBoxFlat.new()
+	_panel_style = panel_style
 	panel_style.bg_color = Color("182234")
 	panel_style.border_color = Color("65cfe1")
 	panel_style.set_border_width_all(2)
@@ -375,38 +431,54 @@ func _build_overlay() -> void:
 	panel.add_theme_stylebox_override("panel", panel_style)
 	center.add_child(panel)
 	var margin := MarginContainer.new()
+	_margin = margin
 	for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 30)
 	panel.add_child(margin)
 	var content := VBoxContainer.new()
+	_content = content
 	content.add_theme_constant_override("separation", 14)
 	margin.add_child(content)
 
 	var title := Label.new()
+	_title = title
 	title.text = "МЕНЮ ИГРЫ"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 34)
 	title.add_theme_color_override("font_color", Color("ffc85a"))
 	content.add_child(title)
 	var location := Label.new()
+	_location = location
 	location.text = map_display_name
 	location.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	location.add_theme_color_override("font_color", Color("91a0b8"))
 	content.add_child(location)
 	var controls := Label.new()
+	_shortcuts = controls
 	controls.text = "WASD — движение   ·   Tab — герой   ·   F — действие\nI — сумка (Q/E герой)   ·   Q — задания   ·   T — строй   ·   RMB — камера"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_color_override("font_color", Color("a9b8d0"))
 	content.add_child(controls)
 	_build_party_row(content)
-	_save_title = Label.new()
-	_save_title.text = "РУЧНЫЕ СОХРАНЕНИЯ"
-	_save_title.add_theme_color_override("font_color", Color("ffc85a"))
-	content.add_child(_save_title)
+	_story_saves_button = Button.new()
+	_story_saves_button.name = "ExploreStorySaves"
+	_story_saves_button.text = "Сюжетные сохранения"
+	_story_saves_button.pressed.connect(_toggle_story_saves)
+	content.add_child(_story_saves_button)
+	_save_panel = VBoxContainer.new()
+	_save_panel.add_theme_constant_override("separation", 10)
+	content.add_child(_save_panel)
+	var save_title := Label.new()
+	save_title.text = "СЮЖЕТНЫЕ СОХРАНЕНИЯ"
+	save_title.add_theme_color_override("font_color", Color("ffc85a"))
+	_save_panel.add_child(save_title)
+	_story_saves_note = Label.new()
+	_story_saves_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_save_panel.add_child(_story_saves_note)
 	for slot in EmberExploreState.MANUAL_SLOT_COUNT:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
-		content.add_child(row)
+		_save_panel.add_child(row)
 		var label := Label.new()
 		label.name = "ExploreSaveSlot%dLabel" % (slot + 1)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -419,6 +491,7 @@ func _build_overlay() -> void:
 		save_button.text = "Сохранить"
 		save_button.pressed.connect(_save_game.bind(slot))
 		row.add_child(save_button)
+		_slot_save_buttons.append(save_button)
 		var load_button := Button.new()
 		load_button.name = "ExploreLoadSlot%d" % (slot + 1)
 		load_button.text = "Загрузить"
@@ -433,12 +506,17 @@ func _build_overlay() -> void:
 		_slot_delete_buttons.append(delete_button)
 	var autosave_row := HBoxContainer.new()
 	autosave_row.add_theme_constant_override("separation", 10)
-	content.add_child(autosave_row)
+	_save_panel.add_child(autosave_row)
 	_autosave_label = Label.new()
 	_autosave_label.name = "ExploreAutosaveLabel"
 	_autosave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_autosave_label.add_theme_color_override("font_color", Color("91a0b8"))
 	autosave_row.add_child(_autosave_label)
+	_autosave_load_button = Button.new()
+	_autosave_load_button.name = "ExploreLoadAutosave"
+	_autosave_load_button.text = "Загрузить"
+	_autosave_load_button.pressed.connect(_load_game.bind(-1))
+	autosave_row.add_child(_autosave_load_button)
 	_autosave_delete_button = Button.new()
 	_autosave_delete_button.name = "ExploreDeleteAutosave"
 	_autosave_delete_button.text = "Удалить"
@@ -458,6 +536,11 @@ func _build_overlay() -> void:
 	)
 	appearance.add_child(_mira_model)
 	_build_location_test(content)
+	_storybook_toggle = CheckButton.new()
+	_storybook_toggle.name = "ExploreStorybookToggle"
+	_storybook_toggle.text = "Оформление Soft Storybook · проба"
+	_storybook_toggle.toggled.connect(storybook_toggled.emit)
+	content.add_child(_storybook_toggle)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(spacer)
@@ -491,6 +574,7 @@ func _build_overlay() -> void:
 	_feedback.add_theme_color_override("font_color", Color("86ddaa"))
 	content.add_child(_feedback)
 	_refresh_save_metadata()
+	_build_journal(appearance, actions)
 
 func _build_party_row(content: VBoxContainer) -> void:
 	_party_row = HBoxContainer.new()
@@ -523,6 +607,9 @@ func _build_party_row(content: VBoxContainer) -> void:
 func _refresh_party() -> void:
 	var state := _progress()
 	_party_row.visible = state != null
+	if _storybook:
+		_journal_party.visible = state != null
+		_update_journal_portraits(state)
 	if state == null:
 		return
 	var can_change := not state.combat_party_locked and state.can_interrupt_companion_hold()
@@ -579,6 +666,7 @@ func _apply_party_slots(state: EmberExploreState, order: Array[String]) -> void:
 
 func _build_location_test(content: VBoxContainer) -> void:
 	var toggle := Button.new()
+	_maps_button = toggle
 	toggle.name = "ExploreMaps"
 	toggle.text = "Карты"
 	content.add_child(toggle)
@@ -586,9 +674,14 @@ func _build_location_test(content: VBoxContainer) -> void:
 	_test_panel.visible = false
 	content.add_child(_test_panel)
 	toggle.pressed.connect(func() -> void:
+		if _storybook:
+			_show_maps_page(not _test_panel.visible)
+			return
 		if not _test_panel.visible and _test_destinations.item_count == 1:
 			_fill_test_destinations()
-		_test_panel.visible = not _test_panel.visible)
+		_test_panel.visible = not _test_panel.visible
+		if _test_panel.visible and EmberMapTransition.test_mode(_progress()):
+			_save_panel.hide())
 	_test_note = Label.new()
 	_test_note.add_theme_color_override("font_color", Color("a9b8d0"))
 	_test_panel.add_child(_test_note)
@@ -615,6 +708,11 @@ func _build_location_test(content: VBoxContainer) -> void:
 	_return_from_dungeon_button.hide()
 	_return_from_dungeon_button.pressed.connect(_confirm_dungeon_leave)
 	_test_panel.add_child(_return_from_dungeon_button)
+	_return_story_button = Button.new()
+	_return_story_button.name = "ExploreReturnToStoryIsland"
+	_return_story_button.text = "Вернуться на остров с сохранениями"
+	_return_story_button.pressed.connect(_return_to_story_island)
+	_test_panel.add_child(_return_story_button)
 	_dungeon_leave_confirmation = ConfirmationDialog.new()
 	_dungeon_leave_confirmation.name = "ExploreDungeonLeaveConfirmation"
 	_dungeon_leave_confirmation.title = "Выйти из забега?"
@@ -675,10 +773,19 @@ func _refresh_location_test_note() -> void:
 	var in_dungeon := _in_dungeon()
 	var selected := _test_destinations.selected
 	var dungeon_selected: bool = selected > 0 and _test_destinations.get_item_metadata(selected) == EmberMapTransition.DUNGEON_MAP_ID
+	var island_selected: bool = selected > 0 and _test_destinations.get_item_metadata(selected) == EmberMapTransition.DEFAULT_MAP_ID
 	_visit_button.text = ("Перезапустить забег" if in_dungeon else "Новый забег") if dungeon_selected else "Перейти"
-	_test_note.text = "" if in_dungeon or dungeon_selected else "После перехода сохранения отключены до выхода из игры."
+	_test_note.text = ""
+	if island_selected:
+		_visit_button.text = "В игру на остров"
+		_test_note.text = "На острове доступны ручные сохранения и автосейв."
+	elif selected > 0 and not dungeon_selected and not in_dungeon:
+		_test_note.text = "Эта карта открывается для проверки. Из неё можно вернуться к сюжетной игре."
 	_test_note.visible = not _test_note.text.is_empty()
 	_dungeon_actions.visible = in_dungeon or dungeon_selected
+	if _storybook:
+		_test_destinations.tooltip_text = _test_destinations.get_item_text(selected) if selected >= 0 else ""
+		_fit_storybook_panel.call_deferred()
 	if not _dungeon_actions.visible:
 		return
 	var slot := _progress().read_dungeon_run()
@@ -841,7 +948,22 @@ func _visit_test_location() -> void:
 	if EmberMapTransition.visit_test_location(tree, _progress(), map_id) == OK:
 		tree.paused = false
 	else:
-		_feedback.text = "Не удалось открыть тестовую локацию."
+		_feedback.text = "Не удалось открыть локацию. Сюжетный слот можно загрузить из меню сохранений."
+
+
+func _return_to_story_island() -> void:
+	var tree := get_tree()
+	if EmberMapTransition.visit_story_island(tree, _progress()) == OK:
+		tree.paused = false
+	else:
+		_feedback.text = "Не удалось вернуться на остров. Сюжетный слот можно загрузить из меню сохранений."
+
+
+func _toggle_story_saves() -> void:
+	_save_panel.visible = not _save_panel.visible
+	if _save_panel.visible:
+		_test_panel.hide()
+		_refresh_save_metadata()
 
 func _confirm_dungeon_leave(destination := "") -> void:
 	_dungeon_leave_destination = destination
@@ -877,27 +999,39 @@ func _refresh_save_metadata() -> void:
 	if state == null or _slot_labels.is_empty():
 		return
 	var testing := EmberMapTransition.test_mode(state)
-	_save_title.visible = not testing
+	var writable := state.persistence_enabled and not testing
+	_story_saves_button.visible = testing
+	_story_saves_note.visible = not writable
+	_story_saves_note.text = "Загрузка откроет сюжетную игру. Текущий забег сначала сохранится в своём слоте." if _in_dungeon() \
+		else "Можно загрузить сюжетный слот. Запись доступна в сюжетной игре."
 	_quit_button.text = "Закрыть проверку" if testing else "Сохранить и закрыть игру"
 	if _in_dungeon() and EmberMapTransition.has_dungeon_return(get_tree()):
 		_quit_button.text = "Сохранить забег и закрыть игру"
 	for slot in mini(_slot_labels.size(), EmberExploreState.MANUAL_SLOT_COUNT):
-		_slot_labels[slot].get_parent().visible = not testing
-		if testing:
-			continue
 		var meta := state.slot_metadata(slot)
-		_slot_labels[slot].text = "Слот %d · %s" % [slot + 1, _metadata_text(meta)]
+		_slot_save_buttons[slot].disabled = not writable
+		_show_save_metadata(_slot_labels[slot], "Слот %d" % (slot + 1), meta)
 		_slot_load_buttons[slot].disabled = not bool(meta.get("exists", false))
-		_slot_delete_buttons[slot].disabled = not bool(meta.get("exists", false))
+		_slot_delete_buttons[slot].disabled = not writable or not bool(meta.get("exists", false))
 		_slot_delete_buttons[slot].text = "Удалить?" if _armed_delete_key == "manual_%d" % slot else "Удалить"
 	if _autosave_label != null:
-		_autosave_label.get_parent().visible = not testing
-		if testing:
-			return
 		var auto_meta := state.autosave_metadata()
-		_autosave_label.text = "Автосейв · %s" % _metadata_text(auto_meta)
-		_autosave_delete_button.disabled = not bool(auto_meta.get("exists", false))
+		_show_save_metadata(_autosave_label, "Автосейв", auto_meta)
+		_autosave_load_button.disabled = not bool(auto_meta.get("exists", false))
+		_autosave_delete_button.disabled = not writable or not bool(auto_meta.get("exists", false))
 		_autosave_delete_button.text = "Удалить?" if _armed_delete_key == "autosave" else "Удалить"
+
+
+func _show_save_metadata(label: Label, caption: String, meta: Dictionary) -> void:
+	var detail := _metadata_text(meta)
+	label.text = caption + " · " + detail
+	label.tooltip_text = ""
+	if not _storybook or not bool(meta.get("exists", false)):
+		return
+	var location := journey_location(str(meta.get("mapId", "")))
+	label.tooltip_text = caption + " · " + location + detail.substr(detail.find(" · "))
+	var saved_at := str(meta.get("savedAtText", "")).replace("T", " ").left(16)
+	label.text = "%s\n%s\n%s" % [caption, location, saved_at]
 
 
 func _metadata_text(meta: Dictionary) -> String:
@@ -922,6 +1056,10 @@ func _metadata_text(meta: Dictionary) -> String:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _storybook and is_open() and event.is_action_pressed(&"ui_cancel") and not event.is_echo():
+		_back_in_storybook()
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
@@ -935,3 +1073,308 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	open_menu()
 	get_viewport().set_input_as_handled()
+
+
+func _build_journal(appearance: HBoxContainer, actions: HBoxContainer) -> void:
+	_journal = VBoxContainer.new()
+	_journal.name = "ExplorePauseJournal"
+	_journal.add_theme_constant_override("separation", 10)
+	_journal.hide()
+	_margin.add_child(_journal)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	_journal.add_child(header)
+	var crest := TextureRect.new()
+	crest.texture = load("res://assets/ui/compass/rose-polished.png") as Texture2D
+	crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	crest.custom_minimum_size = Vector2(47, 47)
+	crest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(crest)
+	var heading := _journal_column(header)
+	heading.add_theme_constant_override("separation", 0)
+	var sprig := TextureRect.new()
+	sprig.texture = load("res://assets/ui/compass/gold-leaf-sprig.png") as Texture2D
+	sprig.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sprig.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	sprig.custom_minimum_size = Vector2(88, 55)
+	sprig.flip_h = true
+	sprig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(sprig)
+	_journal_rule(_journal)
+
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_journal.add_child(_scroll)
+	var pages := _journal_column(_scroll)
+	_pause_page = HBoxContainer.new()
+	_pause_page.add_theme_constant_override("separation", 21)
+	pages.add_child(_pause_page)
+	var left := _journal_column(_pause_page)
+	left.custom_minimum_size.x = 265
+	var right := _journal_column(_pause_page)
+	right.size_flags_stretch_ratio = 1.65
+	right.custom_minimum_size.x = 385
+	var saves := _journal_column(right)
+	_journal_rule(right)
+	var options := _journal_column(right)
+	var help := _journal_column(right)
+
+	var portrait_band := PanelContainer.new()
+	portrait_band.custom_minimum_size.y = 121
+	portrait_band.add_theme_stylebox_override("panel", Storybook.surface(Color("e5cfad70"), Color("bc975f88"), 18, 3))
+	left.add_child(portrait_band)
+	_portrait_wash = TextureRect.new()
+	_portrait_wash.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait_wash.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_portrait_wash.self_modulate.a = 0.39
+	_portrait_wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait_band.add_child(_portrait_wash)
+	_journal_portraits = HBoxContainer.new()
+	_journal_portraits.alignment = BoxContainer.ALIGNMENT_CENTER
+	_journal_portraits.add_theme_constant_override("separation", 10)
+	portrait_band.add_child(_journal_portraits)
+	for slot in EmberPartyState.HERO_IDS.size():
+		var portrait := TextureRect.new()
+		portrait.custom_minimum_size = Vector2(100, 121)
+		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_journal_portraits.add_child(portrait)
+	var journey := _journal_column(left)
+	_journal_rule(left)
+	var party := _journal_column(left)
+	_journal_party = GridContainer.new()
+	_journal_party.columns = 2
+	_journal_party.add_theme_constant_override("h_separation", 6)
+	_journal_party.add_theme_constant_override("v_separation", 5)
+	party.add_child(_journal_party)
+
+	_maps_page = HBoxContainer.new()
+	_maps_page.add_theme_constant_override("separation", 22)
+	_maps_page.hide()
+	pages.add_child(_maps_page)
+	var destinations := _journal_column(_maps_page)
+	destinations.custom_minimum_size.x = 337
+	destinations.size_flags_stretch_ratio = 1.12
+	var atlas := _journal_column(_maps_page)
+	atlas.custom_minimum_size.x = 272
+	var illustration := PanelContainer.new()
+	illustration.add_theme_stylebox_override("panel", Storybook.surface(Color("f3dfc0"), Color("bd9767"), 4, 5))
+	atlas.add_child(illustration)
+	_journal_island = TextureRect.new()
+	_journal_island.name = "ExploreMapsIslandIllustration"
+	_journal_island.custom_minimum_size = Vector2(0, 238)
+	_journal_island.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_journal_island.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_journal_island.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	illustration.add_child(_journal_island)
+	var caption := Label.new()
+	caption.text = "Островная деревня"
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	Storybook.heading(caption, 18, Storybook.MUTED)
+	atlas.add_child(caption)
+
+	_journal_rule(_journal)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 12)
+	_journal.add_child(footer)
+	_maps_back = Button.new()
+	_maps_back.name = "ExploreMapsBack"
+	_maps_back.text = "← К паузе"
+	_maps_back.theme_type_variation = &"JournalLink"
+	_maps_back.pressed.connect(_show_maps_page.bind(false))
+	_maps_back.hide()
+	footer.add_child(_maps_back)
+
+	_journal_place(_title, heading)
+	_journal_place(_location, heading)
+	_journal_place(_shortcuts, help)
+	var party_children := _party_row.get_children()
+	_journal_party_heading = party_children[0] as Label
+	_journal_place(_journal_party_heading, party)
+	for child in party_children.slice(1):
+		_journal_place(child, _journal_party)
+	_journal_place(_story_saves_button, saves)
+	_journal_place(_save_panel, saves)
+	_journal_place(appearance, options)
+	_journal_place(_maps_button, journey)
+	_journal_place(_test_panel, destinations)
+	_journal_place(_storybook_toggle, options)
+	_journal_place(actions, options)
+	_journal_place(_resume_button, journey)
+	_journal_place(_quit_button, footer)
+	_journal_place(_feedback, footer)
+	_journal_variations[_resume_button] = &"JournalPrimary"
+	_journal_variations[_maps_button] = &"JournalLink"
+	_journal_variations[_visit_button] = &"JournalPrimary"
+	for button in [_quit_button, _story_saves_button, _restart_test_button, _dungeon_discard]:
+		_journal_variations[button] = &"JournalLink"
+	for button in _slot_save_buttons + _slot_load_buttons + _slot_delete_buttons + [_autosave_load_button, _autosave_delete_button]:
+		_journal_variations[button] = &"JournalLink"
+
+
+func _journal_column(parent: Control) -> VBoxContainer:
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 8)
+	parent.add_child(column)
+	return column
+
+
+func _journal_rule(parent: VBoxContainer) -> void:
+	var rule := HSeparator.new()
+	var line := StyleBoxLine.new()
+	line.color = Color("ac875a70")
+	rule.add_theme_stylebox_override("separator", line)
+	parent.add_child(rule)
+
+
+func _journal_place(control: Control, destination: Control) -> void:
+	_journal_placements.append({"control": control, "destination": destination,
+		"parent": control.get_parent(), "index": control.get_index()})
+
+
+func _update_journal_portraits(state: EmberExploreState) -> void:
+	for texture: TextureRect in _journal_portraits.get_children():
+		texture.hide()
+	if state != null:
+		var next := 0
+		for hero_id in state.active_hero_ids:
+			var texture: Texture2D
+			if hero_id == "protagonist":
+				texture = load("res://assets/ui/satchel/kai-portrait.tres") as Texture2D
+			elif hero_id == "mira":
+				texture = load("res://assets/ui/satchel/mira-portrait.tres") as Texture2D
+			if texture == null:
+				continue
+			var portrait := _journal_portraits.get_child(next) as TextureRect
+			portrait.texture = texture
+			portrait.show()
+			next += 1
+	_journal_portraits.get_parent().visible = _journal_portraits.get_children().any(
+		func(child: Control) -> bool: return child.visible)
+
+
+func set_storybook(enabled: bool) -> void:
+	if enabled == _storybook:
+		return
+	if _maps_page.visible:
+		_show_maps_page(false)
+	_storybook = enabled
+	_storybook_toggle.set_pressed_no_signal(enabled)
+	theme = Storybook.theme_resource() if enabled else null
+	_shortcut.visible = not enabled
+	_overlay.color = Color("281e347f") if enabled else Color(0.015, 0.025, 0.045, 0.86)
+	_panel.add_theme_stylebox_override("panel", Storybook.journal_frame() if enabled else _panel_style)
+	_save_panel.add_theme_constant_override("separation", 4 if enabled else 10)
+	_resume_button.custom_minimum_size.y = 45 if enabled else 50
+	_quit_button.custom_minimum_size.y = 36 if enabled else 50
+	_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL if enabled else Control.SIZE_FILL
+	_title.text = "Пауза" if enabled else "МЕНЮ ИГРЫ"
+	_location.text = journey_location(map_display_name) if enabled else map_display_name
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if enabled else HORIZONTAL_ALIGNMENT_CENTER
+	_location.horizontal_alignment = _title.horizontal_alignment
+	_shortcuts.horizontal_alignment = _title.horizontal_alignment
+	_shortcuts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if enabled else TextServer.AUTOWRAP_OFF
+	_test_note.autowrap_mode = _shortcuts.autowrap_mode
+	_test_destinations.clip_text = enabled
+	_test_destinations.fit_to_longest_item = not enabled
+	_dungeon_seed.theme_type_variation = &"JournalSeed" if enabled else &""
+	_restart_test_button.text = "Начать тест заново" if enabled else "Reset · начать заново без сохранения"
+	_test_camera_comparison.text = "Камера сравнения" if enabled else "Камера сравнения из общего пресета"
+	_test_camera_comparison.tooltip_text = "Камера сравнения из общего пресета" if enabled else ""
+	for label: Label in _slot_labels + [_autosave_label]:
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if enabled else TextServer.OVERRUN_NO_TRIMMING
+		label.clip_text = enabled
+		label.custom_minimum_size.y = 31 if enabled else (42 if label in _slot_labels else 0)
+		if enabled:
+			label.add_theme_font_size_override("font_size", 14)
+		else:
+			label.remove_theme_font_size_override("font_size")
+	for button in _journal_variations:
+		button.theme_type_variation = _journal_variations[button] if enabled else &""
+	if enabled:
+		if is_open():
+			_paper_pad_bindings = Storybook.bind_modal_pad()
+		for node in _content.find_children("*", "Label", true, false):
+			var label := node as Label
+			if label.has_theme_color_override("font_color"):
+				_label_colors[label] = label.get_theme_color("font_color")
+				label.add_theme_color_override("font_color", Storybook.MUTED)
+		Storybook.heading(_title, 36)
+		_shortcuts.add_theme_font_size_override("font_size", 13)
+		_dungeon_note.add_theme_font_size_override("font_size", 14)
+		_dungeon_note.add_theme_color_override("font_color", Storybook.MUTED)
+		_test_panel.hide()
+		if _journal_island.texture == null:
+			_journal_island.texture = load("res://assets/ui/storybook/island-journal.png") as Texture2D
+			_portrait_wash.texture = _journal_island.texture
+		if not resized.is_connected(_fit_storybook_panel):
+			resized.connect(_fit_storybook_panel)
+	else:
+		Storybook.release_modal_pad(_paper_pad_bindings)
+		if resized.is_connected(_fit_storybook_panel):
+			resized.disconnect(_fit_storybook_panel)
+		for label: Label in _label_colors:
+			label.add_theme_color_override("font_color", _label_colors[label])
+		_label_colors.clear()
+		_title.remove_theme_font_override("font")
+		_title.add_theme_font_size_override("font_size", 34)
+		_shortcuts.remove_theme_font_size_override("font_size")
+		_dungeon_note.remove_theme_font_size_override("font_size")
+		_dungeon_note.remove_theme_color_override("font_color")
+		_panel.custom_minimum_size = Vector2(900, 640)
+		if is_open():
+			_test_panel.visible = EmberMapTransition.test_mode(_progress()) and not _save_panel.visible
+	for placement in _journal_placements:
+		placement.control.reparent(placement.destination if enabled else placement.parent, false)
+	if enabled:
+		_resume_button.get_parent().move_child(_resume_button, 0)
+		_journal_party_heading.get_parent().move_child(_journal_party_heading, 0)
+	else:
+		for placement in _journal_placements:
+			placement.parent.move_child(placement.control, placement.index)
+	_content.visible = not enabled
+	_journal.visible = enabled
+	_refresh_save_metadata()
+	if enabled:
+		_update_journal_portraits(_progress())
+		_fit_storybook_panel.call_deferred()
+		_focus_resume.call_deferred()
+
+
+func _fit_storybook_panel() -> void:
+	if not _storybook:
+		return
+	var available := get_viewport_rect().size
+	var page := _maps_page if _maps_page.visible else _pause_page
+	var height := clampf(page.get_combined_minimum_size().y + 6.0, 288.0, 475.0)
+	_scroll.custom_minimum_size = Vector2(minf(806, available.x - 104), minf(height, available.y - 198))
+	_panel.custom_minimum_size = Vector2.ZERO
+
+
+func _show_maps_page(show_maps: bool) -> void:
+	_pause_page.visible = not show_maps
+	_maps_page.visible = show_maps
+	_maps_back.visible = show_maps
+	_quit_button.visible = not show_maps
+	_title.text = "Карты" if show_maps else "Пауза"
+	_location.text = ("Сейчас · " if show_maps else "") + journey_location(map_display_name)
+	_test_panel.visible = show_maps
+	if show_maps:
+		if _test_destinations.item_count == 1:
+			_fill_test_destinations()
+		_test_destinations.grab_focus()
+	elif is_open():
+		_maps_button.grab_focus()
+	_fit_storybook_panel.call_deferred()
+	_scroll.set_deferred("scroll_vertical", 0)
+
+
+func _back_in_storybook() -> void:
+	if _maps_page.visible:
+		_show_maps_page(false)
+	else:
+		close_menu()

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">
+  <defs>
+    <linearGradient id="cover" x2="0" y2="1">
+      <stop stop-color="#63516b"/>
+      <stop offset="1" stop-color="#3d3450"/>
+    </linearGradient>
+    <linearGradient id="page" x2="0" y2="1">
+      <stop stop-color="#ffefd7"/>
+      <stop offset=".24" stop-color="#f9e9cf"/>
+      <stop offset=".8" stop-color="#faedd7"/>
+      <stop offset="1" stop-color="#ecd7bb"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 6H288Q298 6 300 15Q313 17 314 29V214Q313 226 301 227Q298 236 288 236H32Q22 236 19 227Q7 225 6 214V29Q6 17 20 15Q22 6 32 6Z" fill="#261d38" opacity=".65"/>
+  <path d="M32 3H288Q298 3 300 12Q313 14 314 26V211Q313 223 301 224Q298 233 288 233H32Q22 233 19 224Q7 222 6 211V26Q6 14 20 12Q22 3 32 3Z" fill="url(#cover)" stroke="#dabb83" stroke-width="1.5"/>
+  <path d="M33 8H287Q294 8 296 17Q308 18 309 27V210Q308 218 297 220Q294 228 287 228H33Q26 228 23 220Q12 218 11 210V27Q12 18 24 17Q26 8 33 8Z" fill="none" stroke="#ad865e" stroke-width=".8"/>
+  <path d="M34 14H286Q291 14 293 22Q302 22 303 29V206Q303 214 294 214Q290 222 285 222H35Q30 222 26 214Q17 214 17 206V29Q18 22 27 22Q29 14 34 14Z" fill="url(#page)" stroke="#aa805e" stroke-width="1.1"/>
+  <path d="M36 19H284Q288 19 290 27Q298 27 298 31V205Q298 209 291 209Q289 217 284 217H36Q31 217 29 209Q22 209 22 205V31Q22 27 30 27Q32 19 36 19Z" fill="none" stroke="#bd996a" stroke-width=".8" opacity=".55"/>
+</svg>

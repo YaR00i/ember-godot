@@ -71,10 +71,13 @@ var _resume_run := {}
 var _run_cards := {}
 var _run_structure := ""
 var _checkpoint_pending := false
-var _run_controls: VBoxContainer
 var _checkpoint_warning := ""
 var _restart_confirmation: ConfirmationDialog
+const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
+var _test_hud_variant := -1
+var _run_controls: VBoxContainer
 var _status: Label
+var _run_plate: PanelContainer
 var _seed_input: LineEdit
 var _gallery_picker: OptionButton
 var _floor_material: StandardMaterial3D
@@ -450,6 +453,7 @@ func _install_rooms() -> void:
 			_install_gallery(host, encounter.battlefield, room, _room_labels[slot])
 		host.battle_seed = 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
 		host.restart_battle_session = _restart_after_defeat
+		host.dungeon_test_context = _battle_test_context.bind(index)
 		host.battle_returned.connect(_on_fight_returned.bind(index))
 		_install_field_roster(host, encounter, room, units, slot, props_to_world)
 		host.field_enabled = false
@@ -488,7 +492,8 @@ func _install_rooms() -> void:
 		if rooms[index].pool.has_area():
 			title = _gallery_title(title, room_is_wet(rooms[index]))
 		_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
-		_add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
+		var room_label := _add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
+		room_label.add_to_group("ember_battle_redundant_labels")
 		var light := OmniLight3D.new()
 		light.position = _point(center + Vector2i(1, -3), 2.4)
 		light.light_color = color.lightened(0.54)
@@ -666,6 +671,7 @@ func _install_gallery(host: FieldEncounter, source: EmberBattlefieldResource, ro
 
 func _install_controls() -> void:
 	var panel := PanelContainer.new()
+	_run_plate = panel
 	panel.position = Vector2(18, 18)
 	var skin := StyleBoxFlat.new()
 	skin.bg_color = Color(0.05, 0.08, 0.13, 0.94)
@@ -676,6 +682,7 @@ func _install_controls() -> void:
 	skin.content_margin_bottom = 8
 	panel.add_theme_stylebox_override("panel", skin)
 	$CanvasLayer.add_child(panel)
+	_refresh_run_plate()
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 8)
 	panel.add_child(content)
@@ -736,17 +743,13 @@ func mount_journey_run_options(parent: VBoxContainer) -> void:
 
 
 func _mount_test_hud_setting(parent: VBoxContainer) -> void:
-	if not _test_tools_available() or not has_method("_set_test_hud_variant"):
-		return
-	var trial := load("res://scripts/prototypes/ember_combat_hud_trial.gd") as Script
-	if trial == null:
+	if not _test_tools_available():
 		return
 	var hud := OptionButton.new()
 	hud.name = "DungeonTestHud"
-	for label in trial.get_script_constant_map().get("LABELS", []):
-		hud.add_item(label)
-	hud.select(int(get("_test_hud_variant")))
-	hud.item_selected.connect(Callable(self, "_set_test_hud_variant"))
+	HudTrial.fill_picker(hud, _test_hud_variant if _test_hud_variant >= 0 else HudTrial.selected(_progress()), true)
+	hud.get_popup().about_to_popup.connect(func(): hud.select(hud.get_item_index(_test_hud_variant if _test_hud_variant >= 0 else HudTrial.selected(_progress()))))
+	hud.item_selected.connect(func(index: int): _set_test_hud_variant(hud.get_item_id(index)))
 	parent.add_child(hud)
 
 
@@ -758,6 +761,7 @@ func _add_button(parent: Control, label: String, action: Callable) -> void:
 	parent.add_child(button)
 
 func _update_status() -> void:
+	_refresh_run_plate()
 	if not _setup_error.is_empty():
 		_status.text = _setup_error
 		return
@@ -768,14 +772,48 @@ func _update_status() -> void:
 		_status.text = "Все встречи пройдены · выход открыт"
 	else:
 		_status.text = "Подземелье · бои %d/%d" % [cleared_count, total]
+	if is_instance_valid(_journey) and is_instance_valid(_storybook_hud):
+		var detail := _status.text if cleared_count >= total or completed else "Встречи %d/%d" % [cleared_count, total]
+		_storybook_hud.set_location_detail(detail)
+		if not _checkpoint_warning.is_empty():
+			_storybook_hud.notice(_checkpoint_warning)
 	if _test_tools_available():
 		_status.text += " · сид %d" % run_seed
 	if not _checkpoint_warning.is_empty():
 		_status.text += "\n" + _checkpoint_warning
 
 
+func _set_exploration_diagnostics(enabled: bool) -> void:
+	super._set_exploration_diagnostics(enabled)
+	_refresh_run_plate()
+
+
+func _refresh_run_plate() -> void:
+	if is_instance_valid(_run_plate):
+		_run_plate.visible = not is_instance_valid(_journey) or _exploration_diagnostics or not _setup_error.is_empty()
+
+
 func _test_tools_available() -> bool:
 	return EmberMapTransition.has_dungeon_return(get_tree()) and EmberMapTransition.test_mode(_progress())
+
+
+func _battle_test_context(index: int) -> Dictionary:
+	if not _test_tools_available():
+		return {}
+	return {
+		"seed": run_seed, "layout": Layout.REVISION, "room": _room_labels[_fight_slots[index]],
+		"stage": cleared_count + 1, "stages": Layout.BATTLE_STAGES.size(),
+		"battleSeed": hosts[index].battle_seed, "hud": _test_hud_variant,
+		"selectHud": _set_test_hud_variant,
+	}
+
+
+func _set_test_hud_variant(variant: int) -> void:
+	if variant >= HudTrial.Layout.COMPASS:
+		_test_hud_variant = -1
+		HudTrial.store(_progress(), variant)
+	else:
+		_test_hud_variant = variant
 
 
 func _restore_test_party() -> void:
@@ -789,7 +827,8 @@ func _restore_test_party() -> void:
 	progress.apply_combat_result({"units": units})
 	_update_status()
 	_status.text += "\nHP и MP восстановлены"
-
+	if is_instance_valid(_journey) and is_instance_valid(_storybook_hud):
+		_storybook_hud.notice("HP и MP восстановлены")
 
 func _start_entered_seed() -> void:
 	var value := _seed_input.text.strip_edges()

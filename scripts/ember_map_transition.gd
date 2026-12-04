@@ -11,6 +11,7 @@ const RETIRED_MAP_IDS := [
 ]
 const RETURN_TRIGGER_GUARD_MS := 1200
 const LOCATION_TEST_MODE := &"ember_location_test_mode"
+const STORY_BEFORE_TEST := &"ember_story_before_test"
 const DUNGEON_MAP_ID := "ember_dungeon"
 const TEST_DESTINATIONS := {
 	"Основная карта": {
@@ -156,7 +157,13 @@ static func _change_scene(tree: SceneTree, path: String, map_id: String, region_
 static func test_mode(progress: EmberExploreState) -> bool:
 	return progress != null and bool(progress.get_meta(LOCATION_TEST_MODE, false))
 
-static func enable_test_mode(progress: EmberExploreState) -> void:
+static func enable_test_mode(progress: EmberExploreState, story_snapshot: Dictionary = {}) -> void:
+	if not test_mode(progress) and progress.persistence_enabled:
+		progress.set_meta(STORY_BEFORE_TEST, {
+			"save": progress.capture_save() if story_snapshot.is_empty() else story_snapshot,
+			"leader": progress.exploration_leader_id,
+			"followMode": progress.party_follow_mode,
+		})
 	progress.set_meta(LOCATION_TEST_MODE, true)
 	progress.persistence_enabled = false
 	progress.restore_enabled = false
@@ -177,6 +184,7 @@ static func restart_test_session(tree: SceneTree, progress: EmberExploreState) -
 	if not progress.reset_new_game():
 		if not was_testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
+			progress.remove_meta(STORY_BEFORE_TEST)
 		progress.persistence_enabled = old_persistence
 		progress.restore_enabled = old_restore
 		return ERR_INVALID_DATA
@@ -195,6 +203,8 @@ static func visit_test_location(tree: SceneTree, progress: EmberExploreState, ma
 		return ERR_INVALID_PARAMETER
 	if map_id == DUNGEON_MAP_ID:
 		return _visit_dungeon(tree, progress)
+	if map_id == DEFAULT_MAP_ID:
+		return visit_story_island(tree, progress)
 	if has_dungeon_return(tree):
 		return return_from_dungeon(tree, progress, map_id)
 	var was_testing := test_mode(progress)
@@ -206,9 +216,52 @@ static func visit_test_location(tree: SceneTree, progress: EmberExploreState, ma
 	if result != OK:
 		if not was_testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
+			progress.remove_meta(STORY_BEFORE_TEST)
 		progress.persistence_enabled = old_persistence
 		progress.restore_enabled = old_restore
 	return result
+
+
+static func can_resume_story(progress: EmberExploreState) -> bool:
+	return progress != null and progress.has_meta(STORY_BEFORE_TEST)
+
+
+static func visit_story_island(tree: SceneTree, progress: EmberExploreState) -> Error:
+	if tree == null or progress == null or progress.combat_party_locked:
+		return ERR_UNAVAILABLE
+	var entry: String = TEST_ARRIVALS[DEFAULT_MAP_ID][1]
+	if not test_mode(progress):
+		return change_scene(tree, DEFAULT_MAP_ID, entry)
+	if not can_resume_story(progress):
+		return ERR_UNAVAILABLE
+	var resume: Dictionary = progress.get_meta(STORY_BEFORE_TEST)
+	var story: Dictionary = resume.save
+	var path := scene_path(DEFAULT_MAP_ID)
+	if not ResourceLoader.exists(path):
+		return ERR_FILE_NOT_FOUND
+	# The outgoing test scene is removed while persistence is still disabled.
+	var error := tree.change_scene_to_file(path)
+	if error != OK:
+		return error
+	finish_story_load(progress)
+	var restore_position: bool = story.mapId == DEFAULT_MAP_ID
+	progress.restore_location_snapshot(story, resume.leader, resume.followMode, restore_position)
+	if not restore_position:
+		prepare(DEFAULT_MAP_ID, entry)
+	_dungeon_return_leader_map = DEFAULT_MAP_ID
+	return OK
+
+
+static func finish_story_load(progress: EmberExploreState) -> void:
+	# Only a session that entered the laboratory from a writable story gets
+	# story writes back. Dedicated isolated editor instances stay isolated.
+	if can_resume_story(progress):
+		progress.persistence_enabled = true
+	progress.restore_enabled = true
+	progress.remove_meta(LOCATION_TEST_MODE)
+	progress.remove_meta(STORY_BEFORE_TEST)
+	_dungeon_return = {}
+	_clear_pending()
 
 static func has_dungeon_return(tree: SceneTree) -> bool:
 	return tree != null and tree.current_scene != null and not _dungeon_return.is_empty() \
@@ -252,7 +305,7 @@ static func start_dungeon(
 		"origin": saved.origin if continue_saved else _location_from(story),
 	}
 	# Disable the outgoing scene's autosave before requesting its removal.
-	enable_test_mode(progress)
+	enable_test_mode(progress, story)
 	_dungeon_return = resume
 	var error := tree.change_scene_to_node(dungeon)
 	if error != OK:
@@ -260,6 +313,7 @@ static func start_dungeon(
 		dungeon.free()
 		if not resume.testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
+			progress.remove_meta(STORY_BEFORE_TEST)
 		progress.persistence_enabled = resume.persistence
 		progress.restore_enabled = resume.restore
 		return {"code": error, "message": "Не удалось открыть подземелье."}
@@ -280,6 +334,8 @@ static func dungeon_origin(tree: SceneTree) -> Dictionary:
 static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, next_map_id := "") -> Error:
 	if progress == null or progress.combat_party_locked or not has_dungeon_return(tree):
 		return ERR_UNAVAILABLE
+	if next_map_id == DEFAULT_MAP_ID and can_resume_story(progress):
+		return visit_story_island(tree, progress)
 	var resume := _dungeon_return
 	var origin: Dictionary = resume.origin
 	var original: bool = next_map_id.is_empty() or next_map_id == origin.mapId
@@ -301,6 +357,7 @@ static func return_from_dungeon(tree: SceneTree, progress: EmberExploreState, ne
 	if original:
 		if not resume.testing:
 			progress.remove_meta(LOCATION_TEST_MODE)
+			progress.remove_meta(STORY_BEFORE_TEST)
 		progress.persistence_enabled = resume.persistence
 		# The old map consumes exactly one restored spawn even if it was itself
 		# a test location with subsequent save restoration disabled.

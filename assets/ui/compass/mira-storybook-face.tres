@@ -1,0 +1,8 @@
+[gd_resource type="AtlasTexture" load_steps=2 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/ui/compass/mira-storybook.png" id="1_portrait"]
+
+[resource]
+atlas = ExtResource("1_portrait")
+region = Rect2(99, 5, 314, 314)
+filter_clip = true
