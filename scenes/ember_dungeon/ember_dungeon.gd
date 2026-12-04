@@ -732,8 +732,22 @@ func mount_journey_run_options(parent: VBoxContainer) -> void:
 	_run_controls.show()
 	for button in _run_controls.find_children("*", "Button", true, false):
 		button.focus_mode = Control.FOCUS_ALL
-	if has_method("_mount_test_hud_setting"):
-		call("_mount_test_hud_setting", parent)
+	_mount_test_hud_setting(parent)
+
+
+func _mount_test_hud_setting(parent: VBoxContainer) -> void:
+	if not _test_tools_available() or not has_method("_set_test_hud_variant"):
+		return
+	var trial := load("res://scripts/prototypes/ember_combat_hud_trial.gd") as Script
+	if trial == null:
+		return
+	var hud := OptionButton.new()
+	hud.name = "DungeonTestHud"
+	for label in trial.get_script_constant_map().get("LABELS", []):
+		hud.add_item(label)
+	hud.select(int(get("_test_hud_variant")))
+	hud.item_selected.connect(Callable(self, "_set_test_hud_variant"))
+	parent.add_child(hud)
 
 
 func _add_button(parent: Control, label: String, action: Callable) -> void:

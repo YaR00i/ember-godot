@@ -441,8 +441,17 @@ func _build() -> void:
 	_shell.add_child(mast)
 	var logo := _label("E M B E R", 19)
 	Art.heading(logo, 19, Art.JOURNEY_INK)
-	logo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mast.add_child(logo)
+	var messages := CenterContainer.new()
+	messages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	messages.custom_minimum_size.y = 31
+	messages.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mast.add_child(messages)
+	_toast = _label("", 16, Color("fff0d6"))
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.add_theme_stylebox_override("normal", Art.surface(Color("4a3e57f5"), Color("bb935d"), 9, 3))
+	messages.add_child(_toast)
+	_toast.hide()
 	_location = _label(pause_owner.journey_location(), 15)
 	mast.add_child(_location)
 	_tab_row = HBoxContainer.new()
@@ -491,17 +500,6 @@ func _build() -> void:
 	_legend = HBoxContainer.new()
 	_legend.add_theme_constant_override("separation", 7)
 	legend_plate.add_child(_legend)
-	_toast = _label("", 16, Color("fff0d6"))
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.add_theme_stylebox_override("normal", Art.surface(Color("4a3e57f5"), Color("bb935d"), 9, 8))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_toast)
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_toast.offset_left = -258
-	_toast.offset_right = 258
-	_toast.offset_top = -89
-	_toast.offset_bottom = -48
-	_toast.hide()
 	_dialog = ConfirmationDialog.new()
 	_dialog.cancel_button_text = "Остаться"
 	_dialog.confirmed.connect(_run_confirmation)
@@ -973,6 +971,7 @@ func _activate_bag_item() -> void:
 
 func _open_recipients(item: Dictionary) -> void:
 	_recipient.clear()
+	var useful_target := -1
 	for member in _party:
 		var revive := int(item.get("reviveHp", 0))
 		var hp_gain := mini(int(member.maxHp) - int(member.hp), int(item.get("hpRestore", 0)))
@@ -984,11 +983,13 @@ func _open_recipients(item: Dictionary) -> void:
 		else:
 			caption += " · " + ("+%d HP, +%d MP" % [hp_gain, mp_gain] if hp_gain > 0 or mp_gain > 0 else "Нет эффекта")
 		var index := _recipient.item_count
+		if useful_target < 0 and ((not alive if revive > 0 else hp_gain > 0 or mp_gain > 0)):
+			useful_target = index
 		_recipient.add_item(caption, index)
 		_recipient.set_item_metadata(index, {"hero": member.heroId, "item": item_id})
 		_recipient.set_item_disabled(index, revive > 0 and alive)
 	_recipient.popup_centered_clamped(Vector2i(440, 0), 0.9)
-	_recipient.set_focused_item(0)
+	_recipient.set_focused_item(maxi(0, useful_target))
 
 
 func _use_on_recipient(index: int) -> void:

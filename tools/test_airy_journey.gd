@@ -237,7 +237,7 @@ func _route(story_path: String, story: PackedByteArray) -> void:
 	await _key(KEY_ESCAPE)
 	await _key(KEY_F8)
 	_check(_menu.current_page == &"tools", "seed tools are accessible in the dungeon")
-	if current_scene.has_method("_mount_test_hud_setting"):
+	if current_scene.has_method("_set_test_hud_variant"):
 		_check(_control("DungeonTestHud") != null, "available HUD variants are shown")
 	await _capture("13-dungeon-tools")
 	var save_run := _control("ExploreDungeonSave")
@@ -280,7 +280,7 @@ func _enter_battle() -> void:
 			break
 		await physics_frame
 	if _check(host.battle != null and host.presentation_complete, "the native encounter launches combat"):
-		if current_scene.has_method("_mount_test_hud_setting"):
+		if current_scene.has_method("_set_test_hud_variant"):
 			_check(host.battle.find_child("CombatHudTrialPicker", true, false) != null, "shared combat still exposes Compass and HUD choices")
 		var before := bool(paused)
 		await _key(KEY_I)

@@ -105,6 +105,18 @@ Owner — Inspector I3.15 «Перенос груза между картами0
 - `scripts/ember_explore_state.gd` — mutable/save owner; `scripts/ember_party_state.gd` — нормализация/derived stats/XP.
 - `scripts/ember_equipment.gd`, `scripts/ember_inventory_ui.gd` — экипировка/сумка;
   `scripts/ember_game_start_resource.gd`, `content/game_start/default.tres` — рецепт только новой игры.
+- Основные меню Airy Journey создаёт `EmberExploreScene` на игровом
+  `CanvasLayer`. `ember_airy_journey_menu.gd` хранит выбор героя и предмета,
+  фокус, прокрутку и историю страниц. Транзакции остаются в
+  `EmberExploreState` и `EmberEquipment`, сравнение использует
+  `EmberPartyState.derived_stats`. Системные страницы вызывают владельца
+  `EmberExplorePauseMenu`; тестовый вход сохраняет `EmberMapTransition`
+  и штатный владелец слота подземелья. Q открывает действующий журнал.
+- Тема и фиксированный кэш художественных ресурсов находятся в
+  `ember_storybook_ui.gd`. Исторические экраны доступны через
+  `-- --legacy-menu`. Для проверки в изолированном профиле используется
+  `tools/test_airy_journey.gd`. Ручная приёмка нативного оформления и
+  физического ввода открыта.
 - `scripts/ember_item_catalog.gd`, `ember_item_resource.gd`, `ember_shop_catalog.gd`, `ember_shop_resource.gd`
   в той же папке — native данные; `content/items/`, `content/item_icons/`, `content/shops/`.
 - `scripts/ember_quest_resource.gd`, `ember_quest_state.gd`, `ember_action_catalog.gd`, `ember_action_script.gd`,
