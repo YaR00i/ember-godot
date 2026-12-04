@@ -74,6 +74,7 @@ var camera_rig: EmberFollowCamera
 var interaction_ui: EmberInteractionUi
 var inventory_ui: EmberInventoryUi
 var quest_journal_ui: EmberQuestJournalUi
+var journey_menu_active := false
 var quest_tracker_ui: Control
 var pause_ui: EmberExplorePauseMenu
 var party_followers
@@ -901,7 +902,7 @@ func _physics_process(dt: float) -> void:
 		var terrain_travel := wish if not _trial_swimming and (grounded or _step_active) and not input_axis.is_zero_approx() and not _sliding_on_ice else Vector3.ZERO
 		_hoshi_visual.sample_terrain_step(terrain_travel, get_floor_normal() if grounded else Vector3.UP, dt, _step_active)
 	_prompt = "" if _ui_blocks_movement() else _nearest_prompt()
-	if Input.is_action_just_pressed("inventory"):
+	if not journey_menu_active and Input.is_action_just_pressed("inventory"):
 		if (
 			is_instance_valid(inventory_ui)
 			and not (is_instance_valid(interaction_ui) and interaction_ui.is_open())
@@ -911,7 +912,7 @@ func _physics_process(dt: float) -> void:
 	if Input.is_action_just_pressed("party_follow_toggle"):
 		if not _ui_blocks_movement() and is_instance_valid(party_followers):
 			party_followers.toggle_mode()
-	if Input.is_action_just_pressed("quest_journal"):
+	if not journey_menu_active and Input.is_action_just_pressed("quest_journal"):
 		if (
 			is_instance_valid(quest_journal_ui)
 			and not (is_instance_valid(interaction_ui) and interaction_ui.is_open())

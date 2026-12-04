@@ -73,7 +73,7 @@ func _ready() -> void:
 		_player.install_hoshi_test_visual()
 		StartupDiagnostics.span("hoshi_visual",visual_begin)
 	var held: Array[Dictionary] = []
-	for node in [_player, _party_followers, _interaction_ui, _inventory_ui, _quest_journal_ui, _pause_ui]:
+	for node in [_player, _party_followers, _interaction_ui, _inventory_ui, _quest_journal_ui, _pause_ui, _journey]:
 		if is_instance_valid(node):
 			held.append({"node": node, "mode": node.process_mode})
 			node.process_mode = Node.PROCESS_MODE_DISABLED

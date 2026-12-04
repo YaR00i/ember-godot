@@ -68,6 +68,106 @@ func blocks_movement() -> bool:
 	return is_open()
 
 
+func attach_journey(open_system: Callable) -> void:
+	_shortcut.pressed.disconnect(open_menu)
+	_shortcut.pressed.connect(open_system)
+	set_process_unhandled_input(false)
+
+
+func journey_location(id := "") -> String:
+	var location := map_display_name if id.is_empty() else id
+	for group: Dictionary in EmberMapTransition.TEST_DESTINATIONS.values():
+		if group.has(location):
+			return str(group[location])
+	return location.replace("_", " ").capitalize()
+
+
+func journey_popup_open() -> bool:
+	for layer in [self, get_parent()]:
+		for child in layer.get_children():
+			if child is Window and child.visible:
+				return true
+	return false
+
+
+func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBoxContainer) -> Control:
+	_test_panel.reparent(maps, false)
+	_party_row.reparent(party, false)
+	_feedback.reparent(party, false)
+	for control in [_test_camera_comparison, _restart_test_button, _mira_model.get_parent()]:
+		control.reparent(options, false)
+	var light := _test_panel.find_child("ExploreTestWorldLight", true, false)
+	if is_instance_valid(light):
+		light.get_parent().reparent(options, false)
+	_test_note.remove_theme_color_override("font_color")
+	_test_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dungeon_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_test_destinations.fit_to_longest_item = false
+	_test_destinations.clip_text = true
+	_feedback.remove_theme_color_override("font_color")
+	_feedback.text = ""
+	_dungeon_seed.theme_type_variation = &"JournalSeed"
+	if reset_mechanisms.is_valid():
+		var reset := Button.new()
+		reset.text = "Сбросить механизмы локации"
+		reset.pressed.connect(_reset_scene_mechanisms)
+		options.add_child(reset)
+	return _test_destinations
+
+
+func refresh_journey_tools() -> void:
+	var testing := EmberMapTransition.test_mode(_progress())
+	var dungeon := _in_dungeon()
+	_test_panel.show()
+	_feedback.text = ""
+	_return_from_dungeon_button.visible = dungeon and EmberMapTransition.has_dungeon_return(get_tree())
+	_restart_test_button.visible = testing and not dungeon
+	_dungeon_seed.get_parent().visible = not dungeon
+	if _test_destinations.item_count == 1:
+		_fill_test_destinations()
+	if is_instance_valid(player):
+		_mira_model.select(0 if player.mira_outfit_selected() and player.mira_outfit_available() else 1)
+		_mira_model.set_item_disabled(0, not player.mira_outfit_available())
+	_refresh_party()
+	_refresh_location_test_note()
+
+
+func journey_save(slot: int) -> String:
+	var state := _progress()
+	if state != null and not state.combat_party_locked and not EmberMapTransition.test_mode(state):
+		_save_game(slot)
+		return _feedback.text
+	return "В этом режиме нельзя записать сюжетное сохранение."
+
+
+func journey_load(slot: int) -> String:
+	_feedback.text = ""
+	_load_game(slot)
+	return _feedback.text
+
+
+func journey_delete(slot: int) -> String:
+	var state := _progress()
+	if state == null or state.combat_party_locked or not state.persistence_enabled or EmberMapTransition.test_mode(state):
+		return "В этом режиме нельзя удалить сюжетное сохранение."
+	var result := state.delete_autosave() if slot < 0 else state.delete_slot(slot)
+	var message := "Автосейв удалён." if slot < 0 else "Слот %d удалён. Резервная копия сохранена." % (slot + 1)
+	_finish_delete(result, message)
+	return _feedback.text
+
+
+func journey_quit_label() -> String:
+	if _in_dungeon() and EmberMapTransition.has_dungeon_return(get_tree()):
+		return "Сохранить забег и закрыть игру"
+	return "Закрыть проверку" if EmberMapTransition.test_mode(_progress()) else "Сохранить и закрыть игру"
+
+
+func journey_quit() -> String:
+	_feedback.text = ""
+	_quit_game()
+	return _feedback.text
+
+
 func open_menu() -> void:
 	if is_open() or _has_open_blocker():
 		return

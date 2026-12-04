@@ -637,6 +637,10 @@ func inventory_view() -> Dictionary:
 	return inventory_view_for_member(PartyState.LEADER_ID)
 
 
+func menu_item_catalog() -> Dictionary:
+	return _items().duplicate(true)
+
+
 func inventory_view_for_member(hero_id: String) -> Dictionary:
 	if hero_id not in active_hero_ids:
 		return {}

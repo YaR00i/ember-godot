@@ -71,6 +71,7 @@ var _resume_run := {}
 var _run_cards := {}
 var _run_structure := ""
 var _checkpoint_pending := false
+var _run_controls: VBoxContainer
 var _checkpoint_warning := ""
 var _restart_confirmation: ConfirmationDialog
 var _status: Label
@@ -113,6 +114,8 @@ func _ready() -> void:
 		_resume_run.clear()
 	_install_controls()
 	_install_summary()
+	if is_instance_valid(_journey):
+		$CanvasLayer.move_child(_journey, -1)
 	_progress().chest_rewards_granted.connect(_on_chest_rewards)
 	_progress().test_autosave_requested.connect(_queue_run_checkpoint)
 	_interaction_ui.script_finished.connect(_queue_run_checkpoint)
@@ -679,9 +682,12 @@ func _install_controls() -> void:
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 22)
 	content.add_child(_status)
+	_run_controls = VBoxContainer.new()
+	_run_controls.add_theme_constant_override("separation", 8)
+	content.add_child(_run_controls)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	content.add_child(row)
+	_run_controls.add_child(row)
 	_seed_input = LineEdit.new()
 	_seed_input.text = str(run_seed)
 	_seed_input.placeholder_text = "Сид"
@@ -700,11 +706,14 @@ func _install_controls() -> void:
 	_gallery_picker.select(gallery_mode)
 	_gallery_picker.tooltip_text = "Выберите вариант и нажмите «Запустить», чтобы сравнить один и тот же сид."
 	_gallery_picker.visible = plan.rooms.any(func(room: Dictionary) -> bool: return room.pool.has_area())
-	content.add_child(_gallery_picker)
+	_run_controls.add_child(_gallery_picker)
 	var guide := Label.new()
 	guide.text = "WASD — ходить   ·   F — действие   ·   I — сумка"
 	guide.modulate = Color("#b9c9da")
-	content.add_child(guide)
+	_run_controls.add_child(guide)
+	if _test_tools_available():
+		_add_button(_run_controls, "Восстановить HP / MP отряда", _restore_test_party)
+	_run_controls.visible = not is_instance_valid(_journey)
 	_restart_confirmation = ConfirmationDialog.new()
 	_restart_confirmation.name = "DungeonRestartConfirmation"
 	_restart_confirmation.title = "Начать забег заново?"
@@ -714,6 +723,18 @@ func _install_controls() -> void:
 	_restart_confirmation.process_mode = Node.PROCESS_MODE_ALWAYS
 	$CanvasLayer.add_child(_restart_confirmation)
 	_update_status()
+
+
+func mount_journey_run_options(parent: VBoxContainer) -> void:
+	if not is_instance_valid(_run_controls):
+		return
+	_run_controls.reparent(parent, false)
+	_run_controls.show()
+	for button in _run_controls.find_children("*", "Button", true, false):
+		button.focus_mode = Control.FOCUS_ALL
+	if has_method("_mount_test_hud_setting"):
+		call("_mount_test_hud_setting", parent)
+
 
 func _add_button(parent: Control, label: String, action: Callable) -> void:
 	var button := Button.new()
@@ -733,8 +754,28 @@ func _update_status() -> void:
 		_status.text = "Все встречи пройдены · выход открыт"
 	else:
 		_status.text = "Подземелье · бои %d/%d" % [cleared_count, total]
+	if _test_tools_available():
+		_status.text += " · сид %d" % run_seed
 	if not _checkpoint_warning.is_empty():
 		_status.text += "\n" + _checkpoint_warning
+
+
+func _test_tools_available() -> bool:
+	return EmberMapTransition.has_dungeon_return(get_tree()) and EmberMapTransition.test_mode(_progress())
+
+
+func _restore_test_party() -> void:
+	if not _test_tools_available() or not _can_checkpoint():
+		return
+	var progress := _progress()
+	var units := {}
+	for id in progress.active_hero_ids:
+		var member := progress.party_member_view(id)
+		units[id] = {"hp": member.maxHp, "mp": member.maxMp}
+	progress.apply_combat_result({"units": units})
+	_update_status()
+	_status.text += "\nHP и MP восстановлены"
+
 
 func _start_entered_seed() -> void:
 	var value := _seed_input.text.strip_edges()

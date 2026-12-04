@@ -4,6 +4,7 @@ extends Node3D
 const MechanismCircuit := preload("res://scripts/ember_mechanism_circuit.gd")
 const PartyFollowers := preload("res://scripts/ember_party_followers.gd")
 const WorldItem := preload("res://scripts/ember_world_item_3d.gd")
+const JourneyMenu := preload("res://scripts/ember_airy_journey_menu.gd")
 
 @export var map_id := EmberMapTransition.DEFAULT_MAP_ID
 @export var starting_controlled_hero := ""
@@ -20,6 +21,7 @@ var _interaction_ui: EmberInteractionUi
 var _inventory_ui: EmberInventoryUi
 var _quest_journal_ui: EmberQuestJournalUi
 var _pause_ui: EmberExplorePauseMenu
+var _journey: JourneyMenu
 var _party_followers
 var _party_mode_button: Button
 var _shadow_acc := 0.0
@@ -68,6 +70,8 @@ func _prepare_world() -> void:
 		progress.progress_changed.connect(_refresh_world_items)
 		_refresh_world_items()
 	_add_party_followers(ts)
+	if "--legacy-menu" not in OS.get_cmdline_user_args():
+		_add_journey_menu()
 	if progress: progress.exploration_leader_changed.connect(_rebind_carried_world_items)
 	_restore_carried_world_items()
 	var basement_view := preload("res://scripts/ember_basement_view.gd")
@@ -280,18 +284,19 @@ func _add_inventory_ui() -> void:
 	ui.script_requested.connect(func(id: String) -> void:
 		ui.close()
 		_interaction_ui.activate_script(id))
-	ui.drop_requested.connect(_drop_inventory_item)
+	ui.drop_requested.connect(func(id: String) -> void:
+		ui.show_item_feedback(_drop_inventory_item(id)))
 
 
-func _drop_inventory_item(item_id: String) -> void:
-	if not is_instance_valid(_player): return
+func _drop_inventory_item(item_id: String) -> String:
+	if not is_instance_valid(_player):
+		return "Сейчас нельзя выбросить предмет"
 	var at := _player.global_position - _player.global_basis.z * 8.0 + Vector3.UP * 8.0
 	var query := PhysicsRayQueryParameters3D.create(at+Vector3.UP*8.0,at-Vector3.UP*128.0,1)
 	if _player.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-		_inventory_ui.show_item_feedback("Здесь нет поверхности, на которую можно положить предмет")
-		return
+		return "Здесь нет поверхности, на которую можно положить предмет"
 	var result := _progress().drop_inventory_item(item_id,map_id,at)
-	_inventory_ui.show_item_feedback("Предмет выброшен рядом" if result.ok else "Не удалось выбросить предмет")
+	return "Предмет выброшен рядом" if result.ok else "Не удалось выбросить предмет"
 
 
 func _refresh_world_items() -> void:
@@ -394,6 +399,24 @@ func _add_pause_ui() -> void:
 		ui.reset_mechanisms = _reset_mechanisms
 	$CanvasLayer.add_child(ui)
 	_pause_ui = ui
+
+
+func _add_journey_menu() -> void:
+	_journey = JourneyMenu.new()
+	_journey.name = "AiryJourney"
+	_journey.progress = _progress()
+	_journey.pause_owner = _pause_ui
+	_journey.journal = _quest_journal_ui
+	_journey.can_open = func() -> bool:
+		return is_instance_valid(_player) and not _player._ui_blocks_movement()
+	_journey.drop_item = _drop_inventory_item
+	if has_method("mount_journey_run_options"):
+		_journey.run_options = Callable(self, "mount_journey_run_options")
+	_journey.script_requested.connect(func(id: String) -> void: _interaction_ui.activate_script(id))
+	$CanvasLayer.add_child(_journey)
+	_pause_ui.attach_journey(_journey.open_page.bind(&"system"))
+	_player.journey_menu_active = true
+	JourneyMenu.Art.warm_journey_art.call_deferred()
 
 
 func _resettable_mechanisms() -> Array[Node]:

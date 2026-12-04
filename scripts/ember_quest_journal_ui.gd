@@ -9,6 +9,10 @@ var _empty: Label
 var _status_filter: OptionButton
 var _test_tools: CheckButton
 var _feedback: Label
+var _margin: MarginContainer
+var _dim: ColorRect
+var _heading: Label
+var _close_hint: Label
 const STATUS_FILTERS := ["", "available", "active", "done"]
 const STATUS_TITLES := {"available": "Доступно", "active": "В работе", "done": "Завершено"}
 
@@ -50,12 +54,26 @@ func blocks_movement() -> bool:
 	return visible
 
 
+func mount_journey(parent: Control) -> Control:
+	reparent(parent, false)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dim.hide()
+	_heading.hide()
+	_close_hint.hide()
+	for side in ["top", "bottom", "left", "right"]:
+		_margin.add_theme_constant_override("margin_" + side, 4)
+	set_process_unhandled_input(false)
+	return _status_filter
+
+
 func _build() -> void:
 	var dim := ColorRect.new()
+	_dim = dim
 	dim.color = Color(0.025, 0.022, 0.05, 0.92)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	var margin := MarginContainer.new()
+	_margin = margin
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 70)
 	margin.add_theme_constant_override("margin_top", 52)
@@ -66,11 +84,13 @@ func _build() -> void:
 	body.add_theme_constant_override("separation", 10)
 	margin.add_child(body)
 	var title := Label.new()
+	_heading = title
 	title.text = "ЖУРНАЛ ЗАДАНИЙ"
 	title.add_theme_font_size_override("font_size", 28)
 	title.modulate = Color(1.0, 0.79, 0.31)
 	body.add_child(title)
 	var hint := Label.new()
+	_close_hint = hint
 	hint.text = "Q или Esc — закрыть"
 	hint.modulate = Color(0.70, 0.70, 0.77)
 	body.add_child(hint)
