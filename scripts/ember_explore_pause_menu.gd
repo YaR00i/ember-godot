@@ -12,6 +12,7 @@ var blockers: Array[Control] = []
 var reset_mechanisms: Callable
 
 var _overlay: ColorRect
+var _shortcut: Button
 var _resume_button: Button
 var _quit_button: Button
 var _save_title: Label
@@ -30,6 +31,7 @@ var _mira_model: OptionButton
 var _test_panel: VBoxContainer
 var _test_destinations: OptionButton
 var _test_note: Label
+var _test_camera_comparison: CheckButton
 var _return_from_dungeon_button: Button
 var _restart_test_button: Button
 var _dungeon_leave_confirmation: ConfirmationDialog
@@ -337,6 +339,7 @@ func _has_open_blocker() -> bool:
 
 func _build_shortcut_button() -> void:
 	var button := Button.new()
+	_shortcut = button
 	button.name = "ExploreMenuButton"
 	button.text = "Меню · Esc"
 	button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -626,6 +629,7 @@ func _build_location_test(content: VBoxContainer) -> void:
 	add_child(_dungeon_leave_confirmation)
 	_build_dungeon_actions()
 	var compare := CheckButton.new()
+	_test_camera_comparison = compare
 	compare.text = "Камера сравнения из общего пресета"
 	compare.button_pressed = EmberFollowCamera.comparison_enabled
 	compare.toggled.connect(func(enabled: bool):
