@@ -277,12 +277,12 @@ func _win(hud: Node, mode: String) -> bool:
 	if Combat.outcome(hud.state_snapshot()) != "victory":
 		_finish_as(hud, "enemy")
 	var finish := hud.find_child("CombatResultContinue", true, false) as Button
-	if not _check(finish != null and finish.is_visible_in_tree(), "victory shows shared continue"):
+	if not _check(finish != null and not finish.is_visible_in_tree(), "a field victory requires no Continue"):
 		return false
 	finish.pressed.emit()
 	finish.pressed.emit()
 	for frame in 110:
-		if _host.battle == null and _dungeon.cleared_count == 1 and not is_instance_valid(_dungeon.gates[0]):
+		if _host.battle == null and _player.can_process() and _dungeon.cleared_count == 1 and not is_instance_valid(_dungeon.gates[0]):
 			break
 		await physics_frame
 	if not _check(_host.battle == null and _dungeon.cleared_count == 1 and not is_instance_valid(_dungeon.gates[0])

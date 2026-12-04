@@ -13,6 +13,7 @@ static func build(
 	encounter: EmberEncounterResource,
 	state: Dictionary,
 	outcome: String,
+	include_progression_preview := true,
 ) -> Dictionary:
 	if encounter == null or outcome not in ["victory", "defeat"]:
 		return {}
@@ -47,7 +48,7 @@ static func build(
 		xp_reward,
 		outcome == "victory",
 		EmberInteractionContent.item_definitions(),
-	)
+	) if include_progression_preview else {}
 	return {
 		"encounterId": encounter.encounter_id,
 		"outcome": outcome,

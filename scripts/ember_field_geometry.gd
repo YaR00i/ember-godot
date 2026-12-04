@@ -259,6 +259,29 @@ static func sample(
 		"ground": ground, "cellSize": cell_size, "levels": levels, "offsets": offsets}
 
 
+## Uses the same floor normal, seam checks and collision mask as deployment.
+static func return_support(
+	space: PhysicsDirectSpaceState3D, at: Vector3,
+	footprint: CapsuleShape3D, excluded: Array[RID], cell_size: float,
+) -> Vector3:
+	var scale := cell_size / TILE_SIZE
+	var hit := _support(space, at, at.y, excluded, scale, FLOOR_TOLERANCE)
+	if hit.is_empty():
+		return Vector3.INF
+	var ground := Vector3(at.x, hit.position.y, at.z)
+	var radius := footprint.radius * 0.7
+	for axis in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var edge := _support(space, ground + axis * radius, ground.y, excluded, scale, FLOOR_TOLERANCE)
+		if edge.is_empty() or absf(float(edge.position.y) - ground.y) > 2.5 * scale:
+			return Vector3.INF
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = footprint
+	query.collision_mask = 1
+	query.exclude = excluded
+	query.transform = Transform3D(Basis.IDENTITY, ground + Vector3.UP * (footprint.height * 0.5 + 0.45 * scale))
+	return ground if space.intersect_shape(query, 1).is_empty() else Vector3.INF
+
+
 static func _support(
 	space: PhysicsDirectSpaceState3D, point: Vector3, baseline: float, excluded: Array[RID],
 	world_scale: float, floor_tolerance: float,

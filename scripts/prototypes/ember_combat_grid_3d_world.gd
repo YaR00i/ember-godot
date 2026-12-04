@@ -901,6 +901,22 @@ func play_field_entry_wave() -> void:
 	field_entry_impact = null
 
 
+func present_field_exit(duration: float) -> void:
+	for node: Node3D in _overlay_root.get_children():
+		if node.name == "WorldCellEdges":
+			node.fade_field(duration)
+		elif node.name not in ["WorldSurfaceStates", "WorldSurfacePreview"]:
+			node.hide()
+	var surface_preview := _overlay_root.get_node_or_null("WorldSurfacePreview") as Node3D
+	if surface_preview != null:
+		surface_preview.hide()
+	_pair_context_root.hide()
+	for root: Node3D in _unit_roots.values():
+		var nameplate := root.get_node_or_null("TargetName") as Label3D
+		if nameplate != null:
+			nameplate.hide()
+
+
 func _visual_surface_identity() -> String:
 	if battlefield == null or battlefield.visual_surface == null:
 		return "none"

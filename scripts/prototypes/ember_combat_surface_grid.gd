@@ -156,6 +156,11 @@ func play_entry_wave() -> void:
 	tween.tween_callback(_set_wave_parameter.bind("wave_enabled", false))
 
 
+func fade_field(duration: float) -> void:
+	var fade := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	fade.tween_method(func(alpha: float): _set_wave_parameter("field_opacity", alpha), 1.0, 0.0, duration)
+
+
 func _set_wave_parameter(parameter: String, value: Variant) -> void:
 	material.set_shader_parameter(parameter, value)
 	if _water_grid_material != null:

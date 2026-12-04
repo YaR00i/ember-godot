@@ -185,12 +185,13 @@ static func finish(
 	# repeat, or a delayed UI signal must never grant the outcome twice.
 	_result_applied = true
 	var flag_id := encounter.flag_for_outcome(outcome).strip_edges()
-	var report := CombatResult.build(encounter, combat_state, outcome)
+	var report := CombatResult.build(encounter, combat_state, outcome, false)
 	var host: Node = _in_place_host.get_ref() if _in_place_host != null else null
 	if is_instance_valid(host): host.prepare_return(combat_state, outcome == "victory")
 	_return_rewards.clear()
+	var xp_rows: Array[Dictionary] = []
 	if progress != null:
-		progress.apply_combat_result(
+		xp_rows = progress.apply_combat_result(
 			combat_state,
 			false,
 			int(report.get("xpReward", 0)),
@@ -220,7 +221,7 @@ static func finish(
 			"name": encounter.display_name,
 			"turns": int(combat_state.get("turn", 1)),
 			"defeated": (report.get("defeatedEnemyIds", []) as Array).size(),
-			"xpRows": report.get("xpRows", []),
+			"xpRows": xp_rows,
 			"loot": _return_rewards.duplicate(true),
 		})
 	_return_action_id = encounter.action_for_outcome(outcome).strip_edges()

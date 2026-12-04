@@ -371,6 +371,11 @@ func reset_follow_height() -> void:
 	_leader_blend_duration = 0.0
 
 
+func prepare_battle_return_view() -> void:
+	reset_follow_height()
+	_process(0.0)
+
+
 func follow_new_leader(distance_in_blocks: float) -> void:
 	reset_follow_height()
 	# Long cuts avoid an unreadable flyover and give terrain streaming the new focus.

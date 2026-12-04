@@ -2,6 +2,7 @@ extends Node3D
 const FieldGeometry = preload("res://scripts/ember_field_geometry.gd")
 const MechanismGeometry = preload("res://scripts/ember_mechanism_role_geometry.gd")
 const NativeWater = preload("res://addons/ember_import/ember_native_watercourse.gd")
+const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const OBJECT_ENTRIES := &"ember_field_battle_entries"
 const MAX_WADING_DEPTH_M := 0.45
 ## Presentation host for the existing combat shell. The world keeps its floor;
@@ -71,6 +72,9 @@ var _spawn_zone_entered := false
 var _spawn_zone_flag := ""
 var _spawn_condition_met := true
 var _field_card: EmberEncounterResource
+var _pre_battle_positions := {}
+var _exit_camera: Camera3D
+var _continuous_return := false
 
 func _ready() -> void:
 	if field_corner_local:
@@ -272,6 +276,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	for unit_id in _world_actors.keys():
 		if not initial.units.has(unit_id):
 			_world_actors.erase(unit_id)
+	_pre_battle_positions.clear()
+	for id in _world_actors:
+		if initial.units[id].team == "hero":
+			_pre_battle_positions[id] = _world_actors[id].global_position
 
 	_live_deployment = deploy_from_world_positions and mechanisms.is_empty()
 	var space := get_world_3d().direct_space_state
@@ -395,6 +403,10 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 		"dryLeavesCell": _dry_leaves_cell(active_corner),
 		"continuousEntry":true,"worldActorIds":_world_actors.keys(),"labelOffsets":label_offsets,
 		"transform":Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_factor),Vector3(active_corner.x,ground-0.32*scale_factor,active_corner.z))}
+	# Explicit outcome scripts retain their authored stopping point.
+	_continuous_return = encounter.action_for_outcome("victory").is_empty() and mechanisms.is_empty()
+	if _continuous_return:
+		hud.in_place_context["continuousVictory"] = _present_field_victory
 	if not projected_passage.is_empty():
 		hud.in_place_context["passageRule"] = projected_passage
 	if not reinforcement_names.is_empty():
@@ -573,6 +585,32 @@ func _impact_ring(at: Vector3) -> void:
 	tween.tween_property(material,"albedo_color:a",0.0,0.25)
 	tween.chain().tween_callback(ring.queue_free)
 
+func _present_field_victory() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	add_child(layer)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.anchor_right = 1.0
+	center.anchor_top = 0.21
+	center.anchor_bottom = 0.39
+	layer.add_child(center)
+	var banner := Label.new()
+	banner.text = "◆   Победа   ◆"
+	Storybook.heading(banner, 42, Color("fff0d0"))
+	banner.add_theme_color_override("font_shadow_color", Color("33253e"))
+	banner.add_theme_constant_override("shadow_offset_y", 3)
+	banner.modulate.a = 0.0
+	center.add_child(banner)
+	_arena.present_field_exit(0.44)
+	var reveal := create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	reveal.tween_property(_hud, "modulate:a", 0.0, 0.26)
+	reveal.tween_property(banner, "modulate:a", 1.0, 0.19)
+	reveal.chain().tween_property(banner, "modulate:a", 0.0, 0.18).set_delay(0.22)
+	await reveal.finished
+	layer.queue_free()
+
+
 func prepare_return(combat_state: Dictionary, victory: bool) -> void:
 	_battle_won = victory
 	if victory:
@@ -597,7 +635,8 @@ func prepare_return(combat_state: Dictionary, victory: bool) -> void:
 	var unit: Dictionary = combat_state.get("units", {}).get(player.controlled_hero_id, {})
 	if unit.is_empty(): return
 	var arena := battle.get_node("Arena") as EmberCombatGrid3DWorld
-	player.global_position = arena.to_global(arena._world_position(unit.get("cell",Vector2i.ZERO),0.06)) + Vector3.UP * (0.1 * cell_size / 16.0)
+	_bindings_ready = false
+	_restore_hero_positions(world, arena, combat_state)
 	player.velocity = Vector3.ZERO
 	_item_return.clear()
 	for id in _world_items:
@@ -610,7 +649,55 @@ func prepare_return(combat_state: Dictionary, victory: bool) -> void:
 		item["worldItemPosition"]=[at.x,at.y,at.z]
 		_item_return[id]={"position":at,"carrier":carrier}
 
+
+func _restore_hero_positions(world: Node, arena: EmberCombatGrid3DWorld, state: Dictionary) -> void:
+	var leader := world.get("_player") as EmberPlayer
+	var map := world.get("_map") as EmberMapLoader
+	var footprint := (leader.get_node("Shape") as CollisionShape3D).shape as CapsuleShape3D
+	var space := get_world_3d().direct_space_state
+	var excluded: Array[RID] = [leader.get_rid()]
+	var floor_cells: Dictionary = state.get("fieldGeometry", {}).get("offsets", {})
+	var reserved := {}
+	for id in _pre_battle_positions:
+		reserved[state.units[id].cell] = true
+	for id in _pre_battle_positions:
+		var actor := _world_actors.get(id) as Node3D
+		if not is_instance_valid(actor):
+			continue
+		var cell: Vector2i = state.units[id].cell
+		var at := arena.to_global(arena._world_position(cell, 0.06))
+		var support := FieldGeometry.return_support(space, at, footprint, excluded, cell_size)
+		if not support.is_finite() or not map.physics_destination_ready(support):
+			var nearest := INF
+			var nearest_cell := cell
+			support = Vector3.INF
+			for alternative: Vector2i in floor_cells:
+				var distance := Vector2(cell - alternative).length_squared()
+				if distance >= nearest or reserved.has(alternative):
+					continue
+				var point := arena.to_global(arena._world_position(alternative, 0.06))
+				var candidate := FieldGeometry.return_support(space, point, footprint, excluded, cell_size)
+				if candidate.is_finite() and map.physics_destination_ready(candidate):
+					support = candidate
+					nearest = distance
+					nearest_cell = alternative
+			reserved[nearest_cell] = true
+		if support.is_finite():
+			actor.global_position = support + Vector3.UP * (0.1 * cell_size / 16.0)
+		else:
+			actor.global_position = map.safe_spawn_world(_pre_battle_positions[id])
+		actor.reset_physics_interpolation()
+	world.get("_party_followers").resume_from_battle_positions()
+
+
 func finish_in_place() -> void:
+	if not is_instance_valid(battle):
+		return
+	var world := get_tree().current_scene
+	var continuous := _continuous_return and _battle_won
+	var blend := continuous and is_instance_valid(_camera)
+	if blend:
+		_begin_return_camera(world)
 	for circuit: Node in _mechanism_circuits.values():
 		if is_instance_valid(circuit):
 			circuit.end_battle_projection()
@@ -618,8 +705,9 @@ func finish_in_place() -> void:
 	_entry_retry_at = Time.get_ticks_msec() + 1200
 	_bindings_ready = false
 	_arena = null
-	_release_world_visuals()
-	if is_instance_valid(battle): battle.queue_free()
+	_release_bound_visuals()
+	battle.hide()
+	battle.queue_free()
 	battle = null
 	for id in _world_items:
 		var entry: Dictionary=_world_items[id]
@@ -629,23 +717,93 @@ func finish_in_place() -> void:
 		var returned: Dictionary=_item_return.get(id,{"position":entry.position,"carrier":entry.carrier})
 		body.resume_after_combat(returned.position,_world_actors.get(returned.carrier) as Node3D)
 	_world_items.clear();_item_return.clear()
+	if is_instance_valid(world):
+		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
+	# The run owner records the completed encounter and checkpoints before the
+	# camera or reward presentation can be skipped, interrupted or closed.
+	if continuous:
+		battle_returned.emit(_battle_won)
+	if is_instance_valid(_exit_camera):
+		var player := world.get("_player") as EmberPlayer
+		await _blend_return_camera(player.global_position + Vector3.UP * 0.75 * cell_size)
+	_release_world_visuals()
 	if is_instance_valid(_camera):
 		_camera.make_current()
 		_bind_authored_terrain_camera(_camera)
-	var world := get_tree().current_scene
-	if is_instance_valid(world):
-		preload("res://scripts/ember_surface_cover.gd").set_fire_battle_area(world.get("_map"), Rect2())
-	if world.has_method("_resume_combat_return_action"): world._resume_combat_return_action()
-	battle_returned.emit(_battle_won)
+	if is_instance_valid(world) and world.has_method("_resume_combat_return_action"):
+		if continuous:
+			world._resume_combat_return_action(victory_receipt)
+		else:
+			world._resume_combat_return_action()
+	if not continuous:
+		battle_returned.emit(_battle_won)
 
 
-func _release_world_visuals() -> void:
+func _begin_return_camera(world: Node) -> void:
+	var source := get_viewport().get_camera_3d()
+	if source == null or source == _camera:
+		return
+	var pose := source.global_transform
+	var player := world.get("_player") as EmberPlayer
+	_exit_camera = Camera3D.new()
+	_exit_camera.name = "BattleExitCamera"
+	_exit_camera.projection = source.projection
+	_exit_camera.keep_aspect = source.keep_aspect
+	_exit_camera.fov = source.fov
+	_exit_camera.size = source.size
+	_exit_camera.near = source.near
+	_exit_camera.far = source.far
+	_exit_camera.cull_mask = source.cull_mask | _camera.cull_mask
+	add_child(_exit_camera)
+	_exit_camera.global_transform = pose
+	_exit_camera.make_current()
+	_bind_authored_terrain_camera(_exit_camera)
+	if is_instance_valid(player.camera_rig):
+		player.camera_rig.prepare_battle_return_view()
+
+
+func _blend_return_camera(focus: Vector3) -> void:
+	var pose := _exit_camera.global_transform
+	var from_fov := _exit_camera.fov
+	var from_size := _exit_camera.size
+	var to_fov := _camera.fov
+	var to_size := _camera.size
+	var depth := maxf((_camera.global_position - focus).dot(_camera.global_basis.z.normalized()), _camera.near)
+	var view_size := get_viewport().get_visible_rect().size
+	var aspect := view_size.x / maxf(1.0, view_size.y)
+	var span_factor := 1.0
+	if _exit_camera.keep_aspect != _camera.keep_aspect:
+		span_factor = aspect if _exit_camera.keep_aspect == Camera3D.KEEP_WIDTH else 1.0 / aspect
+	# Match the span at the hero before switching lens types. The inactive
+	# fov/size property of the destination camera is unrelated to its framing.
+	if _camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		to_size *= span_factor
+		to_fov = rad_to_deg(2.0 * atan(to_size / (2.0 * depth)))
+	else:
+		to_size = 2.0 * depth * tan(deg_to_rad(to_fov * 0.5)) * span_factor
+		to_fov = rad_to_deg(2.0 * atan(to_size / (2.0 * depth)))
+	var blend := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	blend.tween_method(func(weight: float):
+		_exit_camera.global_transform = pose.interpolate_with(_camera.global_transform, weight)
+		_exit_camera.fov = lerpf(from_fov, to_fov, weight)
+		_exit_camera.size = lerpf(from_size, to_size, weight)
+	, 0.0, 1.0, 0.55)
+	await blend.finished
+	_exit_camera.queue_free()
+	_exit_camera = null
+
+
+func _release_bound_visuals() -> void:
 	if is_instance_valid(_hud):
 		_hud.release_world_presentation()
 		for visual in _hud.in_place_context.get("actorVisuals", {}).values():
 			if is_instance_valid(visual):
 				visual.leave_combat_pose()
 		_hud.in_place_context.erase("actorVisuals")
+
+
+func _release_world_visuals() -> void:
+	_release_bound_visuals()
 	for entry in _held:
 		if not is_instance_valid(entry.node): continue
 		entry.node.process_mode = entry.mode

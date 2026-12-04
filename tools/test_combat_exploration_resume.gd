@@ -81,10 +81,8 @@ func _retry_and_restart(hud: Node, _seed: int) -> bool:
 	await _wait_for_combat_show(hud)
 	if not _check(Combat.outcome(hud.state_snapshot()) == "victory", "the staff command wins the encounter"):
 		return false
-	var finish := hud.find_child("CombatResultContinue", true, false) as Button
-	finish.pressed.emit()
 	for frame in 120:
-		if _host.battle == null and not _progress.combat_party_locked:
+		if _host.battle == null and _player.can_process():
 			break
 		await physics_frame
 	if not _check(_host.battle == null and _dungeon.cleared_count == 1, "victory progresses the actual dungeon"):

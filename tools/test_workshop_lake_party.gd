@@ -523,14 +523,10 @@ func test_lake_beaver() -> void:
 	hud._current_preview = hit
 	hud._confirm_action()
 	var proceed := hud.find_child("CombatResultContinue", true, false) as Button
-	for frame in 240:
-		if proceed != null and proceed.is_visible_in_tree() and not proceed.disabled: break
-		await physics_frame
 	if not check(Combat.outcome(hud.state_snapshot()) == "victory" and proceed != null
-		and proceed.is_visible_in_tree() and not proceed.disabled, "beaver victory did not offer Continue"): return
+		and not proceed.is_visible_in_tree(), "beaver victory should return without an obligatory Continue"): return
 	var lake := current_scene
 	var party := state.active_hero_ids.duplicate()
-	proceed.pressed.emit()
 	for frame in 240:
 		if host.battle == null and followers.can_process() and not state.combat_party_locked: break
 		await physics_frame

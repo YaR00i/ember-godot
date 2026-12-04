@@ -12,6 +12,7 @@ uniform bool cell_outline = false;
 uniform bool wave_enabled = false;
 uniform vec2 wave_origin;
 uniform float wave_radius = -1.2;
+uniform float field_opacity : hint_range(0.0, 1.0) = 1.0;
 varying vec2 arena_xz;
 
 #ifdef EMBER_GRID_OPAQUE_DEPTH
@@ -88,5 +89,5 @@ void fragment() {
 	if (gap > 0.014) { discard; }
 #endif
 	ALBEDO = pigment / alpha;
-	ALPHA = alpha;
+	ALPHA = alpha * field_opacity;
 }

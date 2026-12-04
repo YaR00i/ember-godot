@@ -198,10 +198,8 @@ func _run() -> void:
 		var expected_hp: int = hud._state.units.mira.hp
 		var expected_mp: int = hud._state.units.mira.mp
 		hud._refresh()
-		var result := hud.find_child("CombatResultContinue", true, false) as Button
-		result.pressed.emit()
 		for frame in range(240):
-			if host.battle == null and dungeon.cleared_count == phase + 1 and not is_instance_valid(dungeon.gates[index]):
+			if host.battle == null and dungeon._player.can_process() and dungeon.cleared_count == phase + 1 and not is_instance_valid(dungeon.gates[index]):
 				break
 			await physics_frame
 		var mira := progress.party_member_view("mira")
@@ -1199,9 +1197,8 @@ func _run_alternate_battles(dungeon: Node, branch: int, check_retry := false) ->
 			if unit.team == "enemy":
 				unit.hp = 0
 		hud._refresh()
-		hud.find_child("CombatResultContinue", true, false).pressed.emit()
 		for frame in range(240):
-			if host.battle == null and dungeon.cleared_count == phase + 1 and not is_instance_valid(dungeon.gates[index]):
+			if host.battle == null and dungeon._player.can_process() and dungeon.cleared_count == phase + 1 and not is_instance_valid(dungeon.gates[index]):
 				break
 			await physics_frame
 		if not _check(host.battle == null and dungeon.cleared_count == phase + 1,

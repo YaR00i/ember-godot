@@ -275,6 +275,7 @@ static func apply_combat_result(
 	items: Dictionary = {},
 	xp_reward: int = 0,
 	victory: bool = false,
+	result_rows: Variant = null,
 ) -> Dictionary:
 	var result: Dictionary = normalize(raw_party, items).get("party", {})
 	var units: Dictionary = combat_state.get("units", {})
@@ -290,8 +291,12 @@ static func apply_combat_result(
 		member["mp"] = clampi(int(unit.get("mp", member.get("mp", 0))), 0, int(derived.get("maxMp", 0)))
 		result[hero_id] = member
 		fallen_heroes[hero_id] = returned_hp <= 0
-	if xp_reward > 0:
-		result = (grant_equal_xp(result, xp_reward, items, combat_hero_ids(combat_state)).get("party", {}) as Dictionary)
+	if xp_reward > 0 or result_rows is Array:
+		var progression := grant_equal_xp(result, xp_reward, items, combat_hero_ids(combat_state))
+		if xp_reward > 0:
+			result = progression.party
+		if result_rows is Array:
+			result_rows.assign(progression.rows)
 	if victory:
 		for hero_id in HERO_IDS:
 			if not bool(fallen_heroes.get(hero_id, false)):
@@ -299,6 +304,9 @@ static func apply_combat_result(
 			var member: Dictionary = result.get(hero_id, {})
 			member["hp"] = 1
 			result[hero_id] = member
+	if result_rows is Array:
+		for row: Dictionary in result_rows:
+			row["hpAfter"] = int(result[row.heroId].hp)
 	return result
 
 

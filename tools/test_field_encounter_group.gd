@@ -158,7 +158,9 @@ func _case(scene: PackedScene, ids: PackedStringArray, mode: String, second: boo
 	var finish := hud.find_child("CombatResultContinue", true, false) as Button
 	finish.pressed.emit()
 	finish.pressed.emit()
-	for tick in 20:
+	for tick in 140:
+		if _host.battle == null and _player.can_process():
+			break
 		await physics_frame
 	return _check(_host.battle == null and int(_progress.party_member_view(KAI).xp) == xp + card.victory_xp
 		and members.all(func(actor: CharacterBody3D) -> bool: return not actor.visible),

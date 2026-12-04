@@ -702,6 +702,14 @@ func reset_to_leader() -> void:
 		occupied.append(target)
 
 
+func resume_from_battle_positions() -> void:
+	if is_instance_valid(leader):
+		_seed_trail()
+		# A wide battlefield can leave a companion farther away than the usual
+		# formation. Give it time to walk back before applying catch-up.
+		_settle_after_switch = maxf(_settle_after_switch, 3.0)
+
+
 func _seed_trail() -> void:
 	_clear_rest()
 	_formation_forward = _last_forward

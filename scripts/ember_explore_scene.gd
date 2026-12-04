@@ -4,6 +4,7 @@ extends Node3D
 const MechanismCircuit := preload("res://scripts/ember_mechanism_circuit.gd")
 const PartyFollowers := preload("res://scripts/ember_party_followers.gd")
 const WorldItem := preload("res://scripts/ember_world_item_3d.gd")
+const VictoryReceiptUI := preload("res://scripts/ember_victory_receipt_ui.gd")
 const JourneyMenu := preload("res://scripts/ember_airy_journey_menu.gd")
 
 @export var map_id := EmberMapTransition.DEFAULT_MAP_ID
@@ -30,6 +31,7 @@ var _arrival_guard_region := ""
 var _world_item_records: Dictionary = {}
 var _world_item_placements: Dictionary = {}
 var _reloading_mechanisms := false
+var _victory_receipt_ui: VictoryReceiptUI
 
 
 func _ready() -> void:
@@ -267,13 +269,27 @@ func _add_interaction_ui() -> void:
 	_interaction_ui = ui
 
 
-func _resume_combat_return_action() -> void:
+func _resume_combat_return_action(receipt := {}) -> void:
 	var action_id := EmberCombatTransition.consume_return_action()
 	var loot := EmberCombatTransition.consume_return_rewards()
-	if not loot.is_empty():
+	if not receipt.is_empty():
+		if not is_instance_valid(_victory_receipt_ui):
+			_victory_receipt_ui = VictoryReceiptUI.new()
+			_victory_receipt_ui.name = "VictoryReceipt"
+			_victory_receipt_ui.blocked = _victory_receipt_blocked
+			$CanvasLayer.add_child(_victory_receipt_ui)
+		_victory_receipt_ui.present(receipt)
+	elif not loot.is_empty():
 		_player.quest_tracker_ui.show_combat_rewards(loot)
 	if not action_id.is_empty():
 		_interaction_ui.call_deferred("activate_script", action_id, true)
+
+
+func _victory_receipt_blocked() -> bool:
+	return (
+		get_tree().paused or _inventory_ui.is_open() or _pause_ui.is_open()
+		or _quest_journal_ui.is_open() or _interaction_ui.is_open()
+	)
 
 
 func _add_inventory_ui() -> void:

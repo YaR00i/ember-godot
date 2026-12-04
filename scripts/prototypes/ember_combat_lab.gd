@@ -3004,6 +3004,11 @@ func _refresh_result_overlay() -> void:
 	if _result_overlay == null:
 		return
 	var outcome := Combat.outcome(_state)
+	if outcome == "victory" and not _action_presenting() and _continuous_victory().is_valid():
+		_result_overlay.hide()
+		if not _transition_in_progress:
+			_return_from_encounter()
+		return
 	_result_overlay.visible = outcome != "active" and not _action_presenting()
 	if not _result_overlay.visible:
 		_defeat_load_open = false
@@ -3074,6 +3079,12 @@ func _refresh_result_overlay() -> void:
 		_result_continue.grab_focus()
 	elif _result_retry.visible and not _transition_in_progress:
 		_result_retry.grab_focus()
+
+
+func _continuous_victory() -> Callable:
+	if _authored_encounter == null or _library_test:
+		return Callable()
+	return in_place_context.get("continuousVictory", Callable())
 
 func _refresh_log() -> void:
 	var log: Array = _state.get("log", [])
@@ -3681,12 +3692,16 @@ func _return_from_encounter() -> void:
 	if _authored_encounter == null or _transition_in_progress:
 		return
 	var outcome := Combat.outcome(_state)
-	if outcome != "victory":
+	if outcome != "victory" or _action_presenting():
 		return
 	get_tree().paused = false
 	_transition_in_progress = true
 	_set_result_buttons_disabled(true)
-	await _fade_out()
+	var present := _continuous_victory()
+	if present.is_valid():
+		await present.call()
+	else:
+		await _fade_out()
 	var progress := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
 	var error := EmberCombatTransition.finish(get_tree(), outcome, progress, _state)
 	if error != OK:
@@ -3694,7 +3709,13 @@ func _return_from_encounter() -> void:
 		_outcome_label.text = "Не удалось вернуться в исходную локацию"
 		_result_body.text = "Возврат не выполнен (код %d). Результат не будет выдан повторно; проверьте исходную сцену." % error
 		_set_result_buttons_disabled(false)
-		_fade_in()
+		if present.is_valid():
+			in_place_context.erase("continuousVictory")
+			modulate.a = 1.0
+			_refresh_result_overlay()
+			_result_body.text = "Возврат не выполнен (код %d)." % error
+		else:
+			_fade_in()
 
 
 func _retry_encounter() -> void:
@@ -4037,6 +4058,9 @@ func _select_mode_metadata(value: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _transition_in_progress and _continuous_victory().is_valid():
+		get_viewport().set_input_as_handled()
+		return
 	if not _action_presenting():
 		return
 	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.keycode == KEY_ESCAPE):

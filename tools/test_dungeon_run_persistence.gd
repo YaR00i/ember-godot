@@ -325,10 +325,9 @@ func _win_live(dungeon: Node, slot: int) -> bool:
 			unit.hp = 0
 	hud._refresh()
 	var before: int = dungeon.cleared_count
-	hud.find_child("CombatResultContinue", true, false).pressed.emit()
 	for frame in range(240):
 		await physics_frame
-		if dungeon.cleared_count == before + 1:
+		if dungeon.cleared_count == before + 1 and dungeon._player.can_process():
 			await process_frame
 			return true
 	return _check(false, "victory did not apply room and reward transaction")

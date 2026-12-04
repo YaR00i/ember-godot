@@ -928,7 +928,8 @@ func apply_combat_result(
 	autosave := true,
 	xp_reward := 0,
 	victory := false,
-) -> void:
+) -> Array[Dictionary]:
+	var result_rows: Array[Dictionary] = []
 	_sync_party_from_compatibility()
 	party = PartyState.apply_combat_result(
 		party,
@@ -936,6 +937,7 @@ func apply_combat_result(
 		_items(),
 		maxi(0, int(xp_reward)),
 		victory,
+		result_rows if victory else null,
 	)
 	if combat_state.has("inventory"):
 		inventory = EmberEconomy.compact_counts(combat_state.get("inventory", {}))
@@ -959,6 +961,7 @@ func apply_combat_result(
 	progress_changed.emit()
 	if autosave:
 		save_autosave()
+	return result_rows
 
 
 func save_slot(slot := active_slot) -> bool:
