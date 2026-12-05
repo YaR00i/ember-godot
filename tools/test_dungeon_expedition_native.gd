@@ -464,6 +464,12 @@ func _finish_expedition(dungeon: Dungeon) -> bool:
 	var result := _check(current_scene.map_id == EmberMapTransition.DEFAULT_MAP_ID and not _progress.read_dungeon_run().present
 		and FileAccess.get_sha256(_progress.autosave_path()) == _story_hash, "completed slot archived and story remains byte-identical")
 	if result:
+		var island_map := current_scene.get_node("Map") as EmberMapLoader
+		var sun := island_map.world_sun_node()
+		if not _check(sun != null and sun.is_visible_in_tree() and sun.light_energy > 0.0
+			and get_nodes_in_group("ember_dungeon_local_light").is_empty(), "island restores outdoor lighting after leaving the dungeon"):
+			return false
+		await _capture("island-return-light")
 		print("EXPEDITION PLAYTHROUGH PASS ", ProjectSettings.globalize_path(_directory))
 	return result
 

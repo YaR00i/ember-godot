@@ -5,6 +5,10 @@ var _ticks: Array[int] = []
 var _tick_started := 0
 var _collect := false
 var _native_art := true
+var _art_seed := 4
+var _art_views := false
+var _art_control := false
+var _art_surfaces := false
 
 
 func _run() -> void:
@@ -19,19 +23,29 @@ func _run() -> void:
 	create_timer(300.0, true).timeout.connect(func(): _check(false, "dungeon art probe timeout"))
 	_progress = root.get_node("EmberExploreProgress") as EmberExploreState
 	_native_art = "--dungeon-graybox" not in OS.get_cmdline_user_args()
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--art-seed="):
+			_art_seed = int(argument.trim_prefix("--art-seed="))
+		elif argument == "--art-views":
+			_art_views = true
+		elif argument == "--art-control":
+			_art_views = true
+			_art_control = true
+		elif argument == "--art-surfaces":
+			_art_surfaces = true
 	if "--art-puzzle" in OS.get_cmdline_user_args():
 		if await _puzzle():
 			quit()
 		return
 	Dungeon.next_gallery_mode = Dungeon.GalleryMode.WET
-	if not await _open_expedition(4):
+	if not await _open_expedition(_art_seed):
 		return
 	_progress.set_active_hero_ids(Party.STARTING_HERO_IDS, false)
 	var dungeon := current_scene as Dungeon
 	for floor_number in range(1, 4):
-		if not await _capture_floor(dungeon):
+		if (not _art_surfaces or floor_number == 2) and not await _capture_floor(dungeon):
 			return
-		if floor_number == 3:
+		if floor_number == 3 or _art_control or (_art_surfaces and floor_number == 2):
 			break
 		var before := _progress.capture_save().party as Dictionary
 		for slot: int in dungeon.plan.required:
@@ -100,17 +114,30 @@ func _capture_floor(dungeon: Dungeon) -> bool:
 	var host := dungeon.hosts[dungeon._fight_slots.find(slot)]
 	var room: Dictionary = dungeon.plan.rooms[slot]
 	var bounds: Rect2i = room.bounds
+	var staged_enemies: Array[Node] = []
+	if _art_views:
+		for enemy in get_nodes_in_group("ember_field_enemies"):
+			if enemy.is_physics_processing():
+				enemy.set_physics_process(false)
+				staged_enemies.append(enemy)
+	if _art_views and not await _corridor_view(dungeon, prefix, slot):
+		return false
 	var point := dungeon._point(Vector2i(room.center.x, bounds.end.y - 2))
 	_place_island_player(dungeon._player, point)
 	dungeon._party_followers.reset_to_leader()
 	for frame in range(12):
 		await physics_frame
 	await _capture(prefix + "-room")
+	if _art_views and not await _angle_photos(dungeon, prefix):
+		return false
+	for enemy in staged_enemies:
+		if is_instance_valid(enemy):
+			enemy.set_physics_process(true)
 	if host.battle == null and not _progress.combat_party_locked:
 		_place_for_field_contact(dungeon, host)
 	if not await _attach(host):
 		return false
-	if not _check(dungeon.floor_number != 2 or not host.wet_surface_path.is_empty(), "paired gallery uses actual shared water cells"):
+	if not _check(dungeon.floor_number != 2 or _art_seed != 4 or not host.wet_surface_path.is_empty(), "paired gallery uses actual shared water cells"):
 		return false
 	await _sample(prefix + "-battle", 160)
 	await _capture(prefix + "-battle")
@@ -122,7 +149,9 @@ func _capture_floor(dungeon: Dungeon) -> bool:
 	await _capture(prefix + "-targeting")
 	for frame in range(8):
 		await process_frame
-	if dungeon.floor_number == 2 and not await _cast_gallery_action(prefix):
+	if dungeon.floor_number == 2 and _art_seed == 4 and not await _cast_gallery_action(prefix):
+		return false
+	if dungeon.floor_number == 2 and _art_surfaces and not await _surface_photo(prefix):
 		return false
 	# Finish staging through normal presentation, without replaying the whole fight.
 	for unit: Dictionary in _hud._state.units.values():
@@ -134,6 +163,147 @@ func _capture_floor(dungeon: Dungeon) -> bool:
 			break
 		await physics_frame
 	return _check(host.battle == null and not _progress.combat_party_locked, "leave visual staging battle")
+
+
+func _corridor_view(dungeon: Dungeon, prefix: String, slot: int) -> bool:
+	var player := dungeon._player
+	for passage: Dictionary in dungeon.plan.passages:
+		if passage.edge.y != slot:
+			continue
+		var axis: Vector2i = passage.axis
+		var direction := Vector3(axis.x, 0, axis.y)
+		var start := dungeon._point(passage.door - axis * 2)
+		if not dungeon.plan.floor.has(passage.door - axis * 2):
+			continue
+		_place_island_player(player, start)
+		dungeon._party_followers.reset_to_leader()
+		await _key(KEY_7)
+		player.camera_rig._close_test_yaw = atan2(-direction.x, -direction.z)
+		for frame in range(32):
+			await physics_frame
+		if not _check(await _walk_to(player, start + direction, 100), "walk one metre in the actual corridor with the rear camera"):
+			return false
+		await _capture(prefix + "-corridor")
+		await _key(KEY_5)
+		return true
+	return _check(false, "generated battle chamber has an approach corridor")
+
+
+func _angle_photos(dungeon: Dungeon, prefix: String) -> bool:
+	var rig := dungeon._player.camera_rig
+	var enclosure := dungeon.get_node_or_null("Map/Props/DungeonDressing/Enclosure")
+	await _key(KEY_6)
+	for frame in range(32):
+		await physics_frame
+	if not _check(rig.current_camera_view() == EmberFollowCamera.View.ISO, "ordinary key switches to ISO"):
+		return false
+	if enclosure != null and not _check(enclosure._cutaway and enclosure._ceilings[0].cast_shadow ==
+			GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
+			"high view retains hidden architecture as shadow casters"):
+		return false
+	await _sample(prefix + "-iso", 100)
+	await _capture(prefix + "-iso")
+	var lamps := get_nodes_in_group("ember_dungeon_local_light")
+	if enclosure != null:
+		var environment: Environment = dungeon.get_node("Lighting/WorldEnvironment").environment
+		if not _check(not dungeon.get_node("Lighting/Sun").visible and environment.sky == null
+			and environment.background_color == Color.BLACK and not lamps.is_empty()
+			and lamps.all(func(lamp: OmniLight3D) -> bool: return lamp.shadow_enabled), "interior uses local shadow lights and a black environment"):
+			return false
+		var nearest := 0
+		for lamp: OmniLight3D in lamps:
+			nearest += int(lamp.global_position.distance_to(rig.view_camera().global_position) < 29.0)
+			lamp.shadow_enabled = false
+		print("DUNGEON_ART_LIGHTS ", JSON.stringify({"floor": dungeon.floor_number, "total": lamps.size(), "withinShadowDistance": nearest}))
+		await _sample(prefix + "-iso-no-shadows", 100)
+		if dungeon.floor_number == 1 and _art_seed == 4:
+			await _capture(prefix + "-no-shadows")
+		for lamp: OmniLight3D in lamps:
+			lamp.shadow_enabled = true
+			lamp.hide()
+		if dungeon.floor_number == 1 and _art_seed == 4:
+			await _capture(prefix + "-lights-off")
+			if not _check(_dark_section_samples() >= 28, "the native high-camera frame contains the black rock section"):
+				return false
+		for lamp: OmniLight3D in lamps:
+			lamp.show()
+		if _art_control:
+			var wall_shell := enclosure.get_node("Walls") as Node3D
+			wall_shell.hide()
+			for ceiling: MeshInstance3D in enclosure._ceilings:
+				ceiling.hide()
+			await _sample(prefix + "-iso-shell-off", 100)
+			wall_shell.show()
+			for ceiling: MeshInstance3D in enclosure._ceilings:
+				ceiling.show()
+	await _key(KEY_7)
+	rig._close_test_yaw = 0.0
+	for frame in range(32):
+		await physics_frame
+	if not _check(rig.current_camera_view() == EmberFollowCamera.View.REAR and (enclosure == null
+		or (not enclosure._cutaway and enclosure._ceilings[0].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON)),
+		"rear camera renders the intact ceiling (view=%s, combat=%s, y=%.2f)" % [
+			rig.current_camera_view(), _progress.combat_party_locked, rig.view_camera().global_position.y]):
+		return false
+	await _sample(prefix + "-rear", 100)
+	await _capture(prefix + "-rear")
+	await _key(KEY_8)
+	for frame in range(30):
+		await physics_frame
+	if not _check(rig.current_camera_view() == EmberFollowCamera.View.SIDE, "ordinary key switches to side camera"):
+		return false
+	await _key(KEY_5)
+	for frame in range(32):
+		await physics_frame
+	return _check(rig.current_camera_view() == EmberFollowCamera.View.AUTO, "return to default exploration camera")
+
+
+func _dark_section_samples() -> int:
+	var frame := root.get_texture().get_image()
+	var count := 0
+	for y in range(160, frame.get_height() - 150, 100):
+		for x in [20, 85, 140, frame.get_width() - 20, frame.get_width() - 85, frame.get_width() - 140]:
+			if frame.get_pixel(x, y).get_luminance() < 0.02:
+				count += 1
+	return count
+
+
+func _surface_photo(prefix: String) -> bool:
+	# Stage four adjacent dry cells for a readability photo, then restore the live state.
+	var state: Dictionary = _hud.state_snapshot()
+	var changes := {}
+	var sample_tags := ["wet", "frozen", "oil", "burning_oil"]
+	var offsets := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.DOWN, Vector2i(1, 1)]
+	var best := -INF
+	for y in range(1, int(state.grid.height) - 2):
+		for x in range(1, int(state.grid.width) - 2):
+			var patch := {}
+			for index in offsets.size():
+				var cell: Vector2i = Vector2i(x, y) + offsets[index]
+				var definition := Terrain.cell_definition(state, cell)
+				if definition.get("blocked", false) or not definition.get("tags", []).is_empty():
+					break
+				patch[Terrain.cell_key(cell)] = {"tags": [sample_tags[index]], "group": "art_sample"}
+			var screen: Vector2 = _world.screen_position_for_cell(Vector2i(x, y))
+			var score: float = screen.y - absf(screen.x - root.size.x * 0.48) * 0.35
+			if patch.size() == offsets.size() and score > best:
+				best = score
+				changes = patch
+	if not _check(not changes.is_empty(), "gallery has four clear sample cells for surface readability"):
+		return false
+	var current: Dictionary = _hud._state
+	_hud._state = Terrain.apply_cell_changes(current, changes)
+	_hud._refresh()
+	for frame in range(12):
+		await physics_frame
+	var overlay := _world.find_child("WorldSurfaceStates", true, false) as MeshInstance3D
+	if not _check(overlay != null and overlay.mesh.get_surface_count() >= 4, "all four native surface materials rendered"):
+		return false
+	await _capture(prefix + "-surface-materials")
+	_hud._state = current
+	_hud._refresh()
+	print("DUNGEON ART SURFACES PASS water, ice, oil and fire")
+	return true
 
 
 func _photo_room(dungeon: Dungeon) -> int:
