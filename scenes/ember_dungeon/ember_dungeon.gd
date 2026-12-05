@@ -2,6 +2,7 @@ extends "res://scripts/ember_explore_scene.gd"
 
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
+const Dressing := preload("res://scenes/ember_dungeon/dungeon_dressing.gd")
 const Expedition := preload("res://scenes/ember_dungeon/dungeon_expedition_rules.gd")
 const FieldLayout := preload("res://scenes/ember_dungeon/dungeon_field_layout.gd")
 const FieldEncounter := preload("res://scripts/ember_field_encounter.gd")
@@ -114,6 +115,7 @@ var _seed_input: LineEdit
 var _gallery_picker: OptionButton
 var _floor_material: StandardMaterial3D
 var _wall_material: StandardMaterial3D
+var _dressing: Dressing
 var _gate_material: StandardMaterial3D
 var _mark_material: StandardMaterial3D
 var _restarting := false
@@ -144,8 +146,18 @@ func _enter_tree() -> void:
 	_gate_material = _material(Color("#bc7761"))
 	_mark_material = _material(Color("#3b8d8e"))
 	var started := Time.get_ticks_usec()
+	if expedition and "--dungeon-graybox" not in OS.get_cmdline_user_args():
+		_dressing = Dressing.new(floor_number, floor_count)
+		_floor_material = _dressing.floor_material
+		_wall_material = _dressing.wall_material
+		_gate_material = _dressing.gate_material
+		_mark_material = _dressing.inlay_material
+		_dressing.light($Lighting/WorldEnvironment, $Lighting/Sun)
 	_build_floor_and_walls()
 	_install_rooms()
+	if _dressing != null:
+		_dressing.build($Map/Props, $Map/Geometry/Walls, plan, run_seed, floor_number)
+		_dressing.stations($Map/Props)
 	floor_timing["sceneBuildUs"] = Time.get_ticks_usec() - started
 	if not _resume_run.is_empty():
 		_restore_run_route()
@@ -702,6 +714,8 @@ func _install_rooms() -> void:
 			_install_card_cover(host, encounter)
 		if room.pool.has_area():
 			_install_gallery(host, encounter.battlefield, room, _room_labels[slot])
+		if _dressing != null:
+			_dressing.cover(host)
 		host.battle_seed = int(_run_cards[str(slot)].battleSeed) if expedition else 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
 		host.restart_battle_session = _restart_after_defeat
 		host.dungeon_test_context = _battle_test_context.bind(index)
@@ -761,15 +775,17 @@ func _install_room_markers(props: Node3D, rooms: Array[Dictionary]) -> void:
 			title = _gallery_title(title, room_is_wet(rooms[index]))
 		if expedition and rooms[index].role == "hard":
 			title += "\nНеобязательный бой · сундук"
-		_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
+		if _dressing == null:
+			_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
 		var room_label := _add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
 		room_label.add_to_group("ember_battle_redundant_labels")
-		var light := OmniLight3D.new()
-		light.position = _point(center + Vector2i(1, -3), 2.4)
-		light.light_color = color.lightened(0.54)
-		light.light_energy = 0.5
-		light.omni_range = 7.0
-		props.add_child(light)
+		if _dressing == null:
+			var light := OmniLight3D.new()
+			light.position = _point(center + Vector2i(1, -3), 2.4)
+			light.light_color = color.lightened(0.54)
+			light.light_energy = 0.5
+			light.omni_range = 7.0
+			props.add_child(light)
 
 
 func _install_run_exit(props: Node3D, exit_cell: Vector2i) -> void:
@@ -785,6 +801,8 @@ func _install_run_exit(props: Node3D, exit_cell: Vector2i) -> void:
 	_run_exit.show_summary = _open_run_summary
 	props.add_child(_run_exit)
 	_exit_marker = _add_box_mesh(props, _point(exit_cell, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
+	if _dressing != null:
+		_dressing.ring(_exit_marker, 1.48)
 	_exit_label = _add_label(props, _point(exit_cell, 1.5), "Выход закрыт", Color("#b9c9da"))
 
 
@@ -879,7 +897,9 @@ func _install_expedition_rest(props: Node3D, rooms: Array[Dictionary]) -> void:
 	_rest_point.unlocked = true
 	_rest_point.show_summary = _open_expedition_rest
 	props.add_child(_rest_point)
-	_add_box_mesh(props, _point(rest_at, 0.02), Vector3(1.1, 0.04, 1.1), _mark_material)
+	var marker := _add_box_mesh(props, _point(rest_at, 0.02), Vector3(1.1, 0.04, 1.1), _mark_material)
+	if _dressing != null:
+		_dressing.ring(marker, 0.69)
 
 
 func _open_expedition_rest() -> void:
@@ -1088,7 +1108,7 @@ func _install_gallery(host: FieldEncounter, source: EmberBattlefieldResource, ro
 	plane.size = Vector2(pool.size) * host.cell_size
 	var water := _material(Color("#29768e"))
 	water.roughness = 0.26
-	plane.material = water
+	plane.material = _dressing.water_material() if _dressing != null else water
 	surface.name = "GalleryPool"
 	surface.mesh = plane
 	var exact := Vector2(pool.position) + Vector2(pool.size) / 2.0
@@ -1307,8 +1327,11 @@ func _update_status() -> void:
 			floor_number, floor_count, title, _discovered_rooms.size(), count, plan.required.size()]
 		if is_instance_valid(_storybook_hud):
 			var exit_detail := " · спуск открыт" if floor_number < floor_count else " · выход открыт"
+			var place := title
+			if _dressing != null and _current_room == 0:
+				place = _dressing.profile.title
 			_storybook_hud.set_location_detail("Этаж %d/%d · %s · комнат %d%s" % [
-				floor_number, floor_count, title, _discovered_rooms.size(), exit_detail if _exit_ready() else ""])
+				floor_number, floor_count, place, _discovered_rooms.size(), exit_detail if _exit_ready() else ""])
 			if not _checkpoint_warning.is_empty():
 				_storybook_hud.notice(_checkpoint_warning)
 		return

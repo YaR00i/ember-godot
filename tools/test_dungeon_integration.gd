@@ -1269,9 +1269,9 @@ func _gallery_index(dungeon: Node) -> int:
 func _gallery_is_wet(dungeon: Node, index: int) -> bool:
 	return dungeon.room_is_wet(dungeon.plan.rooms[dungeon._fight_slots[index]])
 
-func _check_cache(dungeon: Node, player: EmberPlayer, progress: EmberExploreState) -> bool:
+func _check_cache(dungeon: Node, player: EmberPlayer, progress: EmberExploreState, cache_path := NodePath("Map/Props/PressureCache")) -> bool:
 	var tea_count := int(progress.inventory.get("qingxin_tea", 0))
-	var cache: Node3D = dungeon.get_node("Map/Props/PressureCache")
+	var cache: Node3D = dungeon.get_node(cache_path)
 	var chest := cache.get_node("RunChest") as EmberRegion
 	var plate := cache.get_node("WeightPlate") as Area3D
 	var crate: RigidBody3D = cache.get_node("CacheCrate")
