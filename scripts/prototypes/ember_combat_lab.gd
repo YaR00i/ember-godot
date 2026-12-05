@@ -2184,10 +2184,12 @@ func _staged_position_copy() -> String:
 
 
 func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
-	if _action_presenting() or _external_3d_world == null:
+	if not is_instance_valid(_external_3d_world):
 		return
 	if bool(_external_3d_world.call("handle_camera_input", event)):
 		surface.accept_event()
+		return
+	if _action_presenting():
 		return
 	if event is InputEventMouseMotion:
 		_inspect_unit_at(event.global_position)

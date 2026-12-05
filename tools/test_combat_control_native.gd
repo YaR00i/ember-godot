@@ -102,9 +102,12 @@ func _probe_timing() -> bool:
 			return false
 		var before_camera := {}
 		var camera_targets: Array[Vector3] = []
+		var camera_interrupts: Array[bool] = []
 		var observe := func(phase: StringName, solved: Dictionary):
 			if phase == &"prepare" and solved.get("actionId") == id:
 				camera_targets.append(rig._action_target)
+				if id == "duo_pulse":
+					_probe_camera_interrupt.call_deferred(rig, camera_interrupts)
 		if camera_probe:
 			rig.action_camera_enabled = true
 			rig.focus_tactical(rig.target + Vector3(0.27, 0.1, 0.19), false, false)
@@ -117,8 +120,13 @@ func _probe_timing() -> bool:
 			await create_timer(rig.focus_smoothing_duration + 0.14).timeout
 			var after_camera := rig.view_snapshot()
 			if not _check(not camera_targets.is_empty() and camera_targets[0].is_finite()
-				and camera_targets[0].distance_to(before_camera.target) < 0.04
-				and after_camera.target.distance_to(before_camera.target) < 0.04
+				and camera_targets[0].distance_to(before_camera.target) < 0.04, "camera saved the player view for " + id):
+				return false
+			if id == "duo_pulse" and not _check(camera_interrupts == [true]
+				and (after_camera.distance < before_camera.distance or after_camera.orthographicSize < before_camera.orthographicSize),
+				"wheel interrupts automatic framing during the paired action and keeps manual zoom"):
+				return false
+			if id == "frost_line" and not _check(after_camera.target.distance_to(before_camera.target) < 0.04
 				and after_camera.pitchDegrees == before_camera.pitchDegrees
 				and after_camera.orthographicSize == before_camera.orthographicSize
 				and after_camera.distance == before_camera.distance, "camera restores the player view after " + id):
@@ -161,6 +169,19 @@ func _probe_timing() -> bool:
 	await create_timer(0.2).timeout
 	await _capture("forecast-and-burning")
 	return true
+
+
+func _probe_camera_interrupt(rig: OrbitCamera, observed: Array[bool]) -> void:
+	var wheel := InputEventMouseButton.new()
+	wheel.position = Vector2(root.size) * Vector2(0.52, 0.47)
+	wheel.global_position = wheel.position
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	var during_action: bool = _world.is_presenting() and rig._action_target.is_finite()
+	root.push_input(wheel, true)
+	observed.append(during_action and not rig._action_target.is_finite())
+	wheel.pressed = false
+	root.push_input(wheel, true)
 
 
 func _probe_root_movement(original: Dictionary, enemy: String) -> bool:

@@ -79,6 +79,13 @@ func _camera_case(host: Node, prefix: String) -> bool:
 			pan_at.y, rig.target.y, home.pitchDegrees, rig.pitch_degrees, home[zoom_key], rig.view_snapshot()[zoom_key]]):
 		return false
 	await _capture(prefix + "-free")
+	await _mouse_button(field_center, MOUSE_BUTTON_WHEEL_UP, true)
+	await _mouse_button(field_center, MOUSE_BUTTON_WHEEL_UP, true)
+	var reversing_from := float(rig.view_snapshot()[zoom_key])
+	await _mouse_button(field_center, MOUSE_BUTTON_WHEEL_DOWN, true)
+	await _mouse_button(field_center, MOUSE_BUTTON_WHEEL_DOWN, false)
+	if not _check(float(rig.view_snapshot()[zoom_key]) > reversing_from, "wheel reversal responds before the previous zoom settles"):
+		return false
 	var before_drag := rig.target
 	await _mouse_button(field_center, MOUSE_BUTTON_MIDDLE, true)
 	_motion(field_center, Vector2(150.0, 32.0), MOUSE_BUTTON_MASK_MIDDLE)

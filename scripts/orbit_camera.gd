@@ -585,11 +585,14 @@ func _manual_height(direction: float) -> void:
 
 func _manual_zoom(factor: float) -> void:
 	_begin_manual_view()
+	var current := orthographic_size if projection_mode == 0 else distance
+	var queued := _zoom_target - current
+	var reverses := (factor > 1.0 and queued < 0.0) or (factor < 1.0 and queued > 0.0)
+	var start := current if _zoom_target <= 0.0 or reverses else _zoom_target
 	if projection_mode == 0:
-		_zoom_target = clampf((_zoom_target if _zoom_target > 0.0 else orthographic_size) * factor,
-			min_orthographic_size, max_orthographic_size)
+		_zoom_target = clampf(start * factor, min_orthographic_size, max_orthographic_size)
 	else:
-		_zoom_target = clampf((_zoom_target if _zoom_target > 0.0 else distance) * factor, min_distance, max_distance)
+		_zoom_target = clampf(start * factor, min_distance, max_distance)
 
 
 func _begin_manual_view() -> void:
