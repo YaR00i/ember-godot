@@ -6,6 +6,9 @@ extends Resource
 
 enum Kind { BUFF, DEBUFF }
 enum Reapply { REFRESH, KEEP_LONGEST, EXTEND, IGNORE }
+enum Reaction { NONE, BARRIER, COVER, COUNTER }
+const REACTION_IDS := ["", "barrier", "cover", "counter"]
+const DAMAGE_FILTERS := ["all", "physical", "magical", "fire", "water", "cold", "lightning", "air", "earth"]
 const REAPPLY_IDS := ["refresh", "keep_longest", "extend", "ignore"]
 const REAPPLY_LABELS := ["Обновить длительность", "Оставить большую", "Добавить ходы", "Не менять активный статус"]
 
@@ -45,6 +48,17 @@ const STAT_LABELS := {
 @export var blocks_casting := false
 @export var blocks_voluntary_movement := false
 @export var blocks_body_control := false
+@export var blocks_reactions := false
+
+@export_group("Защитная реакция")
+@export_enum("Нет", "Барьер", "Перехват", "Ответный приём") var reaction_kind: int = Reaction.NONE
+@export_range(1, 999, 1) var reaction_capacity := 1
+@export_range(-100, 100, 1) var reaction_priority := 0
+@export_range(1, 16, 1) var reaction_range := 1
+@export_range(0, 100, 1) var reaction_mp_cost := 0
+@export_enum("Любой", "Физический", "Магический", "Огонь", "Вода", "Холод", "Молния", "Воздух", "Земля") var reaction_damage_filter := 0
+@export var reaction_action_id := ""
+@export var refresh_reaction_on_turn := false
 
 @export_group("Конец собственного хода")
 @export_range(-999, 999, 1) var turn_end_hp_change := 0
@@ -62,6 +76,15 @@ func kind_id() -> String:
 
 func kind_label() -> String:
 	return str(KIND_LABELS[clampi(kind, 0, KIND_LABELS.size() - 1)])
+
+
+func reaction_definition() -> Dictionary:
+	if reaction_kind == Reaction.NONE:
+		return {}
+	return {"kind": REACTION_IDS[clampi(reaction_kind, 0, REACTION_IDS.size() - 1)],
+		"capacity": reaction_capacity, "priority": reaction_priority, "range": reaction_range,
+		"mpCost": reaction_mp_cost, "damageFilter": DAMAGE_FILTERS[clampi(reaction_damage_filter, 0, DAMAGE_FILTERS.size() - 1)],
+		"actionId": reaction_action_id, "refreshOnTurn": refresh_reaction_on_turn}
 
 
 func to_definition() -> Dictionary:
@@ -89,6 +112,8 @@ func to_definition() -> Dictionary:
 		"blocksCasting": blocks_casting,
 		"blocksVoluntaryMovement": blocks_voluntary_movement,
 		"blocksBodyControl": blocks_body_control,
+		"blocksReactions": blocks_reactions,
+		"reaction": reaction_definition(),
 		"turnEndHpChange": turn_end_hp_change,
 		"turnEndDamageElement": TICK_ELEMENTS[clampi(turn_end_damage_element, 0, TICK_ELEMENTS.size() - 1)],
 	}
@@ -115,6 +140,16 @@ func validation_errors() -> Array[String]:
 		errors.append("Группа замещения: используйте стабильный ID.")
 	if keep_self_application_turn and turn_end_hp_change != 0:
 		errors.append("Отсчёт со следующего действия предназначен для состояний без периодического HP.")
+	if reaction_kind not in [Reaction.NONE, Reaction.BARRIER, Reaction.COVER, Reaction.COUNTER]:
+		errors.append("Выберите допустимую реакцию.")
+	if reaction_kind != Reaction.NONE and (kind != Kind.BUFF or max_stacks != 1 or reaction_capacity <= 0 or reaction_mp_cost < 0):
+		errors.append("Реакция требует одиночного усиления с положительным запасом и допустимой ценой.")
+	if reaction_kind == Reaction.BARRIER and (refresh_reaction_on_turn or reaction_mp_cost != 0 or reaction_damage_filter not in range(DAMAGE_FILTERS.size())):
+		errors.append("У барьера есть фильтр урона и конечный запас, без цены за поглощение.")
+	if reaction_kind == Reaction.COUNTER and not _valid_id(reaction_action_id):
+		errors.append("Выберите ID ответного приёма.")
+	if reaction_kind in [Reaction.COVER, Reaction.COUNTER] and reaction_range <= 0:
+		errors.append("Реакция требует положительной дальности.")
 	if power_bonus < -999 or power_bonus > 999: errors.append("Прибавка к силе приёма: от -999 до 999.")
 	if turn_end_hp_change < -999 or turn_end_hp_change > 999: errors.append("HP в конце своего хода: от -999 до 999; плюс — лечение, минус — урон.")
 	if turn_end_damage_element < 0 or turn_end_damage_element >= TICK_ELEMENTS.size() or (turn_end_damage_element != 0 and turn_end_hp_change >= 0):
@@ -129,7 +164,7 @@ func validation_errors() -> Array[String]:
 
 
 func content_signature() -> String:
-	return "|".join([
+	var signature := "|".join([
 		status_id, display_name, description, kind_id(), glyph,
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 		str(default_duration), str(reapply), str(max_duration), str(power_bonus),
@@ -137,6 +172,8 @@ func content_signature() -> String:
 		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting), str(time_modifiers),
 		exclusive_group, str(keep_self_application_turn), str(blocks_voluntary_movement), str(blocks_body_control),
 	])
+	return signature if reaction_kind == Reaction.NONE and not blocks_reactions \
+		else signature + "|reaction:" + str(reaction_definition()) + "|" + str(blocks_reactions)
 
 
 func behavior_summary() -> String:
@@ -152,6 +189,10 @@ func behavior_summary() -> String:
 	for key in stat_modifiers:
 		lines.append("%s: %+d." % [STAT_LABELS.get(key, key), stat_modifiers[key]])
 	if blocks_casting: lines.append("Запрещает приёмы с признаком «Требует произнесения».")
+	if blocks_reactions: lines.append("Подавляет активные перехваты и ответы.")
+	if reaction_kind == Reaction.BARRIER: lines.append("Барьер: %d HP поглощения." % reaction_capacity)
+	if reaction_kind in [Reaction.COVER, Reaction.COUNTER]:
+		lines.append("Реакция: %d зар., дальность %d, цена %d MP сверх цены ответного приёма." % [reaction_capacity, reaction_range, reaction_mp_cost])
 	if turn_end_hp_change != 0:
 		lines.append("В конце собственного хода: %+d HP, включая последний ход. Сначала всё лечение (до максимума HP), затем весь периодический урон. Павших не воскрешает; урон может добить и не зависит от защиты/множителей урона." % turn_end_hp_change)
 	if turn_end_damage_element > 0 and turn_end_damage_element < TICK_ELEMENT_LABELS.size():

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/apply_warden_cover.tres" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/compass/command_icons/guard.svg" id="3"]
+
+[resource]
+script = ExtResource("1")
+action_id = "orik_intercept"
+display_name = "Перехват"
+hint = "Одна одиночная атака по союзнику может перейти на защитника за 1 MP."
+requirements_text = "Другой союзник. При атаке защитник в двух клетках от союзника и доступен атакующему."
+menu_group = 1
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+target = 1
+effect = 11
+scaling = 0
+mp_cost = 4
+delay = 94
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])
+icon = ExtResource("3")

@@ -243,6 +243,8 @@ func _record_contact(phase: StringName, solved: Dictionary) -> void:
 		return
 	if phase != &"impact":
 		return
+	if solved.get("outOfTurn", false):
+		return # The primary packet already counts this response and its resources.
 	var snapshot: Dictionary = _before_contact.get("units", {})
 	var damage := 0
 	for id in solved.get("damage", {}):

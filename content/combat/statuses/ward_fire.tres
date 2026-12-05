@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "ward_fire"
+display_name = "Преграда от жара"
+description = "Поглощает урон боевых приёмов со стихией огня."
+kind = 0
+default_duration = 3
+reaction_kind = 1
+reaction_capacity = 5
+reaction_priority = 20
+reaction_damage_filter = 3
+glyph = "◇"
+ui_color = Color(0.90, 0.65, 0.40, 1)

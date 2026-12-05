@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "apply_warden_cover"
+display_name = "Обет перехвата"
+description = "Назначает союзника, за которого применяющий может принять прямую атаку."
+status_id = "warden_cover"
+status_on_actor = true

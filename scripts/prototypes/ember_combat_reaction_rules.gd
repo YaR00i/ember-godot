@@ -1,0 +1,136 @@
+extends RefCounted
+## Selects and accounts for defense reactions inside a resolver action packet.
+
+const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
+const Damage := preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
+const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
+
+
+static func sources(unit: Dictionary, kind: String = "") -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for id: String in unit.get("reactionState", {}):
+		if not Status.has(unit, id):
+			continue
+		var rules: Dictionary = Status.definition(id).get("reaction", {})
+		if rules.is_empty() or (not kind.is_empty() and rules.kind != kind):
+			continue
+		rows.append(unit.reactionState[id].merged(rules).merged({"statusId": id, "ownerId": unit.id}))
+	rows.sort_custom(_has_priority)
+	return rows
+
+
+static func cover_sources(state: Dictionary, target: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for unit: Dictionary in state.get("units", {}).values():
+		if unit.get("id") == target.get("id") or unit.get("team") != target.get("team"):
+			continue
+		for row in sources(unit, "cover"):
+			if row.get("protectedId", "") == target.get("id", ""):
+				rows.append(row)
+	rows.sort_custom(_has_priority)
+	return rows
+
+
+static func _has_priority(left: Dictionary, right: Dictionary) -> bool:
+	if left.priority != right.priority:
+		return left.priority > right.priority
+	if left.ownerId != right.ownerId:
+		return left.ownerId < right.ownerId
+	return left.statusId < right.statusId
+
+
+static func unavailable(state: Dictionary, owner: Dictionary, other: Dictionary, row: Dictionary) -> String:
+	if int(owner.get("hp", 0)) <= 0 or not owner.has("cell"):
+		return "Защитник вне строя."
+	var blocked := Status.reaction_block_reason(owner)
+	if not blocked.is_empty():
+		return blocked
+	if row.kind == "cover":
+		blocked = Status.movement_block_reason(owner)
+		if blocked.is_empty():
+			blocked = Status.action_block_reason(owner, {"requiresBodyControl": true})
+		if not blocked.is_empty():
+			return blocked
+	if int(row.remaining) <= 0:
+		return "Ответ уже использован до своего действия." if row.refreshOnTurn else "Заряды исчерпаны."
+	if int(owner.get("mp", 0)) < int(row.mpCost):
+		return "Недостаточно MP для реакции."
+	if not other.has("cell") or Terrain.action_distance(state, owner.cell, other.cell) > int(row.range):
+		return "Цель вне дальности реакции."
+	return ""
+
+
+static func absorb(state: Dictionary, resolved: Dictionary, unit: Dictionary, action: Dictionary, incoming: int) -> int:
+	var remaining := incoming
+	for row in sources(unit, "barrier"):
+		if remaining == 0:
+			break
+		if not absorbs_action(row, action):
+			continue
+		var amount := mini(remaining, int(row.remaining))
+		if amount <= 0:
+			continue
+		remaining -= amount
+		spend(resolved, row, unit.id, amount, 0, "absorb", cause(state, resolved))
+		add_feedback(resolved, "%s · барьер поглотил %d, осталось %d" % [unit.name, amount, int(row.remaining) - amount])
+	return remaining
+
+
+static func absorbs_action(row: Dictionary, action: Dictionary) -> bool:
+	var filter: String = row.damageFilter
+	var channel := "physical" if Damage.defense_stat(action) == "def" else "magical"
+	return filter == "all" or filter == channel or filter == action.get("element", "physical")
+
+
+static func cause(state: Dictionary, action: Dictionary) -> String:
+	return "%d:%s:%s" % [int(state.get("turn", 0)), str(action.get("actorId", "")), str(action.get("actionId", ""))]
+
+
+static func add_feedback(packet: Dictionary, message: String, first := false) -> void:
+	var lines: Array = packet.get("reactionFeedback", [])
+	if first:
+		lines.push_front(message)
+	else:
+		lines.append(message)
+	packet["reactionFeedback"] = lines
+
+
+static func spend(packet: Dictionary, source: Dictionary, target_id: String, amount: int, mp: int, phase: String, event: String) -> void:
+	var owner: String = source.ownerId
+	var status: String = source.statusId
+	var changes: Dictionary = packet.get("reactionStateChanges", {})
+	var slots: Dictionary = changes.get(owner, {})
+	var remaining := int(source.remaining) - amount
+	if remaining == 0 and not source.refreshOnTurn:
+		Status.remove_status(packet, owner, status, true)
+	else:
+		slots[status] = {"remaining": remaining, "sourceId": source.get("sourceId", ""),
+			"sourceActionId": source.get("sourceActionId", ""), "sourceTurn": source.get("sourceTurn", 0),
+			"protectedId": source.get("protectedId", "")}
+		changes[owner] = slots
+		packet["reactionStateChanges"] = changes
+	var events: Array = packet.get("reactionEvents", [])
+	var entry := {"phase": phase, "kind": source.kind, "ownerId": owner, "sourceId": source.get("sourceId", owner),
+		"sourceActionId": source.get("sourceActionId", ""), "statusId": status, "targetId": target_id,
+		"amount": amount, "mp": mp, "remaining": remaining, "cause": event}
+	if phase == "absorb":
+		events.append(entry)
+	else:
+		events.push_front(entry)
+	packet["reactionEvents"] = events
+
+
+static func apply_state(unit: Dictionary, resolved: Dictionary, reset_on_turn := false) -> void:
+	var slots: Dictionary = unit.get("reactionState", {}).duplicate()
+	slots.merge(resolved.get("reactionStateChanges", {}).get(str(unit.id), {}), true)
+	for id: String in slots.keys():
+		if not Status.has(unit, id):
+			slots.erase(id)
+		elif reset_on_turn:
+			var rules: Dictionary = Status.definition(id).get("reaction", {})
+			if rules.get("refreshOnTurn", false):
+				slots[id] = slots[id].merged({"remaining": int(rules.capacity)}, true)
+	if slots.is_empty():
+		unit.erase("reactionState")
+	else:
+		unit["reactionState"] = slots

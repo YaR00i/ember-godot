@@ -7,12 +7,13 @@ script = ExtResource("1")
 item_id = "time_defender_charm"
 definition = {
 "allowedHeroIds": ["orik"],
+"def": 3,
 "iconId": "charm",
 "id": "time_defender_charm",
 "kind": "accessory",
 "name": "Defender charm",
 "nameRu": "Печать выдержки",
-"notesRu": "Проверочный предмет. SPEED −2, −12 восстановления приёмов из группы умений.",
+"notesRu": "Проверочный предмет. DEF +3, SPEED −2, −12 восстановления приёмов из группы умений.",
 "rarity": "uncommon",
 "slot": "accessory",
 "stackMax": 1,

@@ -686,6 +686,10 @@ static func command_preview(
 					combined_path.append(raw_cell)
 		resolved["movementPath"] = combined_path
 		_apply_fall_preview(state, resolved, actor_id, path)
+		if resolved.has("counter"):
+			var remaining_hp := int(resolved.get("restoreHp", {}).get(actor_id, int(actor.hp) - int(resolved.damage.get(actor_id, 0))))
+			if remaining_hp <= 0:
+				resolved.erase("counter")
 		resolved["summary"] = Combat.describe_preview(staged, resolved)
 		resolved["summary"] = "Перемещение: %s\n%s" % [
 			_format_path(combined_path), str(resolved.get("summary", "")),
@@ -826,11 +830,13 @@ static func action_plan(
 	if plan["ok"]:
 		var applied_from := _state_at_destination(state, actor_id, stop)
 		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
+		var protection := Combat.defense_intent(applied_from, action, Combat.unit_definition(applied_from, subject), not cell_target)
+		plan["defenseIntent"] = protection.lines
 		var intent := Combat.elemental_intent(applied_from, action, plan["effectCell"], aim_mode, subject)
 		plan["elementalIntent"] = intent
 		var status_targets: Array = resolved.get("areaTargets", [])
 		if status_targets.is_empty() and not subject.is_empty():
-			status_targets = [subject]
+			status_targets = [protection.get("targetId", subject)]
 		var timeline_intent := Combat.public_status_initiative(applied_from, action, status_targets)
 		plan["timing"] = Combat.action_initiative(state, str(resolved.get("actionId", "")), timeline_intent.actor)
 		plan["waitingInitiative"] = timeline_intent.waiting

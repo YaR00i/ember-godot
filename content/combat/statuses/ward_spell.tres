@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "ward_spell"
+display_name = "Магическая преграда"
+description = "Поглощает только урон магического контакта."
+kind = 0
+reaction_kind = 1
+default_duration = 3
+reaction_capacity = 6
+reaction_priority = 10
+reaction_damage_filter = 2
+glyph = "◇"
+ui_color = Color(0.68, 0.67, 0.91, 1)

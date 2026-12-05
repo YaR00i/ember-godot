@@ -64,6 +64,7 @@ static func set_status(
 	status_id: String,
 	duration: int,
 	current: Dictionary = {},
+	source: Dictionary = {},
 ) -> void:
 	var authored := StatusCatalog.resource(status_id)
 	var errors: Array = authored.call("validation_errors") if authored != null else ["Статус отсутствует в каталоге."]
@@ -105,6 +106,13 @@ static func set_status(
 	resolved["setStatuses"] = all_statuses
 	var removals: Array = resolved.get("removeStatuses", {}).get(unit_id, [])
 	removals.erase(status_id)
+	var reaction: Dictionary = rules.get("reaction", {})
+	if not reaction.is_empty():
+		var changes: Dictionary = resolved.get("reactionStateChanges", {})
+		var slots: Dictionary = changes.get(unit_id, {})
+		slots[status_id] = source.merged({"remaining": int(reaction.capacity)}, true)
+		changes[unit_id] = slots
+		resolved["reactionStateChanges"] = changes
 
 
 static func set_hostile_status(
@@ -112,6 +120,7 @@ static func set_hostile_status(
 	target: Dictionary,
 	status_id: String,
 	duration: int,
+	source: Dictionary = {},
 ) -> bool:
 	var resistance := int(target.get("statusResistances", {}).get(status_id, 0))
 	var applied_duration := adjusted_duration(target, status_id, duration)
@@ -128,7 +137,7 @@ static func set_hostile_status(
 		)
 		add_feedback(resolved, "Не наложено · " + display_name(status_id))
 		return false
-	set_status(resolved, str(target.get("id", "")), status_id, applied_duration, target.get("statuses", {}))
+	set_status(resolved, str(target.get("id", "")), status_id, applied_duration, target.get("statuses", {}), source)
 	if resistance > 0:
 		(resolved.get("notes", []) as Array).append(
 			"Устойчивость цели сокращает %s до %d хода." % [
@@ -162,6 +171,11 @@ static func action_block_reason(unit: Dictionary, action: Dictionary) -> String:
 		if effect.get("operation", "") == "move_actor" and effect.get("movementKind", "jump") != "teleport":
 			return movement_block_reason(unit)
 	return ""
+
+
+static func reaction_block_reason(unit: Dictionary) -> String:
+	var status := _blocking_status(unit, "blocksReactions")
+	return display_name(status) + ": реакции подавлены." if not status.is_empty() else ""
 
 
 static func movement_block_reason(unit: Dictionary) -> String:

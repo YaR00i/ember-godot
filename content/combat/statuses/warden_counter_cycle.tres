@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "warden_counter_cycle"
+display_name = "Размеренный ответ"
+description = "Один ответный удар между собственными действиями."
+kind = 0
+reaction_kind = 3
+keep_self_application_turn = true
+reaction_action_id = "warden_riposte"
+refresh_reaction_on_turn = true
+glyph = "⚔"
+ui_color = Color(0.84, 0.75, 0.55, 1)

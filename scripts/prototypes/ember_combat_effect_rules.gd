@@ -482,9 +482,12 @@ static func apply_authored_effects(
 			continue
 		match str(effect.get("operation", "")):
 			"apply_status":
-				if not target.is_empty():
+				var recipient := actor if effect.get("statusOnActor", false) else target
+				if not recipient.is_empty():
 					var id := str(effect.get("statusId", ""))
-					if StatusRules.set_hostile_status(resolved, target, id, int(effect.get("statusDuration", 0))):
+					var source := {"sourceId": str(actor.get("id", "")), "sourceActionId": str(action.get("id", "")),
+						"protectedId": str(target.get("id", "")), "sourceTurn": int(state.get("turn", 0))}
+					if StatusRules.set_hostile_status(resolved, recipient, id, int(effect.get("statusDuration", 0)), source):
 						StatusRules.add_feedback(resolved, "Наложено · " + StatusRules.display_name(id))
 				continue
 			"remove_status":

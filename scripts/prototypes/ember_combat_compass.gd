@@ -221,6 +221,7 @@ func _ready() -> void:
 	_other_sprig.flip_h = true
 	_toast = _label(self, 16, GOLD, true)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_toast.hide()
 	resized.connect(fit)
 	_style_art()

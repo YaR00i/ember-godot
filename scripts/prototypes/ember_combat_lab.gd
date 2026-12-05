@@ -4144,7 +4144,7 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 		and _field_view_mode == "3d"
 		and _external_3d_world.has_method("queue_action_animation")
 	):
-		var visual := resolved
+		var notice := ""
 		if _compass_visible() and not resolved.get("releaseAuthored", false):
 			var ending := Combat.turn_end_preview(before_state, resolved)
 			if int(ending.get("beforeHp", 0)) > 0:
@@ -4154,15 +4154,26 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 						lines.append("%s −%d HP" % [tick.name, tick.amount])
 				if ending.has("surfaceDamage"):
 					lines.append("Горящая поверхность −%d HP" % ending.surfaceDamage)
-				if not lines.is_empty():
-					visual = resolved.duplicate()
-					visual["compassFireTicks"] = " · ".join(lines)
-		_external_3d_world.call("queue_action_animation", before_state, visual, after_state)
+				notice = " · ".join(lines)
+		var counter: Dictionary = resolved.get("counter", {})
+		if counter.is_empty():
+			var visual := resolved if notice.is_empty() else resolved.merged({"compassFireTicks": notice}, true)
+			_external_3d_world.call("queue_action_animation", before_state, visual, after_state)
+		else:
+			var intermediate := Combat.response_state(before_state, resolved)
+			var visual := counter if notice.is_empty() else counter.merged({"compassFireTicks": notice}, true)
+			_external_3d_world.call("queue_action_animation", before_state, resolved, intermediate)
+			_external_3d_world.call("queue_action_animation", intermediate, visual, after_state)
 
 
 func _show_compass_fire_ticks(phase: StringName, resolved: Dictionary) -> void:
-	if phase == &"impact" and resolved.has("compassFireTicks") and _compass_visible():
-		_compass.notify(str(resolved.compassFireTicks))
+	if phase != &"impact" or not _compass_visible():
+		return
+	var lines := PackedStringArray(resolved.get("reactionFeedback", []))
+	if resolved.has("compassFireTicks"):
+		lines.append(str(resolved.compassFireTicks))
+	if not lines.is_empty():
+		_compass.notify("\n".join(lines))
 
 
 func _is_grid_mode() -> bool:
@@ -5270,6 +5281,16 @@ func _refresh_compass_inspector() -> void:
 	var status := _status_icon_text(unit)
 	if not status.is_empty():
 		lines.append(status)
+	for row in Combat.ReactionRules.sources(unit):
+		match row.kind:
+			"barrier": lines.append("%s · осталось %d HP" % [Combat.status_name(row.statusId), row.remaining])
+			"cover":
+				var protected := Combat.unit_definition(_state, str(row.get("protectedId", "")))
+				lines.append("Перехват · защищён: %s · зарядов %d" % [protected.get("name", "—"), row.remaining])
+			"counter": lines.append("Ответ · дальность %d · зарядов %d" % [row.range, row.remaining])
+	for row in Combat.ReactionRules.cover_sources(_state, unit):
+		var defender := Combat.unit_definition(_state, str(row.ownerId))
+		lines.append("Прикрывает %s · зарядов %d" % [defender.get("name", "—"), row.remaining])
 	if unit.get("team") == "enemy":
 		var known := Combat.observed_resistances(_state, "hero", id, "damage")
 		for element in known:
@@ -5395,6 +5416,9 @@ func _refresh_compass_context() -> void:
 					var statuses: PackedStringArray = _action_plan.get("statusIntent", PackedStringArray())
 					if not statuses.is_empty():
 						detail += "\nПри срабатывании · " + " / ".join(statuses)
+					var protection: PackedStringArray = _action_plan.get("defenseIntent", PackedStringArray())
+					if not protection.is_empty():
+						detail += "\n" + "\n".join(protection)
 					for waiting_id in _action_plan.get("conditionalInitiative", {}):
 						var unit := Combat.unit_definition(_state, str(waiting_id))
 						var estimated: Dictionary = _action_plan.conditionalInitiative[waiting_id]

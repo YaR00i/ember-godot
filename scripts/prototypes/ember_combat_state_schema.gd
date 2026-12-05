@@ -87,6 +87,15 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 			errors.append("Боец %s: actions должен быть Array." % unit_id)
 		if unit.has("timeModifiers"):
 			errors.append_array(TimeModifiers.validation_errors(unit.timeModifiers))
+		if unit.has("reactionState"):
+			if not unit.reactionState is Dictionary:
+				errors.append("Боец %s: ожидаются данные защитных реакций." % unit_id)
+			else:
+				for id in unit.reactionState:
+					var slot: Variant = unit.reactionState[id]
+					if not slot is Dictionary or not slot.get("remaining") is int or int(slot.remaining) < 0 \
+							or not unit.get("statuses", {}).has(id):
+						errors.append("Боец %s: некорректный запас реакции %s." % [unit_id, id])
 	if state.has("grid"):
 		_validate_grid(state.get("grid", {}), errors)
 	return errors
@@ -108,6 +117,13 @@ static func result_validation_errors(resolved: Dictionary) -> Array[String]:
 		errors.append("Результат preview: actionConditionsHash должен быть целым числом.")
 	if resolved.has("effectConditionsHash") and typeof(resolved.effectConditionsHash) != TYPE_INT:
 		errors.append("Результат preview: effectConditionsHash должен быть целым числом.")
+	if resolved.has("counter"):
+		var reply: Variant = resolved.counter
+		if not reply is Dictionary or reply.has("counter") or not reply.get("ok", false) \
+				or reply.get("actorId") != resolved.get("targetId") or reply.get("targetId") != resolved.get("actorId"):
+			errors.append("Результат preview: недопустимый ответ на контакт.")
+		else:
+			errors.append_array(result_validation_errors(reply))
 	return errors
 
 

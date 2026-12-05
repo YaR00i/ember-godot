@@ -1331,6 +1331,11 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 				return
 		_show_surface_steam(before, resolved)
 		_apply_projected_contact(after, resolved)
+		for event: Dictionary in resolved.get("reactionEvents", []):
+			if event.kind in ["barrier", "cover"]:
+				var defender := _presentation_root(str(event.ownerId))
+				if is_instance_valid(defender):
+					_effects.cue("guard", defender.position + Vector3.UP * 0.3, presentation_speed)
 		action_phase.emit(&"impact", resolved)
 		if preparation.is_empty():
 			_show_action_contacts(before, resolved, style, aim)

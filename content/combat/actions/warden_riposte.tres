@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "warden_riposte"
+display_name = "Ответный удар"
+hint = "Обычный физический удар с места после подтверждённого контакта."
+requirements_text = "Нужны активная стойка, контроль тела, 1 MP и живой атакующий на соседней клетке."
+menu_group = 1
+attack_channel = 1
+damage_kind = 1
+requires_body_control = true
+power = 3
+mp_cost = 1
+range_cells = 1
+presentation = 1

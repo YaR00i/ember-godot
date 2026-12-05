@@ -167,7 +167,8 @@ static func _advance(state: Dictionary) -> Dictionary:
 static func new_metrics() -> Dictionary:
 	return {"heroTurns": 0, "enemyTurns": 0, "mp": 0, "items": 0, "damage": 0, "healing": 0,
 		"statusApplies": {}, "statusContacts": {}, "statusTicks": {}, "statusRemovals": {}, "blockedCasts": 0,
-		"shadowedCasts": 0, "commands": {}, "targets": {}, "reactions": 0, "moves": 0}
+		"shadowedCasts": 0, "commands": {}, "targets": {}, "reactions": 0, "moves": 0,
+		"damageDealt": 0, "absorbed": 0, "cover": 0, "counters": 0, "orikTurns": 0}
 
 
 static func record(result: Dictionary, before: Dictionary, solved: Dictionary, hero: bool) -> void:
@@ -176,6 +177,7 @@ static func record(result: Dictionary, before: Dictionary, solved: Dictionary, h
 	var action := Combat.command_definition(before, str(solved.get("actionId", "")))
 	if hero:
 		result.heroTurns += 1
+		if id == "orik": result.orikTurns += 1
 		_add(result.commands, str(action.get("id", "wait")))
 		_add(result.targets, str(solved.get("targetId", "")))
 		result.mp += int(solved.get("mpCost", 0)) + int(solved.get("partnerMpCost", 0))
@@ -195,12 +197,15 @@ static func record(result: Dictionary, before: Dictionary, solved: Dictionary, h
 		var amount := int(solved.damage[target])
 		if receiver.get("team") == "hero":
 			result.damage += mini(int(receiver.hp), amount)
+		elif hero and receiver.get("team") == "enemy":
+			result.damageDealt += mini(int(receiver.hp), amount)
 		if amount > 0 and not action.is_empty() and Damage.defense_stat(action) == "def":
 			for status in ["physical_defense_up", "physical_defense_down"]:
 				if Status.has(receiver, status):
 					_add(result.statusContacts, status)
 		if amount > 0 and Status.has(actor, "blind"):
 			_add(result.statusContacts, "blind")
+	_record_defense(result, before, solved)
 	for target in solved.get("restoreHp", {}):
 		var receiver := Combat.unit_definition(before, str(target))
 		if receiver.get("team") == "hero":
@@ -223,6 +228,29 @@ static func record(result: Dictionary, before: Dictionary, solved: Dictionary, h
 	for target in solved.get("removeStatuses", {}):
 		for status in solved.removeStatuses[target]:
 			_add(result.statusRemovals, str(status))
+
+
+static func _record_defense(result: Dictionary, before: Dictionary, packet: Dictionary) -> void:
+	for event: Dictionary in packet.get("reactionEvents", []):
+		if before.units.get(event.ownerId, {}).get("team") != "hero":
+			continue
+		match event.kind:
+			"barrier": result.absorbed += int(event.amount)
+			"cover": result.cover += 1
+			"counter": result.counters += 1
+		result.mp += int(event.mp)
+	var counter: Dictionary = packet.get("counter", {})
+	if counter.is_empty():
+		return
+	for id: String in counter.get("damage", {}):
+		var target := Combat.unit_definition(before, id)
+		var hp_before := int(target.get("hp", 0)) - int(packet.get("damage", {}).get(id, 0))
+		var damage := clampi(int(counter.damage[id]), 0, maxi(0, hp_before))
+		if target.get("team") == "hero":
+			result.damage += damage
+		elif target.get("team") == "enemy":
+			result.damageDealt += damage
+	_record_defense(result, before, counter)
 
 
 static func _add(table: Dictionary, key: String) -> void:

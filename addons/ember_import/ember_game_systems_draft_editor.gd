@@ -58,7 +58,7 @@ const AREA_HINTS := {
 	"area_teams": "Враги и союзники определяются относительно того, кто применяет приём.",
 }
 const RULE_LABELS := {"max_stacks": "Предел независимых доз (1 — прежний одиночный статус)","turn_end_hp_change": "HP в конце своего хода (+ лечение / − урон, 0 — выключено)", "target_required_status_ids": "У цели есть все выбранные статусы", "target_forbidden_status_ids": "У цели нет ни одного выбранного статуса", "operation": "Операция", "status_duration": "Длительность (0 — из статуса)", "remove_status_ids": "Снять статусы", "force": "Сила толчка", "elevation_delta": "Изменение высоты", "block_mode": "Преграда", "add_cell_tags": "Добавить теги клетки", "remove_cell_tags": "Убрать теги клетки", "spread_radius": "Радиус распространения", "spread_status_ids": "Перенести статусы", "spread_cell_tags": "Перенести теги", "spread_status_duration": "Длительность из клетки", "spread_to_units": "Переносить на бойцов", "spread_to_cells": "Переносить на клетки", "restore_hp_amount": "Восстановить HP", "move_max_height_delta": "Допустимый перепад высоты", "default_duration": "Ходов по умолчанию", "reapply": "Повторное наложение", "max_duration": "Предел накопленных ходов", "power_bonus": "Прибавка к силе приёма", "outgoing_damage_percent": "Исходящий прямой урон, %", "incoming_damage_percent": "Входящий урон, %", "remove_on_damage": "Снимать при получении урона"}
-const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration"], "remove_status": ["remove_status_kind", "remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["movement_kind", "move_max_height_delta"], "activate_focus": []}
+const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration", "status_on_actor"], "remove_status": ["remove_status_kind", "remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["movement_kind", "move_max_height_delta"], "activate_focus": []}
 const BATTLE_RULE_LABELS := {
 	"attack_channel": "Характер атаки / выбор защиты", "damage_kind": "Вид удара",
 	"requires_casting": "Требует произнесения", "blocks_casting": "Блокирует произнесение",
@@ -68,6 +68,12 @@ const BATTLE_RULE_LABELS := {
 	"neutral_damage_resistance": "Сопротивление урону без стихии, %", "status_resistance_turns": "Устойчивость по статусам",
 	"stat_modifiers": "Модификаторы характеристик", "time_modifiers": "Поправки боевого времени", "remove_status_kind": "Правило снятия",
 	"turn_end_damage_element": "Стихия периодического урона",
+	"status_on_actor": "Наложить на применяющего · сохранить выбранную цель",
+	"blocks_reactions": "Подавляет активные защитные реакции",
+	"reaction_kind": "Защитная реакция", "reaction_capacity": "Запас HP или заряды",
+	"reaction_priority": "Приоритет при совпадении реакций", "reaction_range": "Дальность реакции",
+	"reaction_mp_cost": "Дополнительная цена реакции, MP", "reaction_damage_filter": "Что поглощает барьер",
+	"reaction_action_id": "ID ответного приёма", "refresh_reaction_on_turn": "Восстанавливать заряды после своего действия",
 }
 const LABELS := {"display_name": "Название", "description": "Описание", "hint": "Описание для игрока", "power": "Сила эффекта", "mp_cost": "Стоимость MP", "delay": "Задержка", "range_cells": "Дальность", "action_ids": "Приёмы", "effect_steps": "Последовательность эффектов", "status_id": "Статус", "ai_profile_id": "Профиль ИИ", "loot_table": "Таблица лута", "partner_unit_id": "Напарник", "entries": "Предметы в таблице", "battlefield": "Боевое поле", "arena_scene": "Сцена арены", "party_unit_ids": "Герои", "enemy_unit_ids": "Враги", "max_hp": "Максимум HP", "max_mp": "Максимум MP", "strength": "Сила", "magic": "Магия", "defense": "Защита", "resistance": "Сопротивление", "speed": "Скорость", "accuracy": "Точность", "luck": "Удача", "move_range": "Перемещение", "jump_height": "Прыжок", "icon": "Иконка", "glyph": "Символ", "ui_color": "Цвет", "team": "Сторона", "requirements_text": "Условия применения"}
 
@@ -419,6 +425,13 @@ func _update_rule_fields() -> void:
 		var multiple: bool = int(_session.draft.max_stacks) > 1
 		for control in _field_controls.reapply: control.visible = not multiple
 		for control in _field_controls.max_duration: control.visible = not multiple and int(_session.draft.reapply) == 2
+		var reaction: int = _session.draft.reaction_kind
+		var active := reaction in [2, 3]
+		var fields := {"reaction_capacity": reaction != 0, "reaction_priority": reaction != 0,
+			"reaction_range": active, "reaction_mp_cost": active, "refresh_reaction_on_turn": active,
+			"reaction_damage_filter": reaction == 1, "reaction_action_id": reaction == 3}
+		for key in fields:
+			for control in _field_controls.get(key, []): control.visible = bool(fields[key])
 	elif _session.module == "action":
 		if _condition_refresh.is_valid(): _condition_refresh.call()
 		if _value_condition_refresh.is_valid(): _value_condition_refresh.call()

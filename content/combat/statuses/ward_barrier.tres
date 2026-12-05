@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "ward_barrier"
+display_name = "Барьер"
+description = "Поглощает до 8 HP урона боевых приёмов. Повтор обновляет запас."
+kind = 0
+reaction_kind = 1
+default_duration = 3
+keep_self_application_turn = true
+reaction_capacity = 8
+glyph = "◇"
+ui_color = Color(0.55, 0.81, 0.90, 1)

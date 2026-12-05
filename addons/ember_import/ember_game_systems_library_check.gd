@@ -138,6 +138,10 @@ func _links(record: Dictionary) -> void:
 			for id in preload("res://scripts/ember_party_state.gd").HERO_IDS: _reference(record, "unit", id)
 			for id in resource.call("item_ids"): _reference(record, "item", id)
 		"item": _reference(record, "icon", str(resource.definition.get("iconId", "")))
+		"status":
+			var reaction: Dictionary = resource.call("reaction_definition")
+			if reaction.get("kind", "") == "counter":
+				_reference(record, "action", str(reaction.actionId))
 		"action":
 			if str(resource.call("effect_id")) in ["duo_pulse", "steam_breach"]: _reference(record, "unit", str(resource.get("partner_unit_id")))
 			for rules in preload("res://scripts/prototypes/ember_combat_action_conditions.gd").condition_sets(resource.call("application_conditions")):

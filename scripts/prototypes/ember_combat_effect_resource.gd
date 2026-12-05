@@ -43,6 +43,7 @@ const BLOCK_MODE_LABELS := ["Не менять", "Убрать преграду"
 @export_group("Статус")
 @export var status_id := ""
 @export_range(0, 12, 1) var status_duration := 0
+@export var status_on_actor := false
 @export var remove_status_ids := PackedStringArray()
 @export_enum("Выбранные статусы", "Все ослабления", "Все усиления") var remove_status_kind: int = Removal.IDS
 
@@ -111,6 +112,7 @@ func to_definition() -> Dictionary:
 		"operation": operation_id(),
 		"statusId": status_id.strip_edges(),
 		"statusDuration": status_duration,
+		"statusOnActor": status_on_actor,
 		"removeStatusIds": Array(remove_status_ids),
 		"removeStatusKind": ["", "debuff", "buff"][clampi(remove_status_kind, 0, Removal.BUFFS)],
 		"targetRequiredStatusIds": Array(target_required_status_ids),
@@ -218,7 +220,9 @@ func content_signature() -> String:
 		str(restore_hp_amount), str(move_max_height_delta),
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 	])
-	return signature if movement_kind == 0 else signature + "|movement:" + str(movement_kind)
+	if movement_kind != 0: signature += "|movement:" + str(movement_kind)
+	if status_on_actor: signature += "|status-on-actor"
+	return signature
 
 
 func behavior_summary() -> String:

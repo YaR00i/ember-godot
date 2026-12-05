@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "warden_counter"
+display_name = "Стойка ответа"
+description = "Два ответных удара на срок действия стойки. Каждый ответ стоит 1 MP."
+kind = 0
+reaction_kind = 3
+keep_self_application_turn = true
+reaction_capacity = 2
+reaction_action_id = "warden_riposte"
+glyph = "⚔"
+ui_color = Color(0.94, 0.73, 0.43, 1)

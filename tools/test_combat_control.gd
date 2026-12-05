@@ -37,14 +37,15 @@ func _catalog() -> void:
 	for id in ["mira_light_heal", "mira_quicken", "orik_ice_shackle", "orik_chill_step", "sena_lag", "kai_light_step"]:
 		var definition := Combat.ActionCatalog.resource(id)
 		_check(definition != null and definition.validation_errors().is_empty(), "published valid action " + id)
-	for id in RunSlot.CONTROL_RECIPE_UPGRADE:
-		var pair: Array = RunSlot.CONTROL_RECIPE_UPGRADE[id]
-		_check(Encounters.definition(id).content_signature().sha256_text() == pair[1], "migration recipe " + id)
-		var before := {"1": {"encounter": id, "signature": pair[0], "fieldSignature": "field"}}
-		var after := {"1": {"encounter": id, "signature": pair[1], "fieldSignature": "field"}}
-		_check(RunSlot.cards_match(before, after), "prior slot recipe " + id)
-		after["1"].fieldSignature = "changed"
-		_check(not RunSlot.cards_match(before, after), "migration rejects changed field " + id)
+	for id in RunSlot.CARD_RECIPE_HISTORY:
+		var revisions: Array = RunSlot.CARD_RECIPE_HISTORY[id]
+		var after := {"1": {"encounter": id, "signature": revisions.back(), "fieldSignature": "field"}}
+		_check(Encounters.definition(id).content_signature().sha256_text() == revisions.back(), "migration recipe " + id)
+		for old in revisions.slice(0, -1):
+			var before := {"1": {"encounter": id, "signature": old, "fieldSignature": "field"}}
+			_check(RunSlot.cards_match(before, after) and not RunSlot.cards_match(after, before), "prior slot recipe " + id)
+			before["1"].fieldSignature = "changed"
+			_check(not RunSlot.cards_match(before, after), "migration rejects changed field " + id)
 
 
 func _speed() -> void:

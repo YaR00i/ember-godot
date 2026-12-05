@@ -15,6 +15,7 @@ const MIXED := [
 ]
 const ELEMENTAL := ["douse", "chill", "gust", "duo_pulse", "steam_breach"]
 const CONTROL := ["mira_light_heal", "mira_quicken", "orik_ice_shackle", "orik_chill_step", "sena_lag"]
+const DEFENSE := ["orik_barrier", "orik_intercept", "orik_counter_stance"]
 
 
 static func choice(state: Dictionary, style: String) -> Dictionary:
@@ -29,6 +30,8 @@ static func choice(state: Dictionary, style: String) -> Dictionary:
 		candidates.append("time_light_heal")
 	if style == "control":
 		candidates.append_array(CONTROL)
+	if style == "defense":
+		candidates.append_array(DEFENSE)
 	var legal := Combat.command_ids_for_current_actor(state, false)
 	var options: Array[Dictionary] = []
 	for id: String in candidates:
@@ -76,6 +79,16 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 		if float(target.get("res", 0)) < float(target.get("def", 0)) and id == "mira_water_shot":
 			value += 0.3
 	match id:
+		"orik_barrier":
+			if not Status.has(target, "ward_barrier") and _nearby_threat(state, target, 3):
+				value += 7.0 + (3.0 if hp <= 10 else 0.0)
+		"orik_intercept":
+			if not Status.has(actor, "warden_cover") and hp < int(actor.hp) \
+					and Terrain.action_distance(state, actor.cell, target.cell) <= 2 and _nearby_threat(state, target, 2):
+				value += 9.0 if hp <= 12 else 4.0
+		"orik_counter_stance":
+			if not Status.has(actor, "warden_counter") and _nearby_threat(state, actor, 2) and _foe_hp(state) >= 16:
+				value += 9.0
 		"mira_mend":
 			var missing := int(target.maxHp) - hp
 			if missing < 7 or int(tick.hp) > 7:
@@ -147,6 +160,12 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 	# scale while comparing the actual costs of modified abilities.
 	var delay := (float(timing.recovery) + float(timing.preparation) + float(timing.partner) * 0.65) * float(actor.get("speed", 10)) / 10.0
 	return value / (0.55 + delay * 0.0045) - spent * 0.16
+
+
+static func _nearby_threat(state: Dictionary, unit: Dictionary, reach: int) -> bool:
+	return state.units.values().any(func(foe: Dictionary) -> bool:
+		return foe.team == "enemy" and int(foe.hp) > 0 and foe.has("cell") \
+			and Terrain.action_distance(state, unit.cell, foe.cell) <= reach)
 
 
 static func _wet(state: Dictionary, unit: Dictionary) -> bool:
