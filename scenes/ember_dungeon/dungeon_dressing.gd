@@ -44,6 +44,10 @@ var crystal_material: StandardMaterial3D
 var _water: ShaderMaterial
 var _warm_glass: ShaderMaterial
 var _enclosure: Enclosure
+var _arch_mesh: ArrayMesh
+var _arch_material: StandardMaterial3D
+var _mote_motion: ParticleProcessMaterial
+var _mote_meshes: Dictionary[Color, SphereMesh] = {}
 var _instances := {}
 var _meshes := {}
 
@@ -391,11 +395,23 @@ func _threshold(parent: Node3D, cells: Dictionary, passage: Dictionary, exit: bo
 
 
 func _corridor_arch(parent: Node3D, door: Vector2i, yaw: float) -> void:
+	if _arch_mesh == null:
+		_arch_mesh = _make_arch_mesh()
+		_arch_material = trim_material.duplicate() as StandardMaterial3D
+		_arch_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var arch := Node3D.new()
 	arch.name = "DoorArch"
 	arch.position = _point(door)
 	arch.rotation.y = yaw
 	parent.add_child(arch)
+	var masonry := MeshInstance3D.new()
+	masonry.mesh = _arch_mesh
+	masonry.material_override = _arch_material
+	arch.add_child(masonry)
+	_enclosure.track_ceiling(masonry)
+
+
+func _make_arch_mesh() -> ArrayMesh:
 	var voussoirs := SurfaceTool.new()
 	voussoirs.begin(Mesh.PRIMITIVE_TRIANGLES)
 	voussoirs.set_smooth_group(-1)
@@ -418,13 +434,7 @@ func _corridor_arch(parent: Node3D, door: Vector2i, yaw: float) -> void:
 		_arch_quad(voussoirs, ob - back, oe - back, ie - back, ib - back)
 		_arch_quad(voussoirs, ib - back, ie - back, ie, ib)
 	voussoirs.generate_normals()
-	var masonry := MeshInstance3D.new()
-	masonry.mesh = voussoirs.commit()
-	var material := trim_material.duplicate() as StandardMaterial3D
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	masonry.material_override = material
-	arch.add_child(masonry)
-	_enclosure.track_ceiling(masonry)
+	return voussoirs.commit()
 
 
 func _arch_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -570,6 +580,24 @@ func _local_motes(parent: Node3D, at: Vector3, color: Color) -> void:
 	motes.fixed_fps = 15
 	motes.visibility_aabb = AABB(Vector3(-1, -1, -1), Vector3(2, 2.8, 2))
 	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _mote_motion == null:
+		_mote_motion = _make_mote_motion()
+	if not _mote_meshes.has(color):
+		var tint := _material(color.darkened(0.17))
+		tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.018
+		mesh.height = 0.036
+		mesh.radial_segments = 5
+		mesh.rings = 2
+		mesh.material = tint
+		_mote_meshes[color] = mesh
+	motes.process_material = _mote_motion
+	motes.draw_pass_1 = _mote_meshes[color]
+	parent.add_child(motes)
+
+
+func _make_mote_motion() -> ParticleProcessMaterial:
 	var motion := ParticleProcessMaterial.new()
 	motion.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	motion.emission_box_extents = Vector3(0.44, 0.09, 0.25)
@@ -580,17 +608,7 @@ func _local_motes(parent: Node3D, at: Vector3, color: Color) -> void:
 	motion.initial_velocity_max = 0.20
 	motion.scale_min = 0.50
 	motion.scale_max = 1.15
-	var tint := _material(color.darkened(0.17))
-	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var point := SphereMesh.new()
-	point.radius = 0.018
-	point.height = 0.036
-	point.radial_segments = 5
-	point.rings = 2
-	point.material = tint
-	motes.process_material = motion
-	motes.draw_pass_1 = point
-	parent.add_child(motes)
+	return motion
 
 
 func _add(name: String, material: StandardMaterial3D, at: Vector3, size: Vector3, yaw := 0.0, shape := "block") -> void:
