@@ -4,10 +4,31 @@ extends RefCounted
 const Modifiers := preload("res://scripts/prototypes/ember_combat_time_modifiers.gd")
 const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
 const MIN_INTERVAL := 0.01
+## Protect a normal 100-unit turn from near-zero recovery and extreme delays.
+## Normal timings stay linear between these points.
+const FAST_KNEE := 35.0
+const FAST_HEADROOM := 15.0
+const SLOW_KNEE := 200.0
+const SLOW_HEADROOM := 120.0
+const WAIT_KNEE := SLOW_KNEE + SLOW_HEADROOM
 
 
 static func interval(units: float, effective_speed: float) -> float:
 	return maxf(MIN_INTERVAL, units * 10.0 / maxf(1.0, effective_speed))
+
+
+static func _limit_recovery(raw: float) -> float:
+	if raw < FAST_KNEE:
+		var gain := FAST_KNEE - raw
+		return FAST_KNEE - FAST_HEADROOM * gain / (FAST_HEADROOM + gain)
+	return _limit_wait(raw)
+
+
+static func _limit_wait(raw: float, knee := SLOW_KNEE) -> float:
+	if raw <= knee:
+		return raw
+	var excess := raw - knee
+	return knee + SLOW_HEADROOM * excess / (SLOW_HEADROOM + excess)
 
 
 static func speed(unit: Dictionary) -> float:
@@ -20,14 +41,14 @@ static func action(action_def: Dictionary, actor: Dictionary, partner: Dictionar
 	var windup := _value(float(action_def.get("windup", 0)), rows, "windup", action_def)
 	var recovery := _value(float(action_def.get("delay", 100)), rows, "recovery", action_def)
 	var preparation_time := interval(windup.value, pace.value) if int(action_def.get("windup", 0)) > 0 else 0.0
-	var recovery_time := interval(recovery.value, pace.value)
+	var recovery_time := _limit_recovery(interval(recovery.value, pace.value))
 	var partner_time := 0.0
 	var partner_sources: Array[Dictionary] = []
 	if not partner.is_empty() and int(action_def.get("partnerDelay", 0)) > 0:
 		var partner_rows := sources(partner)
 		var partner_pace := _value(float(partner.get("speed", 10)), partner_rows, "speed", {})
 		var partner_recovery := _value(float(action_def.partnerDelay), partner_rows, "recovery", action_def)
-		partner_time = interval(partner_recovery.value, partner_pace.value)
+		partner_time = _limit_recovery(interval(partner_recovery.value, partner_pace.value))
 		partner_sources = partner_pace.sources + partner_recovery.sources
 	var applied: Array[Dictionary] = pace.sources + recovery.sources
 	if preparation_time > 0.0:
@@ -40,7 +61,7 @@ static func action(action_def: Dictionary, actor: Dictionary, partner: Dictionar
 static func waiting_at(now: float, scheduled: float, previous: float, current: float) -> float:
 	if scheduled <= now or is_equal_approx(previous, current):
 		return scheduled
-	return now + maxf(MIN_INTERVAL, (scheduled - now) * previous / current)
+	return now + _limit_wait(maxf(MIN_INTERVAL, (scheduled - now) * previous / current), WAIT_KNEE)
 
 
 static func status_changes_speed(id: String) -> bool:

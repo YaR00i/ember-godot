@@ -12,8 +12,8 @@ const ItemStore := preload("res://addons/ember_import/ember_item_store.gd")
 const Session := preload("res://addons/ember_import/ember_game_systems_session.gd")
 const DraftForm := preload("res://addons/ember_import/ember_game_systems_draft_editor.gd")
 const FocusStatus := preload("res://content/combat/statuses/cast_focus.tres")
-const Healer := preload("res://tools/fixtures/combat_time/healer_charm.tres")
-const Defender := preload("res://tools/fixtures/combat_time/defender_charm.tres")
+const Healer := preload("res://content/items/time_healer_charm.tres")
+const Defender := preload("res://content/items/time_defender_charm.tres")
 const LightHeal := preload("res://tools/fixtures/combat_time/light_heal.tres")
 const LightBolt := preload("res://tools/fixtures/combat_time/light_bolt.tres")
 const SEEDS := [13, 61, 127, 211, 409]
@@ -80,9 +80,9 @@ func _action_costs() -> void:
 	extreme.timeModifiers.append({"parameter": "recovery", "percent": -9999})
 	_check(Timing.action(prepared, extreme).recovery >= Timing.MIN_INTERVAL, "no zero time under large reductions")
 	var layered := mira.duplicate(true)
-	layered.timeModifiers.append({"parameter": "recovery", "filter": "healing", "flat": -20, "percent": -30})
+	layered.timeModifiers.append({"parameter": "recovery", "filter": "healing", "flat": -20, "percent": -10})
 	var mend := Combat.action_definition("mira_mend")
-	var layered_expected := (float(mend.delay) - 20.0) * 0.5 * 10.0 / 18.0
+	var layered_expected := (float(mend.delay) - 20.0) * 0.7 * 10.0 / 18.0
 	_check(is_equal_approx(Timing.action(mend, layered).recovery, layered_expected),
 		"fixed deltas precede summed percentage points")
 	print("TIME_DEFS ", JSON.stringify({"actions": spells, "lightHeal": Timing.action(LightHeal.to_definition(), neutral).recovery,

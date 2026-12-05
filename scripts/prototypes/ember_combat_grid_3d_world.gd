@@ -1295,7 +1295,7 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var style := ActionEffects.style_for(action, resolved)
 		action_phase.emit(&"prepare", resolved)
 		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
-			bool(resolved.get("releaseCharge", false)), before)
+			bool(resolved.get("releaseCharge", false)), before, resolved.get("actorRelocationKind", "") == "teleport")
 		if not await _wait_presentation(movement, generation):
 			return
 		var aim := _action_aim(before, resolved, actor_root)
@@ -1609,7 +1609,7 @@ func _play_object_breaks(before: Dictionary,resolved: Dictionary) -> void:
 		object_root.visible=false
 
 
-func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dictionary = {}) -> Tween:
+func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dictionary = {}, teleport_end := false) -> Tween:
 	if not is_instance_valid(root) or not (raw_path is Array):
 		return null
 	if not raw_path.is_empty() and raw_path[-1] is Vector2i:
@@ -1645,6 +1645,10 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 		if planned_start.distance_to(destination) <= 0.01:
 			planned_start = destination
 			continue
+		if teleport_end and index == raw_path.size() - 1:
+			tween.tween_callback(func() -> void: root.position = destination)
+			segment_count += 1
+			break
 		var segment_start := planned_start
 		var glide := not charge and Terrain.is_ice_slide_step(terrain, raw_path, index)
 		var step_time := 0.09 if charge else (MOVE_DURATION_PER_CELL if glide else 0.22)

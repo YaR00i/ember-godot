@@ -16,7 +16,7 @@ const TICK_ELEMENTS := ["", "fire", "water", "cold", "lightning", "air", "earth"
 const TICK_ELEMENT_LABELS := ["Без сопротивления", "Огонь", "Вода", "Холод", "Молния", "Воздух", "Земля"]
 const STAT_LABELS := {
 	"str": "Сила", "mag": "Магия", "def": "Физическая защита", "res": "Магическая защита",
-	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс", "speed": "SPEED",
+	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс", "speed": "SPEED", "moveRange": "MOVE",
 }
 
 @export_group("Статус")
@@ -31,6 +31,9 @@ const STAT_LABELS := {
 @export_range(1, 99, 1) var max_duration := 12
 ## Independent doses multiply only turn-end HP; at cap replace earliest expiry.
 @export_range(1, 12, 1) var max_stacks := 1
+@export var exclusive_group := ""
+## Count subsequent actions for a control effect freshly applied to yourself.
+@export var keep_self_application_turn := false
 
 @export_group("Действие в бою")
 @export_range(-999, 999, 1) var power_bonus := 0
@@ -40,6 +43,8 @@ const STAT_LABELS := {
 @export var stat_modifiers: Dictionary[String, int] = {}
 @export var time_modifiers: Array[Dictionary] = []
 @export var blocks_casting := false
+@export var blocks_voluntary_movement := false
+@export var blocks_body_control := false
 
 @export_group("Конец собственного хода")
 @export_range(-999, 999, 1) var turn_end_hp_change := 0
@@ -73,6 +78,8 @@ func to_definition() -> Dictionary:
 		"reapply": REAPPLY_IDS[clampi(reapply, 0, REAPPLY_IDS.size() - 1)],
 		"maxDuration": max_duration,
 		"maxStacks": max_stacks,
+		"exclusiveGroup": exclusive_group.strip_edges(),
+		"keepSelfApplicationTurn": keep_self_application_turn,
 		"powerBonus": power_bonus,
 		"outgoingDamagePercent": outgoing_damage_percent,
 		"incomingDamagePercent": incoming_damage_percent,
@@ -80,6 +87,8 @@ func to_definition() -> Dictionary:
 		"statModifiers": stat_modifiers.duplicate(),
 		"timeModifiers": time_modifiers.duplicate(true),
 		"blocksCasting": blocks_casting,
+		"blocksVoluntaryMovement": blocks_voluntary_movement,
+		"blocksBodyControl": blocks_body_control,
 		"turnEndHpChange": turn_end_hp_change,
 		"turnEndDamageElement": TICK_ELEMENTS[clampi(turn_end_damage_element, 0, TICK_ELEMENTS.size() - 1)],
 	}
@@ -102,6 +111,10 @@ func validation_errors() -> Array[String]:
 	if max_stacks == 1 and reapply == Reapply.EXTEND and max_duration < default_duration: errors.append("Предел накопления не должен быть меньше длительности по умолчанию.")
 	if max_stacks < 1 or max_stacks > 12: errors.append("Предел доз: от 1 до 12.")
 	if max_stacks > 1 and turn_end_hp_change == 0: errors.append("Несколько доз доступны статусам с периодическим изменением HP.")
+	if not exclusive_group.is_empty() and not _valid_id(exclusive_group):
+		errors.append("Группа замещения: используйте стабильный ID.")
+	if keep_self_application_turn and turn_end_hp_change != 0:
+		errors.append("Отсчёт со следующего действия предназначен для состояний без периодического HP.")
 	if power_bonus < -999 or power_bonus > 999: errors.append("Прибавка к силе приёма: от -999 до 999.")
 	if turn_end_hp_change < -999 or turn_end_hp_change > 999: errors.append("HP в конце своего хода: от -999 до 999; плюс — лечение, минус — урон.")
 	if turn_end_damage_element < 0 or turn_end_damage_element >= TICK_ELEMENTS.size() or (turn_end_damage_element != 0 and turn_end_hp_change >= 0):
@@ -122,11 +135,13 @@ func content_signature() -> String:
 		str(default_duration), str(reapply), str(max_duration), str(power_bonus),
 		str(outgoing_damage_percent), str(incoming_damage_percent), str(remove_on_damage),
 		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting), str(time_modifiers),
+		exclusive_group, str(keep_self_application_turn), str(blocks_voluntary_movement), str(blocks_body_control),
 	])
 
 
 func behavior_summary() -> String:
-	var lines: Array[String] = ["По умолчанию %d хода бойца; счётчик уменьшается в конце его действия, включая наложение на себя." % default_duration,
+	var counting := "Самоналожение сохраняет полный срок до следующего действия." if keep_self_application_turn else "Самоналожение расходует один ход."
+	var lines: Array[String] = ["По умолчанию %d хода бойца. %s" % [default_duration, counting],
 		"Повтор: %s%s. Один экземпляр статуса, без отдельных стаков." % [REAPPLY_LABELS[clampi(reapply, 0, REAPPLY_LABELS.size() - 1)], " (предел %d)" % max_duration if reapply == Reapply.EXTEND else ""]]
 	if max_stacks > 1:
 		lines[1] = "До %d независимых доз; у каждой свой срок. На пределе обновляется ближайшая к истечению доза. Складывается только HP за ход; остальные свойства действуют один раз." % max_stacks

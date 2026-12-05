@@ -6,6 +6,41 @@ const VERSION := 1
 const KIND := "ember_dungeon_run"
 const MAP_ID := "ember_dungeon"
 
+## Exact recipes before and after the published action additions. Any other
+## encounter edit still requires an exact match to the currently authored card.
+const CONTROL_RECIPE_UPGRADE := {
+	"lake_beaver_dam": ["fb29cc35c1760f8897987823efa7d8363ca899f0daad5b40771bf103b8c1ff91",
+		"b9e25d19c2ba4c15dc4fa104a280d921c169b0c77d37fa27cf9e2038bea51a12"],
+	"lake_beetle_pass": ["045510de52d768a036b944ef60a77b6f4714bda9c20ad626c96d9ff7676b2be6",
+		"78a7ea686d916bd98cd8636175d31ecc94a1d806ea45634d06aa18b871ce427d"],
+	"lake_fox_copse": ["da093c295edda591d19d358056f5a7a302cb3ad5c3df5b4cb9fa7ae31a84b9b1",
+		"b31a2858ad448f737a9fbcbd9d7e282b4324fff0d0a4db4cf5e2260bcd3dda74"],
+	"lake_tactics": ["58de5421624cb07a7c435dfd39e8eb7c4ee71c102c2f37848044bb0f36664c8f",
+		"3aecd69b28115eaa409fa66226ed3ed574c98d66760a8d98adf2b02e844a7ad4"],
+	"workshop_lakeside_boar": ["9e9884bb9686314129b1f13cb4d914b912405161e43c15f71d88d6832db0fcf4",
+		"375211dbc199824c6037b120910d87a264e6a88091693f4068c5a6ee74e41470"],
+}
+
+
+static func cards_match(saved: Dictionary, current: Dictionary) -> bool:
+	if saved == current:
+		return true
+	if saved.size() != current.size():
+		return false
+	for slot in current:
+		var before: Variant = saved.get(slot)
+		var after: Dictionary = current[slot]
+		if before == after:
+			continue
+		if not before is Dictionary:
+			return false
+		var upgrade: Array = CONTROL_RECIPE_UPGRADE.get(after.get("encounter", ""), [])
+		if upgrade.is_empty() or before.get("signature") != upgrade[0] or after.get("signature") != upgrade[1]:
+			return false
+		if before.merged({"signature": upgrade[1]}, true) != after:
+			return false
+	return true
+
 
 static func seal(data: Dictionary) -> Dictionary:
 	data["checksum"] = _checksum(data)

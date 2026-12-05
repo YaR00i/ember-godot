@@ -137,7 +137,7 @@ func _resume() -> bool:
 	original.find_child("ExploreDungeonContinue", true, false).pressed.emit()
 	await scene_changed
 	var dungeon: Node = current_scene
-	if not _check(dungeon._run_structure == saved.structure and dungeon._run_cards == saved.cards and dungeon.run_seed == int(saved.seed)
+	if not _check(dungeon._run_structure == saved.structure and Slot.cards_match(saved.cards, dungeon._run_cards) and dungeon.run_seed == int(saved.seed)
 			and _same_progress(saved.explore, _progress.capture_save()) and _progress.exploration_leader_id == saved.leader
 			and dungeon._player.controlled_hero_id == saved.leader and _progress.party_follow_mode == saved.followMode,
 			"new process restores the same maps, cards, party, items, equipment, HP/MP and XP"):

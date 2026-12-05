@@ -14,6 +14,7 @@ const MIXED := [
 	"orik_fortify", "sena_dazzle", "silencing_pulse", "sena_dispel", "spark", "overload",
 ]
 const ELEMENTAL := ["douse", "chill", "gust", "duo_pulse", "steam_breach"]
+const CONTROL := ["mira_light_heal", "mira_quicken", "orik_ice_shackle", "orik_chill_step", "sena_lag"]
 
 
 static func choice(state: Dictionary, style: String) -> Dictionary:
@@ -26,6 +27,8 @@ static func choice(state: Dictionary, style: String) -> Dictionary:
 		candidates.append_array(ELEMENTAL)
 	if style == "light-heal":
 		candidates.append("time_light_heal")
+	if style == "control":
+		candidates.append_array(CONTROL)
 	var legal := Combat.command_ids_for_current_actor(state, false)
 	var options: Array[Dictionary] = []
 	for id: String in candidates:
@@ -78,11 +81,20 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 			if missing < 7 or int(tick.hp) > 7:
 				return 0.0
 			value += mini(missing, 12) * 0.7 + (3.0 if int(tick.hp) <= 4 else 0.0)
-		"time_light_heal":
+		"time_light_heal", "mira_light_heal":
 			var missing := int(target.maxHp) - hp
-			if missing < 5 or int(tick.hp) > 10:
+			if missing < 5 or int(tick.hp) > (12 if id == "mira_light_heal" else 10):
 				return 0.0
 			value += mini(missing, 5) * 0.85 + (2.5 if int(tick.hp) <= 5 else 0.0)
+		"mira_quicken":
+			if _foe_hp(state) >= 25 and not Status.has(target, "haste"):
+				value += 7.0 if Status.has(target, "slow") else 4.5
+		"sena_lag":
+			if hp >= 10 and float(target.nextAt) <= float(actor.nextAt) + 60.0 and not Status.has(target, "slow"):
+				value += 6.0
+		"orik_ice_shackle", "orik_chill_step":
+			if hp >= 10 and not Status.has(target, "rooted") and not Status.has(target, "hobbled") and _melee_must_approach(state, target):
+				value += 7.5 if id == "orik_ice_shackle" else 6.0
 		"mira_regen":
 			if Status.has(target, "regeneration") or hp < 7 or hp + 6 > int(target.maxHp) or _foe_hp(state) < 22:
 				return 0.0
@@ -139,6 +151,19 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 
 static func _wet(state: Dictionary, unit: Dictionary) -> bool:
 	return Status.has(unit, "wet") or "wet" in Terrain.cell_definition(state, unit.cell).get("tags", [])
+
+
+static func _melee_must_approach(state: Dictionary, unit: Dictionary) -> bool:
+	if not unit.has("cell"):
+		return false
+	for id in unit.actions:
+		var definition := Combat.command_definition(state, id)
+		if int(definition.get("range", 0)) > 1 and int(definition.get("power", 0)) > 0:
+			return false
+	for hero: Dictionary in state.units.values():
+		if hero.team == "hero" and int(hero.hp) > 0 and hero.has("cell") and Terrain.action_distance(state, hero.cell, unit.cell) <= 1:
+			return false
+	return true
 
 
 static func _party_uses(state: Dictionary, action: String) -> bool:

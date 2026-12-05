@@ -6,8 +6,9 @@
 script = ExtResource("1")
 status_id = "cast_focus"
 display_name = "Сосредоточение"
-description = "Проба произнесения. Подготовка приёмов с произнесением короче на 25%."
+description = "Подготовка приёмов с произнесением короче на 25%."
 kind = 0
+keep_self_application_turn = true
 time_modifiers = Array[Dictionary]([{"parameter": "windup", "filter": "casting", "percent": -25}])
 glyph = "✧"
 ui_color = Color(0.76, 0.65, 0.95, 1)

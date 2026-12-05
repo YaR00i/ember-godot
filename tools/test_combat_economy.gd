@@ -116,7 +116,7 @@ func _matrix() -> void:
 			"accuracy": clear, "blind": Damage.hit_chance(actor, target, action)}))
 
 
-static func simulate(start: Dictionary, style: String) -> Dictionary:
+static func simulate(start: Dictionary, style: String, carry_out: Dictionary = {}) -> Dictionary:
 	var state := start.duplicate(true)
 	var active := Combat.current_unit_id(state)
 	var from := float(state.units[active].nextAt)
@@ -153,6 +153,7 @@ static func simulate(start: Dictionary, style: String) -> Dictionary:
 		if unit.team == "hero":
 			result.hpLeft += int(unit.hp)
 			result.mpLeft += int(unit.mp)
+	carry_out.assign(state)
 	return result
 
 

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/restore_light_hp.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "mira_light_heal"
+display_name = "Малая перевязь"
+hint = "Восстанавливает до 5 HP и быстро возвращает Миру в очередь."
+requirements_text = "Видимый живой союзник в пределах дальности."
+menu_group = 2
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+requires_casting = true
+target = 1
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 4
+delay = 72
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])

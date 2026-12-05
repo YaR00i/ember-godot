@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "rooted"
+display_name = "Обездвиживание"
+description = "Один ход без шагов, сближения и физических рывков или прыжков. Действия с места доступны."
+kind = 1
+default_duration = 1
+blocks_voluntary_movement = true
+glyph = "⊗"

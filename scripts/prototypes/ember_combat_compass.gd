@@ -179,6 +179,7 @@ func _ready() -> void:
 	_command_icon = _image(command, Vector2(23, 23))
 	_command_title = _label(command, 18, CREAM, true)
 	_command_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_command_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_details = Button.new()
 	_details.name = "CompassDetails"
 	_details.focus_mode = Control.FOCUS_NONE
@@ -318,7 +319,7 @@ func fit() -> void:
 		_unstage.position = _move.position - Vector2(156, 0)
 	_prompt.position = Vector2(screen.x - 445, screen.y - 33)
 	_prompt.size.x = 419
-	_toast.position = Vector2((screen.x - 490) * 0.5, 85)
+	_toast.position = Vector2((screen.x - 490) * 0.5, 110)
 	_toast.size.x = 490
 	if art == Art.ORIGINAL:
 		_ornament.position = Vector2(20, 17)

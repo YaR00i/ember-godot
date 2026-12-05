@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "mobility"
+display_name = "Подвижность"
+description = "Даёт +2 MOVE на два следующих действия. SPEED остаётся прежней."
+kind = 0
+keep_self_application_turn = true
+stat_modifiers = Dictionary[String, int]({"moveRange": 2})
+glyph = "↗"

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/apply_mobility.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "kai_light_step"
+display_name = "Лёгкий шаг"
+hint = "Даёт +2 MOVE на два следующих действия Кая."
+requirements_text = "Применяется на себя."
+menu_group = 1
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+requires_casting = false
+target = 2
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 3
+delay = 70
+range_cells = 0
+effect_steps = Array[Resource]([ExtResource("2")])

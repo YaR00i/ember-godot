@@ -249,7 +249,7 @@ static func movement_field(state: Dictionary, unit_id: String) -> Dictionary:
 	if not Combat.held_target_id(state, unit_id).is_empty():
 		var origin: Vector2i = unit.get("cell", Vector2i.ZERO)
 		return {"costs": {origin: 0}, "previous": {}}
-	var max_distance := maxi(0, int(unit.get("moveRange", 0)))
+	var max_distance := Combat.StatusRules.movement_budget(unit)
 	return _navigation_field(state, unit_id, max_distance)
 
 
@@ -264,6 +264,8 @@ static func _navigation_field(
 	if unit.is_empty() or not unit.has("cell"):
 		return {"costs": {}, "previous": {}}
 	var start: Vector2i = unit.get("cell", Vector2i.ZERO)
+	if not Combat.StatusRules.movement_block_reason(unit).is_empty():
+		return {"costs": {start: 0}, "previous": {}}
 	var result := {start: 0}
 	var previous := {}
 	var slide_segments := {}
@@ -658,7 +660,10 @@ static func command_preview(
 	var origin: Vector2i = actor.get("cell", Vector2i.ZERO)
 	var staged := stage_move(state, destination)
 	if staged.is_empty():
-		return {"ok": false, "error": "Клетка недоступна для перемещения.", "summary": "Клетка недоступна для перемещения."}
+		var reason := Combat.StatusRules.movement_block_reason(actor)
+		if reason.is_empty():
+			reason = "Клетка недоступна для перемещения."
+		return {"ok": false, "error": reason, "summary": reason}
 	var resolved := Combat.preview(staged, action_id, target_id, secondary_cell, target_cell, lift_choice)
 	if not bool(resolved.get("ok", false)):
 		return resolved
@@ -692,7 +697,8 @@ static func command_preview(
 ## the controller; public projections receive only deterministic intent fields.
 static func action_plan_context(state: Dictionary, action_id: String, destination: Vector2i = Combat.INVALID_CELL, fixed_destination: bool = false) -> Dictionary:
 	var actor_id := Combat.current_unit_id(state)
-	var origin: Vector2i = Combat.unit_definition(state, actor_id).get("cell", Combat.INVALID_CELL)
+	var actor := Combat.unit_definition(state, actor_id)
+	var origin: Vector2i = actor.get("cell", Combat.INVALID_CELL)
 	var movement := movement_field(state, actor_id)
 	if action_id == "__move":
 		return {
@@ -730,7 +736,8 @@ static func action_plan(
 	if context.get("stateHash", 0) != hash(state) or context.get("actionId", "") != action_id or context.get("destination", Combat.INVALID_CELL) != destination:
 		context = action_plan_context(state, action_id, destination, bool(context.get("fixedDestination", false)))
 	var actor_id := Combat.current_unit_id(state)
-	var origin: Vector2i = Combat.unit_definition(state, actor_id).get("cell", Combat.INVALID_CELL)
+	var actor := Combat.unit_definition(state, actor_id)
+	var origin: Vector2i = actor.get("cell", Combat.INVALID_CELL)
 	var action := Combat.command_definition(state, action_id)
 	var staged := {} if action_id == "__move" else stage_move(state, destination)
 	var selection := state if staged.is_empty() else staged
@@ -752,11 +759,15 @@ static func action_plan(
 		"destination": origin, "movementPath": [origin], "footprint": [],
 		"ok": false, "willExecute": false, "fallbackDefend": false,
 		"commitRule": "unavailable", "reason": "Эта клетка недоступна для выбранного действия.",
-		"movementCost": 0.0, "moveBudget": Combat.unit_definition(state, actor_id).get("moveRange", 0),
+		"movementCost": 0.0, "moveBudget": Combat.StatusRules.movement_budget(actor),
 		"mpCost": int(action.get("mpCost", 0)), "itemCost": 1 if Combat.is_item_command(action_id) else 0,
 		"resolved": {},
 	}
 	if action_id == "__move":
+		var movement_reason := Combat.StatusRules.movement_block_reason(actor)
+		if not movement_reason.is_empty():
+			plan["reason"] = movement_reason
+			return plan
 		var stop: Vector2i = cell if field.costs.has(cell) else field.get("iceEntries", {}).get(cell, Combat.INVALID_CELL)
 		var path := _path_from_field(origin, stop, field)
 		plan["ok"] = not path.is_empty() and not is_focus_cell(state, stop)
@@ -774,6 +785,10 @@ static func action_plan(
 		return plan
 	if not is_inside(state, cell) or action.is_empty():
 		return plan
+	var restriction := Combat.StatusRules.action_block_reason(actor, action)
+	if not restriction.is_empty():
+		plan["reason"] = restriction
+		return plan
 	plan["effectCell"] = secondary_cell if str(action.get("effect", "")) == "lift_throw" and lift_choice == "throw" else cell
 	var approach := {}
 	if supports_auto_approach(state, action_id):
@@ -790,8 +805,10 @@ static func action_plan(
 				state, action_id, "" if cell_target else target_id, cell, destination, field,
 			)
 		if not bool(approach.get("willExecute", false)):
+			var movement_reason := Combat.StatusRules.movement_block_reason(actor)
 			plan["reason"] = (
-				"Из выбранной позиции действие недоступно." if bool(context.get("fixedDestination", false))
+				movement_reason if not movement_reason.is_empty()
+				else "Из выбранной позиции действие недоступно." if bool(context.get("fixedDestination", false))
 				else "За этот ход нет доступной позиции в дальности и с линией обзора."
 			)
 			return plan
@@ -808,14 +825,16 @@ static func action_plan(
 	plan["movementCost"] = float(field.costs.get(stop, 0.0))
 	if plan["ok"]:
 		var applied_from := _state_at_destination(state, actor_id, stop)
-		plan["timing"] = Combat.action_initiative(state, str(resolved.get("actionId", "")))
-		plan["waitingInitiative"] = Combat.waiting_initiative_intent(state, resolved)
 		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
 		var intent := Combat.elemental_intent(applied_from, action, plan["effectCell"], aim_mode, subject)
 		plan["elementalIntent"] = intent
 		var status_targets: Array = resolved.get("areaTargets", [])
 		if status_targets.is_empty() and not subject.is_empty():
 			status_targets = [subject]
+		var timeline_intent := Combat.public_status_initiative(applied_from, action, status_targets)
+		plan["timing"] = Combat.action_initiative(state, str(resolved.get("actionId", "")), timeline_intent.actor)
+		plan["waitingInitiative"] = timeline_intent.waiting
+		plan["conditionalInitiative"] = timeline_intent.conditional
 		var status_labels := PackedStringArray()
 		var observer := str(Combat.unit_definition(applied_from, actor_id).get("team", ""))
 		for id in status_targets:
@@ -1065,7 +1084,7 @@ static func _approach_plan_to_cell_with_field(
 		"fallbackDefend": false,
 		"manualDestination": manual_destination,
 		"fullDistance": best_cost,
-		"moveRange": actor.get("moveRange", 0),
+		"moveRange": Combat.StatusRules.movement_budget(actor),
 	}
 
 

@@ -76,6 +76,7 @@ var _restart_confirmation: ConfirmationDialog
 const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 var _test_hud_variant := -1
 var _run_controls: VBoxContainer
+var _tempo_kit_buttons := {}
 var _status: Label
 var _run_plate: PanelContainer
 var _seed_input: LineEdit
@@ -150,7 +151,7 @@ func prepare_dungeon(progress: EmberExploreState, requested_seed: int, saved: Di
 	_prepared = true
 	var reason := _setup_error
 	if not saved.is_empty() and reason.is_empty():
-		if _run_cards != saved.cards or _run_structure != saved.structure:
+		if not RunSlot.cards_match(saved.cards, _run_cards) or _run_structure != saved.structure:
 			reason = "Карточки встреч или планировка изменились. Старую карту нельзя восстановить точно."
 		else:
 			for victory: Dictionary in saved.victories:
@@ -726,6 +727,10 @@ func _install_controls() -> void:
 	_run_controls.add_child(guide)
 	if _test_tools_available():
 		_add_button(_run_controls, "Восстановить HP / MP отряда", _restore_test_party)
+		_add_tempo_kit("mira", "time_healer_charm", "Быстрая Мира · Подвеска лекаря")
+		_add_tempo_kit("orik", "time_defender_charm", "Медленный Орик · Печать выдержки")
+		_progress().progress_changed.connect(_refresh_tempo_kits)
+		_refresh_tempo_kits()
 	_run_controls.visible = not is_instance_valid(_journey)
 	_restart_confirmation = ConfirmationDialog.new()
 	_restart_confirmation.name = "DungeonRestartConfirmation"
@@ -765,6 +770,60 @@ func _add_button(parent: Control, label: String, action: Callable) -> void:
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(action)
 	parent.add_child(button)
+
+
+func _add_tempo_kit(hero_id: String, item_id: String, label: String) -> void:
+	var button := CheckButton.new()
+	button.name = "DungeonTempo_" + hero_id
+	button.text = label
+	button.tooltip_text = "Сними отметку для обычной сборки. Предмет остаётся в сумке только этого забега."
+	button.toggled.connect(func(on: bool) -> void: _set_tempo_kit(hero_id, item_id, on))
+	_tempo_kit_buttons[hero_id] = {"button": button, "item": item_id}
+	_run_controls.add_child(button)
+
+
+func _refresh_tempo_kits() -> void:
+	if not is_inside_tree():
+		return
+	var progress := _progress()
+	if not is_instance_valid(progress):
+		return
+	for id in _tempo_kit_buttons:
+		var row: Dictionary = _tempo_kit_buttons[id]
+		row.button.disabled = id not in progress.active_hero_ids or progress.combat_party_locked
+		row.button.set_pressed_no_signal(row.item in progress.party_member_view(id).get("equipment", {}).values())
+
+
+func _set_tempo_kit(hero_id: String, item_id: String, equipped: bool) -> void:
+	if not _test_tools_available() or not _can_checkpoint():
+		_refresh_tempo_kits()
+		return
+	var progress := _progress()
+	var equipment: Dictionary = progress.party_member_view(hero_id).get("equipment", {})
+	var result := {}
+	if equipped and item_id not in equipment.values():
+		var slot := "accessory1" if equipment.get("accessory1") == null else "accessory2"
+		if equipment.get(slot) == null:
+			var granted := int(progress.inventory.get(item_id, 0)) == 0
+			if granted:
+				progress.inventory[item_id] = 1
+			result = progress.equip_item_for_member(hero_id, item_id, slot)
+			if granted and not result.get("ok", false):
+				progress.inventory.erase(item_id)
+		else:
+			if is_instance_valid(_storybook_hud):
+				_storybook_hud.notice("Освободи слот аксессуара в экипировке.")
+			else:
+				_status.text += "\nОсвободи слот аксессуара в экипировке."
+	elif not equipped:
+		for slot in ["accessory1", "accessory2"]:
+			if equipment.get(slot) == item_id:
+				result = progress.unequip_slot_for_member(hero_id, slot)
+				break
+	_refresh_tempo_kits()
+	if result.get("ok", false):
+		save_run_checkpoint()
+
 
 func _update_status() -> void:
 	_refresh_run_plate()

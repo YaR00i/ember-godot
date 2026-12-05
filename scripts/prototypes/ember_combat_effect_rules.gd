@@ -508,7 +508,7 @@ static func apply_authored_effects(
 					var healed := mini(int(target.get("maxHp", 1)), int(target.get("hp", 0)) + int(effect.get("restoreHpAmount", 0)))
 					(resolved["restoreHp"] as Dictionary)[target_id] = healed
 			"move_actor":
-				_apply_actor_move_effect(state, resolved, actor, cell)
+				_apply_actor_move_effect(state, resolved, actor, cell, str(effect.get("movementKind", "jump")))
 			"activate_focus":
 				set_cell_tags(state, resolved, cell, ["activated"], [])
 				(resolved.get("notes", []) as Array).append("Узел %s активирован дистанционно." % _cell_label(cell))
@@ -533,7 +533,7 @@ static func authored_effects_allow_unit_target(action: Dictionary, target: Dicti
 	return active or _has_base_effect(action, state)
 
 
-static func _apply_actor_move_effect(state: Dictionary, resolved: Dictionary, actor: Dictionary, destination: Vector2i) -> void:
+static func _apply_actor_move_effect(state: Dictionary, resolved: Dictionary, actor: Dictionary, destination: Vector2i, kind: String) -> void:
 	if destination == INVALID_CELL:
 		return
 	var actor_id := str(actor.get("id", ""))
@@ -542,7 +542,8 @@ static func _apply_actor_move_effect(state: Dictionary, resolved: Dictionary, ac
 	moves[actor_id] = destination
 	resolved["moves"] = moves
 	resolved["movementPath"] = [origin, destination]
-	var fall := Terrain.fall_damage(state, origin, destination)
+	resolved["actorRelocationKind"] = kind
+	var fall := 0 if kind == "teleport" else Terrain.fall_damage(state, origin, destination)
 	if fall > 0:
 		DamageRules.add_fixed_damage(resolved, actor_id, fall)
 		resolved["fallDamage"] = int(resolved.get("fallDamage", 0)) + fall

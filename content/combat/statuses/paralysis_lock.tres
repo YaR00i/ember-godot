@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "paralysis_lock"
+display_name = "Паралич: контроль и шаги"
+description = "Проба. Блокирует приёмы с признаком контроля тела, шаги и физические рывки."
+kind = 1
+blocks_body_control = true
+blocks_voluntary_movement = true
+glyph = "⌁"

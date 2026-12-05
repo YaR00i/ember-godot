@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "enemy_strike"
+requires_body_control = true
 attack_channel = 1
 display_name = "Удар врага"
 hint = "Ближний физический удар; враг сначала ищет допустимую клетку."

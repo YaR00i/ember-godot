@@ -6,8 +6,10 @@
 script = ExtResource("1")
 status_id = "haste"
 display_name = "Ускорение"
-description = "Проба инициативы. Боевой SPEED увеличен на 4."
+description = "SPEED +4. Заменяет Замедление. При наложении на себя срок отсчитывается со следующего действия."
 kind = 0
+exclusive_group = "initiative_pace"
+keep_self_application_turn = true
 stat_modifiers = Dictionary[String, int]({"speed": 4})
 glyph = "»"
 ui_color = Color(0.52, 0.86, 0.73, 1)

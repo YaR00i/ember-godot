@@ -79,6 +79,14 @@ static func set_status(
 	var existing := remaining(previous)
 	var incoming := duration_for(status_id, duration)
 	var rules := definition(status_id)
+	if int(rules.get("maxStacks", 1)) == 1 and existing > 0 and rules.get("reapply", "") == "ignore":
+		return
+	var group := str(rules.get("exclusiveGroup", ""))
+	if not group.is_empty():
+		for other in current.keys() + statuses.keys():
+			if other != status_id and definition(str(other)).get("exclusiveGroup", "") == group:
+				statuses.erase(other)
+				remove_status(resolved, unit_id, str(other), true)
 	if int(rules.get("maxStacks", 1)) > 1:
 		var doses := durations(previous)
 		if doses.size() < int(rules.maxStacks): doses.append(incoming)
@@ -92,12 +100,11 @@ static func set_status(
 			"refresh": next = maxi(existing, incoming) if pending else incoming
 			"keep_longest": next = maxi(existing, incoming)
 			"extend": next = mini(int(rules.get("maxDuration", 12)), existing + incoming)
-			"ignore": next = existing if existing > 0 else incoming
 		statuses[status_id] = maxi(1, next)
 	all_statuses[unit_id] = statuses
 	resolved["setStatuses"] = all_statuses
-	if status_id in removed:
-		removed.erase(status_id)
+	var removals: Array = resolved.get("removeStatuses", {}).get(unit_id, [])
+	removals.erase(status_id)
 
 
 static func set_hostile_status(
@@ -145,14 +152,42 @@ static func stat(unit: Dictionary, key: String, fallback := 0) -> int:
 
 
 static func action_block_reason(unit: Dictionary, action: Dictionary) -> String:
-	if not action.get("requiresCasting", false):
-		return ""
+	var status := _blocking_status(unit, "blocksCasting") if action.get("requiresCasting", false) else ""
+	if not status.is_empty():
+		return "%s: приём требует произнесения." % display_name(status)
+	status = _blocking_status(unit, "blocksBodyControl") if action.get("requiresBodyControl", false) else ""
+	if not status.is_empty():
+		return "%s: приём требует контроля тела." % display_name(status)
+	for effect: Dictionary in action.get("effects", []):
+		if effect.get("operation", "") == "move_actor" and effect.get("movementKind", "jump") != "teleport":
+			return movement_block_reason(unit)
+	return ""
+
+
+static func movement_block_reason(unit: Dictionary) -> String:
+	var status := _blocking_status(unit, "blocksVoluntaryMovement")
+	return "%s: добровольное движение недоступно." % display_name(status) if not status.is_empty() else ""
+
+
+static func movement_budget(unit: Dictionary) -> int:
+	return stat(unit, "moveRange") if movement_block_reason(unit).is_empty() else 0
+
+
+static func _blocking_status(unit: Dictionary, property: String) -> String:
 	var ids: Array = unit.get("statuses", {}).keys()
 	ids.sort()
 	for id in ids:
-		if has(unit, str(id)) and definition(str(id)).get("blocksCasting", false):
-			return "%s: приём требует произнесения." % display_name(str(id))
+		if has(unit, str(id)) and definition(str(id)).get(property, false):
+			return str(id)
 	return ""
+
+
+static func fresh_control_statuses(resolved: Dictionary, id: String) -> Array[String]:
+	var result: Array[String] = []
+	for status in resolved.get("setStatuses", {}).get(id, {}):
+		if definition(str(status)).get("keepSelfApplicationTurn", false):
+			result.append(str(status))
+	return result
 
 
 static func add_feedback(resolved: Dictionary, message: String) -> void:
@@ -219,11 +254,14 @@ static func content_hash() -> int:
 	return hash(signatures)
 
 
-static func decay(raw: Variant) -> Dictionary:
+static func decay(raw: Variant, retained: Array[String] = []) -> Dictionary:
 	var source: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
 	var result := {}
 	for raw_id in source:
 		var timers: Variant = source[raw_id]
+		if str(raw_id) in retained:
+			result[str(raw_id)] = timers
+			continue
 		var values: Array[int] = []
 		for value in durations(timers):
 			if value > 1: values.append(value - 1)
@@ -231,7 +269,7 @@ static func decay(raw: Variant) -> Dictionary:
 	return result
 
 
-static func turn_end(unit: Dictionary) -> Dictionary:
+static func turn_end(unit: Dictionary, retained: Array[String] = []) -> Dictionary:
 	# A single simultaneous healing phase, then a damage phase. No ID-order
 	# dependence, defense multipliers, critical rolls or resurrection.
 	var before := int(unit.get("hp", 0))
@@ -262,7 +300,7 @@ static func turn_end(unit: Dictionary) -> Dictionary:
 		for id in ids:
 			if has(unit, str(id)) and bool(definition(str(id)).get("removeOnDamage", false)): statuses.erase(id)
 	return {"beforeHp": before, "healedHp": healed, "hp": after, "healing": healed - before, "damage": healed - after,
-		"healingNames": healing_names, "damageNames": damage_names, "damageTicks": damage_ticks, "statuses": decay(statuses)}
+		"healingNames": healing_names, "damageNames": damage_names, "damageTicks": damage_ticks, "statuses": decay(statuses, retained)}
 
 
 static func turn_end_hint(unit: Dictionary) -> String:

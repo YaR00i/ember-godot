@@ -75,7 +75,9 @@ const BLOCK_MODE_LABELS := ["Не менять", "Убрать преграду"
 @export_group("Лечение")
 @export_range(0, 999, 1) var restore_hp_amount := 0
 
+const MOVEMENT_KINDS := ["jump", "dash", "teleport"]
 @export_group("Особое перемещение")
+@export_enum("Прыжок", "Рывок", "Телепортация") var movement_kind := 0
 ## Maximum absolute height difference of the destination. Range and line of
 ## sight still belong to the action, while occupancy belongs to the battlefield.
 @export_range(0, 16, 1) var move_max_height_delta := 0
@@ -126,6 +128,7 @@ func to_definition() -> Dictionary:
 		"spreadToCells": spread_to_cells,
 		"restoreHpAmount": restore_hp_amount,
 		"moveMaxHeightDelta": move_max_height_delta,
+		"movementKind": MOVEMENT_KINDS[clampi(movement_kind, 0, MOVEMENT_KINDS.size() - 1)],
 		"uiColor": ui_color,
 		"icon": icon,
 		"iconPath": icon.resource_path if icon != null else "",
@@ -192,17 +195,19 @@ func validation_errors() -> Array[String]:
 			if restore_hp_amount <= 0:
 				errors.append("Лечение должно восстанавливать больше нуля HP.")
 		Operation.MOVE_ACTOR:
+			if movement_kind < 0 or movement_kind >= MOVEMENT_KINDS.size():
+				errors.append("Выберите допустимый тип особого перемещения.")
 			if not target_required_status_ids.is_empty() or not target_forbidden_status_ids.is_empty():
 				errors.append("Перемещение выбирает свободную клетку: условия статусов цели неприменимы. Очистите условия.")
-			if move_max_height_delta <= 0:
-				errors.append("Особому перемещению нужен допустимый перепад высоты больше нуля.")
+			if move_max_height_delta < 0 or move_max_height_delta > 16:
+				errors.append("Перепад высоты должен быть от 0 до 16.")
 		Operation.ACTIVATE_FOCUS:
 			pass
 	return errors
 
 
 func content_signature() -> String:
-	return "|".join([
+	var signature := "|".join([
 		effect_id, display_name, description, operation_id(), status_id,
 		str(status_duration), ",".join(remove_status_ids), str(remove_status_kind), str(force),
 		",".join(target_required_status_ids), ",".join(target_forbidden_status_ids),
@@ -213,6 +218,7 @@ func content_signature() -> String:
 		str(restore_hp_amount), str(move_max_height_delta),
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 	])
+	return signature if movement_kind == 0 else signature + "|movement:" + str(movement_kind)
 
 
 func behavior_summary() -> String:

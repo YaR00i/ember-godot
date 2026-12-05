@@ -52,6 +52,7 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 @export_enum("По прежнему правилу", "Физический", "Магический", "Без прямого урона") var attack_channel: int = AttackChannel.LEGACY
 @export_enum("Не указан", "Режущий", "Колющий", "Дробящий") var damage_kind: int = DamageKind.UNSPECIFIED
 @export var requires_casting := false
+@export var requires_body_control := false
 @export_range(1, 999, 1) var delay := 100
 @export_range(0, 99, 1) var range_cells := 1
 @export_range(0, 12, 1) var throw_range_cells := 0
@@ -163,6 +164,7 @@ func to_definition() -> Dictionary:
 		"attackChannel": ["legacy", "physical", "magical", "none"][clampi(attack_channel, 0, AttackChannel.NO_DIRECT_DAMAGE)],
 		"damageKind": ["", "slash", "pierce", "blunt"][clampi(damage_kind, 0, DamageKind.BLUNT)],
 		"requiresCasting": requires_casting,
+		"requiresBodyControl": requires_body_control,
 		"delay": delay,
 		"range": range_cells,
 		"throwRange": throw_range_cells,
@@ -332,7 +334,7 @@ func content_signature() -> String:
 	var step_signatures := PackedStringArray()
 	for step in effect_steps:
 		step_signatures.append(str(step.call("content_signature")) if step != null else "null")
-	return "|".join([
+	var signature := "|".join([
 		action_id, display_name, hint, requirements_text, menu_group_id(),
 		element_id(), target_id(), effect_id(), str(elemental_impacts), str(presentation),
 		str(power), str(mp_cost), str(accuracy_modifier), scaling_id(),
@@ -344,6 +346,7 @@ func content_signature() -> String:
 		str(application_conditions()),
 		str([area_shape, area_anchor, area_size, area_walls, aim_needs_sight, area_teams, windup]),
 	])
+	return signature + "|body_control" if requires_body_control else signature
 
 
 func behavior_summary() -> String:
@@ -360,6 +363,8 @@ func behavior_summary() -> String:
 		lines.append("Сила %d. Характеристика: %s. Защита цели: %s." % [power, scaling_label(), defense_labels[clampi(attack_channel, 0, AttackChannel.NO_DIRECT_DAMAGE)]])
 	if requires_casting:
 		lines.append("Требует произнесения. Некоторые состояния запрещают этот приём.")
+	if requires_body_control:
+		lines.append("Требует контроля тела.")
 	if windup > 0:
 		lines.append("Время подготовки %d · восстановление %d." % [windup, delay])
 	if area_shape != AreaShape.LEGACY:

@@ -6,6 +6,7 @@
 script = ExtResource("1")
 item_id = "time_healer_charm"
 definition = {
+"allowedHeroIds": ["mira"],
 "iconId": "charm",
 "id": "time_healer_charm",
 "kind": "accessory",
@@ -16,5 +17,6 @@ definition = {
 "slot": "accessory",
 "stackMax": 1,
 "timeModifiers": [{"parameter": "speed", "flat": 2}, {"parameter": "recovery", "filter": "healing", "percent": -20}],
-"useIn": "explore"
+"useIn": "explore",
+"unsellable": true
 }

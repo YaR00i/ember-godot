@@ -85,6 +85,8 @@ func _run() -> void:
 	if _wounded_start:
 		_progress.party.mira.hp = 7
 		_progress.party.orik.hp = 10
+	if not await _before_dungeon_contact():
+		return
 	var host: Node = _dungeon.hosts[_dungeon._fight_slots.find(1)]
 	if not _check(host.encounter_id == MATCHES[_match], "real first encounter " + host.encounter_id):
 		return
@@ -93,6 +95,10 @@ func _run() -> void:
 		var passed := await _probe_timing() if _strategy == "tempo-probe" else await _win_and_return(host, _match)
 		if passed:
 			quit()
+
+
+func _before_dungeon_contact() -> bool:
+	return true
 
 
 func _opening_seed(encounter_id: String) -> int:
@@ -335,9 +341,9 @@ func _play(state: Dictionary, choice: Dictionary) -> void:
 			await _key(KEY_ENTER)
 	if _hud._state.turn != state.turn:
 		return
-	var cell: Vector2i = state.units[choice.target].cell
+	var cell: Vector2i = choice.cell if choice.has("cell") else state.units[choice.target].cell
 	await _hover_cell(cell)
-	if _hud._selected_target != choice.target:
+	if Combat.command_definition(state, choice.action).get("target") != "cell" and _hud._selected_target != choice.target:
 		for _index in state.units.size():
 			await _key(KEY_TAB)
 			if _hud._selected_target == choice.target:
@@ -352,6 +358,15 @@ func _play(state: Dictionary, choice: Dictionary) -> void:
 		if not _hud._compass_details:
 			await _key(KEY_I)
 		await create_timer(0.9).timeout
+		await _capture(_match + "-" + str(choice.action))
+	if choice.get("capture", false):
+		if not _hud._compass_details:
+			await _key(KEY_I)
+		await create_timer(0.9).timeout
+		var panel: Control = _hud._compass.find_child("CompassActionContext", true, false)
+		if not _check(panel != null and panel.get_global_rect().end.x <= _hud._compass.get_viewport_rect().end.x,
+				"Compass command details fit within the screen"):
+			return
 		await _capture(_match + "-" + str(choice.action))
 	if choice.action == "mira_cleanse" and _hud.has_method("_planned_timeline_action"):
 		var timeline := Combat.timeline(state, 7, choice.action)

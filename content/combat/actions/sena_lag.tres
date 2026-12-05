@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/apply_slow.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "sena_lag"
+display_name = "Запаздывающий импульс"
+hint = "Снижает SPEED цели на 4. При попадании Замедление заменяет Ускорение."
+requirements_text = "Видимый противник в пределах дальности."
+menu_group = 1
+element = 3
+elemental_impacts = 0
+attack_channel = 3
+requires_casting = false
+target = 0
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 5
+delay = 94
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])

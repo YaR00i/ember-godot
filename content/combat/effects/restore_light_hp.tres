@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "restore_light_hp"
+display_name = "Малое лечение"
+description = "Восстанавливает до 5 HP живой цели."
+operation = 5
+restore_hp_amount = 5

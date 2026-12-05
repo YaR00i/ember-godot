@@ -387,7 +387,7 @@ static func current_unit_id(state: Dictionary) -> String:
 	return best_id
 
 
-static func timeline(state: Dictionary, count: int = 8, pending_action_id: String = "", waiting_changes: Dictionary = {}) -> Array[Dictionary]:
+static func timeline(state: Dictionary, count: int = 8, pending_action_id: String = "", waiting_changes: Dictionary = {}, pending_timing: Dictionary = {}) -> Array[Dictionary]:
 	var times := {}
 	var recoveries := {}
 	var releases := {}
@@ -411,7 +411,7 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 			not pending.is_empty()
 			and duo_partner_unavailable_reason(state, pending_action_id).is_empty()
 		):
-			var timing := action_initiative(state, pending_action_id)
+			var timing := action_initiative(state, pending_action_id) if pending_timing.is_empty() else pending_timing
 			times[active_id] = float(times[active_id]) + float(timing.next)
 			if int(pending.get("windup", 0)) > 0:
 				releases[active_id] = pending
@@ -439,13 +439,57 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 	return result
 
 
-static func action_initiative(state: Dictionary, action_id: String) -> Dictionary:
+static func action_initiative(state: Dictionary, action_id: String, recovered_actor: Dictionary = {}) -> Dictionary:
 	var action := command_definition(state, action_id)
 	var actor := unit_definition(state, current_unit_id(state))
 	if action.is_empty() or actor.is_empty():
 		return {}
 	var partner := unit_definition(state, str(action.get("partnerId", "")))
-	return TimeRules.action(action, actor, partner)
+	return TimeRules.action(action, actor if recovered_actor.is_empty() else recovered_actor, partner)
+
+
+static func public_status_initiative(state: Dictionary, action: Dictionary, targets: Array) -> Dictionary:
+	# Only authored status steps. No contact, damage or hidden resistance is read.
+	var result := {"waiting": {}, "conditional": {}, "actor": {}}
+	if int(action.get("windup", 0)) > 0:
+		return result
+	var status_steps: Array = action.get("effects", []).filter(func(step: Dictionary) -> bool:
+		return step.get("operation", "") in ["apply_status", "remove_status"])
+	if status_steps.is_empty():
+		return result
+	var control := action.duplicate()
+	control["effects"] = status_steps
+	var actor := unit_definition(state, current_unit_id(state))
+	for id in targets:
+		var target := unit_definition(state, str(id))
+		if target.is_empty() or target.has("worldItemId"):
+			continue
+		var conditional: bool = target.team != actor.team
+		var view := perceived_status_target(state, str(actor.team), target) if conditional else target
+		var expected := {"ok": true, "notes": []}
+		EffectRules.apply_authored_effects(state, expected, actor, view, control, view.get("cell", INVALID_CELL))
+		if id == actor.id:
+			result.actor = _self_recovery_actor(actor, expected)
+			continue
+		var projected := target.duplicate()
+		_apply_unit_effects(projected, expected)
+		var shift := _waiting_initiative(state, actor, projected)
+		if not shift.is_empty():
+			if conditional:
+				shift.erase("unit")
+			var changes: Dictionary = result.conditional if conditional else result.waiting
+			changes[id] = shift
+	return result
+
+
+static func _self_recovery_actor(actor: Dictionary, resolved: Dictionary) -> Dictionary:
+	var id := str(actor.get("id", ""))
+	var changes: Array = resolved.get("setStatuses", {}).get(id, {}).keys() + resolved.get("removeStatuses", {}).get(id, [])
+	if not changes.any(func(status: String) -> bool: return StatusRules.definition(status).get("keepSelfApplicationTurn", false)):
+		return actor
+	var projected := actor.duplicate()
+	_apply_unit_effects(projected, {"setStatuses": resolved.get("setStatuses", {}), "removeStatuses": resolved.get("removeStatuses", {})})
+	return projected
 
 
 static func waiting_initiative_intent(state: Dictionary, resolved: Dictionary) -> Dictionary:
@@ -1446,11 +1490,11 @@ static func turn_end_preview(state: Dictionary, resolved: Dictionary) -> Diction
 	if not periodic and not fire: return {}
 	var projected := actor.duplicate(true)
 	_apply_unit_effects(projected, resolved)
-	return _turn_ending(projected, fire)
+	return _turn_ending(projected, fire, StatusRules.fresh_control_statuses(resolved, str(actor.id)))
 
 
-static func _turn_ending(actor: Dictionary, on_burning_surface: bool) -> Dictionary:
-	var ending := StatusRules.turn_end(actor)
+static func _turn_ending(actor: Dictionary, on_burning_surface: bool, retained: Array[String] = []) -> Dictionary:
+	var ending := StatusRules.turn_end(actor, retained)
 	if on_burning_surface:
 		var damage := StatusRules.damage_after_resistance(actor, 2, "fire")
 		ending["surfaceDamage"] = mini(int(ending.hp), damage)
@@ -1577,7 +1621,7 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 			result["inventory"] = inventory
 	var ending_copy := ""
 	var source_actor := unit_definition(state, actor_id)
-	var timing := TimeRules.action(condition_action, source_actor, unit_definition(state, partner_id))
+	var timing := TimeRules.action(condition_action, _self_recovery_actor(source_actor, resolved), unit_definition(state, partner_id))
 	if units.has(actor_id):
 		var actor: Dictionary = units[actor_id]
 		var action := command_definition(state, str(resolved.get("actionId", "")))
@@ -1602,7 +1646,8 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 			var charge_timing := TimeRules.action(action.merged({"delay": resolved.chargeDelay}, true), source_actor)
 			actor.nextAt = float(source_actor.nextAt) + float(charge_timing.recovery)
 		if not releases_area:
-			var ending := _turn_ending(actor, _on_burning_surface(result, actor.get("cell", INVALID_CELL)))
+			var ending := _turn_ending(actor, _on_burning_surface(result, actor.get("cell", INVALID_CELL)),
+				StatusRules.fresh_control_statuses(resolved, actor_id))
 			ending_copy = _turn_end_copy(actor, ending)
 			actor["hp"] = ending.hp
 			actor["statuses"] = ending.statuses
@@ -2701,7 +2746,7 @@ static func _ai_acts_before(first: Dictionary, second: Dictionary) -> bool:
 
 static func _ai_followup_positions(view: Dictionary, ally: Dictionary, movement_options: Callable) -> Array[Dictionary]:
 	var profile := AiProfileCatalog.definition(str(ally.get("aiProfileId", "")))
-	if movement_options.is_valid() and int(ally.get("moveRange", 0)) > 0 and profile.get("positioningBehavior", "") != "hold_position":
+	if movement_options.is_valid() and StatusRules.movement_budget(ally) > 0 and profile.get("positioningBehavior", "") != "hold_position":
 		return movement_options.call(view, ally)
 	return [{"state": view}]
 
@@ -2711,7 +2756,7 @@ static func _ai_ice_push_from_positions(
 ) -> int:
 	var view := _ai_turn_view(state, ally)
 	var best := _ai_ice_push_at_position(view, ally, commands)
-	if (prefer_stationary and best > 0) or not movement_options.is_valid() or int(ally.get("moveRange", 0)) <= 0:
+	if (prefer_stationary and best > 0) or not movement_options.is_valid() or StatusRules.movement_budget(ally) <= 0:
 		return best
 	for option in _ai_followup_positions(view, ally, movement_options):
 		if option.get("destination", ally.cell) == ally.cell or int(option.get("fallDamage", 0)) >= int(ally.hp):
@@ -2824,7 +2869,8 @@ static func _ai_surface_followup_score(
 			for cell in _target_cells(view, command, true, oil):
 				var pressure := _ai_fire_pressure(projected, caster, linked_surface_cells(projected, cell))
 				if pressure > ready_heat:
-					score = maxi(score, mini(45000, 17000 + pressure - ready_heat))
+					# Like laying water for a teammate, a viable oil setup buys an extra reaction.
+					score = maxi(score, 27000 + mini(28000, pressure - ready_heat))
 	return score
 
 
@@ -2913,7 +2959,8 @@ static func _ai_effect_intent_score(state: Dictionary, actor: Dictionary, target
 				var status := str(effect.get("statusId", ""))
 				var rules := StatusRules.definition(status)
 				var changes_unit: bool = not rules.get("statModifiers", {}).is_empty() or not rules.get("timeModifiers", []).is_empty() \
-					or rules.get("blocksCasting", false) or int(rules.get("turnEndHpChange", 0)) != 0
+					or rules.get("blocksCasting", false) or rules.get("blocksVoluntaryMovement", false) \
+					or rules.get("blocksBodyControl", false) or int(rules.get("turnEndHpChange", 0)) != 0
 				var active := StatusRules.remaining(target.get("statuses", {}).get(status, 0))
 				var resilience := int(observed_resistances(state, team, id, "status").get(status, 0))
 				if resilience == StatusRules.IMMUNE or active > 1:
@@ -3901,9 +3948,10 @@ static func _advance_unit_past_current(
 	if is_inf(current_at):
 		return
 	var unit := units[unit_id] as Dictionary
-	var delay := TimeRules.interval(100.0, TimeRules.speed(unit))
-	while float(unit.get("nextAt", 0.0)) <= current_at:
-		unit["nextAt"] = float(unit.get("nextAt", 0.0)) + delay
+	var delay := float(TimeRules.action({}, unit).recovery)
+	var scheduled := float(unit.get("nextAt", 0.0))
+	if scheduled <= current_at:
+		unit["nextAt"] = scheduled + (floorf((current_at - scheduled) / delay) + 1.0) * delay
 	units[unit_id] = unit
 
 static func _filter_world_item_effects(state: Dictionary,resolved: Dictionary) -> void:

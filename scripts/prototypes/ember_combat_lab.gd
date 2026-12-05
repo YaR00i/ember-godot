@@ -2809,7 +2809,8 @@ func _refresh_commands() -> void:
 
 func _refresh_predicted_timeline() -> void:
 	var timeline_action := _planned_timeline_action()
-	var predicted := Combat.timeline(_state, 6, timeline_action, _action_plan.get("waitingInitiative", {}) if not timeline_action.is_empty() else {})
+	var predicted := Combat.timeline(_state, 6, timeline_action, _action_plan.get("waitingInitiative", {}) if not timeline_action.is_empty() else {},
+		_action_plan.get("timing", {}) if not timeline_action.is_empty() else {})
 	var names: Array[String] = []
 	for entry in predicted:
 		var name := str(Combat.unit_definition(_state, str(entry.get("unitId", ""))).get("name", "?"))
@@ -5239,7 +5240,7 @@ func _refresh_compass_queue(active: String) -> void:
 	var action := _planned_timeline_action() if _radial_targeting else ""
 	var forecast: bool = not action.is_empty() and _state.units.has(active)
 	var timeline := Combat.timeline(_state, 7 if forecast else 8, action if forecast else "",
-		_action_plan.get("waitingInitiative", {}) if forecast else {})
+		_action_plan.get("waitingInitiative", {}) if forecast else {}, _action_plan.get("timing", {}) if forecast else {})
 	if forecast:
 		timeline.push_front({"unitId": active, "at": _state.units[active].get("nextAt", 0)})
 	for turn in timeline:
@@ -5342,7 +5343,8 @@ func _refresh_compass_context() -> void:
 	var reaction := ""
 	var invalid := false
 	var action_icon: Texture2D
-	var remaining := float(actor.get("moveRange", 0))
+	var remaining := float(Combat.StatusRules.movement_budget(actor))
+	var move_restriction := Combat.StatusRules.movement_block_reason(actor)
 	if _manual_move_selected:
 		var field: Dictionary = _plan_context("__move").movementField
 		var cost := float(field.costs.get(_pending_cell, 0.0))
@@ -5350,6 +5352,8 @@ func _refresh_compass_context() -> void:
 		plan = "План · %s → %s  (−%.1f MOVE)\nВступит в силу вместе с действием." % [Grid.cell_label(actor.cell), Grid.cell_label(_pending_cell), cost]
 	if walking:
 		title = "Ходьба · %s MOVE" % str(snappedf(remaining, 0.1))
+		if not move_restriction.is_empty():
+			detail = move_restriction
 		if Grid.is_inside(_state, _hover_cell):
 			invalid = not _action_plan.get("ok", false)
 			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %.1f MOVE" % [Grid.cell_label(_action_plan.destination), _action_plan.movementCost]
@@ -5380,7 +5384,8 @@ func _refresh_compass_context() -> void:
 					if not traits.is_empty():
 						detail += "\n" + traits
 					if Combat.action_moves_actor(action):
-						var travel := "Прыжок" if action.get("effect") == "forge_leap" else "Перемещение"
+						var kind := str(_current_preview.get("actorRelocationKind", "jump"))
+						var travel: String = {"jump": "Прыжок", "dash": "Рывок", "teleport": "Телепортация"}.get(kind, "Перемещение")
 						detail = "%s · %s → %s" % [travel, Grid.cell_label(_current_preview.get("approachAttackPosition", actor.cell)), Grid.cell_label(_action_plan.destination)]
 					if not labels.is_empty():
 						if _compass_art() == Compass.Art.REFINED:
@@ -5390,6 +5395,11 @@ func _refresh_compass_context() -> void:
 					var statuses: PackedStringArray = _action_plan.get("statusIntent", PackedStringArray())
 					if not statuses.is_empty():
 						detail += "\nПри срабатывании · " + " / ".join(statuses)
+					for waiting_id in _action_plan.get("conditionalInitiative", {}):
+						var unit := Combat.unit_definition(_state, str(waiting_id))
+						var estimated: Dictionary = _action_plan.conditionalInitiative[waiting_id]
+						var now := float(actor.get("nextAt", 0.0))
+						detail += "\nЕсли эффект пройдёт · %s %.0f → %.0f" % [unit.name, float(unit.nextAt) - now, float(estimated.at) - now]
 			if _compass_details:
 				var conditions := str(action.get("requirements", ""))
 				if not conditions.is_empty():
@@ -5434,7 +5444,7 @@ func _refresh_compass_context() -> void:
 	if _compass_art() >= Compass.Art.POLISHED:
 		move_caption = "%s  ·  Ходьба" % key
 	_compass.present_context(title, action_icon, plan, detail, invalid, {"move": move_caption,
-		"canMove": user_turn and not walking and _lifted_target_id.is_empty() and Combat.held_target_id(_state, Combat.current_unit_id(_state)).is_empty(),
+		"canMove": user_turn and not walking and move_restriction.is_empty() and _lifted_target_id.is_empty() and Combat.held_target_id(_state, Combat.current_unit_id(_state)).is_empty(),
 		"canUnstage": user_turn and _manual_move_selected and _lifted_target_id.is_empty(),
 		"unstage": _compass_cancel_glyph() + "  ·  Снять план" if field_walk and not _radial_has_focus() else "Снять план",
 		"prompt": prompt, "legend": legend, "reaction": reaction,
