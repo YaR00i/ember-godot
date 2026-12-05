@@ -16,6 +16,7 @@
 Очередь целей: EMBER_PRODUCT_PLAN.md → «Рабочая последовательность».
 Для синхронизации игрового контекста начни со [состояния системы](EMBER_RUNTIME_STATE.md)
 и [терминов и решений](EMBER_GAME_DESIGN.md#термины-и-решения).
+Самостоятельный обзор для ревью и вход в плейтест — [Передача Аки и Хоши](EMBER_GAMEPLAY_REVIEW_HANDOFF.md).
 Технические владельцы — [Technical Handoff](EMBER_TECHNICAL_HANDOFF.md).
 Известные ограничения и ручные маршруты — [тактический плейтест](EMBER_TACTICAL_PLAYTEST.md#текущие-проверки-игрового-runtime)
 и [Migration Test Plan](../MIGRATION_TEST_PLAN.md).
