@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "douse"
+attack_channel = 2
 display_name = "Обливание"
 hint = "Накладывает Wet; тушит Burning."
 requirements_text = "Выбери видимого врага или горящую клетку в пределах 3 клеток. При попадании по бойцу накладывается намокание с учётом устойчивости, горение снимается."

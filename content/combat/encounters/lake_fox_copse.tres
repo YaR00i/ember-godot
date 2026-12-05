@@ -8,11 +8,11 @@
 [resource]
 script = ExtResource("1")
 encounter_id = "lake_fox_copse"
-display_name = "Лесная лиса"
-intro_text = "Лиса обходит камень и готовит выпад. Держите группу вместе."
+display_name = "Лесная лиса и грозовой огонёк"
+intro_text = "Лиса ищет отставшего героя. Огонёк держится позади и использует мокрые клетки для разряда."
 battlefield = ExtResource("2")
 arena_scene = ExtResource("3")
-enemy_unit_ids = PackedStringArray("lake_forest_fox")
+enemy_unit_ids = PackedStringArray("lake_forest_fox", "lake_storm_wisp")
 charge_unit_id = "lake_forest_fox"
 charge_action = ExtResource("4")
 victory_xp = 10

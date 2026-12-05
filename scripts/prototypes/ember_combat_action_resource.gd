@@ -8,7 +8,7 @@ enum Element { PHYSICAL, WATER, COLD, LIGHTNING, FIRE, AIR, SUPPORT, DUO, EARTH 
 enum Target { ENEMY, ALLY, SELF, UNIT, CELL }
 enum Effect { DAMAGE, DOUSE, CHILL, SPARK, KINDLE, GUST, GUARD, DEFEND, DUO_PULSE, LIFT_THROW, STEAM_BREACH, EFFECT_CHAIN, FREEZE_SURFACE }
 enum Scaling { NONE, STRENGTH, MAGIC }
-enum AttackChannel { LEGACY, PHYSICAL, MAGICAL }
+enum AttackChannel { LEGACY, PHYSICAL, MAGICAL, NO_DIRECT_DAMAGE }
 enum DamageKind { UNSPECIFIED, SLASH, PIERCE, BLUNT }
 enum MenuGroup { BASIC, SKILL, MAGIC }
 enum AreaShape { LEGACY, POINT, LINE, RADIUS }
@@ -49,7 +49,7 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 @export_range(-50, 50, 1) var accuracy_modifier := 0
 @export_enum("Без характеристики", "Сила", "Магия") var scaling: int = Scaling.STRENGTH
 ## Legacy preserves the defense selected by the element in existing cards.
-@export_enum("По прежнему правилу", "Физический", "Магический") var attack_channel: int = AttackChannel.LEGACY
+@export_enum("По прежнему правилу", "Физический", "Магический", "Без прямого урона") var attack_channel: int = AttackChannel.LEGACY
 @export_enum("Не указан", "Режущий", "Колющий", "Дробящий") var damage_kind: int = DamageKind.UNSPECIFIED
 @export var requires_casting := false
 @export_range(1, 999, 1) var delay := 100
@@ -160,7 +160,7 @@ func to_definition() -> Dictionary:
 		"mpCost": mp_cost,
 		"accuracyModifier": accuracy_modifier,
 		"scaling": scaling_id(),
-		"attackChannel": ["legacy", "physical", "magical"][clampi(attack_channel, 0, AttackChannel.MAGICAL)],
+		"attackChannel": ["legacy", "physical", "magical", "none"][clampi(attack_channel, 0, AttackChannel.NO_DIRECT_DAMAGE)],
 		"damageKind": ["", "slash", "pierce", "blunt"][clampi(damage_kind, 0, DamageKind.BLUNT)],
 		"requiresCasting": requires_casting,
 		"delay": delay,
@@ -215,8 +215,10 @@ func validation_errors() -> Array[String]:
 		errors.append("Задержка должна быть больше нуля.")
 	if mp_cost < 0:
 		errors.append("Стоимость MP не может быть отрицательной.")
-	if attack_channel < AttackChannel.LEGACY or attack_channel > AttackChannel.MAGICAL:
+	if attack_channel < AttackChannel.LEGACY or attack_channel > AttackChannel.NO_DIRECT_DAMAGE:
 		errors.append("Выберите поддерживаемый характер атаки.")
+	if power > 0 and attack_channel == AttackChannel.NO_DIRECT_DAMAGE:
+		errors.append("Приём с прямым уроном требует физического или магического характера атаки.")
 	if damage_kind < DamageKind.UNSPECIFIED or damage_kind > DamageKind.BLUNT:
 		errors.append("Выберите поддерживаемый вид удара.")
 	if power > 0 and scaling == Scaling.NONE:
@@ -234,11 +236,13 @@ func validation_errors() -> Array[String]:
 		Effect.GUST: Element.AIR,
 		Effect.GUARD: Element.SUPPORT,
 		Effect.DEFEND: Element.SUPPORT,
-		Effect.DUO_PULSE: Element.DUO,
-		Effect.STEAM_BREACH: Element.DUO,
 	}.get(effect, -1))
 	if expected_element >= 0 and element != expected_element:
 		errors.append("Стихия не соответствует выбранному эффекту.")
+	if effect == Effect.DUO_PULSE and element not in [Element.DUO, Element.LIGHTNING]:
+		errors.append("Грозовая связка наносит урон молнией.")
+	if effect == Effect.STEAM_BREACH and element not in [Element.DUO, Element.PHYSICAL]:
+		errors.append("Паровой пробой наносит урон ударом без стихии.")
 	var preset := EffectRules.Impact.PRESET
 	if elemental_impacts < 0 or elemental_impacts > EffectRules.ALL_IMPACTS or ((elemental_impacts & preset) != 0 and elemental_impacts != preset):
 		errors.append("Выбери свойства воздействия вручную или оставь базовый вариант.")
@@ -352,8 +356,8 @@ func behavior_summary() -> String:
 			impacts.append(labels[index])
 	lines.append("Стихийное воздействие: %s." % (", ".join(impacts) if not impacts.is_empty() else "нет"))
 	if power > 0:
-		var defense_labels := ["по стихии (прежнее правило)", "физическая", "магическая"]
-		lines.append("Сила %d. Характеристика: %s. Защита цели: %s." % [power, scaling_label(), defense_labels[clampi(attack_channel, 0, AttackChannel.MAGICAL)]])
+		var defense_labels := ["по стихии (прежнее правило)", "физическая", "магическая", "не применяется"]
+		lines.append("Сила %d. Характеристика: %s. Защита цели: %s." % [power, scaling_label(), defense_labels[clampi(attack_channel, 0, AttackChannel.NO_DIRECT_DAMAGE)]])
 	if requires_casting:
 		lines.append("Требует произнесения. Некоторые состояния запрещают этот приём.")
 	if windup > 0:

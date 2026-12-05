@@ -5,6 +5,6 @@
 [resource]
 script = ExtResource("1_effect")
 effect_id = "apply_physical_defense_down"
-display_name = "Пробитая защита"
+display_name = "Разрушение брони"
 description = "Снизить физическую защиту цели."
 status_id = "physical_defense_down"

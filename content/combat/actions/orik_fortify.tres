@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/apply_physical_defense_up.tres" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/compass/command_icons/guard.svg" id="icon"]
+
+[resource]
+script = ExtResource("1")
+action_id = "orik_fortify"
+display_name = "Укрепление"
+hint = "Даёт одному союзнику +6 физической защиты на два его хода."
+requirements_text = "Живая цель в пределах дальности и линии обзора."
+menu_group = 1
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+damage_kind = 0
+requires_casting = false
+target = 1
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 3
+delay = 100
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])
+icon = ExtResource("icon")

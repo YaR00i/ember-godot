@@ -6,6 +6,8 @@
 script = ExtResource("1_status")
 status_id = "burning"
 display_name = "Горение"
-description = "Горящую цель можно потушить водой; статус участвует в стихийных взаимодействиях."
+description = "В конце каждого из двух собственных ходов наносит 2 огненного урона до сопротивления. Повтор обновляет срок. Вода тушит Горение."
+turn_end_hp_change = -2
+turn_end_damage_element = 1
 glyph = "✦"
 ui_color = Color(1, 0.541176, 0.333333, 1)

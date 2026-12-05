@@ -11,6 +11,8 @@ const REAPPLY_LABELS := ["Обновить длительность", "Оста�
 
 const KIND_IDS := ["buff", "debuff"]
 const KIND_LABELS := ["Усиление", "Ослабление"]
+const TICK_ELEMENTS := ["", "fire", "water", "cold", "lightning", "air", "earth"]
+const TICK_ELEMENT_LABELS := ["Без сопротивления", "Огонь", "Вода", "Холод", "Молния", "Воздух", "Земля"]
 const STAT_LABELS := {
 	"str": "Сила", "mag": "Магия", "def": "Физическая защита", "res": "Магическая защита",
 	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс",
@@ -39,6 +41,7 @@ const STAT_LABELS := {
 
 @export_group("Конец собственного хода")
 @export_range(-999, 999, 1) var turn_end_hp_change := 0
+@export_enum("Без сопротивления", "Огонь", "Вода", "Холод", "Молния", "Воздух", "Земля") var turn_end_damage_element := 0
 
 @export_group("Вид")
 @export var glyph := "●"
@@ -75,6 +78,7 @@ func to_definition() -> Dictionary:
 		"statModifiers": stat_modifiers.duplicate(),
 		"blocksCasting": blocks_casting,
 		"turnEndHpChange": turn_end_hp_change,
+		"turnEndDamageElement": TICK_ELEMENTS[clampi(turn_end_damage_element, 0, TICK_ELEMENTS.size() - 1)],
 	}
 
 
@@ -97,6 +101,8 @@ func validation_errors() -> Array[String]:
 	if max_stacks > 1 and turn_end_hp_change == 0: errors.append("Несколько доз доступны статусам с периодическим изменением HP.")
 	if power_bonus < -999 or power_bonus > 999: errors.append("Прибавка к силе приёма: от -999 до 999.")
 	if turn_end_hp_change < -999 or turn_end_hp_change > 999: errors.append("HP в конце своего хода: от -999 до 999; плюс — лечение, минус — урон.")
+	if turn_end_damage_element < 0 or turn_end_damage_element >= TICK_ELEMENTS.size() or (turn_end_damage_element != 0 and turn_end_hp_change >= 0):
+		errors.append("Стихия тика применяется только к периодическому урону.")
 	for percent in [outgoing_damage_percent, incoming_damage_percent]:
 		if percent < 0 or percent > 400: errors.append("Множитель урона: от 0 до 400 процентов.")
 	for key in stat_modifiers:
@@ -111,7 +117,7 @@ func content_signature() -> String:
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 		str(default_duration), str(reapply), str(max_duration), str(power_bonus),
 		str(outgoing_damage_percent), str(incoming_damage_percent), str(remove_on_damage),
-		str(turn_end_hp_change), str(max_stacks), str(stat_modifiers), str(blocks_casting),
+		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting),
 	])
 
 
@@ -129,6 +135,8 @@ func behavior_summary() -> String:
 	if blocks_casting: lines.append("Запрещает приёмы с признаком «Требует произнесения».")
 	if turn_end_hp_change != 0:
 		lines.append("В конце собственного хода: %+d HP, включая последний ход. Сначала всё лечение (до максимума HP), затем весь периодический урон. Павших не воскрешает; урон может добить и не зависит от защиты/множителей урона." % turn_end_hp_change)
+	if turn_end_damage_element > 0 and turn_end_damage_element < TICK_ELEMENT_LABELS.size():
+		lines.append("Урон тика: %s. Сопротивление урону применяется один раз." % TICK_ELEMENT_LABELS[turn_end_damage_element])
 	if status_id in ["wet", "frozen", "burning", "guard", "overheated"]:
 		lines.append("Особая стихийная реакция этого ID сохраняется в боевых правилах. Новый ID использует только явно настроенное поведение.")
 	return "\n".join(lines)

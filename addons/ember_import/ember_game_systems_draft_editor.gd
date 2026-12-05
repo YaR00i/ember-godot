@@ -63,6 +63,7 @@ const BATTLE_RULE_LABELS := {
 	"requires_casting": "Требует произнесения", "blocks_casting": "Блокирует произнесение",
 	"neutral_damage_resistance": "Сопротивление урону без стихии, %", "status_resistance_turns": "Устойчивость по статусам",
 	"stat_modifiers": "Модификаторы характеристик", "remove_status_kind": "Правило снятия",
+	"turn_end_damage_element": "Стихия периодического урона",
 }
 const LABELS := {"display_name": "Название", "description": "Описание", "hint": "Описание для игрока", "power": "Сила эффекта", "mp_cost": "Стоимость MP", "delay": "Задержка", "range_cells": "Дальность", "action_ids": "Приёмы", "effect_steps": "Последовательность эффектов", "status_id": "Статус", "ai_profile_id": "Профиль ИИ", "loot_table": "Таблица лута", "partner_unit_id": "Напарник", "entries": "Предметы в таблице", "battlefield": "Боевое поле", "arena_scene": "Сцена арены", "party_unit_ids": "Герои", "enemy_unit_ids": "Враги", "max_hp": "Максимум HP", "max_mp": "Максимум MP", "strength": "Сила", "magic": "Магия", "defense": "Защита", "resistance": "Сопротивление", "speed": "Скорость", "accuracy": "Точность", "luck": "Удача", "move_range": "Перемещение", "jump_height": "Прыжок", "icon": "Иконка", "glyph": "Символ", "ui_color": "Цвет", "team": "Сторона", "requirements_text": "Условия применения"}
 

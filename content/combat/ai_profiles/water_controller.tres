@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberCombatAiProfileResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_ai_profile_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+profile_id = "water_controller"
+display_name = "Контролирует проход"
+description = "Перекрывает выгодные подходы, при необходимости защищается и мешает вблизи."
+tactical_role = 6
+secondary_role = 1
+target_priority = 2
+low_hp_threshold_percent = 20
+low_hp_behavior = 1

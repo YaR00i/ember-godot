@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "storm_charge_discharge"
+attack_channel = 2
 display_name = "Разрядить заряд"
 hint = "Проводит разряд по мокрой поверхности или мокрому врагу. Может задеть союзников в той же луже."
 requirements_text = "Нужна видимая мокрая клетка или мокрый враг в пределах 3 клеток."

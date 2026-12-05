@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "spark"
+attack_channel = 2
 display_name = "Искра"
 hint = "Цепь по мокрой области задевает и союзников."
 requirements_text = "Выбери видимого врага или мокрую клетку в пределах 3 клеток. Разряд может задеть союзников и самого заклинателя на связанной воде."

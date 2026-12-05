@@ -912,6 +912,7 @@ static func _area_target(state: Dictionary, action: Dictionary, actor: Dictionar
 
 static func _apply_area(
 	state: Dictionary, action: Dictionary, actor: Dictionary, aim: Vector2i, projection: Dictionary,
+	assume_contact := false,
 ) -> Dictionary:
 	var result := _area_result(state, action, actor, aim, projection)
 	var terrain_steps: Array = action.get("effects", []).filter(func(step: Dictionary) -> bool: return step.get("operation") == "cell_patch")
@@ -925,7 +926,7 @@ static func _apply_area(
 		var target := _area_target(state, action, actor, cell)
 		if target.is_empty() and terrain_steps.is_empty() and EffectRules.impacts(action) == 0:
 			continue
-		var contact := _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw", true)
+		var contact := _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw", true, assume_contact)
 		if terrain_item and not contact.get("hit", true):
 			# An occupied tile still receives the surface when the direct hit misses.
 			EffectRules.apply_authored_effects(state, contact, actor, target, {"effects": terrain_steps}, cell, true)
@@ -948,6 +949,10 @@ static func _apply_area(
 			reactions.append(reaction)
 		for key in ["fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp"]:
 			result[key].merge(contact.get(key, {}), true)
+		for key in ["elementalContacts", "statusResistanceContacts"]:
+			var combined: Dictionary = result.get(key, {})
+			combined.merge(contact.get(key, {}), true)
+			result[key] = combined
 		for feedback: String in contact.get("statusFeedback", []):
 			StatusRules.add_feedback(result, feedback)
 		for id in contact.get("moves", {}):
@@ -1061,6 +1066,7 @@ static func _prepared_projection(state: Dictionary, action: Dictionary, origin: 
 static func _preview_application(
 	state: Dictionary, action: Dictionary, actor: Dictionary, target: Dictionary,
 	target_cell: Vector2i, secondary_cell: Vector2i, lift_choice: String, area_contact := false,
+	assume_contact := false,
 ) -> Dictionary:
 	var actor_id := str(actor.id)
 	var action_id := str(action.id)
@@ -1126,7 +1132,7 @@ static func _preview_application(
 	result["critChance"] = 0
 	result["critRoll"] = 0
 	result["critical"] = false
-	if hostile:
+	if hostile and not assume_contact:
 		var hit_chance := _hit_chance(actor, target, action)
 		var hit_roll := _locked_roll(state, actor, action, target, secondary_cell, "hit")
 		var critical_chance := _critical_chance(actor, action)
@@ -1379,10 +1385,22 @@ static func turn_end_preview(state: Dictionary, resolved: Dictionary) -> Diction
 		if StatusRules.duration_after_preview(state, resolved, str(actor.id), str(id)) > 0 and int(StatusRules.definition(str(id)).get("turnEndHpChange", 0)) != 0:
 			periodic = true
 			break
-	if not periodic: return {}
+	var cell: Vector2i = resolved.get("moves", {}).get(str(actor.id), actor.get("cell", INVALID_CELL)) if state.has("grid") else INVALID_CELL
+	var patch: Dictionary = resolved.get("cellChanges", {}).get(Terrain.cell_key(cell), {})
+	var fire := EffectRules.burning_surface(patch.tags) if patch.has("tags") else _on_burning_surface(state, cell)
+	if not periodic and not fire: return {}
 	var projected := actor.duplicate(true)
 	_apply_unit_effects(projected, resolved)
-	return StatusRules.turn_end(projected)
+	return _turn_ending(projected, fire)
+
+
+static func _turn_ending(actor: Dictionary, on_burning_surface: bool) -> Dictionary:
+	var ending := StatusRules.turn_end(actor)
+	if on_burning_surface:
+		var damage := StatusRules.damage_after_resistance(actor, 2, "fire")
+		ending["surfaceDamage"] = mini(int(ending.hp), damage)
+		ending.hp = int(ending.hp) - int(ending.surfaceDamage)
+	return ending
 
 
 static func _turn_end_copy(actor: Dictionary, ending: Dictionary) -> String:
@@ -1390,6 +1408,8 @@ static func _turn_end_copy(actor: Dictionary, ending: Dictionary) -> String:
 	var parts := PackedStringArray()
 	if not ending.healingNames.is_empty(): parts.append("%s: +%d HP" % [", ".join(ending.healingNames), ending.healing])
 	if not ending.damageNames.is_empty(): parts.append("%s: −%d HP" % [", ".join(ending.damageNames), ending.damage])
+	if ending.has("surfaceDamage"):
+		parts.append("Горящая поверхность: −%d HP" % ending.surfaceDamage)
 	return "Конец хода · %s · %s · HP %d → %d → %d (лечение, затем урон)." % [actor.get("name", "?"), "; ".join(parts), ending.beforeHp, ending.healedHp, ending.hp] if not parts.is_empty() else ""
 
 
@@ -1528,12 +1548,9 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 			actor.nextAt = float(state.units[actor_id].nextAt) + _delay_for(
 				{"delay": int(resolved.chargeDelay)}, maxi(1, int(actor.get("speed", 10))))
 		if not releases_area:
-			var ending := StatusRules.turn_end(actor)
+			var ending := _turn_ending(actor, _on_burning_surface(result, actor.get("cell", INVALID_CELL)))
 			ending_copy = _turn_end_copy(actor, ending)
 			actor["hp"] = ending.hp
-			if _on_burning_surface(result, actor.get("cell", INVALID_CELL)):
-				actor["hp"] = maxi(0, int(actor.hp) - 2)
-				ending_copy += " Конец хода на горящей поверхности: −2 HP."
 			actor["statuses"] = ending.statuses
 		units[actor_id] = actor
 	if not partner_id.is_empty() and units.has(partner_id):
@@ -1565,6 +1582,7 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		holds.erase(carrier_id)
 	result["holds"] = holds
 	result["units"] = units
+	_record_resistances(result, resolved, str(state.units.get(actor_id, {}).get("team", "")))
 	if resolved.get("passageSwitched", false):
 		result["passageSwitched"] = true
 	if resolved.has("prepareCharge"):
@@ -1584,6 +1602,45 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 	log_entries.append(summary)
 	result["log"] = log_entries
 	return result
+
+
+static func observed_resistances(state: Dictionary, team: String, target_id: String, kind: String) -> Dictionary:
+	return state.get("observedResistances", {}).get(team, {}).get(target_id, {}).get(kind, {})
+
+
+static func perceived_status_target(state: Dictionary, team: String, target: Dictionary) -> Dictionary:
+	if target.is_empty() or target.get("team") == team:
+		return target
+	var projected := target.duplicate()
+	projected.statusResistances = observed_resistances(state, team, str(target.id), "status")
+	return projected
+
+
+static func _record_resistances(state: Dictionary, resolved: Dictionary, team: String) -> void:
+	if team not in ["hero", "enemy"]:
+		return
+	var contacts: Dictionary = resolved.get("elementalContacts", {})
+	var statuses: Dictionary = resolved.get("statusResistanceContacts", {})
+	if contacts.is_empty() and statuses.is_empty():
+		return
+	var all: Dictionary = state.get("observedResistances", {})
+	var witnessed: Dictionary = all.get(team, {})
+	var ids: Array = contacts.keys()
+	for id in statuses:
+		if id not in ids:
+			ids.append(id)
+	for id in ids:
+		var target := unit_definition(state, str(id))
+		if target.is_empty() or target.get("team") == team or target.has("worldItemId"):
+			continue
+		var entry: Dictionary = witnessed.get(id, {"damage": {}, "status": {}})
+		if contacts.has(id):
+			var element := str(contacts[id])
+			entry.damage[element] = int(target.get("resistances", {}).get(element, 0))
+		entry.status.merge(statuses.get(id, {}), true)
+		witnessed[id] = entry
+	all[team] = witnessed
+	state["observedResistances"] = all
 
 
 static func enemy_command(
@@ -1719,7 +1776,7 @@ static func enemy_command(
 						continue
 					var prepares: bool = resolved.get("prepareCharge", {}).has("preparedAction")
 					var effects := resolved
-					if prepares and (builds_barrier or EffectRules.impacts(action) != 0 or (item_command and patches.is_empty())):
+					if builds_barrier or EffectRules.impacts(action) != 0 or (item_command and patches.is_empty()):
 						effects = _ai_cell_application(positioned_state, positioned_actor, action, target_cell)
 					var detour := 0.0
 					if builds_barrier:
@@ -1774,7 +1831,9 @@ static func enemy_command(
 					var score := _ai_action_score(action, base_index if base_index >= 0 else action_index, actions.size(), profile) + surface_score
 					if not occupant.is_empty() and occupant.team != positioned_actor.team:
 						score += _ai_target_score(positioned_state, positioned_actor, occupant, profile)
-					var role_score := mini(detour, 6) * 6000 + screen_score + _ai_role_attack_score(positioned_state, positioned_actor, occupant, role)
+					var role_score := mini(detour, 6) * 6000 + screen_score
+					if int(action.get("power", 0)) > 0:
+						role_score += _ai_attack_roles(positioned_state, positioned_actor, occupant, profile)
 					score += int(tactics.score) - position_cost + role_score + _ai_area_score(positioned_state, positioned_actor, resolved)
 					candidates.append({
 						"score": score, "reacts": reacts, "movementCost": movement_cost, "tactics": tactics, "roleScore": role_score, "barrierDetour": detour,
@@ -1826,7 +1885,7 @@ static func enemy_command(
 					var tactics := _ai_tactical_score(positioned_state, positioned_actor, target, action, profile, reacts)
 					if tactics.friendlyRisk > 0:
 						continue
-					var role_score := screen_score + _ai_role_attack_score(positioned_state, positioned_actor, target, role)
+					var role_score := screen_score + _ai_attack_roles(positioned_state, positioned_actor, target, profile)
 					var slide := _ai_ice_push_length(positioned_state, positioned_actor, target, action)
 					if slide > 0:
 						score += 48000 + slide * 1500
@@ -1928,11 +1987,19 @@ static func _ai_guard_score(cell: Vector2i, screen: Dictionary) -> int:
 	return maxi(1, roundi(13000.0 / (1.0 + miss * miss)))
 
 
+static func _ai_attack_roles(state: Dictionary, actor: Dictionary, target: Dictionary, profile: Dictionary) -> int:
+	var primary := _ai_role_attack_score(state, actor, target, str(profile.get("tacticalRole", "")))
+	var secondary := _ai_role_attack_score(state, actor, target, str(profile.get("secondaryRole", "")))
+	return primary + roundi(float(secondary) * 0.5)
+
+
 static func _ai_role_attack_score(state: Dictionary, actor: Dictionary, target: Dictionary, role: String) -> int:
-	if role not in ["assault", "flanker"] or not actor.has("cell") or not target.has("cell") or target.team == actor.team:
+	if role not in ["assault", "flanker", "saboteur", "archer", "mage"] or not actor.has("cell") or not target.has("cell") or target.team == actor.team:
 		return 0
 	if role == "assault":
 		return maxi(0, 4 - _ai_distance(state, actor, target)) * 65
+	if role in ["archer", "mage"]:
+		return mini(4, _ai_distance(state, actor, target)) * 90
 	var approach := Vector2(actor.cell - target.cell).normalized()
 	var best := 0
 	var has_ally := false
@@ -2384,11 +2451,11 @@ static func _ai_cell_application(
 	state: Dictionary, actor: Dictionary, action: Dictionary, cell: Vector2i,
 ) -> Dictionary:
 	if _has_authored_area(action):
-		return _apply_area(state, action, actor, cell, Area.project(state, action, actor.cell, cell))
+		return _apply_area(state, action, actor, cell, Area.project(state, action, actor.cell, cell), true)
 	var target := {}
 	if action.get("target") == "cell" and not action.has("surfaceTag") and not _spark_uses_surface(state, action, cell):
 		target = unit_definition(state, _grid_occupant(state, cell))
-	return _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw")
+	return _preview_application(state, action, actor, target, cell, INVALID_CELL, "throw", false, true)
 
 
 static func _ai_item_terrain_steps(action: Dictionary) -> Dictionary:
@@ -2754,6 +2821,7 @@ static func _ai_tactical_score(
 	ground_spark := false,
 ) -> Dictionary:
 	var score := 1000000 if reacts else 0
+	score += _ai_effect_intent_score(state, actor, target, action, profile)
 	var distance_bonus := 0
 	var chain := Vector2i.ZERO
 	if not target.is_empty() and EffectRules.has_impact(action, EffectRules.Impact.CONDUCT) and (ground_spark or _is_wet(state, target)):
@@ -2769,6 +2837,40 @@ static func _ai_tactical_score(
 			distance_bonus = mini(nearest, int(action.get("range", 1)))
 			score += distance_bonus * 40
 	return {"score": score, "friendlyRisk": chain.y, "chainFoes": chain.x, "distance": distance_bonus}
+
+
+static func _ai_effect_intent_score(state: Dictionary, actor: Dictionary, target: Dictionary, action: Dictionary, profile: Dictionary) -> int:
+	if target.is_empty() or target.has("worldItemId"):
+		return 0
+	var opposing: bool = target.get("team") != actor.get("team")
+	var score := 0
+	var id := str(target.id)
+	var team := str(actor.team)
+	if opposing and int(action.get("power", 0)) > 0:
+		var element := str(action.get("element", "physical"))
+		var observed := int(observed_resistances(state, team, id, "damage").get(element, 0))
+		score -= 110000 if observed >= 100 else observed * 55
+	var roles := [profile.get("tacticalRole", ""), profile.get("secondaryRole", "")]
+	for effect: Dictionary in action.get("effects", []):
+		if not EffectRules.target_conditions_met(effect, target):
+			continue
+		match effect.get("operation", ""):
+			"apply_status":
+				var status := str(effect.get("statusId", ""))
+				var rules := StatusRules.definition(status)
+				var changes_unit: bool = not rules.get("statModifiers", {}).is_empty() or rules.get("blocksCasting", false) or int(rules.get("turnEndHpChange", 0)) != 0
+				var active := StatusRules.remaining(target.get("statuses", {}).get(status, 0))
+				var resilience := int(observed_resistances(state, team, id, "status").get(status, 0))
+				if resilience == StatusRules.IMMUNE or active > 1:
+					score -= 12500
+				elif changes_unit and opposing and ("controller" in roles or "saboteur" in roles):
+					score += 4600
+				elif not opposing and ("support" in roles or "defender" in roles):
+					score += 3600
+			"restore_hp":
+				if not opposing and "support" in roles:
+					score += mini(int(target.maxHp) - int(target.hp), int(effect.get("restoreHpAmount", 0))) * 950
+	return score
 
 
 static func _ai_area_score(state: Dictionary, actor: Dictionary, resolved: Dictionary) -> int:
@@ -3262,6 +3364,7 @@ static func _finalize_action_damage(
 	var damage: Dictionary = resolved.get("damage", {})
 	var fixed_damage: Dictionary = resolved.get("fixedDamage", {})
 	var contacts: Dictionary = resolved.get("contactEvents", {})
+	var elemental: Dictionary = resolved.get("elementalContacts", {})
 	for raw_id in damage.keys():
 		var unit_id := str(raw_id)
 		var fixed_amount := maxi(0, int(fixed_damage.get(unit_id, 0)))
@@ -3276,11 +3379,14 @@ static func _finalize_action_damage(
 				action_power,
 				bool(resolved.get("critical", false)),
 			)
-			var resistance := int(target.get("resistances", {}).get(str(action.get("element", "physical")), 0))
+			var element := str(action.get("element", "physical"))
+			elemental[unit_id] = element
+			var resistance := int(target.get("resistances", {}).get(element, 0))
 			contacts[unit_id] = "immune" if resistance >= 100 else "hit"
 		damage[unit_id] = scaled + fixed_amount
 	resolved["damage"] = damage
 	resolved["contactEvents"] = contacts
+	resolved["elementalContacts"] = elemental
 
 
 static func _scaled_action_damage(
@@ -3528,17 +3634,18 @@ static func elemental_intent(state: Dictionary, action: Dictionary, center: Vect
 			var unit_labels := PackedStringArray()
 			var wet := _is_wet(state, target)
 			var frozen := _is_frozen(state, target)
-			if (mask & EffectRules.Impact.SOAK) and StatusRules.adjusted_duration(target, "wet", 2) > 0:
+			var perceived := perceived_status_target(state, str(actor.get("team", "")), target)
+			if (mask & EffectRules.Impact.SOAK) and StatusRules.adjusted_duration(perceived, "wet", 2) > 0:
 				unit_labels.append("Намокание")
 			if (mask & EffectRules.Impact.QUENCH) and _has_status(target, "burning"):
 				unit_labels.append("Тушение")
 			if (mask & EffectRules.Impact.CHILL) and wet:
-				unit_labels.append("Заморозка" if StatusRules.adjusted_duration(target, "frozen", 1) > 0 else "Снятие намокания")
+				unit_labels.append("Заморозка" if StatusRules.adjusted_duration(perceived, "frozen", 1) > 0 else "Снятие намокания")
 			if (mask & EffectRules.Impact.HEAT) and _has_status(target, "frozen"):
 				unit_labels.append("Паровой импульс" if action.get("effect") == "kindle" else "Оттепель")
 			elif (mask & EffectRules.Impact.HEAT) and action.get("effect") == "kindle" and wet and not frozen:
 				unit_labels.append("Испарение")
-			elif (mask & EffectRules.Impact.IGNITE) and not wet and not frozen and StatusRules.adjusted_duration(target, "burning", 2) > 0:
+			elif (mask & EffectRules.Impact.IGNITE) and not wet and not frozen and StatusRules.adjusted_duration(perceived, "burning", 2) > 0:
 				unit_labels.append("Горение")
 			if not unit_labels.is_empty():
 				participants[str(target.id)] = true

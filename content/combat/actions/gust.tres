@@ -5,11 +5,11 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "gust"
+attack_channel = 2
 display_name = "Порыв"
 hint = "Толкает цель. Попав на лёд, боец скользит дальше."
 requirements_text = "Враг должен быть в пределах 2 клеток и в линии обзора. При попадании толкает, только если сила 1 выше устойчивости цели и путь свободен."
 menu_group = 2
-requires_casting = true
 element = 5
 effect = 5
 power = 1

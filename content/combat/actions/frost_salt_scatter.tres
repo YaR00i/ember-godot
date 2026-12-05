@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "frost_salt_scatter"
+attack_channel = 3
 display_name = "Рассыпать морозную соль"
 hint = "Связанная лужа замерзает. Лёд прерывает проводимость воды."
 requirements_text = "Нужна видимая мокрая клетка в пределах 3 клеток."

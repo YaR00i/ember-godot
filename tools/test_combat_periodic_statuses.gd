@@ -198,9 +198,8 @@ func _enemy_and_outcome() -> void:
 	# Movement-only AI fallback still ends its own turn and must tick once.
 	state = _state("wisp", 8)
 	state.units.wisp.statuses = {POISON: 2}
-	command = Combat.preview(state, "defend", "wisp")
-	command.actionId = ""
-	command.erase("actionConditionsHash")
+	state.units.wisp.actions.clear()
+	command = Combat.enemy_command(state)
 	_check(Combat.commit(state, command).units.wisp.hp == 2, "movement-only completion skipped periodic HP")
 	state = _state("mira", 2)
 	state.units.mira.statuses = {POISON: 1}

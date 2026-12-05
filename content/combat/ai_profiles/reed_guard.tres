@@ -6,6 +6,7 @@
 script = ExtResource("1_profile")
 profile_id = "reed_guard"
 tactical_role = 1
+secondary_role = 6
 display_name = "Защитник отряда"
 description = "Ставит себя между союзником и ближайшей угрозой. Атакует с этой позиции или защищается."
 target_priority = 2

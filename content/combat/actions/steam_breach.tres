@@ -5,11 +5,13 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "steam_breach"
+attack_channel = 1
+damage_kind = 3
 display_name = "Паровой пробой"
 hint = "Орик раскалывает лёд, а Искатель пробивает цель паровым ударом и отбрасывает её."
 requirements_text = "Орик должен быть не дальше 3 клеток от Искателя, жив и иметь 6 MP; цель должна быть Frozen, находиться в пределах 2 клеток и в линии обзора."
 menu_group = 1
-element = 7
+element = 0
 effect = 10
 power = 9
 mp_cost = 8

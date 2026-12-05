@@ -108,6 +108,12 @@ static func set_hostile_status(
 ) -> bool:
 	var resistance := int(target.get("statusResistances", {}).get(status_id, 0))
 	var applied_duration := adjusted_duration(target, status_id, duration)
+	if resistance != 0:
+		var observations: Dictionary = resolved.get("statusResistanceContacts", {})
+		var contacts: Dictionary = observations.get(str(target.get("id", "")), {})
+		contacts[status_id] = resistance
+		observations[str(target.get("id", ""))] = contacts
+		resolved["statusResistanceContacts"] = observations
 	if applied_duration <= 0:
 		(resolved.get("notes", []) as Array).append(
 			"Иммунитет: %s." % display_name(status_id) if resistance == IMMUNE
@@ -189,6 +195,17 @@ static func damage_amount(unit: Dictionary, amount: int, outgoing: bool) -> int:
 	return maxi(0, ceili(minf(float(amount) * multiplier, 2147483647.0)))
 
 
+static func damage_after_resistance(unit: Dictionary, amount: int, element: String) -> int:
+	var resistance := int(unit.get("resistances", {}).get(element, 0))
+	return maxi(0, roundi(float(amount) * float(100 - resistance) / 100.0))
+
+
+static func _tick_hp(unit: Dictionary, rules: Dictionary, doses: int) -> int:
+	var change := int(rules.get("turnEndHpChange", 0)) * doses
+	var element := str(rules.get("turnEndDamageElement", ""))
+	return -damage_after_resistance(unit, -change, element) if change < 0 and not element.is_empty() else change
+
+
 static func remove_after_damage(resolved: Dictionary, unit: Dictionary, amount: int) -> void:
 	if amount <= 0: return
 	for status_id in unit.get("statuses", {}):
@@ -222,6 +239,7 @@ static func turn_end(unit: Dictionary) -> Dictionary:
 	var damage := 0
 	var healing_names := PackedStringArray()
 	var damage_names := PackedStringArray()
+	var damage_ticks: Array[Dictionary] = []
 	var statuses: Dictionary = unit.get("statuses", {})
 	var ids: Array = statuses.keys()
 	ids.sort()
@@ -229,13 +247,14 @@ static func turn_end(unit: Dictionary) -> Dictionary:
 		if not has(unit, str(id)): continue
 		var rules := definition(str(id))
 		var doses := count(unit, str(id))
-		var change := int(rules.get("turnEndHpChange", 0)) * doses
+		var change := _tick_hp(unit, rules, doses)
 		if change > 0:
 			healing += change
 			healing_names.append(str(rules.get("name", id)) + (" ×%d" % doses if doses > 1 else ""))
-		elif change < 0:
+		elif int(rules.get("turnEndHpChange", 0)) < 0:
 			damage -= change
 			damage_names.append(str(rules.get("name", id)) + (" ×%d" % doses if doses > 1 else ""))
+			damage_ticks.append({"name": str(rules.get("name", id)), "amount": -change, "element": rules.get("turnEndDamageElement", "")})
 	var healed := mini(int(unit.get("maxHp", 1)), before + healing) if before > 0 and healing > 0 else before
 	var after := maxi(0, healed - damage) if before > 0 else before
 	if healed > after:
@@ -243,7 +262,7 @@ static func turn_end(unit: Dictionary) -> Dictionary:
 		for id in ids:
 			if has(unit, str(id)) and bool(definition(str(id)).get("removeOnDamage", false)): statuses.erase(id)
 	return {"beforeHp": before, "healedHp": healed, "hp": after, "healing": healed - before, "damage": healed - after,
-		"healingNames": healing_names, "damageNames": damage_names, "statuses": decay(statuses)}
+		"healingNames": healing_names, "damageNames": damage_names, "damageTicks": damage_ticks, "statuses": decay(statuses)}
 
 
 static func turn_end_hint(unit: Dictionary) -> String:
@@ -251,8 +270,9 @@ static func turn_end_hint(unit: Dictionary) -> String:
 	for id in unit.get("statuses", {}):
 		if not has(unit, str(id)): continue
 		var rules := definition(str(id))
-		var amount := int(rules.get("turnEndHpChange", 0)) * count(unit, str(id))
-		if amount != 0: parts.append("%s: %+d HP" % [rules.get("name", id), amount])
+		var amount := _tick_hp(unit, rules, count(unit, str(id)))
+		if int(rules.get("turnEndHpChange", 0)) != 0:
+			parts.append("%s: %+d HP" % [rules.get("name", id), amount])
 	return "Конец своего хода — сначала лечение, затем урон: " + "; ".join(parts) + "." if not parts.is_empty() else ""
 
 

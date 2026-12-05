@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "mira_mend"
+attack_channel = 3
 display_name = "Глубокая перевязь"
 hint = "Детерминированно восстанавливает одной живой цели 12 HP."
 requirements_text = "Живой союзник с неполным HP в пределах 3 клеток и в линии обзора. Лечение дорогое и занимает полное действие."

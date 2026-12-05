@@ -5,6 +5,8 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "lift_throw"
+attack_channel = 1
+damage_kind = 3
 display_name = "Подъём и бросок"
 hint = "Поднимает лёгкого бойца и бросает на выбранную клетку."
 requirements_text = "Цель должна стоять рядом, иметь малый размер и вес не выше 1. Затем выберите свободную клетку в пределах 3 клеток. Урон падения открывается после броска."

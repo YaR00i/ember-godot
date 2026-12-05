@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "guard"
+attack_channel = 3
 display_name = "Прикрытие"
 hint = "Следующий входящий урон цели уменьшается вдвое."
 requirements_text = "Союзник должен быть в пределах 3 клеток. Применяется без проверки попадания."

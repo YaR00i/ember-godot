@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "frost_line"
+attack_channel = 2
 display_name = "Ледяная полоса"
 hint = "Готовит полосу инея. При попадании замораживает врагов в зоне."
 requirements_text = "Нужна видимая точка для прицеливания. Полоса остаётся на месте и останавливается у стены."

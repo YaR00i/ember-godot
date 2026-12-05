@@ -5,18 +5,18 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "kindle"
+attack_channel = 1
 display_name = "Уголёк"
 hint = "Создаёт Burning; лёд разбивает паровым импульсом."
 requirements_text = "Выбери видимого врага или клетку с льдом, маслом или сухими листьями в пределах 3 клеток. При попадании по бойцу могут возникнуть горение, испарение или паровой импульс."
 menu_group = 2
-requires_casting = true
 element = 4
 elemental_impacts = 96
 effect = 4
 power = 4
 mp_cost = 6
 accuracy_modifier = 5
-scaling = 2
+scaling = 1
 delay = 115
 range_cells = 3
 force = 2

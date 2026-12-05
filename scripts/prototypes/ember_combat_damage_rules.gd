@@ -65,10 +65,7 @@ static func scaled_action_damage(
 	var element_id := str(action.get("element", "physical"))
 	var mitigation := floori(float(StatusRules.stat(target, defense_stat(action))) * 0.35)
 	var amount := maxi(1, raw_power + floori(float(offense) * 0.5) - mitigation)
-	var resistance_percent := int(
-		(target.get("resistances", {}) as Dictionary).get(element_id, 0)
-	)
-	amount = maxi(0, roundi(float(amount) * float(100 - resistance_percent) / 100.0))
+	amount = StatusRules.damage_after_resistance(target, amount, element_id)
 	if StatusRules.has(target, "overheated") and amount > 0:
 		amount = ceili(float(amount) * 1.25)
 	amount = StatusRules.damage_amount(actor, amount, true)

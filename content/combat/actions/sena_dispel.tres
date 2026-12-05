@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/dispel_buffs.tres" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/compass/command_icons/skills.svg" id="icon"]
+
+[resource]
+script = ExtResource("1")
+action_id = "sena_dispel"
+display_name = "Снять усиления"
+hint = "Рассеивает все положительные состояния врага, включая любое число доз."
+requirements_text = "Живая цель в пределах дальности и линии обзора."
+menu_group = 1
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+damage_kind = 0
+requires_casting = false
+target = 0
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 3
+delay = 100
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])
+icon = ExtResource("icon")

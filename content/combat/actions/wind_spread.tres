@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "wind_spread"
+attack_channel = 3
 display_name = "Раздувка"
 hint = "Разносит Wet или Burning с выбранной клетки на соседние клетки и цели."
 requirements_text = "На выбранной клетке должен быть Wet/Burning или стоять боец с таким статусом. Дальность 4 клетки, распространение — на 1 клетку."

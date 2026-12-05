@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "short_poison"
+display_name = "Короткое отравление"
+description = "Наложить обычный Яд на два собственных хода цели."
+status_id = "poison"
+status_duration = 2

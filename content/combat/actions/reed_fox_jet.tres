@@ -5,11 +5,11 @@
 [resource]
 script = ExtResource("1_fmpx4")
 action_id = "reed_fox_jet"
+attack_channel = 2
 display_name = "Водяная струя"
 hint = "Дальний удар водой по одной цели."
 requirements_text = "Цель в пределах четырёх клеток и в линии обзора."
 menu_group = 2
-requires_casting = true
 element = 1
 power = 5
 mp_cost = 2

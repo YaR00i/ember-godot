@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberCombatAiProfileResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_ai_profile_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+profile_id = "storm_mage"
+display_name = "Стихийный маг"
+description = "Ищет цепной разряд и смену состояния поля, держит дистанцию и срывает произнесение."
+tactical_role = 5
+secondary_role = 6
+prefer_elemental_reactions = true
+avoid_ally_chains = true
+positioning_behavior = 2

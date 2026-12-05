@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "reed_barricade"
+attack_channel = 3
 display_name = "Камышовый заслон"
 hint = "Закрывает путь заслоном из веток. Его можно обойти или сломать с соседней клетки."
 requirements_text = "Свободная проходимая клетка в пределах 3 клеток."

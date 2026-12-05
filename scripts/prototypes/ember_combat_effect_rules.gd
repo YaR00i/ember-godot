@@ -521,6 +521,12 @@ static func authored_effects_allow_unit_target(action: Dictionary, target: Dicti
 	for raw_effect in action.get("effects", []):
 		var effect := raw_effect as Dictionary
 		if not target_conditions_met(effect, target): continue
+		if (
+			effect.get("operation", "") == "remove_status"
+			and not str(effect.get("removeStatusKind", "")).is_empty()
+			and _removable_statuses(effect, target).is_empty()
+		):
+			continue
 		active = true
 		if str(effect.get("operation", "")) == "restore_hp" and int(target.get("hp", 0)) >= int(target.get("maxHp", 1)):
 			return false

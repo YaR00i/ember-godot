@@ -6,6 +6,8 @@
 [resource]
 script = ExtResource("1")
 action_id = "beetle_shove"
+attack_channel = 1
+damage_kind = 3
 display_name = "Толчок рогом"
 menu_group = 1
 power = 4

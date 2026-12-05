@@ -4,6 +4,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "mira_water_shot"
+attack_channel = 2
 display_name = "Водяной выстрел"
 hint = "Базовый дальний выстрел от посоха, расход MP 0."
 requirements_text = "Видимый противник в пределах трёх клеток. Наносит водный урон."

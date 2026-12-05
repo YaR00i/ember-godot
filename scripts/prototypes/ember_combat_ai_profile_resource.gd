@@ -7,11 +7,11 @@ extends Resource
 enum TargetPriority { LOWEST_HP, HIGHEST_HP, NEAREST, FARTHEST, ISOLATED }
 enum ActionPriority { UNIT_ORDER, HIGHEST_POWER, FASTEST }
 enum LowHpBehavior { KEEP_FIGHTING, DEFEND_IF_AVAILABLE }
-enum TacticalRole { STANDARD, DEFENDER, ASSAULT, FLANKER }
+enum TacticalRole { STANDARD, DEFENDER, ASSAULT, FLANKER, ARCHER, MAGE, CONTROLLER, SUPPORT, SABOTEUR }
 enum PositioningBehavior { HOLD_POSITION, MOVE_TO_ACTION, KEEP_DISTANCE }
 
-const ROLE_IDS := ["standard", "defender", "assault", "flanker"]
-const ROLE_LABELS := ["Обычная", "Защитник", "Штурмовик", "Манёвренный"]
+const ROLE_IDS := ["standard", "defender", "assault", "flanker", "archer", "mage", "controller", "support", "saboteur"]
+const ROLE_LABELS := ["Обычная", "Защитник", "Штурмовик", "Манёвренный", "Стрелок", "Маг", "Контролёр", "Поддержка", "Диверсант"]
 const TARGET_IDS := ["lowest_hp", "highest_hp", "nearest", "farthest", "isolated"]
 const TARGET_LABELS := ["Самая раненая цель", "Самая стойкая цель", "Ближайшая цель", "Дальняя цель", "Цель вдали от союзников"]
 const ACTION_IDS := ["unit_order", "highest_power", "fastest"]
@@ -27,7 +27,8 @@ const POSITIONING_LABELS := ["Держать позицию", "Искать кл
 @export_multiline var description := ""
 
 @export_group("Решение хода")
-@export_enum("Обычная", "Защитник", "Штурмовик", "Манёвренный") var tactical_role: int = TacticalRole.STANDARD
+@export_enum("Обычная", "Защитник", "Штурмовик", "Манёвренный", "Стрелок", "Маг", "Контролёр", "Поддержка", "Диверсант") var tactical_role: int = TacticalRole.STANDARD
+@export_enum("Нет", "Защитник", "Штурмовик", "Манёвренный", "Стрелок", "Маг", "Контролёр", "Поддержка", "Диверсант") var secondary_role: int = TacticalRole.STANDARD
 @export_enum("Самая раненая", "Самая стойкая", "Ближайшая", "Дальняя", "Вдали от союзников") var target_priority: int = TargetPriority.LOWEST_HP
 @export_enum("Порядок карточек", "Максимальная сила", "Минимальная задержка") var action_priority: int = ActionPriority.UNIT_ORDER
 @export var prefer_elemental_reactions := false
@@ -85,6 +86,7 @@ func to_definition() -> Dictionary:
 		"name": display_name.strip_edges(),
 		"description": description.strip_edges(),
 		"tacticalRole": tactical_role_id(),
+		"secondaryRole": ROLE_IDS[clampi(secondary_role, 0, ROLE_IDS.size() - 1)],
 		"targetPriority": target_priority_id(),
 		"actionPriority": action_priority_id(),
 		"preferReactions": prefer_elemental_reactions,
@@ -107,12 +109,16 @@ func validation_errors() -> Array[String]:
 		errors.append("Опишите поведение профиля для автора встречи.")
 	if low_hp_behavior == LowHpBehavior.DEFEND_IF_AVAILABLE and low_hp_threshold_percent <= 0:
 		errors.append("Для защитного поведения задайте порог здоровья выше 0%.")
+	if tactical_role not in range(ROLE_IDS.size()) or secondary_role not in range(ROLE_IDS.size()):
+		errors.append("Выберите поддерживаемые тактические роли.")
+	elif secondary_role != TacticalRole.STANDARD and secondary_role == tactical_role:
+		errors.append("Дополнительная роль должна отличаться от основной.")
 	return errors
 
 
 func content_signature() -> String:
 	return "|".join([
-		profile_id, display_name, description, tactical_role_id(), target_priority_id(), action_priority_id(),
+		profile_id, display_name, description, tactical_role_id(), str(secondary_role), target_priority_id(), action_priority_id(),
 		positioning_behavior_id(),
 		str(prefer_elemental_reactions), str(avoid_ally_chains), str(low_hp_threshold_percent), low_hp_behavior_id(),
 		accent_color.to_html(true), icon.resource_path if icon != null else "",
@@ -120,7 +126,8 @@ func content_signature() -> String:
 
 
 func behavior_summary() -> String:
-	return "Роль: %s. Цель: %s. Приём: %s.\nПозиция: %s. При HP не выше %d%%: %s.\n%s ИИ выбирает только допустимые команды прежнего боевого расчёта." % [ROLE_LABELS[clampi(tactical_role, 0, ROLE_LABELS.size() - 1)], target_priority_label(), action_priority_label(), positioning_behavior_label(), low_hp_threshold_percent, low_hp_behavior_label(), "Предпочитает стихийные реакции и учитывает риск для своего отряда." if prefer_elemental_reactions else "Дополнительного приоритета стихийных реакций нет."]
+	var secondary: String = ROLE_LABELS[clampi(secondary_role, 0, ROLE_LABELS.size() - 1)] if secondary_role != TacticalRole.STANDARD else "нет"
+	return "Роль: %s · дополнительная: %s. Цель: %s. Приём: %s.\nПозиция: %s. При HP не выше %d%%: %s.\n%s ИИ выбирает только допустимые команды общего боевого расчёта." % [ROLE_LABELS[clampi(tactical_role, 0, ROLE_LABELS.size() - 1)], secondary, target_priority_label(), action_priority_label(), positioning_behavior_label(), low_hp_threshold_percent, low_hp_behavior_label(), "Предпочитает стихийные реакции и учитывает риск для своего отряда." if prefer_elemental_reactions else "Дополнительного приоритета стихийных реакций нет."]
 
 
 func _valid_id(value: String) -> bool:

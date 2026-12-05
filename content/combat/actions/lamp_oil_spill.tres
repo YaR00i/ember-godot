@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "lamp_oil_spill"
+attack_channel = 3
 display_name = "Разлить ламповое масло"
 hint = "Оставляет масло на сухой клетке. Боец с огнём может поджечь его через «Нагреть поверхность»."
 requirements_text = "Нужна сухая клетка без огня и преграды в пределах 3 клеток и в линии обзора."

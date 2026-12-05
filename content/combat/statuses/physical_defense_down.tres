@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_status")
 status_id = "physical_defense_down"
-display_name = "Пробитая защита"
+display_name = "Разрушение брони"
 description = "Временно снижает физическую защиту на 6."
 stat_modifiers = Dictionary[String, int]({"def": -6})
 glyph = "↓"

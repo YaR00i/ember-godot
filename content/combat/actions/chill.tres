@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "chill"
+attack_channel = 2
 display_name = "Холодный укол"
 hint = "По Wet создаёт Frozen."
 requirements_text = "Выбери видимого врага или мокрую клетку в пределах 2 клеток. Мокрый боец при попадании замерзает с учётом устойчивости, связанная вода покрывается льдом."

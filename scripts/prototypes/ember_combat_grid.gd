@@ -815,9 +815,10 @@ static func action_plan(
 		if status_targets.is_empty() and not subject.is_empty():
 			status_targets = [subject]
 		var status_labels := PackedStringArray()
+		var observer := str(Combat.unit_definition(applied_from, actor_id).get("team", ""))
 		for id in status_targets:
 			var recipient := Combat.unit_definition(applied_from, str(id))
-			var labels := Combat.status_intent(action, recipient)
+			var labels := Combat.status_intent(action, Combat.perceived_status_target(applied_from, observer, recipient))
 			if not labels.is_empty():
 				var prefix := str(recipient.get("name", id)) + " · " if status_targets.size() > 1 else ""
 				status_labels.append(prefix + " · ".join(labels))

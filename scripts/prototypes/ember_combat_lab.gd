@@ -239,6 +239,8 @@ func _ready() -> void:
 		_external_3d_world = get_node_or_null(external_3d_world_path) as Node3D
 		if is_instance_valid(_external_3d_world):
 			_external_3d_world.connect("action_presentation_finished", _action_presentation_finished)
+			if _external_3d_world.has_signal("action_phase"):
+				_external_3d_world.connect("action_phase", _show_compass_fire_ticks)
 		if (
 			_external_3d_world != null
 			and _external_3d_world.has_signal("cell_chosen")
@@ -4131,7 +4133,25 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 		and _field_view_mode == "3d"
 		and _external_3d_world.has_method("queue_action_animation")
 	):
-		_external_3d_world.call("queue_action_animation", before_state, resolved, after_state)
+		var visual := resolved
+		if _compass_visible() and not resolved.get("releaseAuthored", false):
+			var ending := Combat.turn_end_preview(before_state, resolved)
+			if int(ending.get("beforeHp", 0)) > 0:
+				var lines := PackedStringArray()
+				for tick: Dictionary in ending.get("damageTicks", []):
+					if tick.element == "fire":
+						lines.append("%s −%d HP" % [tick.name, tick.amount])
+				if ending.has("surfaceDamage"):
+					lines.append("Горящая поверхность −%d HP" % ending.surfaceDamage)
+				if not lines.is_empty():
+					visual = resolved.duplicate()
+					visual["compassFireTicks"] = " · ".join(lines)
+		_external_3d_world.call("queue_action_animation", before_state, visual, after_state)
+
+
+func _show_compass_fire_ticks(phase: StringName, resolved: Dictionary) -> void:
+	if phase == &"impact" and resolved.has("compassFireTicks") and _compass_visible():
+		_compass.notify(str(resolved.compassFireTicks))
 
 
 func _is_grid_mode() -> bool:
@@ -5112,6 +5132,7 @@ func _handle_compass_direct_input(event: InputEvent) -> bool:
 func _toggle_compass_details() -> void:
 	_compass_details = not _compass_details
 	_refresh_compass_context()
+	_refresh_compass_inspector()
 
 
 func _cycle_compass_target(step: int) -> void:
@@ -5234,16 +5255,52 @@ func _refresh_compass_inspector() -> void:
 	if not status.is_empty():
 		lines.append(status)
 	if unit.get("team") == "enemy":
-		var names := {"physical": "Без стихии", "fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля"}
-		for element in names:
-			var value := int(unit.get("resistances", {}).get(element, 0))
+		var known := Combat.observed_resistances(_state, "hero", id, "damage")
+		for element in known:
+			var value := int(known[element])
 			if value != 0:
-				lines.append("%s · %s" % [names[element], _resistance_copy(value)])
+				lines.append("%s · %s" % [_damage_element_name(str(element)), _observed_damage_copy(value)])
 		var prepared: Dictionary = _state.get("charges", {}).get(id, {})
 		if not prepared.is_empty():
 			lines.append("Угроза · " + str(prepared.get("name", "")))
-	lines.append_array(_status_resistance_labels(unit.get("statusResistances", {})))
+	var perceived := Combat.perceived_status_target(_state, "hero", unit)
+	lines.append_array(_status_resistance_labels(perceived.get("statusResistances", {})))
+	if _compass_details:
+		lines.append_array(_status_details(unit))
 	_compass.inspect(unit, "\n".join(lines))
+
+
+func _damage_element_name(element: String) -> String:
+	var names := {"physical": "Без стихии", "fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля", "duo": "Парное воздействие"}
+	return str(names.get(element, ""))
+
+
+func _observed_damage_copy(value: int) -> String:
+	if value >= 100:
+		return "иммунитет"
+	return "слабость" if value < 0 else "сопротивление"
+
+
+func _status_details(unit: Dictionary) -> PackedStringArray:
+	var lines := PackedStringArray()
+	for id in unit.get("statuses", {}):
+		var definition := Combat.status_definition(str(id))
+		var removal := "Рассеивание" if definition.get("kind") == "buff" else "Очищение"
+		lines.append("%s · %s · %s" % [definition.get("name", id), definition.get("description", ""), removal])
+	return lines
+
+
+func _attack_traits(action: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if int(action.get("power", 0)) > 0:
+		var physical: bool = action.get("attackChannel") == "physical" or (action.get("attackChannel", "legacy") == "legacy" and action.get("element") == "physical")
+		parts.append("Физический" if physical else "Магический")
+		var element := _damage_element_name(str(action.get("element", "physical")))
+		if not element.is_empty():
+			parts.append(element)
+	if action.get("requiresCasting", false):
+		parts.append("Произнесение")
+	return " · ".join(parts)
 
 
 func _compass_ability_summary(action: Dictionary) -> String:
@@ -5252,7 +5309,8 @@ func _compass_ability_summary(action: Dictionary) -> String:
 	var line := "%s · дальность %d" % [label.capitalize(), int(action.get("range", 0))]
 	if str(action.get("areaShape", "")) == "radius":
 		line += " · область"
-	return line + "\n" + str(action.get("hint", ""))
+	var traits := _attack_traits(action)
+	return line + ("\n" + traits if not traits.is_empty() else "") + "\n" + str(action.get("hint", ""))
 
 
 func _refresh_compass_context() -> void:
@@ -5303,6 +5361,9 @@ func _refresh_compass_context() -> void:
 					var target_name := str(Combat.unit_definition(_state, _selected_target).get("name", ""))
 					var labels: PackedStringArray = _action_plan.get("elementalIntent", {}).get("labels", PackedStringArray())
 					detail = "Цель · " + (target_name if not target_name.is_empty() else Grid.cell_label(application))
+					var traits := _attack_traits(action)
+					if not traits.is_empty():
+						detail += "\n" + traits
 					if Combat.action_moves_actor(action):
 						var travel := "Прыжок" if action.get("effect") == "forge_leap" else "Перемещение"
 						detail = "%s · %s → %s" % [travel, Grid.cell_label(_current_preview.get("approachAttackPosition", actor.cell)), Grid.cell_label(_action_plan.destination)]

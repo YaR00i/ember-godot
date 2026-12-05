@@ -27,6 +27,7 @@ move_range = 1
 jump_height = 1
 weight_class = 3
 push_resistance = 1
+lightning_resistance = -25
 action_ids = PackedStringArray("enemy_strike", "defend", "reed_barricade")
 ai_profile_id = "reed_guard"
 combat_tags = PackedStringArray("animal", "insect")

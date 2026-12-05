@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "defend"
+attack_channel = 3
 display_name = "Защита"
 hint = "Завершает ход без атаки; следующий урон вдвое меньше."
 requirements_text = "Применяется на себя без проверки попадания. Защита действует до следующего полученного удара."

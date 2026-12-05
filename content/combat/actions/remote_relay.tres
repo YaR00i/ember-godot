@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "remote_relay"
+attack_channel = 3
 display_name = "Дальний контакт"
 hint = "Активирует узел поля на расстоянии без подхода к нему."
 requirements_text = "Неактивированный авторский узел в пределах 6 дальности и в линии обзора. Повторно тот же узел активировать нельзя."

@@ -5,6 +5,8 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "strike"
+attack_channel = 1
+damage_kind = 1
 display_name = "Удар"
 hint = "Быстрый обычный урон без стихии."
 requirements_text = "Враг должен стоять в дальности удара и быть виден бойцу. Результат попадания и крит открываются только после выполнения."
