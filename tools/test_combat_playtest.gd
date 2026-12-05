@@ -2,8 +2,11 @@ extends "res://tools/test_combat_compass.gd"
 ## Native playtest from existing field encounters. No combat state injection.
 
 const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
+const Party := preload("res://scripts/ember_party_state.gd")
+const Policy := preload("res://tools/fixtures/ember_combat_economy_policy.gd")
+const Economy := preload("res://tools/test_combat_economy.gd")
 const DUNGEON_SCENE := preload("res://scenes/ember_dungeon/ember_dungeon.tscn")
-const MATCHES := {"beetle": "lake_beetle_pass", "guard": "lake_fox_copse", "dam": "lake_beaver_dam"}
+const MATCHES := {"beetle": "lake_beetle_pass", "guard": "lake_fox_copse", "dam": "lake_beaver_dam", "gallery": "lake_tactics"}
 const PRINCIPAL := {"beetle": "lake_armored_beetle", "guard": "lake_forest_fox", "dam": "lake_bank_beaver"}
 
 var _match := "island"
@@ -11,6 +14,10 @@ var _strategy := "basic"
 var _rounds: Array[Dictionary] = []
 var _before_contact := {}
 var _seed := 0
+var _full_party := false
+var _metrics := Economy.new_metrics()
+var _first_at := 0.0
+var _last_at := 0.0
 
 
 func _run() -> void:
@@ -21,10 +28,12 @@ func _run() -> void:
 			_match = token.trim_prefix("--match=")
 		elif token.begins_with("--strategy="):
 			_strategy = token.trim_prefix("--strategy=")
+		elif token == "--full-party":
+			_full_party = true
 	root.size = Vector2i(1920, 1080)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
-	create_timer(180.0, true).timeout.connect(func(): _check(false, "playtest time limit"))
+	create_timer(240.0, true).timeout.connect(func(): _check(false, "playtest time limit"))
 	_progress = root.get_node("EmberExploreProgress") as EmberExploreState
 	_progress.persistence_enabled = true
 	change_scene_to_file(START)
@@ -37,6 +46,8 @@ func _run() -> void:
 		return
 	_seed = _opening_seed(str(MATCHES[_match]))
 	if not _check(_seed > 0, "room reachable as a normal first encounter"):
+		return
+	if _full_party and not _check(_progress.set_active_hero_ids(Party.HERO_IDS, false), "select four heroes on island"):
 		return
 	await _escape()
 	current_scene.find_child("ExploreMaps", true, false).pressed.emit()
@@ -51,6 +62,8 @@ func _run() -> void:
 	await scene_changed
 	_dungeon = current_scene
 	await physics_frame
+	if _full_party and not _check(_progress.active_hero_ids == Party.HERO_IDS, "normal dungeon start preserves four heroes"):
+		return
 	var host: Node = _dungeon.hosts[_dungeon._fight_slots.find(1)]
 	if not _check(host.encounter_id == MATCHES[_match], "real first encounter " + host.encounter_id):
 		return
@@ -76,14 +89,20 @@ func _opening_seed(encounter_id: String) -> int:
 
 func _win_and_return(host: Node, label: String) -> bool:
 	var initial: Dictionary = _hud.state_snapshot()
+	if _full_party and not _check(Party.HERO_IDS.all(func(id: String) -> bool: return initial.units.has(id)),
+			"all four selected heroes are deployed"):
+		return false
+	_first_at = float(initial.units[Combat.current_unit_id(initial)].nextAt)
 	_world.action_phase.connect(_record_contact)
 	await _capture(label + "-opening")
-	for step in range(40):
+	for step in range(72):
 		var state: Dictionary = _hud.state_snapshot()
 		if Combat.outcome(state) != "active":
 			break
 		var choice := _pick(state)
-		if choice.is_empty():
+		if _strategy == "defeat":
+			await _key(KEY_G)
+		elif choice.is_empty():
 			await _approach(state)
 		else:
 			await _play(state, choice)
@@ -98,14 +117,25 @@ func _win_and_return(host: Node, label: String) -> bool:
 	var end := _hud.state_snapshot() as Dictionary
 	var outcome := Combat.outcome(end)
 	var report := {"match": label, "strategy": _strategy, "seed": _seed, "battleSeed": initial.rngSeed,
-		"turns": end.turn - initial.turn, "outcome": outcome, "combatants": initial.units.keys(), "rounds": _rounds}
+		"turns": end.turn - initial.turn, "outcome": outcome, "combatants": initial.units.keys(), "rounds": _rounds,
+		"initiative": snappedf(_last_at - _first_at, 0.01), "metrics": _metrics, "hpLeft": 0, "mpLeft": 0}
+	for unit: Dictionary in end.units.values():
+		if unit.team == "hero":
+			report.hpLeft += int(unit.hp)
+			report.mpLeft += int(unit.mp)
 	print("TACTICS_RUN ", JSON.stringify(report))
 	if outcome == "defeat":
+		await _capture(label + "-defeat")
 		var retry := _hud.find_child("CombatResultRetry", true, false) as Button
 		if not _check(retry != null and retry.is_visible_in_tree(), "genuine defeat offers Retry"):
 			return false
 		await _click(retry.get_global_rect().get_center())
-		return _check(Combat.outcome(_hud.state_snapshot()) == "active" and _hud.state_snapshot().units == initial.units, "Retry restores initial two-hero party")
+		await _settle()
+		await _capture(label + "-retry")
+		return _check(Combat.outcome(_hud.state_snapshot()) == "active" and _hud.state_snapshot().units == initial.units,
+			"Retry restores initial units, formation, HP, MP and initiative")
+	if _strategy == "defeat":
+		return _check(false, "defeat strategy reaches a genuine defeat")
 	if not _check(outcome == "victory", "live combat resolves"):
 		return false
 	for frame in range(360):
@@ -130,6 +160,9 @@ func _record_contact(phase: StringName, solved: Dictionary) -> void:
 			damage += mini(int(unit.hp), int(solved.damage[id]))
 	var actor := str(solved.get("actorId", ""))
 	var hero: bool = snapshot.get(actor, {}).get("team") == "hero"
+	if snapshot.has(actor):
+		_last_at = float(snapshot[actor].nextAt)
+		Economy.record(_metrics, _before_contact, solved, hero)
 	if hero and not solved.get("releaseAuthored", false):
 		var ticks := Combat.turn_end_preview(_before_contact, solved)
 		damage += int(ticks.get("damage", 0)) + int(ticks.get("surfaceDamage", 0))
@@ -141,6 +174,10 @@ func _record_contact(phase: StringName, solved: Dictionary) -> void:
 
 
 func _pick(state: Dictionary) -> Dictionary:
+	if _strategy.begins_with("economy-"):
+		return Policy.choice(state, _strategy.trim_prefix("economy-"))
+	if _strategy == "defeat":
+		return {}
 	var actor := Combat.current_unit_id(state)
 	var basic := "mira_water_shot" if actor == MIRA else "strike"
 	var candidates: Array[String] = [basic]
@@ -220,6 +257,18 @@ func _play(state: Dictionary, choice: Dictionary) -> void:
 			await _key(KEY_TAB)
 			if _hud._selected_target == choice.target:
 				break
+	if choice.action == "mira_cleanse" and _hud.has_method("_planned_timeline_action"):
+		var timeline := Combat.timeline(state, 7, choice.action)
+		var next_mira := timeline.filter(func(entry: Dictionary) -> bool: return entry.unitId == MIRA)
+		var queue_matches: bool = not next_mira.is_empty() and _hud._compass._queue_keys.any(
+			func(key: String) -> bool: return key.begins_with("mira::" + str(next_mira[0].at) + ":"))
+		if not _check(_hud._planned_timeline_action() == choice.action and queue_matches, "Compass shows the actual cleanse recovery"):
+			return
+		await _key(KEY_I)
+		if not _check(_hud._compass_details and _hud._state.turn == state.turn, "recovery details open without committing the action"):
+			return
+		await create_timer(0.9).timeout
+		await _capture(_match + "-cleanse-forecast")
 	await _key(KEY_ENTER)
 	if _hud._state.turn == state.turn:
 		await _click(_world.screen_position_for_cell(cell))

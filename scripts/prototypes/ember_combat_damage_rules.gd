@@ -3,6 +3,7 @@ extends RefCounted
 ## commit ownership and is only called by EmberCombatPrototype.
 
 const StatusRules := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
+const MIN_HIT_CHANCE := 60
 
 
 static func hit_chance(actor: Dictionary, target: Dictionary, action: Dictionary) -> int:
@@ -10,7 +11,7 @@ static func hit_chance(actor: Dictionary, target: Dictionary, action: Dictionary
 		StatusRules.stat(actor, "acc", 90)
 		+ int(action.get("accuracyModifier", 0))
 		- StatusRules.stat(target, "eva"),
-		60,
+		MIN_HIT_CHANCE,
 		99,
 	)
 

@@ -44,6 +44,28 @@ func _test_timeline(errors: Array[String]) -> void:
 		errors.append("initial timeline does not expose the expected current hero")
 	if after.is_empty() or str(after[0].get("unitId", "")) == "mira":
 		errors.append("pending action delay did not move the current hero in predicted timeline")
+	var fast := Combat.action_initiative(state, "mira_cleanse")
+	var standard := Combat.action_initiative(state, "mira_water_shot")
+	if fast.is_empty() or standard.is_empty() or float(fast.next) >= float(standard.next):
+		errors.append("cleanse did not recover sooner than Mira's basic shot")
+	for id in ["mira_cleanse", "douse"]:
+		var target := "mira" if id == "mira_cleanse" else "warden"
+		var ready := state.duplicate(true)
+		ready.units.mira.statuses = {"poison": 2}
+		var actual := Combat.commit(ready, Combat.preview(ready, id, target))
+		var prediction := Combat.timeline(ready, 12, id)
+		var index := _timeline_index(prediction, "mira")
+		if actual.turn != ready.turn + 1 or index >= prediction.size() or not is_equal_approx(prediction[index].at, actual.units.mira.nextAt):
+			errors.append("predicted next Mira turn differs from committing " + id)
+	var support := Combat.initial_state()
+	_force_turn(support, "orik")
+	var fortify := Combat.action_initiative(support, "orik_fortify")
+	var attack := Combat.action_initiative(support, "strike")
+	var reinforced := Combat.commit(support, Combat.preview(support, "orik_fortify", "mira"))
+	if fortify.is_empty() or attack.is_empty() or float(fortify.next) >= float(attack.next) \
+			or not is_equal_approx(reinforced.units.orik.nextAt, support.units.orik.nextAt + fortify.next) \
+			or int(reinforced.units.mira.statuses.get("physical_defense_up", 0)) != 2:
+		errors.append("fortify did not commit its faster tempo and two-turn ally protection")
 
 
 func _test_water_cold(errors: Array[String]) -> void:
@@ -436,6 +458,7 @@ func _test_prepared_pair_and_cell(errors: Array[String]) -> void:
 	var pair := Combat.action_definition("duo_pulse")
 	pair.windup = 30
 	state["authoringActions"] = {"duo_pulse": pair}
+	var forecast := Combat.timeline(state, 16, "duo_pulse")
 	var windup := Combat.preview(state, "duo_pulse", "wisp")
 	var pending := Combat.commit(state, windup)
 	if not windup.get("ok", false) or not windup.has("prepareCharge") \
@@ -449,6 +472,11 @@ func _test_prepared_pair_and_cell(errors: Array[String]) -> void:
 				or done.units.sena.mp != pending.units.sena.mp \
 				or done.units.mira.mp != pending.units.mira.mp - int(pair.partnerMpCost):
 			errors.append("the pair did not join and pay exactly once on release")
+		var release_index := _timeline_index(forecast, "sena")
+		if release_index >= forecast.size() or not is_equal_approx(forecast[release_index].at, pending.units.sena.nextAt) \
+				or forecast[release_index].get("preparedName", "") != pair.name \
+				or not is_equal_approx(done.units.sena.nextAt, pending.units.sena.nextAt + Combat.action_initiative(state, "duo_pulse").recovery):
+			errors.append("prepared pair forecast did not match preparation and release timing")
 		var alone := pending.duplicate(true)
 		alone.units.mira.mp = 0
 		var failed := Combat.commit(alone, Combat.prepared_action(alone))

@@ -409,16 +409,13 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 			not pending.is_empty()
 			and duo_partner_unavailable_reason(state, pending_action_id).is_empty()
 		):
-			var timing := {"delay": int(pending.windup)} if int(pending.get("windup", 0)) > 0 else pending
-			times[active_id] = float(times[active_id]) + _delay_for(timing, int(speeds[active_id]))
+			var timing := action_initiative(state, pending_action_id)
+			times[active_id] = float(times[active_id]) + float(timing.next)
 			if int(pending.get("windup", 0)) > 0:
 				releases[active_id] = pending
 			var partner_id := str(pending.get("partnerId", ""))
 			if times.has(partner_id) and int(pending.get("windup", 0)) == 0:
-				times[partner_id] = float(times[partner_id]) + _delay_for(
-					{"delay": int(pending.get("partnerDelay", 0))},
-					int(speeds[partner_id]),
-				)
+				times[partner_id] = float(times[partner_id]) + float(timing.partner)
 	var result: Array[Dictionary] = []
 	for _index in maxi(0, count):
 		if times.is_empty():
@@ -439,6 +436,23 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 			release if not release.is_empty() else {"delay": 100}, int(speeds[next_id])
 		)
 	return result
+
+
+static func action_initiative(state: Dictionary, action_id: String) -> Dictionary:
+	var action := command_definition(state, action_id)
+	var actor := unit_definition(state, current_unit_id(state))
+	if action.is_empty() or actor.is_empty():
+		return {}
+	var speed := int(actor.get("speed", 10))
+	var recovery := _delay_for(action, speed)
+	var windup := int(action.get("windup", 0))
+	var preparation := _delay_for({"delay": windup}, speed) if windup > 0 else 0.0
+	var partner := unit_definition(state, str(action.get("partnerId", "")))
+	var partner_delay := 0.0
+	if not partner.is_empty():
+		partner_delay = _delay_for({"delay": int(action.get("partnerDelay", 0))}, int(partner.get("speed", 10)))
+	return {"next": preparation if windup > 0 else recovery, "preparation": preparation,
+		"recovery": recovery, "partner": partner_delay}
 
 
 static func valid_target_ids(state: Dictionary, action_id: String) -> Array[String]:

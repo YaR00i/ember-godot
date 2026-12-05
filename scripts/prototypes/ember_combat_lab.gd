@@ -2808,13 +2808,23 @@ func _refresh_commands() -> void:
 
 
 func _refresh_predicted_timeline() -> void:
-	var timeline_action := str(_current_preview.get("actionId", _selected_action))
+	var timeline_action := _planned_timeline_action()
 	var predicted := Combat.timeline(_state, 6, timeline_action)
 	var names: Array[String] = []
 	for entry in predicted:
 		var name := str(Combat.unit_definition(_state, str(entry.get("unitId", ""))).get("name", "?"))
 		names.append(str(entry.get("preparedName", name)))
-	_predicted_label.text = "После действия: %s" % "  →  ".join(names)
+	var heading := "Текущая очередь" if timeline_action.is_empty() else "После действия"
+	_predicted_label.text = "%s: %s" % [heading, "  →  ".join(names)]
+	if _compass != null and _compass.visible:
+		_refresh_compass_queue(Combat.current_unit_id(_state))
+
+
+func _planned_timeline_action() -> String:
+	if not _current_preview.get("ok", false):
+		return ""
+	return str(_current_preview.get("actionId", ""))
+
 
 func _refresh_radial_actions() -> void:
 	if _radial_menu == null:
@@ -5218,12 +5228,18 @@ func _refresh_compass() -> void:
 		unit["statusDetail"] = _status_icon_text(unit)
 		party.append(unit)
 	_compass.present_party(party, active, _action_target_ids(_selected_action) if _targets_unit() else [], _selected_target)
+	_refresh_compass_queue(active)
+	_refresh_compass_context()
+	_refresh_compass_inspector()
+
+
+func _refresh_compass_queue(active: String) -> void:
 	var entries: Array[Dictionary] = []
 	var pending: Dictionary = _state.get("charges", {}).duplicate()
-	var timeline := Combat.timeline(_state, 8)
-	var forecast := _radial_targeting and not _selected_action.is_empty()
+	var action := _planned_timeline_action() if _radial_targeting else ""
+	var forecast: bool = not action.is_empty() and _state.units.has(active)
+	var timeline := Combat.timeline(_state, 7 if forecast else 8, action if forecast else "")
 	if forecast:
-		timeline = Combat.timeline(_state, 7, _selected_action)
 		timeline.push_front({"unitId": active, "at": _state.units[active].get("nextAt", 0)})
 	for turn in timeline:
 		var id := str(turn.unitId)
@@ -5233,8 +5249,6 @@ func _refresh_compass() -> void:
 		entries.append({"id": id, "name": unit.displayName, "team": unit.team, "templateId": unit.get("templateId", id),
 			"at": turn.at, "ordinal": unit.get("ordinal", 0), "prepared": str(turn.get("preparedName", threat.get("name", "")))})
 	_compass.present_queue(entries, forecast)
-	_refresh_compass_context()
-	_refresh_compass_inspector()
 
 
 func _refresh_compass_inspector() -> void:
@@ -5379,6 +5393,14 @@ func _refresh_compass_context() -> void:
 				var conditions := str(action.get("requirements", ""))
 				if not conditions.is_empty():
 					detail += "\n" + conditions
+				var planned := _planned_timeline_action() if _radial_targeting else id
+				var timing := Combat.action_initiative(_state, planned)
+				if not timing.is_empty():
+					detail += "\nВосстановление · %.0f" % timing.recovery
+					if float(timing.preparation) > 0.0:
+						detail += " · Подготовка %.0f" % timing.preparation
+					if float(timing.partner) > 0.0:
+						detail += " · Напарник +%.0f" % timing.partner
 			if not reason.is_empty():
 				detail = reason + ("\n" + detail if _compass_details else "")
 				invalid = true
