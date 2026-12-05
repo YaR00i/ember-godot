@@ -110,7 +110,9 @@ func _probe_timing() -> bool:
 					_probe_camera_interrupt.call_deferred(rig, camera_interrupts)
 		if camera_probe:
 			rig.action_camera_enabled = true
-			rig.focus_tactical(rig.target + Vector3(0.27, 0.1, 0.19), false, false)
+			rig.follow_new_turn = false
+			rig.return_home_view(false)
+			rig.focus_on(rig.target + Vector3(1.2, 0.1, 0.8), false)
 			before_camera = rig.view_snapshot()
 			_world.action_phase.connect(observe)
 		await _play(state, {"action": id, "target": target, "basic": false, "capture": true})

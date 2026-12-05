@@ -3,6 +3,7 @@ extends RefCounted
 
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
+const Cartography := preload("res://scenes/ember_dungeon/dungeon_cartography.gd")
 const VERSION := 1
 const EXPEDITION_VERSION := 2
 const MAX_FLOORS := 12
@@ -81,6 +82,8 @@ static func error_for(data: Dictionary, progress: EmberExploreState) -> String:
 			return "Не удалось восстановить сохранённые этажи и прохождение."
 	elif not data.get("cards") is Dictionary or not data.get("structure") is String or not _valid_victories(data.get("victories"), data.completed):
 		return "В файле забега нарушена последовательность встреч или структура."
+	elif not valid_cartography(data.get("cartography", {})):
+		return "В файле забега повреждена карта исследования."
 	if not _valid_loot(data.get("chestLoot")):
 		return "В файле забега нарушена последовательность встреч или наград."
 	if not _valid_origin(data.get("origin")):
@@ -173,6 +176,8 @@ static func _valid_discovery(record: Dictionary, plan: Dictionary) -> bool:
 	var seen := {}
 	if not record.get("discovered") is Array or not record.get("secrets") is Array:
 		return false
+	if not Cartography.valid_records(record.get("survey", []), plan.floor):
+		return false
 	for slot: Variant in record.discovered:
 		if not _integer_in(slot, 0, plan.rooms.size() - 1) or seen.has(int(slot)):
 			return false
@@ -187,6 +192,23 @@ static func _valid_discovery(record: Dictionary, plan: Dictionary) -> bool:
 			return false
 		seen[id] = true
 	return true
+
+
+static func valid_cartography(record: Variant, plan := {}) -> bool:
+	if not record is Dictionary:
+		return false
+	if record.is_empty():
+		return true
+	var visited: Variant = record.get("discovered")
+	if not visited is Array or visited.size() > 8:
+		return false
+	var seen := {}
+	var slots: int = plan.get("rooms", []).size() if not plan.is_empty() else 8
+	for slot in visited:
+		if not _integer_in(slot, 0, slots - 1) or seen.has(int(slot)):
+			return false
+		seen[int(slot)] = true
+	return Cartography.valid_records(record.get("survey"), plan.get("floor", {}))
 
 
 static func _checksum(data: Dictionary) -> String:

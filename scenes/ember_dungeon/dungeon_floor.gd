@@ -172,6 +172,17 @@ static func _corridor(start: Vector2i, finish: Vector2i, direction: Vector2i) ->
 	return cells
 
 
+static func secret_corridor(plan: Dictionary, passage: Dictionary) -> Array[Vector2i]:
+	var edge: Vector2i = passage.edge
+	var axis: Vector2i = passage.axis
+	var door: Vector2i = passage.door
+	var result: Array[Vector2i] = []
+	for cell: Vector2i in _corridor(_door(plan.rooms[edge.x], axis), _door(plan.rooms[edge.y], -axis), axis):
+		if Vector2(cell - door).dot(Vector2(axis)) > 0.0:
+			result.append(cell)
+	return result
+
+
 static func valid(plan: Dictionary, floor_number: int) -> bool:
 	var rooms: Variant = plan.get("rooms")
 	var edges: Variant = plan.get("edges")

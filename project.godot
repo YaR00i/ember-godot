@@ -129,6 +129,11 @@ battle_camera_modifier={
 "events": [Object(InputEventJoypadButton,"device":-1,"button_index":7)]
 }
 
+dungeon_map_toggle={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":77), Object(InputEventJoypadButton,"device":-1,"button_index":7)]
+}
+
 [layer_names]
 
 3d_render/layer_17="Occupied house"

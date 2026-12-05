@@ -14,6 +14,7 @@ const TITLES := {
 	&"system": "Пауза", &"save": "Сохранить игру", &"load": "Загрузить игру",
 	&"settings": "Настройки", &"controls": "Управление", &"help": "Справка",
 	&"tools": "Карты и инструменты проверки", &"journal": "Журнал заданий",
+	&"floor_map": "Карта этажа",
 }
 const FILTERS := ["Все", "Еда", "Расходники", "Оружие", "Броня", "Аксессуары", "Материалы", "Важное"]
 const RESOURCE_COLORS := [Color("40795a"), Color("3b809d"), Color("a47541")]
@@ -31,6 +32,7 @@ var journal: EmberQuestJournalUi
 var can_open: Callable
 var drop_item: Callable
 var run_options: Callable
+var build_floor_map: Callable
 signal script_requested(id: String)
 signal input_device_changed(device: String)
 
@@ -99,6 +101,7 @@ var _save_rows: Dictionary[StringName, VBoxContainer] = {}
 var _save_signature: Dictionary = {}
 var _quit: Button
 var _hud_preference_picker: OptionButton
+var _floor_map_canvas: Control
 
 
 func _ready() -> void:
@@ -188,6 +191,23 @@ func _available() -> bool:
 func _input(event: InputEvent) -> void:
 	if not _available():
 		return
+	if build_floor_map.is_valid() and event.is_action_pressed(&"dungeon_map_toggle") and not event.is_echo():
+		if _active_popup() != null or (is_open() and get_viewport().gui_get_focus_owner() is LineEdit):
+			return
+		if is_open() and current_page == &"floor_map":
+			close()
+			get_viewport().set_input_as_handled()
+		else:
+			_handle_open_input(&"floor_map")
+		return
+	if is_open() and current_page == &"floor_map" and is_instance_valid(_floor_map_canvas):
+		if bool(_floor_map_canvas.call("handle_navigation", event)):
+			if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+				_set_device("pad")
+			elif event is InputEventKey:
+				_set_device("keyboard")
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventJoypadButton and event.pressed:
 		_set_device("pad")
 		if _handle_popup(event.button_index in [JOY_BUTTON_START, JOY_BUTTON_BACK, JOY_BUTTON_B]):
@@ -305,6 +325,8 @@ func _show_page(page: StringName, push := true, focus := true) -> void:
 		pause_owner.refresh_journey_tools()
 	if page == &"journal":
 		journal.open()
+	if page == &"floor_map":
+		_floor_map_canvas.call_deferred("center_on_party", true)
 	_refresh_page()
 	_rebuild_legend()
 	_pages[page].modulate.a = 0.65
@@ -408,6 +430,12 @@ func _rebuild_legend() -> void:
 	_back_button.text = "←" if not _history.is_empty() else "×"
 	_back_button.tooltip_text = "Назад" if not _history.is_empty() else "Продолжить"
 	var confirm := "A" if _device == "pad" else ("ЛКМ" if _device == "mouse" else "Enter")
+	if current_page == &"floor_map":
+		_legend_key("Стик / крестовина" if _device == "pad" else "WASD / ЛКМ", "Панорама")
+		_legend_key("LB / RB" if _device == "pad" else "Колесо / − +", "Масштаб")
+		_legend_key("Y" if _device == "pad" else "Home", "К отряду")
+		_legend_key("L3 / B" if _device == "pad" else "M / Esc", "Закрыть")
+		return
 	_legend_key(confirm, "Открыть героя" if current_page == &"party" else "Выбрать")
 	_legend_key("Menu" if _device == "pad" else "Esc", "Продолжить")
 	if not _history.is_empty():
@@ -539,6 +567,11 @@ func _build() -> void:
 	_build_system()
 	_build_tools()
 	_build_journal()
+	if build_floor_map.is_valid():
+		var map: Dictionary = build_floor_map.call()
+		_floor_map_canvas = map.canvas
+		_register_page(&"floor_map", map.page)
+		_entry_focus[&"floor_map"] = map.focus
 	var lower := CenterContainer.new()
 	_shell.add_child(lower)
 	var footer := _row(lower, 10)
@@ -1274,6 +1307,8 @@ func _build_system() -> void:
 		button.name = "JourneyGo_%s" % id
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(left, "Карты · инструменты проверки", _show_page.bind(&"tools")).name = "JourneyMaps"
+	if build_floor_map.is_valid():
+		_button(left, "Карта этажа", _show_page.bind(&"floor_map")).name = "JourneyFloorMap"
 	_quit = _button(left, "Закрыть игру", _confirm_quit)
 	var island_art := load("res://assets/ui/storybook/island-journal.png") as Texture2D
 	var island := _texture(island_art)

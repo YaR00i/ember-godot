@@ -36,6 +36,7 @@ const CAMERA_MENU_FOLLOW := 6
 const CAMERA_MENU_TARGET := 7
 const CAMERA_MENU_FOLLOW_TURN := 8
 const CAMERA_MENU_ACTION := 9
+const CAMERA_MENU_SMART := 10
 
 var _header_panel: PanelContainer
 var _header_title_box: VBoxContainer
@@ -324,16 +325,6 @@ func _install_encounter_arena() -> bool:
 		arena.external_actor_ids.assign(in_place_context.get("worldActorIds",[]))
 		arena.external_label_offsets = in_place_context.get("labelOffsets",{})
 		var rig := arena.get_node("CameraRig") as OrbitCamera
-		var field_view := in_place_context.get("fieldView") as Camera3D
-		if field_view != null:
-			var back := field_view.global_basis.z.normalized()
-			rig.yaw_degrees = rad_to_deg(atan2(back.x, back.z))
-			rig.pitch_degrees = rad_to_deg(asin(clampf(back.y, -1.0, 1.0)))
-			rig.projection_mode = 0 if field_view.projection == Camera3D.PROJECTION_ORTHOGONAL else 1
-			rig.camera_near = field_view.near
-			rig.camera_far = field_view.far
-		elif in_place_context.get("continuousEntry", false):
-			rig.projection_mode = 1
 		var world_scale := arena.transform.basis.get_scale().x
 		for property in ["min_distance", "max_distance", "min_orthographic_size", "max_orthographic_size", "keyboard_pan_speed"]:
 			rig.set(property, float(rig.get(property)) * world_scale)
@@ -834,11 +825,12 @@ func _build_header() -> Control:
 	_camera_menu.text = "Камера ▾"
 	_camera_menu.tooltip_text = "WASD / СКМ — панорама · ПКМ — поворот и наклон · колесо — масштаб\nPgUp/PgDn — высота · F — план · V — цель · End — следовать · Home — весь план\nСтик R — поворот · удерживать L3: стик R — панорама, крестовина — масштаб и высота, A — герой, X — цель, Y — обзор"
 	var camera_popup := _camera_menu.get_popup()
-	camera_popup.add_item("Весь план · Home", CAMERA_MENU_OVERVIEW)
+	camera_popup.add_item("Весь план и автообзор · Home", CAMERA_MENU_OVERVIEW)
 	camera_popup.add_item("Следовать за бойцом · End", CAMERA_MENU_FOLLOW)
 	camera_popup.add_item("К выбранной цели · V", CAMERA_MENU_TARGET)
-	camera_popup.add_check_item("Следовать при смене хода", CAMERA_MENU_FOLLOW_TURN)
-	camera_popup.add_check_item("Камера действий", CAMERA_MENU_ACTION)
+	camera_popup.add_check_item("Умная тактическая камера", CAMERA_MENU_SMART)
+	camera_popup.add_check_item("Помогать при смене хода", CAMERA_MENU_FOLLOW_TURN)
+	camera_popup.add_check_item("Акцент камеры на действиях", CAMERA_MENU_ACTION)
 	if _uses_field_dock():
 		camera_popup.add_check_item("Приближённый обзор · проба", CAMERA_MENU_CLOSE_FIELD)
 	camera_popup.add_separator()
@@ -3591,6 +3583,8 @@ func _select_action(action_id: String) -> void:
 	var self_area := _self_area(action)
 	_radial_targeting = str(action.get("target", "")) != "self" or self_area
 	_refresh()
+	if self_area:
+		_frame_deliberate_aim(_pending_cell)
 	if (
 		str(action.get("target", "")) == "self"
 		and not self_area
@@ -3820,9 +3814,11 @@ func _on_camera_menu_pressed(item_id: int) -> void:
 		CAMERA_MENU_TARGET:
 			_focus_tactical_target()
 		CAMERA_MENU_FOLLOW_TURN:
-			_external_3d_world.set_camera_preference("battle_follow_turn", not bool(settings.get("followNewTurn", false)))
+			_external_3d_world.set_camera_preference("battle_follow_turn", not bool(settings.get("followNewTurn", true)))
 		CAMERA_MENU_ACTION:
 			_external_3d_world.set_camera_preference("battle_action_camera", not bool(settings.get("actionCamera", false)))
+		CAMERA_MENU_SMART:
+			_external_3d_world.set_camera_preference("battle_smart_camera", not bool(settings.get("smartCamera", true)))
 		CAMERA_MENU_CLOSE_FIELD:
 			_external_3d_world.set_field_closeup(not bool(settings.get("fieldCloseup", false)))
 		CAMERA_MENU_INVERT_VERTICAL:
@@ -3855,7 +3851,8 @@ func _sync_camera_controls() -> void:
 		return
 	var settings := _external_3d_world.call("camera_control_snapshot") as Dictionary
 	var popup := _camera_menu.get_popup()
-	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_FOLLOW_TURN), bool(settings.get("followNewTurn", false)))
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_SMART), bool(settings.get("smartCamera", true)))
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_FOLLOW_TURN), bool(settings.get("followNewTurn", true)))
 	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_ACTION), bool(settings.get("actionCamera", false)))
 	var close_index := popup.get_item_index(CAMERA_MENU_CLOSE_FIELD)
 	if close_index >= 0:
@@ -4008,6 +4005,8 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		if _selected_target not in valid_targets:
 			_selected_target = valid_targets[0] if not valid_targets.is_empty() else ""
 		_refresh()
+		if _external_3d_world != null:
+			_external_3d_world.frame_tactical_plan(plan, plan.destination)
 		if _field_walk_active():
 			_focus_walk_field()
 		else:
@@ -4781,6 +4780,11 @@ func _cell_input_direction(event: InputEvent) -> Vector2i:
 	return Vector2i.ZERO
 
 
+func _frame_deliberate_aim(cell: Vector2i) -> void:
+	if is_instance_valid(_external_3d_world):
+		_external_3d_world.frame_tactical_plan(_action_plan, cell)
+
+
 func _handle_field_walk_input(event: InputEvent) -> bool:
 	if not _field_walk_active() or entry_transition_active or _pause_overlay.visible or _console_input.has_focus() or _action_presenting():
 		return false
@@ -4811,6 +4815,7 @@ func _handle_field_walk_input(event: InputEvent) -> bool:
 		var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else _pending_cell
 		if Grid.is_inside(_state, cursor + direction):
 			_on_grid_cell_hovered(cursor + direction)
+			_frame_deliberate_aim(cursor + direction)
 		return true
 	if event.is_action_pressed("ui_accept"):
 		if Grid.is_inside(_state, _hover_cell):
@@ -4878,6 +4883,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else (Combat.unit_definition(_state, Combat.current_unit_id(_state)).get("cell", Vector2i.ZERO) as Vector2i)
 			if Grid.is_inside(_state, cursor + direction):
 				_on_grid_cell_hovered(cursor + direction)
+				_frame_deliberate_aim(cursor + direction)
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("ui_accept") and Grid.is_inside(_state, _hover_cell):
@@ -5292,6 +5298,7 @@ func _cycle_compass_target(step: int) -> void:
 	var index := eligible.find(_selected_target)
 	index = (0 if step > 0 else eligible.size() - 1) if index < 0 else posmod(index + step, eligible.size())
 	_compass_unit_browsed(eligible[index])
+	_frame_deliberate_aim(Combat.unit_definition(_state, eligible[index]).get("cell", Combat.INVALID_CELL))
 
 
 func _compass_unit_browsed(id: String) -> void:
@@ -5308,6 +5315,7 @@ func _compass_unit_activated(id: String) -> void:
 	if _targets_unit() and id in _action_target_ids(_selected_action):
 		_timeline_target(id, true)
 	else:
+		_frame_deliberate_aim(Combat.unit_definition(_state, id).get("cell", Combat.INVALID_CELL))
 		_compass.select_party(_selected_target if _targets_unit() else "")
 
 

@@ -66,8 +66,10 @@ var _rotation_tween: Tween
 var _axis_target_yaw := 0.0
 var tactical := false
 var following := false
-var follow_new_turn := false
+var smart_camera_enabled := true
+var follow_new_turn := true
 var action_camera_enabled := false
+var _manual_override := false
 var _tactical_input_enabled := true
 var _focus_bounds := AABB()
 var _has_focus_bounds := false
@@ -75,6 +77,7 @@ var _manual_shift := Vector3.ZERO
 var _manual_turn := Vector2.ZERO
 var _zoom_target := 0.0
 var _action_target := Vector3.INF
+var _action_size := 0.0
 var _pad_axis := Vector2.ZERO
 var _pad_modifier := false
 var _pad_device := -1
@@ -245,12 +248,22 @@ func restore_authored_home() -> void:
 	reset_view()
 
 
+func set_tactical_home(point: Vector3, size: float, away: float, yaw: float, pitch: float, apply_now: bool) -> void:
+	max_orthographic_size = maxf(max_orthographic_size, size * 1.14)
+	max_distance = maxf(max_distance, away)
+	_initial_view.merge({"target": point, "orthographicSize": maxf(min_orthographic_size, size),
+		"distance": maxf(min_distance, away), "yawDegrees": yaw, "pitchDegrees": pitch, "projectionMode": 0}, true)
+	if apply_now:
+		return_home_view(false)
+
+
 func return_home_view(smooth: bool = true) -> void:
 	if _initial_view.is_empty():
 		return
 	if tactical:
 		_begin_manual_view()
 		_clear_manual_motion()
+		_manual_override = false
 	_kill_camera_tween()
 	projection_mode = int(_initial_view.get("projectionMode", projection_mode))
 	fov = float(_initial_view.get("fov", fov))
@@ -326,6 +339,8 @@ func control_snapshot() -> Dictionary:
 		"following": following,
 		"followNewTurn": follow_new_turn,
 		"actionCamera": action_camera_enabled,
+		"smartCamera": smart_camera_enabled,
+		"smartActive": smart_view_active(),
 	}
 
 
@@ -441,13 +456,71 @@ func update_follow_point(point: Vector3, delta: float) -> void:
 		target = target.lerp(point, 1.0 - exp(-10.0 * delta))
 
 
-func begin_action_view(point: Vector3) -> void:
-	if not action_camera_enabled:
-		return
-	if not _action_target.is_finite():
+func smart_view_active() -> bool:
+	return tactical and smart_camera_enabled and not _manual_override and not following
+
+
+func set_smart_camera_enabled(enabled: bool) -> void:
+	smart_camera_enabled = enabled
+	if enabled:
+		return_home_view()
+	else:
+		_begin_manual_view()
+
+
+func frame_tactical(points: PackedVector3Array, safe: Vector2, presentation := false) -> bool:
+	if _cam == null or points.is_empty() or not smart_view_active() or projection_mode != 0:
+		return false
+	if _action_target.is_finite() and not presentation:
+		return false
+	var basis := _cam.global_basis.orthonormalized()
+	var half_view := get_viewport().get_visible_rect().size
+	var aspect := half_view.x / maxf(1.0, half_view.y)
+	var view_scale := Vector2(aspect, 1.0) if _cam.keep_aspect == Camera3D.KEEP_HEIGHT else Vector2(1.0, 1.0 / aspect)
+	var projected_min := Vector2.INF
+	var projected_max := -Vector2.INF
+	for point in points:
+		var relative := point - target
+		var projected := Vector2(relative.dot(basis.x), relative.dot(basis.y))
+		projected_min = projected_min.min(projected)
+		projected_max = projected_max.max(projected)
+	var usable := view_scale * safe
+	var limit := usable * orthographic_size * 0.5
+	var emphasis := presentation and action_camera_enabled
+	if not emphasis and projected_min.x >= -limit.x and projected_min.y >= -limit.y \
+		and projected_max.x <= limit.x and projected_max.y <= limit.y:
+		return false
+	var needed := (projected_max - projected_min) / usable
+	var size := clampf(maxf(orthographic_size, maxf(needed.x, needed.y) * 1.06),
+		min_orthographic_size, minf(max_orthographic_size, float(_initial_view.orthographicSize) * 1.14))
+	limit = usable * size * 0.5
+	var minimum_shift := projected_max - limit
+	var maximum_shift := projected_min + limit
+	var midpoint := (projected_min + projected_max) * 0.5
+	var shift := midpoint if emphasis else Vector2(
+		clampf(0.0, minimum_shift.x, maximum_shift.x) if minimum_shift.x <= maximum_shift.x else midpoint.x,
+		clampf(0.0, minimum_shift.y, maximum_shift.y) if minimum_shift.y <= maximum_shift.y else midpoint.y)
+	var up := _ground_axis(basis.y, Vector3.FORWARD)
+	var goal := target + basis.x * shift.x + up * (shift.y / maxf(0.2, basis.y.dot(up)))
+	if _has_focus_bounds:
+		goal = goal.clamp(_focus_bounds.position, _focus_bounds.end)
+	if goal.distance_squared_to(target) < 0.0144 and absf(size - orthographic_size) < 0.08:
+		return false
+	if presentation and not _action_target.is_finite():
 		_action_target = target
+		_action_size = orthographic_size
+	_smooth_tactical_frame(goal, size)
+	return true
+
+
+func _smooth_tactical_frame(point: Vector3, size: float) -> void:
 	_clear_manual_motion()
 	focus_on(point)
+	if _camera_tween != null:
+		_camera_tween.parallel().tween_property(self, "orthographic_size", size, focus_smoothing_duration)
+	else:
+		orthographic_size = size
+		_apply(true)
 
 
 func end_action_view() -> void:
@@ -455,7 +528,7 @@ func end_action_view() -> void:
 		return
 	var saved := _action_target
 	_action_target = Vector3.INF
-	focus_on(saved)
+	_smooth_tactical_frame(saved, _action_size)
 
 
 func camera_modifier_active() -> bool:
@@ -597,6 +670,7 @@ func _manual_zoom(factor: float) -> void:
 
 func _begin_manual_view() -> void:
 	following = false
+	_manual_override = true
 	_action_target = Vector3.INF
 	_kill_view_tween()
 

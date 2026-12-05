@@ -124,9 +124,11 @@ var _deployment_hover_cell := Combat.INVALID_CELL
 func _ready() -> void:
 	if not Engine.is_editor_hint() and not authoring_replay and _camera_rig != null:
 		_camera_rig.tactical = true
+		_camera_rig.projection_mode = 0
 		var preferences := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
 		if preferences != null:
-			_camera_rig.follow_new_turn = preferences.ui_preference("battle_follow_turn", false)
+			_camera_rig.smart_camera_enabled = preferences.ui_preference("battle_smart_camera", true)
+			_camera_rig.follow_new_turn = preferences.ui_preference("battle_follow_turn", true)
 			_camera_rig.action_camera_enabled = preferences.ui_preference("battle_action_camera", false)
 	if _grid_map.mesh_library == null:
 		_grid_map.mesh_library = TileLibrary.default_library()
@@ -492,7 +494,9 @@ func set_tactical_input_enabled(enabled: bool) -> void:
 
 
 func set_camera_preference(key: String, enabled: bool) -> void:
-	if key == "battle_follow_turn":
+	if key == "battle_smart_camera":
+		_camera_rig.set_smart_camera_enabled(enabled)
+	elif key == "battle_follow_turn":
 		_camera_rig.follow_new_turn = enabled
 	elif key == "battle_action_camera":
 		_camera_rig.action_camera_enabled = enabled
@@ -520,6 +524,7 @@ func set_field_closeup(enabled: bool) -> void:
 	_camera_overview_requested = true
 	if not _state.is_empty():
 		_update_camera_context()
+		show_battlefield_overview()
 
 
 func set_camera_invert_vertical(enabled: bool) -> void:
@@ -1337,9 +1342,13 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var style := ActionEffects.style_for(action, resolved)
 		var control_wait := bool(resolved.get("blockedRelease", false)) \
 			or (resolved.has("automaticControl") and str(resolved.get("actionId", "")).is_empty())
-		if _camera_rig != null and _camera_rig.tactical and not control_wait and is_instance_valid(actor_root):
+		if _camera_rig != null and _camera_rig.smart_view_active() and not control_wait and is_instance_valid(actor_root):
 			var destination := _action_aim(before, resolved, actor_root)
-			_camera_rig.begin_action_view(to_global(actor_root.position.lerp(destination, 0.57)))
+			var points := PackedVector3Array([actor_root.global_position + Vector3.UP * 0.52, to_global(destination)])
+			var preparation_area: Array = (resolved.get("prepareCharge", {}) as Dictionary).get("cells", resolved.get("areaCells", []))
+			_append_camera_cells(points, preparation_area)
+			_append_camera_cells(points, resolved.get("movementPath", []))
+			_camera_rig.frame_tactical(points, _camera_safe_area(), true)
 		action_phase.emit(&"prepare", resolved)
 		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
 			bool(resolved.get("releaseCharge", false)), before, resolved.get("actorRelocationKind", "") == "teleport")
@@ -2803,7 +2812,8 @@ func _update_camera_context() -> void:
 		_last_field_size = field_size
 		if camera_rig is OrbitCamera and camera_rig.tactical and field_size.x > 0 and field_size.y > 0:
 			_fit_tactical_bounds(camera_rig, field_size)
-		if existing_world_surface or field_size.x > Grid.WIDTH or field_size.y > Grid.HEIGHT:
+			_fit_tactical_home(camera_rig, field_size, field_changed)
+		elif existing_world_surface or field_size.x > Grid.WIDTH or field_size.y > Grid.HEIGHT:
 			var first := _world_position(Vector2i.ZERO, 0.0)
 			var last := _world_position(
 				Vector2i(maxi(0, field_size.x - 1), maxi(0, field_size.y - 1)), 0.0
@@ -2846,10 +2856,7 @@ func _update_camera_context() -> void:
 		return
 	if _camera_rig != null and _camera_rig.tactical:
 		if active_changed and _camera_rig.follow_new_turn:
-			if _presentation_busy:
-				_camera_rig.following = true
-			else:
-				follow_active_unit(true)
+			frame_tactical_plan({}, active_focus_cell)
 	elif field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
 		_focus_active_unit(true)
 
@@ -2864,6 +2871,60 @@ func _fit_tactical_bounds(rig: OrbitCamera, field_size: Vector2i) -> void:
 	bounds.position.y += unit * 1.20
 	bounds.size.y = maxf(unit * 2.65, bounds.size.y + unit * 1.25)
 	rig.set_focus_bounds(bounds)
+
+
+func _camera_safe_area() -> Vector2:
+	var viewport := get_viewport().get_visible_rect().size.max(Vector2.ONE)
+	return (Vector2.ONE - (field_hud_margin * 2.0 + Vector2(30.0, 42.0)) / viewport).clamp(Vector2(0.35, 0.44), Vector2(0.91, 0.86))
+
+
+func _fit_tactical_home(rig: OrbitCamera, field_size: Vector2i, apply_now: bool) -> void:
+	var first := _world_position(Vector2i.ZERO)
+	var last := _world_position(field_size - Vector2i.ONE)
+	var middle := (first + last) * 0.5
+	var actors := Vector3.ZERO
+	var living := 0
+	for unit: Dictionary in _state.units.values():
+		if int(unit.get("hp", 0)) > 0 and unit.has("cell"):
+			actors += _world_position(unit.cell, CELL_SIZE * 0.55)
+			living += 1
+	var center := to_global(middle.lerp(actors / living, 0.16) if living > 0 else middle)
+	var pitch := 54.0 + clampf((float(maxi(field_size.x, field_size.y)) - 8.0) * 0.53, 0.0, 8.0)
+	var yaw := 31.4 if field_size.x >= field_size.y else 44.0
+	var ray := Vector3(sin(deg_to_rad(yaw)), tan(deg_to_rad(pitch)), cos(deg_to_rad(yaw)))
+	var world_to_view := Basis.looking_at(-ray).inverse()
+	var safe := _camera_safe_area()
+	var viewport := get_viewport().get_visible_rect().size
+	var aspect := viewport.x / maxf(1.0, viewport.y)
+	var world_unit := CELL_SIZE * global_basis.x.length()
+	var half_size := 0.0
+	for x in [0, field_size.x - 1]:
+		for y in [0, field_size.y - 1]:
+			for height in [0.0, CELL_SIZE * 0.85]:
+				var edge := _world_position(Vector2i(x, y), height)
+				edge += Vector3(-0.5 if x == 0 else 0.5, 0.0, -0.5 if y == 0 else 0.5) * CELL_SIZE
+				var local := world_to_view * (to_global(edge) - center)
+				half_size = maxf(half_size, maxf(absf(local.x) / (safe.x * aspect), absf(local.y) / safe.y))
+	var size := 2.0 * half_size * (1.0 if _field_closeup else 1.055)
+	var away := maxf(size, maxf(field_size.x, field_size.y) * world_unit + world_unit * 2.5)
+	rig.set_tactical_home(center, size, away, yaw, pitch, apply_now)
+
+
+func frame_tactical_plan(plan: Dictionary, pointed: Vector2i) -> void:
+	if _camera_rig == null or not _camera_rig.smart_view_active() or _presentation_busy or _deployment_active:
+		return
+	var points := PackedVector3Array()
+	var active := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	_append_camera_cells(points, [active.get("cell", Combat.INVALID_CELL), pointed])
+	_append_camera_cells(points, plan.get("movementPath", []))
+	_append_camera_cells(points, plan.get("footprint", []))
+	_camera_rig.frame_tactical(points, _camera_safe_area())
+
+
+func _append_camera_cells(points: PackedVector3Array, cells: Array) -> void:
+	for cell: Vector2i in cells:
+		if Grid.is_inside(_state, cell):
+			points.append(to_global(_world_position(cell, CELL_SIZE * 0.7)))
 
 
 func _focus_active_unit(smooth: bool = true) -> bool:
