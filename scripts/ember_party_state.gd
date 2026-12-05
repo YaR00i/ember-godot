@@ -212,6 +212,7 @@ static func derived_stats_for_unit(unit: EmberCombatUnitResource, member: Dictio
 		"def": defense_value,
 		"res": resistance_value,
 		"speed": speed_value,
+		"timeModifiers": EmberEquipment.time_modifiers(equipment, items),
 		"acc": accuracy_value,
 		"luck": luck_value,
 		"eva": maxi(0, floori(float(speed_value) * 0.5 + float(luck_value) * 0.25)),
@@ -258,6 +259,13 @@ static func project_combat_member(source: Dictionary, member: Dictionary, derive
 	unit["mp"] = int(member.get("mp", derived.get("maxMp", 0)))
 	unit["maxMp"] = int(derived.get("maxMp", 0))
 	unit["equipment"] = EmberEquipment.normalize(member.get("equipment", {}))
+	var time_modifiers: Array = unit.get("timeModifiers", []).filter(func(row: Dictionary) -> bool:
+		return row.get("sourceKind", "") != "equipment")
+	time_modifiers.append_array(derived.get("timeModifiers", []))
+	if not time_modifiers.is_empty():
+		unit["timeModifiers"] = time_modifiers
+	else:
+		unit.erase("timeModifiers")
 	unit["atk"] = int(derived.get("atk", EmberEquipment.UNARMED_ATK))
 	for stat_key in ["str", "mag", "def", "res", "speed", "acc", "luck", "eva", "crit"]:
 		unit[stat_key] = int(derived.get(stat_key, unit.get(stat_key, 0)))

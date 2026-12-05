@@ -4,6 +4,7 @@ extends RefCounted
 ## the resolver reads dozens of string keys.
 
 const StatusCatalog := preload("res://scripts/prototypes/ember_combat_status_catalog.gd")
+const TimeModifiers := preload("res://scripts/prototypes/ember_combat_time_modifiers.gd")
 
 const REQUIRED_UNIT_KEYS := [
 	"id", "name", "team", "hp", "maxHp", "mp", "maxMp", "speed",
@@ -84,6 +85,8 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 					errors.append("Боец %s: некорректный запас расходника." % unit_id)
 		if typeof(unit.get("actions", null)) != TYPE_ARRAY:
 			errors.append("Боец %s: actions должен быть Array." % unit_id)
+		if unit.has("timeModifiers"):
+			errors.append_array(TimeModifiers.validation_errors(unit.timeModifiers))
 	if state.has("grid"):
 		_validate_grid(state.get("grid", {}), errors)
 	return errors

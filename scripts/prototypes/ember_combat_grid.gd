@@ -808,6 +808,8 @@ static func action_plan(
 	plan["movementCost"] = float(field.costs.get(stop, 0.0))
 	if plan["ok"]:
 		var applied_from := _state_at_destination(state, actor_id, stop)
+		plan["timing"] = Combat.action_initiative(state, str(resolved.get("actionId", "")))
+		plan["waitingInitiative"] = Combat.waiting_initiative_intent(state, resolved)
 		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
 		var intent := Combat.elemental_intent(applied_from, action, plan["effectCell"], aim_mode, subject)
 		plan["elementalIntent"] = intent

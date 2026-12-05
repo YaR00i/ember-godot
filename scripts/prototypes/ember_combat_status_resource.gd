@@ -11,11 +11,12 @@ const REAPPLY_LABELS := ["Обновить длительность", "Оста�
 
 const KIND_IDS := ["buff", "debuff"]
 const KIND_LABELS := ["Усиление", "Ослабление"]
+const TimeModifiers := preload("res://scripts/prototypes/ember_combat_time_modifiers.gd")
 const TICK_ELEMENTS := ["", "fire", "water", "cold", "lightning", "air", "earth"]
 const TICK_ELEMENT_LABELS := ["Без сопротивления", "Огонь", "Вода", "Холод", "Молния", "Воздух", "Земля"]
 const STAT_LABELS := {
 	"str": "Сила", "mag": "Магия", "def": "Физическая защита", "res": "Магическая защита",
-	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс",
+	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс", "speed": "SPEED",
 }
 
 @export_group("Статус")
@@ -37,6 +38,7 @@ const STAT_LABELS := {
 @export_range(0, 400, 1) var incoming_damage_percent := 100
 @export var remove_on_damage := false
 @export var stat_modifiers: Dictionary[String, int] = {}
+@export var time_modifiers: Array[Dictionary] = []
 @export var blocks_casting := false
 
 @export_group("Конец собственного хода")
@@ -76,6 +78,7 @@ func to_definition() -> Dictionary:
 		"incomingDamagePercent": incoming_damage_percent,
 		"removeOnDamage": remove_on_damage,
 		"statModifiers": stat_modifiers.duplicate(),
+		"timeModifiers": time_modifiers.duplicate(true),
 		"blocksCasting": blocks_casting,
 		"turnEndHpChange": turn_end_hp_change,
 		"turnEndDamageElement": TICK_ELEMENTS[clampi(turn_end_damage_element, 0, TICK_ELEMENTS.size() - 1)],
@@ -108,6 +111,7 @@ func validation_errors() -> Array[String]:
 	for key in stat_modifiers:
 		if not STAT_LABELS.has(key) or absi(stat_modifiers[key]) > 99:
 			errors.append("Неизвестный модификатор %s или значение вне диапазона −99…99." % key)
+	errors.append_array(TimeModifiers.validation_errors(time_modifiers))
 	return errors
 
 
@@ -117,7 +121,7 @@ func content_signature() -> String:
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 		str(default_duration), str(reapply), str(max_duration), str(power_bonus),
 		str(outgoing_damage_percent), str(incoming_damage_percent), str(remove_on_damage),
-		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting),
+		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting), str(time_modifiers),
 	])
 
 

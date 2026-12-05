@@ -9,6 +9,7 @@ const WorkshopTheme := preload("res://addons/ember_import/ember_voxel_workshop_t
 const Orb := preload("res://scripts/ember_parameter_orb.gd")
 const Conditions = preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
 const FieldHost = preload("res://scripts/ember_field_encounter.gd")
+const TimeModifierEditor := preload("res://addons/ember_import/ember_combat_time_modifier_editor.gd")
 signal save_requested
 signal discard_requested
 var _session
@@ -62,7 +63,7 @@ const BATTLE_RULE_LABELS := {
 	"attack_channel": "Характер атаки / выбор защиты", "damage_kind": "Вид удара",
 	"requires_casting": "Требует произнесения", "blocks_casting": "Блокирует произнесение",
 	"neutral_damage_resistance": "Сопротивление урону без стихии, %", "status_resistance_turns": "Устойчивость по статусам",
-	"stat_modifiers": "Модификаторы характеристик", "remove_status_kind": "Правило снятия",
+	"stat_modifiers": "Модификаторы характеристик", "time_modifiers": "Поправки боевого времени", "remove_status_kind": "Правило снятия",
 	"turn_end_damage_element": "Стихия периодического урона",
 }
 const LABELS := {"display_name": "Название", "description": "Описание", "hint": "Описание для игрока", "power": "Сила эффекта", "mp_cost": "Стоимость MP", "delay": "Задержка", "range_cells": "Дальность", "action_ids": "Приёмы", "effect_steps": "Последовательность эффектов", "status_id": "Статус", "ai_profile_id": "Профиль ИИ", "loot_table": "Таблица лута", "partner_unit_id": "Напарник", "entries": "Предметы в таблице", "battlefield": "Боевое поле", "arena_scene": "Сцена арены", "party_unit_ids": "Герои", "enemy_unit_ids": "Враги", "max_hp": "Максимум HP", "max_mp": "Максимум MP", "strength": "Сила", "magic": "Магия", "defense": "Защита", "resistance": "Сопротивление", "speed": "Скорость", "accuracy": "Точность", "luck": "Удача", "move_range": "Перемещение", "jump_height": "Прыжок", "icon": "Иконка", "glyph": "Символ", "ui_color": "Цвет", "team": "Сторона", "requirements_text": "Условия применения"}
@@ -448,6 +449,11 @@ func _field(property: Dictionary, value: Variant) -> Control:
 	var key := str(property.name)
 	if key == "stat_modifiers":
 		return _combat_rule_numbers(key, EmberCombatStatusResource.STAT_LABELS, value, -99, 99)
+	if key == "time_modifiers":
+		var editor := TimeModifierEditor.new()
+		editor.setup(value)
+		editor.rules_changed.connect(func(rows: Array[Dictionary]) -> void: _set_value(key, rows))
+		return editor
 	if key == "status_resistance_turns":
 		var statuses := {}
 		for id in Catalog.Statuses.ids():

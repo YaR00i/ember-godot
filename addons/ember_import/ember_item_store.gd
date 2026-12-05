@@ -102,6 +102,8 @@ static func normalized_document(raw: Dictionary) -> Dictionary:
 static func validation_errors(raw: Dictionary) -> Array[String]:
 	var value := normalized_document(raw)
 	var errors: Array[String] = []
+	if raw.has("timeModifiers"):
+		errors.append_array(preload("res://scripts/prototypes/ember_combat_time_modifiers.gd").validation_errors(raw.timeModifiers))
 	for key in Equipment.SHOE_BONUS_LIMITS:
 		if not raw.has(key): continue
 		var number: Variant = raw[key]

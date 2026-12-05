@@ -2809,7 +2809,7 @@ func _refresh_commands() -> void:
 
 func _refresh_predicted_timeline() -> void:
 	var timeline_action := _planned_timeline_action()
-	var predicted := Combat.timeline(_state, 6, timeline_action)
+	var predicted := Combat.timeline(_state, 6, timeline_action, _action_plan.get("waitingInitiative", {}) if not timeline_action.is_empty() else {})
 	var names: Array[String] = []
 	for entry in predicted:
 		var name := str(Combat.unit_definition(_state, str(entry.get("unitId", ""))).get("name", "?"))
@@ -5238,7 +5238,8 @@ func _refresh_compass_queue(active: String) -> void:
 	var pending: Dictionary = _state.get("charges", {}).duplicate()
 	var action := _planned_timeline_action() if _radial_targeting else ""
 	var forecast: bool = not action.is_empty() and _state.units.has(active)
-	var timeline := Combat.timeline(_state, 7 if forecast else 8, action if forecast else "")
+	var timeline := Combat.timeline(_state, 7 if forecast else 8, action if forecast else "",
+		_action_plan.get("waitingInitiative", {}) if forecast else {})
 	if forecast:
 		timeline.push_front({"unitId": active, "at": _state.units[active].get("nextAt", 0)})
 	for turn in timeline:
@@ -5394,13 +5395,25 @@ func _refresh_compass_context() -> void:
 				if not conditions.is_empty():
 					detail += "\n" + conditions
 				var planned := _planned_timeline_action() if _radial_targeting else id
-				var timing := Combat.action_initiative(_state, planned)
+				var timing: Dictionary = _action_plan.get("timing", {}) if _radial_targeting else {}
+				if timing.is_empty():
+					timing = Combat.action_initiative(_state, planned)
 				if not timing.is_empty():
 					detail += "\nВосстановление · %.0f" % timing.recovery
 					if float(timing.preparation) > 0.0:
-						detail += " · Подготовка %.0f" % timing.preparation
+						detail += "\nВыпуск через %.0f · следующий ход через %.0f*" % [timing.preparation, float(timing.preparation) + float(timing.recovery)]
 					if float(timing.partner) > 0.0:
 						detail += " · Напарник +%.0f" % timing.partner
+					var modifiers := _timing_sources(timing)
+					if not modifiers.is_empty():
+						detail += "\n" + modifiers
+					if float(timing.preparation) > 0.0:
+						detail += "\n* При текущих поправках."
+					for waiting_id in _action_plan.get("waitingInitiative", {}):
+						var waiting := Combat.unit_definition(_state, str(waiting_id))
+						var revised: Dictionary = _action_plan.waitingInitiative[waiting_id]
+						var now := float(actor.get("nextAt", 0.0))
+						detail += "\n%s · ход через %.0f → %.0f" % [waiting.name, float(waiting.nextAt) - now, float(revised.at) - now]
 			if not reason.is_empty():
 				detail = reason + ("\n" + detail if _compass_details else "")
 				invalid = true
@@ -5426,6 +5439,22 @@ func _refresh_compass_context() -> void:
 		"unstage": _compass_cancel_glyph() + "  ·  Снять план" if field_walk and not _radial_has_focus() else "Снять план",
 		"prompt": prompt, "legend": legend, "reaction": reaction,
 		"commandTop": _radial_menu.position.y if _radial_menu.visible and not _lift_finish_menu_active() else INF})
+
+
+func _timing_sources(timing: Dictionary) -> String:
+	var lines := PackedStringArray()
+	var labels: Dictionary = preload("res://scripts/prototypes/ember_combat_time_modifiers.gd").PARAMETERS
+	for group in ["sources", "partnerSources"]:
+		for row: Dictionary in timing.get(group, []):
+			var values := PackedStringArray()
+			if int(row.get("flat", 0)) != 0:
+				values.append("%+d" % int(row.flat))
+			if int(row.get("percent", 0)) != 0:
+				values.append("%+d%%" % int(row.percent))
+			if not values.is_empty():
+				var prefix := "Напарник · " if group == "partnerSources" else ""
+				lines.append("%s%s · %s %s" % [prefix, row.get("sourceName", ""), labels[row.parameter], " ".join(values)])
+	return "\n".join(lines)
 
 
 func _compass_legend(user_turn: bool, has_details: bool) -> Array:

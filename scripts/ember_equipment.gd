@@ -18,6 +18,7 @@ const SLOT_LABELS := {
 }
 const UNARMED_ATK := 4
 const UNARMED_DEF := 0
+const TimeModifiers := preload("res://scripts/prototypes/ember_combat_time_modifiers.gd")
 const SHOE_BONUS_LIMITS := {
 	"moveBonus": Vector2i(-12, 12),
 	"jumpBonus": Vector2i(-8, 8),
@@ -33,6 +34,23 @@ static func footwear_bonuses(equipment: Dictionary, items: Dictionary) -> Dictio
 		var value: Variant = shoe.get(key, 0) if shoe.get("kind", "") == "shoes" else 0
 		var bounds: Vector2i = SHOE_BONUS_LIMITS[key]
 		result[key] = clampi(int(value), bounds.x, bounds.y) if typeof(value) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(value)) else 0
+	return result
+
+
+static func time_modifiers(equipment: Dictionary, items: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for slot in SLOTS:
+		var id := str(equipment.get(slot, ""))
+		var item: Dictionary = items.get(id, {})
+		var rows: Variant = item.get("timeModifiers", [])
+		if not rows is Array:
+			continue
+		for row in rows:
+			if not TimeModifiers.valid(row):
+				continue
+			var source := {"sourceKind": "equipment", "sourceId": id, "sourceSlot": slot,
+				"sourceName": str(item.get("nameRu", id))}
+			result.append(source.merged(row))
 	return result
 
 

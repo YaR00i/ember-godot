@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "haste"
+display_name = "Ускорение"
+description = "Проба инициативы. Боевой SPEED увеличен на 4."
+kind = 0
+stat_modifiers = Dictionary[String, int]({"speed": 4})
+glyph = "»"
+ui_color = Color(0.52, 0.86, 0.73, 1)

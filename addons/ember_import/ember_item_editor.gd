@@ -12,6 +12,8 @@ const Party = preload("res://scripts/ember_party_state.gd")
 const Units = preload("res://scripts/prototypes/ember_combat_unit_catalog.gd")
 const EquipmentPreview = preload("res://addons/ember_import/ember_equipment_preview.gd")
 const ItemCounts = preload("res://addons/ember_import/ember_item_counts_editor.gd")
+const TimeModifierEditor := preload("res://addons/ember_import/ember_combat_time_modifier_editor.gd")
+var _time_modifiers: TimeModifierEditor
 var _world_scene: LineEdit
 var _use_label: LineEdit
 var _use_script: OptionButton
@@ -132,6 +134,11 @@ func _build() -> void:
 	_move_row(_hp_bonus, _equipment_fields)
 	_mp_bonus = _number_row("ItemMpBonus", "Бонус max MP", float(_base.get("mpBonus", 0)), -9999.0, 9999.0, editable)
 	_move_row(_mp_bonus, _equipment_fields)
+	_time_modifiers = TimeModifierEditor.new()
+	_time_modifiers.name = "ItemTimeModifiers"
+	_time_modifiers.setup(_base.get("timeModifiers", []), editable)
+	_time_modifiers.rules_changed.connect(func(_rows: Array[Dictionary]) -> void: _emit_changed("timeModifiers"))
+	_equipment_fields.add_child(_time_modifiers)
 	for spec in [["moveBonus", "ItemMoveBonus", "MOVE: бонус клеток"], ["jumpBonus", "ItemJumpBonus", "JUMP: бонус высоты"], ["pushResistanceBonus", "ItemPushResistanceBonus", "Стойкость к толчку"], ["wetResistanceBonus", "ItemWetResistanceBonus", "Мокрый: −ходы"]]:
 		var bounds: Vector2i = Equipment.SHOE_BONUS_LIMITS[spec[0]]
 		var raw: Variant = _base.get(spec[0], 0)
@@ -346,6 +353,8 @@ func _refresh_type_fields() -> void:
 
 
 func _connect_changes(node: Node) -> void:
+	if node == _time_modifiers:
+		return
 	# A SpinBox owns a LineEdit; connect the SpinBox once, not its implementation children.
 	if node is SpinBox:
 		node.value_changed.connect(func(_value: float) -> void: _emit_changed(str(node.name)))
@@ -554,6 +563,11 @@ func _document() -> Dictionary:
 	for key in optional_numbers:
 		var value: int = optional_numbers[key]
 		if _base.has(key) or value != (100 if key == "combatDelay" else 0): result[key] = value
+	var timing := _time_modifiers.rules()
+	if timing.is_empty():
+		result.erase("timeModifiers")
+	else:
+		result["timeModifiers"] = timing
 	var combat_action_id := _selected(_combat_action)
 	if combat_action_id.is_empty():
 		result.erase("combatActionId")
