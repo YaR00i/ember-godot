@@ -274,6 +274,7 @@ static func _visit_dungeon(tree: SceneTree, progress: EmberExploreState) -> Erro
 
 static func start_dungeon(
 	tree: SceneTree, progress: EmberExploreState, seed := 0, replace := false, continue_saved := false,
+	expedition := false,
 ) -> Dictionary:
 	if tree == null or tree.current_scene == null or not progress.can_interrupt_companion_hold():
 		return {"code": ERR_BUSY, "message": "Сейчас нельзя сменить карту. Заверши действие спутника."}
@@ -289,7 +290,7 @@ static func start_dungeon(
 	if packed == null or not packed.can_instantiate():
 		return {"code": ERR_CANT_CREATE, "message": "Карта подземелья недоступна."}
 	var dungeon := packed.instantiate()
-	var diagnostic: String = dungeon.prepare_dungeon(progress, seed, saved)
+	var diagnostic: String = dungeon.prepare_dungeon(progress, seed, saved, expedition)
 	if not diagnostic.is_empty():
 		dungeon.free()
 		return {"code": ERR_INVALID_DATA, "message": diagnostic}

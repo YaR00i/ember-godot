@@ -54,6 +54,8 @@ var _dungeon_discard: Button
 var _dungeon_replace_confirmation: ConfirmationDialog
 var _dungeon_discard_confirmation: ConfirmationDialog
 var _dungeon_start_seed := 0
+var _dungeon_start_expedition := false
+var _dungeon_expedition: Button
 var _storybook := false
 var _storybook_toggle: CheckButton
 var _shortcut: Button
@@ -791,7 +793,8 @@ func _refresh_location_test_note() -> void:
 	var slot := _progress().read_dungeon_run()
 	_dungeon_continue.visible = not in_dungeon
 	_dungeon_continue.disabled = not slot.present
-	_dungeon_save.visible = in_dungeon
+	_dungeon_save.visible = in_dungeon and not get_tree().current_scene.get("expedition")
+	_dungeon_expedition.visible = not in_dungeon
 	_dungeon_restart.visible = in_dungeon
 	_dungeon_discard.disabled = not slot.present
 	var state := "В слоте нет забега."
@@ -827,6 +830,11 @@ func _build_dungeon_actions() -> void:
 	seed_button.text = "Запустить по сиду"
 	seed_button.pressed.connect(_start_dungeon_seed)
 	seed_row.add_child(seed_button)
+	_dungeon_expedition = Button.new()
+	_dungeon_expedition.name = "ExploreDungeonStartExpedition"
+	_dungeon_expedition.text = "Этажный забег"
+	_dungeon_expedition.pressed.connect(_start_expedition)
+	seed_row.add_child(_dungeon_expedition)
 	_dungeon_save = _dungeon_button("ExploreDungeonSave", "Сохранить забег", _save_dungeon)
 	_dungeon_restart = _dungeon_button("ExploreDungeonRestart", "Перезапустить текущий забег", _restart_dungeon)
 	_dungeon_discard_confirmation = _dungeon_confirm("ExploreDungeonDiscardConfirm", "Отказаться от забега?",
@@ -866,7 +874,15 @@ func _start_dungeon_seed() -> void:
 	_request_dungeon_start(int(value))
 
 
-func _request_dungeon_start(seed: int) -> void:
+func _start_expedition() -> void:
+	var value := _dungeon_seed.text.strip_edges()
+	if not value.is_empty() and (not value.is_valid_int() or int(value) < 1 or int(value) > 2147483647):
+		_feedback.text = "Сид должен быть от 1 до 2147483647."
+		return
+	_request_dungeon_start(int(value), true)
+
+
+func _request_dungeon_start(seed: int, expedition := false) -> void:
 	if _in_dungeon():
 		if seed > 0:
 			get_tree().current_scene.request_run_restart(seed)
@@ -874,23 +890,24 @@ func _request_dungeon_start(seed: int) -> void:
 			_restart_dungeon()
 		return
 	_dungeon_start_seed = seed
+	_dungeon_start_expedition = expedition
 	if _progress().read_dungeon_run().present:
 		_dungeon_replace_confirmation.popup_centered()
 	else:
-		_open_dungeon(seed, false, false)
+		_open_dungeon(seed, false, false, expedition)
 
 
 func _start_replacement_dungeon() -> void:
-	_open_dungeon(_dungeon_start_seed, true, false)
+	_open_dungeon(_dungeon_start_seed, true, false, _dungeon_start_expedition)
 
 
 func _continue_dungeon() -> void:
 	_open_dungeon(0, false, true)
 
 
-func _open_dungeon(seed: int, replace: bool, resume: bool) -> void:
+func _open_dungeon(seed: int, replace: bool, resume: bool, expedition := false) -> void:
 	var tree := get_tree()
-	var result := EmberMapTransition.start_dungeon(tree, _progress(), seed, replace, resume)
+	var result := EmberMapTransition.start_dungeon(tree, _progress(), seed, replace, resume, expedition)
 	if result.code == OK:
 		tree.paused = false
 	else:

@@ -72,6 +72,7 @@ Handoff → «Слои и зависимости», directions/world-map.md → 
 - EMBER_TECHNICAL_HANDOFF.md → «Combat», затем «Combat Lab» при необходимости.
 - EMBER_GAME_DESIGN.md → нужная встреча или отдельное правило боя/экипировки.
 - [Будущая система развития персонажей](EMBER_GAME_DESIGN.md#будущая-система-развития-персонажей)
+- [Этажный забег и генерация подземелья](EMBER_DUNGEON_EXPEDITION.md)
   → изучение, подготовка набора и специализация. Действующие правила —
   [Боевой контракт](EMBER_COMBAT_RULES.md#герои-и-развитие).
 - ../MIGRATION_TEST_PLAN.md → «Combat», Retry/deployment или затронутый gate.

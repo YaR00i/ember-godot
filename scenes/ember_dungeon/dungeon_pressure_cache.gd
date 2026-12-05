@@ -14,10 +14,10 @@ static func make_chest(map_id: String, loot: Array[String]) -> EmberRegion:
 	chest.repeatable = false
 	return chest
 
-static func build(map_id: String, loot: Array[String]) -> Node3D:
+static func build(map_id: String, loot: Array[String], room_id := "") -> Node3D:
 	var circuit := Circuit.new()
-	circuit.name = "PressureCache"
-	circuit.circuit_id = "dungeon_pressure_cache"
+	circuit.name = "PressureCache" if room_id.is_empty() else "Cache_" + room_id
+	circuit.circuit_id = "dungeon_pressure_cache" if room_id.is_empty() else room_id + "_cache"
 	circuit.links.assign([{"from": "plate", "to": "door", "port": 0}])
 	var stone := StandardMaterial3D.new()
 	stone.albedo_color = Color("#5b5767")
@@ -57,13 +57,15 @@ static func build(map_id: String, loot: Array[String]) -> Node3D:
 	var crate := Crate.instantiate() as RigidBody3D
 	crate.name = "CacheCrate"
 	crate.position = Vector3(-1.85, 0.10, 2.05)
-	crate.set("pickup_id", "dungeon_cache_crate")
+	crate.set("pickup_id", "dungeon_cache_crate" if room_id.is_empty() else room_id + "_crate")
 	crate.set("map_id", map_id)
 	crate.set("visual_size", 1.0)
 	crate.set("return_radius", 8.0)
 	circuit.add_child(crate)
 
 	var chest := make_chest(map_id, loot)
+	if not room_id.is_empty():
+		chest.region_id = room_id + "_chest"
 	chest.chest_circuit_path = NodePath("..")
 	chest.chest_component_id = "door"
 	circuit.add_child(chest)
