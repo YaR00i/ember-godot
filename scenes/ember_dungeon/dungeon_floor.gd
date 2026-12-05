@@ -5,6 +5,7 @@ const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const REVISION := 1
 const MAX_ATTEMPTS := 8
 const DIRECTIONS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
+const ROLES := ["entry", "exit", "battle", "hard", "rest", "loot", "cache", "puzzle", "secret"]
 
 
 static func seed_for(run_seed: int, floor_number: int, stream: String, slot := 0) -> int:
@@ -197,22 +198,50 @@ static func valid(plan: Dictionary, floor_number: int) -> bool:
 		if (not passage is Dictionary or passage.get("edge") != edge or passage.get("axis") not in DIRECTIONS
 			or not passage.get("door") is Vector2i or not cells.has(passage.door)):
 			return false
+	if route.size() > rooms.size() or required.size() > 4:
+		return false
+	var route_seen := {0: true}
 	for index in range(1, route.size()):
 		if not route[index - 1] is int or not route[index] is int or not _joined(seen_edges, route[index - 1], route[index]):
 			return false
+		if route_seen.has(route[index]):
+			return false
+		route_seen[route[index]] = true
+	var fights := 0
 	for slot in rooms.size():
 		var room: Variant = rooms[slot]
 		if (not room is Dictionary or room.get("id") != room_id(floor_number, slot)
 			or not room.get("bounds") is Rect2i or not room.get("center") is Vector2i
+			or not room.get("pool") is Rect2i or room.get("role") not in ROLES
 			or not cells.has(room.center) or not room.bounds.has_point(room.center)):
 			return false
+		if room.role in ["battle", "hard"]:
+			fights += 1
 		for prior in range(slot):
 			if room.bounds.intersects(rooms[prior].bounds):
 				return false
+	var required_seen := {}
 	for slot in required:
 		if not slot is int or slot <= 0 or slot >= rooms.size() or slot not in route or rooms[slot].role != "battle":
 			return false
-	if rooms[0].role != "entry" or rooms[exit].role != "exit":
+		required_seen[slot] = true
+	if (rooms[0].role != "entry" or rooms[exit].role != "exit" or required_seen.size() != required.size()
+		or fights < required.size() or fights > 4):
+		return false
+	var graph_seen := {0: true}
+	var graph_queue: Array[int] = [0]
+	var index := 0
+	while index < graph_queue.size():
+		var slot := graph_queue[index]
+		index += 1
+		for edge: Vector2i in edges:
+			if slot not in [edge.x, edge.y]:
+				continue
+			var neighbour := edge.y if slot == edge.x else edge.x
+			if not graph_seen.has(neighbour):
+				graph_queue.append(neighbour)
+				graph_seen[neighbour] = true
+	if graph_seen.size() != rooms.size():
 		return false
 	var visited := {rooms[0].center: true}
 	var queue: Array[Vector2i] = [rooms[0].center]

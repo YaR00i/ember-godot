@@ -2,6 +2,7 @@ extends "res://tools/test_combat_playtest.gd"
 ## Entry through the normal island menu, with a disposable story and expedition slot.
 
 const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
+const ExpeditionSlot := preload("res://scenes/ember_dungeon/dungeon_run_slot.gd")
 const MOVE_ACTIONS := [&"move_west", &"move_east", &"move_north", &"move_south"]
 
 
@@ -26,7 +27,53 @@ func _run() -> void:
 		return
 	await _capture("expedition-floor-1")
 	print("EXPEDITION NATIVE PASS island menu, four live heroes, first floor, physical movement")
+	if "--checkpoint-fixture" in OS.get_cmdline_user_args() and not await _checkpoint_fixture(dungeon):
+		return
 	quit()
+
+
+func _checkpoint_fixture(dungeon: Dungeon) -> bool:
+	# This fixture tests the slot and transition independently of fight duration.
+	# It does not count as a played battle or a progression run.
+	var before := _progress.capture_save()
+	var geometry := var_to_bytes(dungeon.plan)
+	for slot: int in dungeon.plan.required:
+		var index := dungeon._fight_slots.find(slot)
+		var host := dungeon.hosts[index]
+		host.victory_receipt = {"encounterId": host.encounter_id, "xpRows": [], "loot": []}
+		dungeon._on_fight_returned(true, index)
+	if not _check(dungeon._run_exit.unlocked and dungeon.save_run_checkpoint(),
+			"fixture opens first descent and writes the expedition slot"):
+		return false
+	dungeon._run_exit.activate()
+	if not _check(dungeon._descent_confirmation.visible, "descent has an irreversible-transition confirmation"):
+		return false
+	dungeon._descent_confirmation.confirmed.emit()
+	await scene_changed
+	await physics_frame
+	var next := current_scene as Dungeon
+	if not _check(next.floor_number == 2 and next.floor_count == 3 and not paused
+			and is_instance_valid(next._player) and _progress.capture_save().party == before.party,
+			"floor two preserves party without refilling resources"):
+		return false
+	var second := var_to_bytes(next.plan)
+	if not _check(next.save_run_checkpoint() and next.save_run_and_leave() == OK, "save floor two and leave"):
+		return false
+	await scene_changed
+	await physics_frame
+	if not _check(current_scene.map_id == EmberMapTransition.DEFAULT_MAP_ID, "return to island"):
+		return false
+	if not await _open_expedition(4, true):
+		return false
+	var restored := current_scene as Dungeon
+	if not _check(restored.floor_number == 2 and var_to_bytes(restored.plan) == second
+			and var_to_bytes(ExpeditionSlot.unpack_floor(restored._floor_records.front())) == geometry
+			and restored._victories.size() == 2 and restored.cleared_count == 0,
+			"snapshot restores topology and completed rooms under distinct floor IDs"):
+		return false
+	await _capture("expedition-floor-2-resume")
+	print("EXPEDITION CHECKPOINT PASS stage clearing fixture, descent, v2 slot, return, exact resume")
+	return true
 
 
 func _open_expedition(seed: int, continuing := false) -> bool:
@@ -52,6 +99,7 @@ func _open_expedition(seed: int, continuing := false) -> bool:
 	if not _check(button != null and button.is_visible_in_tree() and not button.disabled, "expedition action in Maps"):
 		return false
 	(current_scene.find_child("ExploreDungeonSeed", true, false) as LineEdit).text = str(seed)
+	await process_frame
 	button.pressed.emit()
 	await scene_changed
 	for frame in range(15):

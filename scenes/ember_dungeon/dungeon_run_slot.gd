@@ -2,7 +2,10 @@ extends RefCounted
 ## Dungeon-only envelope around the canonical ExploreState location snapshot.
 
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
+const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
 const VERSION := 1
+const EXPEDITION_VERSION := 2
+const MAX_FLOORS := 12
 const KIND := "ember_dungeon_run"
 const MAP_ID := "ember_dungeon"
 
@@ -62,17 +65,23 @@ static func seal(data: Dictionary) -> Dictionary:
 static func error_for(data: Dictionary, progress: EmberExploreState) -> String:
 	if data.get("kind") != KIND:
 		return "Файл забега повреждён или имеет неизвестный формат."
-	if data.get("version") != VERSION:
+	var expedition: bool = data.get("version") == EXPEDITION_VERSION
+	if data.get("version") != VERSION and not expedition:
 		return "Версия сохранения забега не поддерживается."
-	if data.get("layoutRevision") != Layout.REVISION:
+	if not expedition and data.get("layoutRevision") != Layout.REVISION:
 		return "Забег создан другой версией генератора подземелья."
 	if data.get("checksum") != _checksum(data):
 		return "Проверка содержимого файла забега не прошла."
 	if not _integer_in(data.get("seed"), 1, 2147483647) or not _integer_in(data.get("galleryMode"), 0, 2):
 		return "В файле забега неверный сид или режим галереи."
-	if not data.get("cards") is Dictionary or not data.get("structure") is String or not data.get("completed") is bool:
+	if not data.get("completed") is bool:
 		return "В файле нет структуры забега."
-	if not _valid_victories(data.get("victories"), data.completed) or not _valid_loot(data.get("chestLoot")):
+	if expedition:
+		if not _valid_expedition(data):
+			return "Не удалось восстановить сохранённые этажи и прохождение."
+	elif not data.get("cards") is Dictionary or not data.get("structure") is String or not _valid_victories(data.get("victories"), data.completed):
+		return "В файле забега нарушена последовательность встреч или структура."
+	if not _valid_loot(data.get("chestLoot")):
 		return "В файле забега нарушена последовательность встреч или наград."
 	if not _valid_origin(data.get("origin")):
 		return "Не удалось прочитать исходную карту забега."
@@ -89,6 +98,95 @@ static func error_for(data: Dictionary, progress: EmberExploreState) -> String:
 		if id not in explore.activeHeroIds or not pose is Dictionary or not _valid_position(pose.get("position")) or not _finite(pose.get("yaw")):
 			return "В файле забега повреждена позиция героя."
 	return ""
+
+
+static func unpack_floor(record: Dictionary) -> Dictionary:
+	var encoded: Variant = record.get("geometry")
+	if not encoded is String or encoded.length() > 2_500_000:
+		return {}
+	var decoded: Variant = Marshalls.base64_to_variant(encoded)
+	return decoded if decoded is Dictionary else {}
+
+
+static func _valid_expedition(data: Dictionary) -> bool:
+	if (not _integer_in(data.get("layoutRevision"), 1, Floor.REVISION)
+		or not _integer_in(data.get("floorCount"), 1, MAX_FLOORS)
+		or not _integer_in(data.get("floor"), 1, int(data.floorCount))
+		or not data.get("floors") is Array or data.floors.size() != int(data.floor)
+		or not data.get("victories") is Array or data.victories.size() > int(data.floor) * 4):
+		return false
+	var allowed := {}
+	var required := {}
+	for index in range(data.floors.size()):
+		var number := index + 1
+		var record: Variant = data.floors[index]
+		if not record is Dictionary or not record.get("cards") is Dictionary:
+			return false
+		var plan := unpack_floor(record)
+		if not Floor.valid(plan, number):
+			return false
+		if (not _integer_in(record.get("room"), -1, plan.rooms.size() - 1)
+			or not _valid_discovery(record, plan)):
+			return false
+		for slot in plan.rooms.size():
+			var room: Dictionary = plan.rooms[slot]
+			var card: Variant = record.cards.get(str(slot))
+			if room.role in ["battle", "hard"]:
+				if (not card is Dictionary or not card.get("encounter") is String
+					or not _integer_in(card.get("battleSeed"), 1, 4294967296)
+					or not _integer_in(card.get("fieldSeed"), 1, 4294967296)):
+					return false
+				allowed[room.id] = card.encounter
+				if slot in plan.required and (number < int(data.floor) or data.completed):
+					required[room.id] = true
+			if room.role in ["battle", "hard", "puzzle", "cache", "loot", "secret"]:
+				if not _valid_expedition_card(card):
+					return false
+			elif card != null:
+				return false
+	if data.completed and int(data.floor) != int(data.floorCount):
+		return false
+	var seen := {}
+	for row: Variant in data.victories:
+		if (not row is Dictionary or not _integer_in(row.get("floor"), 1, int(data.floor))
+			or not _integer_in(row.get("slot"), 0, 7) or not _valid_victory_receipt(row)):
+			return false
+		var id := Floor.room_id(int(row.floor), int(row.slot))
+		if seen.has(id) or not allowed.has(id) or allowed[id] != row.encounterId:
+			return false
+		seen[id] = true
+	return required.keys().all(func(id: String) -> bool: return seen.has(id))
+
+
+static func _valid_expedition_card(card: Variant) -> bool:
+	if (not card is Dictionary or not card.get("room") is String
+		or not str(card.room).begins_with("res://scenes/ember_dungeon/rooms/")
+		or not card.get("pressureCache") is bool or not card.get("rewards") is Array
+		or card.rewards.size() > 24 or not card.rewards.all(func(id: Variant) -> bool: return id is String and not id.is_empty())):
+		return false
+	if not card.has("encounter"):
+		return true
+	return card.get("encounterCard") is String and not str(card.encounterCard).is_empty() and card.get("fieldTemplate") is String
+
+
+static func _valid_discovery(record: Dictionary, plan: Dictionary) -> bool:
+	var seen := {}
+	if not record.get("discovered") is Array or not record.get("secrets") is Array:
+		return false
+	for slot: Variant in record.discovered:
+		if not _integer_in(slot, 0, plan.rooms.size() - 1) or seen.has(int(slot)):
+			return false
+		seen[int(slot)] = true
+	if int(record.room) >= 0 and not seen.has(int(record.room)):
+		return false
+	seen.clear()
+	for id: Variant in record.secrets:
+		if not id is String or seen.has(id) or not plan.rooms.any(
+			func(room: Dictionary) -> bool: return room.id == id and room.role == "secret"
+		):
+			return false
+		seen[id] = true
+	return true
 
 
 static func _checksum(data: Dictionary) -> String:
@@ -110,12 +208,16 @@ static func _valid_victories(raw: Variant, completed: bool) -> bool:
 			return false
 		if int(row.slot) not in Layout.BATTLE_STAGES[phase]:
 			return false
-		if not row.get("encounterId") is String or not row.get("xpRows") is Array or not _valid_loot(row.get("loot")):
+		if not _valid_victory_receipt(row):
 			return false
-		for xp: Variant in row.xpRows:
-			if not xp is Dictionary or not xp.has_all(["heroId", "nameRu", "xpGained", "levelBefore", "levelAfter"]):
-				return false
 	return true
+
+
+static func _valid_victory_receipt(row: Dictionary) -> bool:
+	if not row.get("encounterId") is String or not row.get("xpRows") is Array or not _valid_loot(row.get("loot")):
+		return false
+	return row.xpRows.all(func(xp: Variant) -> bool:
+		return xp is Dictionary and xp.has_all(["heroId", "nameRu", "xpGained", "levelBefore", "levelAfter"]))
 
 
 static func _valid_loot(raw: Variant) -> bool:

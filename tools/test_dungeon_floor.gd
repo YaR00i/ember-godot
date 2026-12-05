@@ -17,20 +17,24 @@ func _run() -> void:
 	var progress := root.get_node("EmberExploreProgress") as EmberExploreState
 	var items := ItemCatalog.definitions()
 	var units := EmberCombatUnitCatalog.definitions()
+	var floor_number := 1
+	for token in OS.get_cmdline_user_args():
+		if token.begins_with("--floor="):
+			floor_number = clampi(int(token.trim_prefix("--floor=")), 1, 3)
 	var samples := {}
 	var counts := {}
 	var stats := {"rooms": [], "forks": [], "cycles": [], "leaves": [], "route": [], "us": [], "fallbacks": 0}
 	for seed in range(1, 257):
 		var started := Time.get_ticks_usec()
 		var dungeon := Scene.instantiate() as Dungeon
-		var diagnostic := dungeon.prepare_dungeon(progress, seed, {}, true)
+		var diagnostic := dungeon.prepare_dungeon(progress, seed, {}, true, floor_number)
 		stats.us.append(Time.get_ticks_usec() - started)
-		if not diagnostic.is_empty() or not Floor.valid(dungeon.plan, 1):
+		if not diagnostic.is_empty() or not Floor.valid(dungeon.plan, floor_number):
 			_failures.append("seed %d: invalid plan %s" % [seed, diagnostic])
 			dungeon.free()
 			continue
 		var other := Scene.instantiate() as Dungeon
-		var same := other.prepare_dungeon(progress, seed, {}, true)
+		var same := other.prepare_dungeon(progress, seed, {}, true, floor_number)
 		if not same.is_empty() or var_to_bytes(dungeon.plan) != var_to_bytes(other.plan) or dungeon._run_cards != other._run_cards:
 			_failures.append("seed %d: repeat changed plan or cards" % seed)
 		_reclaim(other)
@@ -58,14 +62,14 @@ func _run() -> void:
 		_failures.append("insufficient topology diversity: %d" % counts.size())
 	for failure in _failures:
 		printerr("FLOOR FAIL ", failure)
-	var report := {"seeds": 256, "rootedTopologies": counts.size(), "fallbacks": stats.fallbacks}
+	var report := {"floor": floor_number, "seeds": 256, "rootedTopologies": counts.size(), "fallbacks": stats.fallbacks}
 	for metric in ["rooms", "forks", "cycles", "leaves", "route", "us"]:
 		var values: Array = stats[metric]
 		if not values.is_empty():
 			values.sort()
 			report[metric] = [values.front(), values[values.size() / 2], values.back()]
 	print("FLOOR_STATS ", JSON.stringify(report))
-	var evidence := FileAccess.open("user://floor-diagrams.json", FileAccess.WRITE)
+	var evidence := FileAccess.open("user://floor-diagrams-%d.json" % floor_number, FileAccess.WRITE)
 	evidence.store_string(JSON.stringify({"legacy": old, "samples": samples.values(), "stats": report}))
 	if _failures.is_empty():
 		print("FLOOR PASS geometry, connected graph, repeatable selections, encounter placement and rewards")
@@ -88,8 +92,15 @@ func _population(dungeon: Dungeon, units: Dictionary, items: Dictionary, seed: i
 		var room: Dictionary = dungeon.plan.rooms[slot]
 		var span := Vector2(encounter.battlefield.width, encounter.battlefield.height) * host.cell_size
 		host.position = dungeon._point(room.center) - Vector3(span.x, 0.0, span.y) * 0.5
-		if not dungeon._room_types[slot].encounter_scenes.any(func(scene: PackedScene) -> bool: return scene != null):
+		if host.scene_file_path.is_empty():
 			dungeon._install_card_cover(host, encounter)
+		var pool := Rect2()
+		if room.pool.has_area():
+			dungeon._install_gallery(host, encounter.battlefield, room, dungeon._room_labels[slot])
+			if not host.wet_surface_path.is_empty():
+				var surface := host.get_node_or_null(host.wet_surface_path) as MeshInstance3D
+				var bounds := host.transform * surface.transform * surface.mesh.get_aabb()
+				pool = Rect2(Vector2(bounds.position.x, bounds.position.z), Vector2(bounds.size.x, bounds.size.z))
 		var radii := PackedFloat32Array()
 		var roster := encounter.enemy_instances()
 		for member in encounter.field_member_indices():
@@ -98,7 +109,7 @@ func _population(dungeon: Dungeon, units: Dictionary, items: Dictionary, seed: i
 				_failures.append("seed %d slot %d: invalid enemy" % [seed, slot])
 				return
 			radii.append(unit.field_profile.body_radius)
-		var routes := Placements.place(room, dungeon.plan.floor, host, Rect2(), radii, Floor.seed_for(seed, 1, "combat", slot))
+		var routes := Placements.place(room, dungeon.plan.floor, host, pool, radii, int(dungeon._run_cards[str(slot)].fieldSeed))
 		if routes.size() != radii.size():
 			_failures.append("seed %d slot %d: insufficient clear field cells" % [seed, slot])
 	for card: Dictionary in dungeon._run_cards.values():

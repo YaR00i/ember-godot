@@ -39,6 +39,7 @@ const BRANCH_COLORS := {Layout.STANDARD_SLOT: Color("#62bab1"), Layout.HARD_SLOT
 
 @export var battle_room_types: Array[RoomType] = []
 @export var side_room_types: Array[RoomType] = []
+@export_range(1, 12) var expedition_floors := 3
 
 @export_group("Награда развилки по умолчанию")
 @export var standard_branch_reward: Array[String] = ["meat_bun"]
@@ -55,6 +56,11 @@ var room_specs: Array[Dictionary] = []
 var gallery_mode: int = GalleryMode.SEEDED
 var expedition := false
 var floor_number := 1
+var floor_count := 1
+var _floor_records: Array[Dictionary] = []
+var _floor_geometry := ""
+var _descent_confirmation: ConfirmationDialog
+var floor_timing := {}
 var _defeated_rooms := {}
 var _discovered_rooms := {}
 var _current_room := -1
@@ -128,8 +134,10 @@ func _enter_tree() -> void:
 	_wall_material = _material(Color("#646475"))
 	_gate_material = _material(Color("#bc7761"))
 	_mark_material = _material(Color("#3b8d8e"))
+	var started := Time.get_ticks_usec()
 	_build_floor_and_walls()
 	_install_rooms()
+	floor_timing["sceneBuildUs"] = Time.get_ticks_usec() - started
 	if not _resume_run.is_empty():
 		_restore_run_route()
 
@@ -149,31 +157,48 @@ func _ready() -> void:
 	_interaction_ui.script_finished.connect(_queue_run_checkpoint)
 	_interaction_ui.combat_reward_granted.connect(func(item: Dictionary) -> void:
 		_chest_loot = CombatResult.merge_rewards(_chest_loot, [item]))
-	if not continuing and not expedition:
+	if not continuing or expedition:
 		_queue_run_checkpoint()
+	floor_timing["readyAtUs"] = Time.get_ticks_usec()
 	print("Dungeon playtest: seed=%d layout=v%d loop=%s rooms=%s" % [run_seed, Floor.REVISION if expedition else Layout.REVISION, plan.loop, _room_labels])
 
 
-func prepare_dungeon(progress: EmberExploreState, requested_seed: int, saved: Dictionary = {}, requested_expedition := false) -> String:
+func prepare_dungeon(
+	progress: EmberExploreState, requested_seed: int, saved: Dictionary = {}, requested_expedition := false,
+	requested_floor := 1, requested_count := 0, requested_gallery := -1,
+) -> String:
+	var started := Time.get_ticks_usec()
 	if not saved.is_empty():
 		var error := RunSlot.error_for(saved, progress)
 		if not error.is_empty():
 			return error
 	run_seed = int(saved.seed) if not saved.is_empty() else requested_seed if requested_seed > 0 else _choose_seed()
-	gallery_mode = int(saved.galleryMode) if not saved.is_empty() else next_gallery_mode
+	gallery_mode = int(saved.galleryMode) if not saved.is_empty() else (requested_gallery if requested_gallery >= 0 else next_gallery_mode)
 	next_gallery_mode = GalleryMode.SEEDED
-	expedition = requested_expedition and saved.is_empty()
+	expedition = saved.get("version") == RunSlot.EXPEDITION_VERSION if not saved.is_empty() else requested_expedition
 	next_expedition = false
 	if expedition:
-		_prepare_expedition()
+		floor_number = int(saved.get("floor", requested_floor))
+		floor_count = int(saved.get("floorCount", requested_count if requested_count > 0 else expedition_floors))
+		if saved.is_empty():
+			_prepare_expedition()
+		else:
+			_floor_records.assign(saved.floors)
+			_restore_expedition_floor(_floor_records.back())
 	else:
 		_prepare_rooms()
 		plan = Layout.generate(run_seed, room_specs)
-	_run_cards = _selected_cards()
-	_run_structure = var_to_bytes(plan).hex_encode().sha256_text()
+	if _setup_error.is_empty() and not plan.is_empty():
+		_run_cards = _selected_cards() if not expedition or saved.is_empty() else _run_cards
+		if expedition:
+			if _floor_geometry.is_empty():
+				_floor_geometry = Marshalls.variant_to_base64(plan)
+		else:
+			_run_structure = var_to_bytes(plan).hex_encode().sha256_text()
 	_prepared = true
+	floor_timing["prepareUs"] = Time.get_ticks_usec() - started
 	var reason := _setup_error
-	if not saved.is_empty() and reason.is_empty():
+	if not expedition and not saved.is_empty() and reason.is_empty():
 		if not RunSlot.cards_match(saved.cards, _run_cards) or _run_structure != saved.structure:
 			reason = "Карточки встреч или планировка изменились. Старую карту нельзя восстановить точно."
 		else:
@@ -208,6 +233,9 @@ func _selected_cards() -> Dictionary:
 			row["signature"] = encounter.content_signature().sha256_text()
 			row["fieldTemplate"] = path
 			row["fieldSignature"] = FileAccess.get_sha256(path) if FileAccess.file_exists(path) else ""
+			if expedition:
+				row["battleSeed"] = Floor.seed_for(run_seed, floor_number, "combat", slot)
+				row["fieldSeed"] = Floor.seed_for(run_seed, floor_number, "field", slot)
 		selections[str(slot)] = row
 	return selections
 
@@ -215,9 +243,19 @@ func _selected_cards() -> Dictionary:
 func _restore_run_route() -> void:
 	_victories.assign(_resume_run.victories)
 	_chest_loot.assign(_resume_run.chestLoot)
+	completed = _resume_run.completed
+	if expedition:
+		for victory in _victories:
+			if int(victory.floor) == floor_number:
+				var slot := int(victory.slot)
+				_defeated_rooms[slot] = true
+				hosts[_fight_slots.find(slot)].field_enabled = false
+				cleared_count += 1
+		if _exit_ready():
+			_unlock_run_exit()
+		return
 	for victory in _victories:
 		_open_stage(_fight_slots.find(int(victory.slot)))
-	completed = _resume_run.completed
 
 
 func _hero_actors() -> Dictionary:
@@ -244,7 +282,7 @@ func _restore_run_poses(poses: Dictionary) -> void:
 			continue
 		var point: Array = poses[id].position
 		var at := Vector3(point[0], point[1], point[2])
-		var cell := Vector2i(roundi(at.x), roundi(at.z))
+		var cell := Vector2i(floori(at.x), floori(at.z))
 		if plan.floor.has(cell):
 			actor.global_position = _map.safe_spawn_world(at)
 			actor.global_rotation.y = float(poses[id].yaw)
@@ -252,8 +290,6 @@ func _restore_run_poses(poses: Dictionary) -> void:
 
 
 func _queue_run_checkpoint() -> void:
-	if expedition:
-		return
 	if _checkpoint_pending or not is_inside_tree():
 		return
 	_checkpoint_pending = true
@@ -277,25 +313,29 @@ func _can_checkpoint() -> bool:
 
 
 func save_run_checkpoint() -> bool:
-	if expedition or not _can_checkpoint():
+	if not _can_checkpoint():
 		return false
 	var progress := _progress()
-	var data := RunSlot.seal({
-		"kind": RunSlot.KIND, "version": RunSlot.VERSION, "layoutRevision": Layout.REVISION,
-		"seed": run_seed, "galleryMode": gallery_mode, "cards": _run_cards, "structure": _run_structure,
+	var data := {
+		"kind": RunSlot.KIND, "seed": run_seed, "galleryMode": gallery_mode,
 		"explore": progress.capture_save(), "origin": EmberMapTransition.dungeon_origin(get_tree()),
 		"leader": progress.exploration_leader_id, "followMode": progress.party_follow_mode,
 		"heroPoses": _capture_run_poses(), "victories": _victories, "chestLoot": _chest_loot, "completed": completed,
-	})
-	var ok := progress.write_dungeon_run(data, RunSlot.error_for.bind(progress))
+	}
+	if expedition:
+		_sample_expedition_room()
+		data.merge({"version": RunSlot.EXPEDITION_VERSION, "layoutRevision": Floor.REVISION,
+			"floor": floor_number, "floorCount": floor_count, "floors": _capture_floor_records()})
+	else:
+		data.merge({"version": RunSlot.VERSION, "layoutRevision": Layout.REVISION,
+			"cards": _run_cards, "structure": _run_structure})
+	var ok := progress.write_dungeon_run(RunSlot.seal(data), RunSlot.error_for.bind(progress))
 	_checkpoint_warning = "" if ok else "Не удалось записать забег. Предыдущая запись сохранена."
 	_update_status()
 	return ok
 
 
 func save_run_and_leave(destination := "") -> Error:
-	if expedition and _can_checkpoint():
-		return EmberMapTransition.return_from_dungeon(get_tree(), _progress(), destination)
 	if not save_run_checkpoint():
 		return ERR_CANT_CREATE
 	return EmberMapTransition.return_from_dungeon(get_tree(), _progress(), destination)
@@ -303,11 +343,19 @@ func save_run_and_leave(destination := "") -> Error:
 
 func discard_run_and_leave() -> Error:
 	var progress := _progress()
-	if expedition and _can_checkpoint():
-		return EmberMapTransition.return_from_dungeon(get_tree(), progress)
 	if not _can_checkpoint() or not progress.archive_dungeon_run():
 		return ERR_CANT_CREATE
 	return EmberMapTransition.return_from_dungeon(get_tree(), progress)
+
+
+func _capture_floor_records() -> Array[Dictionary]:
+	var records := _floor_records.duplicate()
+	records.resize(floor_number)
+	records[floor_number - 1] = {
+		"geometry": _floor_geometry, "cards": _run_cards, "room": _current_room,
+		"discovered": _discovered_rooms.keys(), "secrets": _opened_secrets.keys(),
+	}
+	return records
 
 
 func _prepare_rooms() -> void:
@@ -354,7 +402,9 @@ func _prepare_expedition() -> void:
 		_setup_error = "Для этажного маршрута нужны обычные, сложные и боковые карточки."
 		return
 	for attempt in range(Floor.MAX_ATTEMPTS + 1):
+		var started := Time.get_ticks_usec()
 		var graph := Floor.topology(run_seed, floor_number, attempt, attempt == Floor.MAX_ATTEMPTS)
+		floor_timing["graphUs"] = int(floor_timing.get("graphUs", 0)) + Time.get_ticks_usec() - started
 		if graph.is_empty():
 			continue
 		for host in hosts:
@@ -369,8 +419,7 @@ func _prepare_expedition() -> void:
 		for slot in graph.roles.size():
 			var role: String = graph.roles[slot]
 			var recipe: RoomType
-			var title: String = {"entry": "Вход", "exit": "Выход", "rest": "Тихая ниша", "loot": "Сокровищница",
-				"puzzle": "Механизм тайника", "cache": "Припасы", "secret": "Скрытый тайник"}.get(role, "")
+			var title := _role_title(role)
 			var field_size := Vector2i.ZERO
 			var span := Vector2i.ZERO
 			var selector := Floor.seed_for(run_seed, floor_number, "recipe", slot)
@@ -398,19 +447,67 @@ func _prepare_expedition() -> void:
 			var spec := recipe.constraints(field_size, span) if recipe != null else Layout.DEFAULT_SPEC.duplicate()
 			spec["type"] = recipe.resource_path if recipe != null else role
 			room_specs.append(spec)
+		started = Time.get_ticks_usec()
 		plan = Floor.spatial(run_seed, floor_number, graph, room_specs)
+		floor_timing["spatialUs"] = int(floor_timing.get("spatialUs", 0)) + Time.get_ticks_usec() - started
 		if not plan.is_empty():
 			return
 	_setup_error = "Не удалось построить проходимый этаж для этого сида."
 
 
-func _instantiate_encounter(recipe: RoomType, slot: int) -> FieldEncounter:
+func _restore_expedition_floor(record: Dictionary) -> void:
+	plan = RunSlot.unpack_floor(record)
+	_floor_geometry = record.geometry
+	_run_cards = record.cards.duplicate(true)
+	_room_labels.clear()
+	for slot in plan.rooms.size():
+		var room: Dictionary = plan.rooms[slot]
+		var card: Dictionary = _run_cards.get(str(slot), {})
+		var recipe := load(str(card.room)) as RoomType if card.has("room") and ResourceLoader.exists(str(card.room)) else null
+		if not card.is_empty() and (recipe == null or recipe.pressure_cache != card.pressureCache):
+			_setup_error = "Карточка сохранённой комнаты изменилась."
+			return
+		_room_types.append(recipe)
+		_room_labels.append(recipe.title if room.role in ["battle", "hard"] else _role_title(room.role))
+		if room.role in ["battle", "hard"]:
+			var host := _instantiate_encounter(recipe, slot, card)
+			if host == null:
+				return
+			var encounter := _encounters.back() as EmberEncounterResource
+			var restored := card.merged({"signature": encounter.content_signature().sha256_text(),
+				"fieldSignature": FileAccess.get_sha256(host.scene_file_path) if FileAccess.file_exists(host.scene_file_path) else ""}, true)
+			if encounter.encounter_id != card.encounter or not RunSlot.cards_match({str(slot): card}, {str(slot): restored}):
+				_setup_error = "Карточка сохранённой встречи изменилась."
+				return
+	for slot: Variant in record.discovered:
+		_discovered_rooms[int(slot)] = true
+	for id: String in record.secrets:
+		_opened_secrets[id] = true
+	_current_room = int(record.room)
+
+
+func _role_title(role: String) -> String:
+	var title: String = {"entry": "Вход", "exit": "Выход", "rest": "Тихая ниша", "loot": "Сокровищница",
+		"puzzle": "Механизм тайника", "cache": "Припасы", "secret": "Скрытый тайник"}.get(role, "")
+	return title
+
+
+func _instantiate_encounter(recipe: RoomType, slot: int, saved: Dictionary = {}) -> FieldEncounter:
 	var scenes: Array[PackedScene] = recipe.encounter_scenes.filter(func(scene: PackedScene) -> bool: return scene != null)
 	var cards: Array[EmberEncounterResource] = recipe.encounters.filter(
 		func(card: EmberEncounterResource) -> bool: return card != null
 	)
 	var pick := Floor.seed_for(run_seed, floor_number, "encounter", slot) if expedition else ("%d/%d" % [run_seed, slot]).hash()
 	var encounter: EmberEncounterResource = cards[pick % cards.size()] if not cards.is_empty() else null
+	if not saved.is_empty():
+		encounter = load(str(saved.encounterCard)) as EmberEncounterResource if ResourceLoader.exists(str(saved.encounterCard)) else null
+		scenes.clear()
+		var template_path: String = saved.fieldTemplate
+		if not template_path.is_empty() and ResourceLoader.exists(template_path, "PackedScene"):
+			scenes.append(load(template_path) as PackedScene)
+		if encounter == null or (not template_path.is_empty() and scenes.is_empty()):
+			_setup_error = "Ресурсы сохранённой встречи недоступны."
+			return null
 	var host: FieldEncounter
 	if not scenes.is_empty():
 		var template := scenes[pick % scenes.size()]
@@ -543,11 +640,13 @@ func _install_rooms() -> void:
 		if encounter != null and encounter.battlefield != null:
 			field_span = Vector2(encounter.battlefield.width, encounter.battlefield.height) * host.cell_size
 		host.position = _point(room.center) - Vector3(field_span.x, 0, field_span.y) * 0.5
-		if not _room_types[slot].encounter_scenes.any(func(scene: PackedScene) -> bool: return scene != null):
+		var native_template := not host.scene_file_path.is_empty() if expedition else _room_types[slot].encounter_scenes.any(
+			func(scene: PackedScene) -> bool: return scene != null)
+		if not native_template:
 			_install_card_cover(host, encounter)
 		if room.pool.has_area():
 			_install_gallery(host, encounter.battlefield, room, _room_labels[slot])
-		host.battle_seed = Floor.seed_for(run_seed, floor_number, "combat", slot) if expedition else 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
+		host.battle_seed = int(_run_cards[str(slot)].battleSeed) if expedition else 1 + (("%d/%d/%d/%s" % [Layout.REVISION, run_seed, slot, host.encounter_id]).hash() % 2147483646)
 		host.restart_battle_session = _restart_after_defeat
 		host.dungeon_test_context = _battle_test_context.bind(index)
 		host.battle_returned.connect(_on_fight_returned.bind(index))
@@ -633,7 +732,8 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 		if room.role not in ["puzzle", "cache", "loot", "secret"]:
 			continue
 		var recipe := _room_types[index]
-		var loot := _expedition_loot(index)
+		var loot: Array[String] = []
+		loot.assign(_run_cards[str(index)].rewards)
 		if room.role == "puzzle" and recipe.pressure_cache:
 			var cache := PressureCache.build(map_id, loot, room.id)
 			cache.position = _point(room.center)
@@ -650,7 +750,7 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 		var edge: Vector2i = passage.edge
 		if plan.exit == edge.y:
 			_exit_gate = _add_corridor_gate(props, passage, "ExpeditionExitGate")
-		if rooms[edge.y].role == "secret":
+		if rooms[edge.y].role == "secret" and not _opened_secrets.has(rooms[edge.y].id):
 			_install_secret(props, passage, rooms[edge.y].id)
 
 
@@ -685,6 +785,7 @@ func _install_secret(props: Node3D, passage: Dictionary, id: String) -> void:
 		gate.queue_free()
 		spot.queue_free()
 		_update_status()
+		_queue_run_checkpoint()
 	props.add_child(spot)
 
 func _install_field_roster(
@@ -713,7 +814,8 @@ func _install_field_roster(
 		if surface != null and surface.mesh != null:
 			var bounds := host.transform * surface.transform * surface.mesh.get_aabb()
 			pool = Rect2(Vector2(bounds.position.x, bounds.position.z), Vector2(bounds.size.x, bounds.size.z))
-	var routes := FieldLayout.place(room, plan.floor, host, pool, radii, host.battle_seed)
+	var field_seed := int(_run_cards[str(slot)].fieldSeed) if expedition else host.battle_seed
+	var routes := FieldLayout.place(room, plan.floor, host, pool, radii, field_seed)
 	if routes.size() != indices.size():
 		_setup_error = "Комната «%s»: в заданных размерах нет места для всего отряда." % _room_labels[slot]
 		return
@@ -1047,9 +1149,14 @@ func _update_status() -> void:
 		for slot in plan.required:
 			if _defeated_rooms.has(slot):
 				count += 1
-		_status.text = "Этаж %d · %s · бои маршрута %d/%d" % [floor_number, title, count, plan.required.size()]
+		_status.text = "Этаж %d/%d · %s · обнаружено %d · бои маршрута %d/%d" % [
+			floor_number, floor_count, title, _discovered_rooms.size(), count, plan.required.size()]
 		if is_instance_valid(_storybook_hud):
-			_storybook_hud.set_location_detail("Этаж %d · %s" % [floor_number, title])
+			var exit_detail := " · спуск открыт" if floor_number < floor_count else " · выход открыт"
+			_storybook_hud.set_location_detail("Этаж %d/%d · %s · комнат %d%s" % [
+				floor_number, floor_count, title, _discovered_rooms.size(), exit_detail if _exit_ready() else ""])
+			if not _checkpoint_warning.is_empty():
+				_storybook_hud.notice(_checkpoint_warning)
 		return
 	var total := Layout.BATTLE_STAGES.size()
 	if completed:
@@ -1171,6 +1278,7 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 			if _exit_ready():
 				_unlock_run_exit()
 			_update_status()
+			_queue_run_checkpoint()
 		return
 	if not victory or not _setup_error.is_empty() or cleared_count >= Layout.BATTLE_STAGES.size():
 		return
@@ -1223,9 +1331,12 @@ func _unlock_run_exit() -> void:
 	if is_instance_valid(_exit_gate):
 		_exit_gate.queue_free()
 	_run_exit.unlocked = true
+	var descending := expedition and floor_number < floor_count
+	if descending:
+		_run_exit.caption = "Спуститься на этаж %d" % (floor_number + 1)
 	_run_exit.refresh_runtime_binding()
 	_exit_marker.material_override = _material(Color("#65b99e"))
-	_exit_label.text = "Выход открыт\nF — итоги забега"
+	_exit_label.text = "Спуск открыт\nF — следующий этаж" if descending else "Выход открыт\nF — итоги забега"
 	_exit_label.modulate = Color("#c4f6df")
 
 
@@ -1242,10 +1353,28 @@ func _install_summary() -> void:
 		if is_inside_tree() and not _run_summary.visible and not _leaving:
 			get_tree().paused = false)
 	$CanvasLayer.add_child(_run_summary)
+	if expedition and floor_number < floor_count:
+		_descent_confirmation = ConfirmationDialog.new()
+		_descent_confirmation.name = "DungeonDescentConfirmation"
+		_descent_confirmation.title = "Спуск на этаж %d" % (floor_number + 1)
+		_descent_confirmation.dialog_text = "На этот этаж вернуться нельзя. Отряд, добыча, HP и MP сохранятся."
+		_descent_confirmation.ok_button_text = "Спуститься"
+		_descent_confirmation.cancel_button_text = "Остаться"
+		_descent_confirmation.exclusive = true
+		_descent_confirmation.process_mode = Node.PROCESS_MODE_ALWAYS
+		_descent_confirmation.confirmed.connect(_descend)
+		_descent_confirmation.visibility_changed.connect(func() -> void:
+			if is_inside_tree() and not _descent_confirmation.visible and not _leaving:
+				get_tree().paused = false)
+		$CanvasLayer.add_child(_descent_confirmation)
 
 
 func _open_run_summary() -> void:
 	if _leaving or _run_summary.visible or not _exit_ready() or _progress().combat_party_locked:
+		return
+	if is_instance_valid(_descent_confirmation):
+		_descent_confirmation.popup_centered(Vector2i(530, 0))
+		get_tree().paused = true
 		return
 	if not completed:
 		completed = true
@@ -1258,6 +1387,45 @@ func _open_run_summary() -> void:
 	tree.paused = true
 
 
+func _descend() -> void:
+	if not _exit_ready() or floor_number >= floor_count or not save_run_checkpoint():
+		return
+	var started := Time.get_ticks_usec()
+	var tree := get_tree()
+	var progress := _progress()
+	var next := (load(scene_file_path) as PackedScene).instantiate()
+	var error: String = next.prepare_dungeon(progress, run_seed, {}, true, floor_number + 1, floor_count, gallery_mode)
+	if not error.is_empty():
+		next.free()
+		_report_descent_error(error)
+		return
+	var at := next._point(next.plan.rooms[0].center) as Vector3
+	var explore := progress.capture_save()
+	var tile_size: float = next.get_node("Map").imported_tile_size
+	explore.merge({"x": at.x, "y": at.z, "elev": at.y,
+		"tile": {"tx": floori(at.x / tile_size), "ty": floori(at.z / tile_size)}}, true)
+	next._floor_records = _capture_floor_records()
+	next._current_room = 0
+	next._discovered_rooms[0] = true
+	next._resume_run = {"explore": explore, "leader": progress.exploration_leader_id, "followMode": progress.party_follow_mode,
+		"heroPoses": {}, "victories": _victories.duplicate(true), "chestLoot": _chest_loot.duplicate(true), "completed": false}
+	next.floor_timing["requestAtUs"] = started
+	_leaving = true
+	if tree.change_scene_to_node(next) == OK:
+		tree.paused = false
+		return
+	next.free()
+	_leaving = false
+	_report_descent_error("Не удалось открыть следующий этаж. Сохранение текущего этажа доступно.")
+
+
+func _report_descent_error(message: String) -> void:
+	get_tree().paused = false
+	_status.text = message
+	if is_instance_valid(_storybook_hud):
+		_storybook_hud.notice(message)
+
+
 func _on_chest_rewards(reward_map: String, _region: String, rewards: Dictionary) -> void:
 	if reward_map != map_id:
 		return
@@ -1266,6 +1434,8 @@ func _on_chest_rewards(reward_map: String, _region: String, rewards: Dictionary)
 	for id: String in rewards:
 		received.append({"itemId": id, "nameRu": items.get(id, {}).get("nameRu", id), "count": rewards[id]})
 	_chest_loot = CombatResult.merge_rewards(_chest_loot, received)
+	if expedition:
+		_queue_run_checkpoint()
 
 
 func _summary_text() -> String:
@@ -1313,7 +1483,7 @@ func _leave_completed_run() -> void:
 	var progress := _progress()
 	_leaving = true
 	if EmberMapTransition.return_from_dungeon(tree, progress) == OK:
-		if not expedition and not progress.archive_dungeon_run():
+		if not progress.archive_dungeon_run():
 			push_warning("Ember dungeon: the finished slot could not be archived.")
 		tree.paused = false
 	else:
@@ -1336,6 +1506,10 @@ func _physics_process(dt: float) -> void:
 	if _location_sample_time < 0.2:
 		return
 	_location_sample_time = 0.0
+	_sample_expedition_room()
+
+
+func _sample_expedition_room() -> void:
 	var local: Vector3 = $Map.to_local(_player.global_position)
 	var cell := Vector2i(floori(local.x), floori(local.z))
 	var slot := -1

@@ -793,7 +793,7 @@ func _refresh_location_test_note() -> void:
 	var slot := _progress().read_dungeon_run()
 	_dungeon_continue.visible = not in_dungeon
 	_dungeon_continue.disabled = not slot.present
-	_dungeon_save.visible = in_dungeon and not get_tree().current_scene.get("expedition")
+	_dungeon_save.visible = in_dungeon
 	_dungeon_expedition.visible = not in_dungeon
 	_dungeon_restart.visible = in_dungeon
 	_dungeon_discard.disabled = not slot.present
