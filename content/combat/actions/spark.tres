@@ -9,6 +9,7 @@ display_name = "Искра"
 hint = "Цепь по мокрой области задевает и союзников."
 requirements_text = "Выбери видимого врага или мокрую клетку в пределах 3 клеток. Разряд может задеть союзников и самого заклинателя на связанной воде."
 menu_group = 2
+requires_casting = true
 element = 3
 elemental_impacts = 16
 effect = 3

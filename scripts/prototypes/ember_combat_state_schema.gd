@@ -43,6 +43,13 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 			errors.append("Боец %s: внутренний id не совпадает с ключом." % unit_id)
 		if str(unit.get("team", "")) not in ["hero", "enemy", "object"]:
 			errors.append("Боец %s: неизвестная сторона." % unit_id)
+		var resilience: Variant = unit.get("statusResistances")
+		if not resilience is Dictionary:
+			errors.append("Боец %s: statusResistances должен быть Dictionary." % unit_id)
+		else:
+			for id in resilience:
+				if not resilience[id] is int or int(resilience[id]) < -1:
+					errors.append("Боец %s: некорректная устойчивость к %s." % [unit_id, id])
 		if str(unit.get("team",""))=="object":
 			if not unit.get("worldItemId") is String or str(unit.get("worldItemId","")).is_empty() or unit_id!="world_item:"+str(unit.get("worldItemId","")):errors.append("Некорректная идентичность предмета боя.")
 			if not unit.get("worldItemBreakable") is bool:errors.append("Некорректная прочность предмета боя.")

@@ -811,6 +811,18 @@ static func action_plan(
 		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
 		var intent := Combat.elemental_intent(applied_from, action, plan["effectCell"], aim_mode, subject)
 		plan["elementalIntent"] = intent
+		var status_targets: Array = resolved.get("areaTargets", [])
+		if status_targets.is_empty() and not subject.is_empty():
+			status_targets = [subject]
+		var status_labels := PackedStringArray()
+		for id in status_targets:
+			var recipient := Combat.unit_definition(applied_from, str(id))
+			var labels := Combat.status_intent(action, recipient)
+			if not labels.is_empty():
+				var prefix := str(recipient.get("name", id)) + " · " if status_targets.size() > 1 else ""
+				status_labels.append(prefix + " · ".join(labels))
+		if not status_labels.is_empty():
+			plan["statusIntent"] = status_labels
 		plan["footprint"] = Combat.action_footprint(applied_from, action_id, plan["effectCell"], aim_mode, subject, intent)
 		for affected: Vector2i in resolved.get("areaCells", []):
 			if affected not in plan["footprint"]: plan["footprint"].append(affected)

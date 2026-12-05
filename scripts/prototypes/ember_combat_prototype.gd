@@ -479,6 +479,8 @@ static func _unit_target_ids(
 		return result
 	if not duo_partner_unavailable_reason(state, action_id).is_empty():
 		return result
+	if not StatusRules.action_block_reason(actor, action).is_empty():
+		return result
 	var conditions: Variant = action.get("applicationConditions", {})
 	if check_conditions and (not ActionConditions.validation_errors(conditions, str(action.get("target", "")), false).is_empty() or not ActionConditions.unit_reason(actor, conditions, "actor").is_empty()): return result
 	var target_team := str(action.get("target", "enemy"))
@@ -658,13 +660,16 @@ static func _cell_accepts_action(state: Dictionary, action: Dictionary, cell: Ve
 
 static func action_condition_reason(state: Dictionary, action_id: String, target_id := "") -> String:
 	var action := command_definition(state, action_id)
+	var actor := unit_definition(state, current_unit_id(state))
+	var status_reason := StatusRules.action_block_reason(actor, action)
+	if not status_reason.is_empty():
+		return status_reason
 	var rules: Variant = action.get("applicationConditions", {})
 	var errors := ActionConditions.validation_errors(rules, str(action.get("target", "")), false)
 	if not errors.is_empty(): return "Некорректные условия: " + errors[0]
 	if not ActionConditions.has_conditions(rules): return ""
-	var actor_reason := ActionConditions.unit_reason(unit_definition(state, current_unit_id(state)), rules, "actor")
+	var actor_reason := ActionConditions.unit_reason(actor, rules, "actor")
 	if not actor_reason.is_empty(): return actor_reason
-	var actor := unit_definition(state, current_unit_id(state))
 	if str(action.get("target", "")) == "cell": return ActionConditions.pair_reason(actor, {}, rules)
 	if not target_id.is_empty(): return ActionConditions.pair_reason(actor, unit_definition(state, target_id), rules)
 	var candidates := _unit_target_ids(state, action_id, false, false)
@@ -943,6 +948,8 @@ static func _apply_area(
 			reactions.append(reaction)
 		for key in ["fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp"]:
 			result[key].merge(contact.get(key, {}), true)
+		for feedback: String in contact.get("statusFeedback", []):
+			StatusRules.add_feedback(result, feedback)
 		for id in contact.get("moves", {}):
 			var destination: Variant = contact.moves[id]
 			if destination not in result.moves.values():
@@ -974,7 +981,12 @@ static func prepared_action(state: Dictionary) -> Dictionary:
 		action = {"id": intent.preparedAction, "name": intent.name}
 	var aim := _prepared_aim(state, intent)
 	var result: Dictionary
-	if _has_authored_area(action):
+	var block := StatusRules.action_block_reason(actor, action)
+	if not block.is_empty():
+		result = _area_result(state, action, actor, aim, {"cells": [], "barriers": []})
+		result.notes.append(block)
+		StatusRules.add_feedback(result, block)
+	elif _has_authored_area(action):
 		result = _apply_area(state, action, actor, aim, _prepared_projection(state, action, actor.cell, aim))
 		if result.areaCells.is_empty():
 			result.notes.append("Зона перекрыта.")
@@ -3042,6 +3054,8 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 		])
 	if not damage_parts.is_empty():
 		parts.append(", ".join(damage_parts))
+	for feedback: String in resolved.get("statusFeedback", []):
+		parts.append(feedback)
 	for raw_id in resolved.get("setStatuses", {}):
 		var unit_id := str(raw_id)
 		var names: Array[String] = []
@@ -3095,6 +3109,10 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 
 static func status_name(status_id: String) -> String:
 	return StatusRules.display_name(status_id)
+
+
+static func status_intent(action: Dictionary, target: Dictionary) -> PackedStringArray:
+	return EffectRules.status_intent(action, target)
 
 
 static func status_definition(status_id: String) -> Dictionary:

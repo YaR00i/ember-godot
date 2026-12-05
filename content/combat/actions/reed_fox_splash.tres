@@ -9,6 +9,7 @@ display_name = "Камышовый всплеск"
 hint = "Брызги сбивают огонь и оставляют цель мокрой."
 requirements_text = "Цель в пределах трёх клеток и в линии обзора."
 menu_group = 2
+requires_casting = true
 element = 1
 elemental_impacts = 6
 effect = 1

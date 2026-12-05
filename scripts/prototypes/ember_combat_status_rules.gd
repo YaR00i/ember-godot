@@ -3,6 +3,7 @@ extends RefCounted
 ## kind and visuals come from StatusCatalog; battle snapshots remain dictionaries.
 
 const StatusCatalog := preload("res://scripts/prototypes/ember_combat_status_catalog.gd")
+const IMMUNE := -1
 
 
 static func definition(status_id: String) -> Dictionary:
@@ -105,14 +106,14 @@ static func set_hostile_status(
 	status_id: String,
 	duration: int,
 ) -> bool:
-	var resistance := int(
-		(target.get("statusResistances", {}) as Dictionary).get(status_id, 0)
-	)
+	var resistance := int(target.get("statusResistances", {}).get(status_id, 0))
 	var applied_duration := adjusted_duration(target, status_id, duration)
 	if applied_duration <= 0:
 		(resolved.get("notes", []) as Array).append(
-			"Устойчивость цели блокирует эффект %s." % display_name(status_id)
+			"Иммунитет: %s." % display_name(status_id) if resistance == IMMUNE
+			else "Устойчивость цели блокирует эффект %s." % display_name(status_id)
 		)
+		add_feedback(resolved, "Не наложено · " + display_name(status_id))
 		return false
 	set_status(resolved, str(target.get("id", "")), status_id, applied_duration, target.get("statuses", {}))
 	if resistance > 0:
@@ -125,7 +126,34 @@ static func set_hostile_status(
 
 
 static func adjusted_duration(target: Dictionary, status_id: String, duration: int) -> int:
-	return maxi(0, duration_for(status_id, duration) - int(target.get("statusResistances", {}).get(status_id, 0)))
+	var resistance := int(target.get("statusResistances", {}).get(status_id, 0))
+	return 0 if resistance == IMMUNE else maxi(0, duration_for(status_id, duration) - resistance)
+
+
+static func stat(unit: Dictionary, key: String, fallback := 0) -> int:
+	var amount := int(unit.get(key, fallback))
+	for id in unit.get("statuses", {}):
+		if has(unit, str(id)):
+			amount += int(definition(str(id)).get("statModifiers", {}).get(key, 0))
+	return maxi(0, amount)
+
+
+static func action_block_reason(unit: Dictionary, action: Dictionary) -> String:
+	if not action.get("requiresCasting", false):
+		return ""
+	var ids: Array = unit.get("statuses", {}).keys()
+	ids.sort()
+	for id in ids:
+		if has(unit, str(id)) and definition(str(id)).get("blocksCasting", false):
+			return "%s: приём требует произнесения." % display_name(str(id))
+	return ""
+
+
+static func add_feedback(resolved: Dictionary, message: String) -> void:
+	var feedback: Array = resolved.get("statusFeedback", [])
+	if message not in feedback:
+		feedback.append(message)
+	resolved["statusFeedback"] = feedback
 
 
 static func remove_status(resolved: Dictionary, unit_id: String, status_id: String, cancel_pending := false) -> void:

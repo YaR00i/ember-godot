@@ -352,8 +352,51 @@ static func conditional_intent(action: Dictionary, target: Dictionary, target_ch
 static func conditions_hash(action: Dictionary) -> int:
 	var rules: Array = []
 	for effect in action.get("effects", []):
-		rules.append([effect.get("id", ""), effect.get("targetRequiredStatusIds", []), effect.get("targetForbiddenStatusIds", [])])
-	return hash([impacts(action), rules])
+		rules.append([effect.get("id", ""), effect.get("targetRequiredStatusIds", []),
+			effect.get("targetForbiddenStatusIds", []), effect.get("statusId", ""),
+			effect.get("statusDuration", 0), effect.get("removeStatusKind", ""), effect.get("removeStatusIds", [])])
+	return hash([impacts(action), action.get("attackChannel", "legacy"), bool(action.get("requiresCasting", false)), rules])
+
+
+static func _removable_statuses(effect: Dictionary, target: Dictionary, resolved: Dictionary = {}) -> Array[String]:
+	var unit_id := str(target.get("id", ""))
+	var kind := str(effect.get("removeStatusKind", ""))
+	var ids: Array = target.get("statuses", {}).keys()
+	for id in resolved.get("setStatuses", {}).get(unit_id, {}):
+		if id not in ids:
+			ids.append(id)
+	ids.sort()
+	var result: Array[String] = []
+	for raw_id in ids:
+		var id := str(raw_id)
+		if id in resolved.get("removeStatuses", {}).get(unit_id, []):
+			continue
+		if kind.is_empty() and id not in effect.get("removeStatusIds", []):
+			continue
+		if not kind.is_empty() and StatusRules.definition(id).get("kind") != kind:
+			continue
+		result.append(id)
+	return result
+
+
+static func status_intent(action: Dictionary, target: Dictionary) -> PackedStringArray:
+	var lines := PackedStringArray()
+	for effect in action.get("effects", []):
+		if not target_conditions_met(effect, target):
+			continue
+		match effect.get("operation", ""):
+			"apply_status":
+				var id := str(effect.get("statusId", ""))
+				var turns := StatusRules.adjusted_duration(target, id, int(effect.get("statusDuration", 0)))
+				var label := StatusRules.display_name(id)
+				if not target.is_empty() and turns == 0:
+					lines.append("Устойчивость блокирует · " + label)
+				else:
+					lines.append("%s · %d х." % [label, turns])
+			"remove_status":
+				for id in _removable_statuses(effect, target):
+					lines.append("Снять · " + StatusRules.display_name(id))
+	return lines
 
 
 static func _has_base_effect(action: Dictionary, state: Dictionary) -> bool:
@@ -378,15 +421,7 @@ static func effect_steps_apply_to_cell(state: Dictionary, action: Dictionary, ce
 				if occupant_id.is_empty():
 					return false
 			"remove_status":
-				if occupant_id.is_empty():
-					return false
-				var occupant := _unit_definition(state, occupant_id)
-				var has_removable := false
-				for raw_status in effect.get("removeStatusIds", []):
-					if StatusRules.has(occupant, str(raw_status)):
-						has_removable = true
-						break
-				if not has_removable:
+				if occupant_id.is_empty() or _removable_statuses(effect, target).is_empty():
 					return false
 			"cell_patch":
 				if not _cell_patch_available(state, cell, effect, definition, occupant_id):
@@ -448,11 +483,16 @@ static func apply_authored_effects(
 		match str(effect.get("operation", "")):
 			"apply_status":
 				if not target.is_empty():
-					StatusRules.set_hostile_status(resolved, target, str(effect.get("statusId", "")), int(effect.get("statusDuration", 1)))
+					var id := str(effect.get("statusId", ""))
+					if StatusRules.set_hostile_status(resolved, target, id, int(effect.get("statusDuration", 0))):
+						StatusRules.add_feedback(resolved, "Наложено · " + StatusRules.display_name(id))
+				continue
 			"remove_status":
 				if not target.is_empty():
-					for raw_status in effect.get("removeStatusIds", []):
-						StatusRules.remove_status(resolved, str(target.get("id", "")), str(raw_status), true)
+					for id in _removable_statuses(effect, target, resolved):
+						StatusRules.remove_status(resolved, str(target.get("id", "")), id, true)
+						StatusRules.add_feedback(resolved, "Снято · " + StatusRules.display_name(id))
+				continue
 			"push":
 				if not target.is_empty():
 					set_push(state, resolved, actor, target, int(effect.get("force", 0)))

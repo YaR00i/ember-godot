@@ -36,9 +36,14 @@ func _run() -> int:
 
 func _test_catalog(errors: Array[String]) -> void:
 	StatusCatalog.refresh()
-	var expected := PackedStringArray(["burning", "frozen", "guard", "overheated", "poison", "regeneration", "wet"])
-	if StatusCatalog.ids() != expected:
-		errors.append("status catalog does not expose the canonical fixtures")
+	var expected := PackedStringArray([
+		"blind", "burning", "frozen", "guard", "overheated", "physical_defense_down",
+		"physical_defense_up", "poison", "regeneration", "silence", "wet",
+	])
+	var ids := StatusCatalog.ids()
+	for id in expected:
+		if ids.count(id) != 1:
+			errors.append("status catalog must expose one canonical record for %s" % id)
 	for status in StatusCatalog.resources():
 		var validation: Array = status.call("validation_errors")
 		if not validation.is_empty():

@@ -11,6 +11,10 @@ const REAPPLY_LABELS := ["Обновить длительность", "Оста�
 
 const KIND_IDS := ["buff", "debuff"]
 const KIND_LABELS := ["Усиление", "Ослабление"]
+const STAT_LABELS := {
+	"str": "Сила", "mag": "Магия", "def": "Физическая защита", "res": "Магическая защита",
+	"acc": "Точность", "eva": "Уклонение", "crit": "Критический шанс",
+}
 
 @export_group("Статус")
 @export var status_id := ""
@@ -30,6 +34,8 @@ const KIND_LABELS := ["Усиление", "Ослабление"]
 @export_range(0, 400, 1) var outgoing_damage_percent := 100
 @export_range(0, 400, 1) var incoming_damage_percent := 100
 @export var remove_on_damage := false
+@export var stat_modifiers: Dictionary[String, int] = {}
+@export var blocks_casting := false
 
 @export_group("Конец собственного хода")
 @export_range(-999, 999, 1) var turn_end_hp_change := 0
@@ -66,6 +72,8 @@ func to_definition() -> Dictionary:
 		"outgoingDamagePercent": outgoing_damage_percent,
 		"incomingDamagePercent": incoming_damage_percent,
 		"removeOnDamage": remove_on_damage,
+		"statModifiers": stat_modifiers.duplicate(),
+		"blocksCasting": blocks_casting,
 		"turnEndHpChange": turn_end_hp_change,
 	}
 
@@ -91,6 +99,9 @@ func validation_errors() -> Array[String]:
 	if turn_end_hp_change < -999 or turn_end_hp_change > 999: errors.append("HP в конце своего хода: от -999 до 999; плюс — лечение, минус — урон.")
 	for percent in [outgoing_damage_percent, incoming_damage_percent]:
 		if percent < 0 or percent > 400: errors.append("Множитель урона: от 0 до 400 процентов.")
+	for key in stat_modifiers:
+		if not STAT_LABELS.has(key) or absi(stat_modifiers[key]) > 99:
+			errors.append("Неизвестный модификатор %s или значение вне диапазона −99…99." % key)
 	return errors
 
 
@@ -100,7 +111,7 @@ func content_signature() -> String:
 		ui_color.to_html(true), icon.resource_path if icon != null else "",
 		str(default_duration), str(reapply), str(max_duration), str(power_bonus),
 		str(outgoing_damage_percent), str(incoming_damage_percent), str(remove_on_damage),
-		str(turn_end_hp_change), str(max_stacks),
+		str(turn_end_hp_change), str(max_stacks), str(stat_modifiers), str(blocks_casting),
 	])
 
 
@@ -113,6 +124,9 @@ func behavior_summary() -> String:
 	if outgoing_damage_percent != 100: lines.append("Исходящий прямой урон: %d%%." % outgoing_damage_percent)
 	if incoming_damage_percent != 100: lines.append("Входящий урон: %d%%." % incoming_damage_percent)
 	if remove_on_damage: lines.append("Снимается после получения ненулевого урона.")
+	for key in stat_modifiers:
+		lines.append("%s: %+d." % [STAT_LABELS.get(key, key), stat_modifiers[key]])
+	if blocks_casting: lines.append("Запрещает приёмы с признаком «Требует произнесения».")
 	if turn_end_hp_change != 0:
 		lines.append("В конце собственного хода: %+d HP, включая последний ход. Сначала всё лечение (до максимума HP), затем весь периодический урон. Павших не воскрешает; урон может добить и не зависит от защиты/множителей урона." % turn_end_hp_change)
 	if status_id in ["wet", "frozen", "burning", "guard", "overheated"]:

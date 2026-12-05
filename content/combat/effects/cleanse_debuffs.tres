@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1_effect"]
+
+[resource]
+script = ExtResource("1_effect")
+effect_id = "cleanse_debuffs"
+display_name = "Очищение"
+description = "Снять все ослабления, включая все дозы."
+operation = 1
+remove_status_kind = 1

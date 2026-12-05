@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1_effect"]
+
+[resource]
+script = ExtResource("1_effect")
+effect_id = "apply_physical_defense_down"
+display_name = "Пробитая защита"
+description = "Снизить физическую защиту цели."
+status_id = "physical_defense_down"

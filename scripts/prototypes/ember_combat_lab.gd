@@ -2365,6 +2365,7 @@ func _refresh_enemy_info() -> void:
 		return
 	var resistances := unit.get("resistances", {}) as Dictionary
 	var status_resistances := unit.get("statusResistances", {}) as Dictionary
+	var status_resistance_labels := _status_resistance_labels(status_resistances)
 	var status_copy := _status_icon_text(unit)
 	_enemy_info_label.text = (
 		"[color=#f07883]ИЗУЧЕНИЕ ПРОТИВНИКА[/color]\n"
@@ -2393,11 +2394,7 @@ func _refresh_enemy_info() -> void:
 			_resistance_copy(int(resistances.get("earth", 0))),
 		]
 		+ "\n[color=#ffc85a]ЭФФЕКТЫ[/color]\n"
-		+ "Wet: %s · Frozen: %s · Burning: %s\n" % [
-			_status_resistance_copy(int(status_resistances.get("wet", 0))),
-			_status_resistance_copy(int(status_resistances.get("frozen", 0))),
-			_status_resistance_copy(int(status_resistances.get("burning", 0))),
-		]
+		+ (" · ".join(status_resistance_labels) + "\n" if not status_resistance_labels.is_empty() else "")
 		+ "Стойкость к толчку: %s\n" % _push_resistance_copy(
 			int(unit.get("pushResistance", 0))
 		)
@@ -2417,9 +2414,22 @@ func _resistance_copy(value: int) -> String:
 
 
 func _status_resistance_copy(value: int) -> String:
+	if value == -1:
+		return "иммунитет"
 	if value <= 0:
 		return "обычно"
 	return "сокр. на %d %s" % [value, "ход" if value == 1 else "хода"]
+
+
+func _status_resistance_labels(resistances: Dictionary) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var ids: Array = resistances.keys()
+	ids.sort()
+	for id in ids:
+		var value := int(resistances[id])
+		if value != 0:
+			lines.append("%s · %s" % [Combat.status_name(str(id)), _status_resistance_copy(value)])
+	return lines
 
 
 func _push_resistance_copy(value: int) -> String:
@@ -3608,16 +3618,7 @@ func _confirm_action() -> void:
 		return
 	_queue_world_animation(_state, resolved, committed)
 	if _compass_visible():
-		var feedback := str(resolved.get("reaction", ""))
-		if feedback.is_empty():
-			var statuses := PackedStringArray()
-			for changes in resolved.get("setStatuses", {}).values():
-				for status in changes:
-					var display := Combat.status_name(str(status))
-					if display not in statuses:
-						statuses.append(display)
-			feedback = " · ".join(statuses)
-		_compass.notify(feedback)
+		_compass.notify(_combat_feedback(resolved, true))
 	_state = committed
 	_clear_selected_action_state()
 	_browsed_command_id = ""
@@ -4063,8 +4064,24 @@ func _advance_enemy_turns() -> void:
 			return
 		if explain:
 			_last_enemy_decision = _describe_enemy_decision(actor, command.get("aiDecision", {}))
+		if _compass_visible() and not command.get("statusFeedback", []).is_empty():
+			_compass.notify(_combat_feedback(command, false))
 		_queue_world_animation(_state, command, committed)
 		_state = committed
+
+
+func _combat_feedback(resolved: Dictionary, include_reaction: bool) -> String:
+	var labels := PackedStringArray(resolved.get("statusFeedback", []))
+	var reaction := str(resolved.get("reaction", ""))
+	if include_reaction and not reaction.is_empty():
+		labels.insert(0, reaction)
+	if labels.is_empty():
+		for changes in resolved.get("setStatuses", {}).values():
+			for status in changes:
+				var display := Combat.status_name(str(status))
+				if display not in labels:
+					labels.append(display)
+	return " · ".join(labels)
 
 
 func _describe_enemy_decision(actor: Dictionary, decision: Dictionary) -> String:
@@ -5217,7 +5234,7 @@ func _refresh_compass_inspector() -> void:
 	if not status.is_empty():
 		lines.append(status)
 	if unit.get("team") == "enemy":
-		var names := {"fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля"}
+		var names := {"physical": "Без стихии", "fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля"}
 		for element in names:
 			var value := int(unit.get("resistances", {}).get(element, 0))
 			if value != 0:
@@ -5225,6 +5242,7 @@ func _refresh_compass_inspector() -> void:
 		var prepared: Dictionary = _state.get("charges", {}).get(id, {})
 		if not prepared.is_empty():
 			lines.append("Угроза · " + str(prepared.get("name", "")))
+	lines.append_array(_status_resistance_labels(unit.get("statusResistances", {})))
 	_compass.inspect(unit, "\n".join(lines))
 
 
@@ -5293,6 +5311,9 @@ func _refresh_compass_context() -> void:
 							reaction = "Реакция · " + " · ".join(labels)
 						else:
 							detail += "\n" + " · ".join(labels)
+					var statuses: PackedStringArray = _action_plan.get("statusIntent", PackedStringArray())
+					if not statuses.is_empty():
+						detail += "\nПри срабатывании · " + " / ".join(statuses)
 			if _compass_details:
 				var conditions := str(action.get("requirements", ""))
 				if not conditions.is_empty():

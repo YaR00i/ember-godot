@@ -17,6 +17,7 @@ enum Operation {
 	ACTIVATE_FOCUS,
 }
 enum BlockMode { KEEP, OPEN, BLOCK }
+enum Removal { IDS, DEBUFFS, BUFFS }
 
 const OPERATION_IDS := [
 	"apply_status", "remove_status", "push", "cell_patch", "spread",
@@ -43,6 +44,7 @@ const BLOCK_MODE_LABELS := ["Не менять", "Убрать преграду"
 @export var status_id := ""
 @export_range(0, 12, 1) var status_duration := 0
 @export var remove_status_ids := PackedStringArray()
+@export_enum("Выбранные статусы", "Все ослабления", "Все усиления") var remove_status_kind: int = Removal.IDS
 
 @export_group("Условия эффекта · до применения приёма")
 ## All required statuses must be present and all forbidden statuses absent on
@@ -108,6 +110,7 @@ func to_definition() -> Dictionary:
 		"statusId": status_id.strip_edges(),
 		"statusDuration": status_duration,
 		"removeStatusIds": Array(remove_status_ids),
+		"removeStatusKind": ["", "debuff", "buff"][clampi(remove_status_kind, 0, Removal.BUFFS)],
 		"targetRequiredStatusIds": Array(target_required_status_ids),
 		"targetForbiddenStatusIds": Array(target_forbidden_status_ids),
 		"force": force,
@@ -157,9 +160,12 @@ func validation_errors() -> Array[String]:
 			if status != null:
 				for error in status.call("validation_errors"): errors.append("Статус %s: %s" % [status_id, error])
 		Operation.REMOVE_STATUS:
-			_validate_status_list(remove_status_ids, "Снимаемый статус", errors)
-			if remove_status_ids.is_empty():
-				errors.append("Добавьте хотя бы один снимаемый статус.")
+			if remove_status_kind < Removal.IDS or remove_status_kind > Removal.BUFFS:
+				errors.append("Выберите правило снятия состояний.")
+			elif remove_status_kind == Removal.IDS:
+				_validate_status_list(remove_status_ids, "Снимаемый статус", errors)
+				if remove_status_ids.is_empty():
+					errors.append("Добавьте хотя бы один снимаемый статус.")
 		Operation.PUSH:
 			if force <= 0:
 				errors.append("Сила толчка должна быть больше нуля.")
@@ -198,7 +204,7 @@ func validation_errors() -> Array[String]:
 func content_signature() -> String:
 	return "|".join([
 		effect_id, display_name, description, operation_id(), status_id,
-		str(status_duration), ",".join(remove_status_ids), str(force),
+		str(status_duration), ",".join(remove_status_ids), str(remove_status_kind), str(force),
 		",".join(target_required_status_ids), ",".join(target_forbidden_status_ids),
 		str(elevation_delta), block_mode_id(), ",".join(add_cell_tags),
 		",".join(remove_cell_tags), str(spread_radius),
@@ -223,7 +229,8 @@ func _operation_summary() -> String:
 	match operation:
 		Operation.APPLY_STATUS:
 			return "Наложить %s. Длительность: %s. Повтор и модификаторы задаются карточкой статуса; устойчивость цели сокращает длительность." % [status_id if not status_id.is_empty() else "выбранный статус", "из карточки статуса" if status_duration == 0 else "%d хода бойца" % status_duration]
-		Operation.REMOVE_STATUS: return "Снять выбранные статусы с цели. Остальные состояния остаются."
+		Operation.REMOVE_STATUS:
+			return ["Снять выбранные статусы.", "Очистить цель от всех ослаблений.", "Рассеять все усиления цели."][clampi(remove_status_kind, 0, Removal.BUFFS)]
 		Operation.PUSH: return "Оттолкнуть цель на соседнюю допустимую клетку. Сила сравнивается со стойкостью цели; высота и падение проверяются общим расчётом."
 		Operation.CELL_PATCH: return "Изменить высоту, преграду или теги клетки до конца этого боя. Исходное боевое поле не перезаписывается."
 		Operation.SPREAD: return "Перенести выбранные состояния/теги из источника в заданный радиус. Для источника-клетки длительность задаётся отдельно."

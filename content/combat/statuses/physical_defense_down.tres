@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1_status"]
+
+[resource]
+script = ExtResource("1_status")
+status_id = "physical_defense_down"
+display_name = "Пробитая защита"
+description = "Временно снижает физическую защиту на 6."
+stat_modifiers = Dictionary[String, int]({"def": -6})
+glyph = "↓"
+ui_color = Color(0.99, 0.68, 0.54, 1)

@@ -181,7 +181,9 @@ static func derived_stats_for_unit(unit: EmberCombatUnitResource, member: Dictio
 	var shoes := EmberEquipment.footwear_bonuses(equipment, items)
 	var definition := unit.to_definition() if unit != null else {}
 	var status_resistances: Dictionary = definition.get("statusResistances", {}).duplicate(true)
-	status_resistances["wet"] = maxi(0, int(status_resistances.get("wet", 0)) + int(shoes.wetResistanceBonus))
+	var wet_resistance := int(status_resistances.get("wet", 0))
+	if wet_resistance >= 0:
+		status_resistances["wet"] = maxi(0, wet_resistance + int(shoes.wetResistanceBonus))
 	var base_hp := unit.max_hp if unit != null else 1
 	var base_mp := unit.max_mp if unit != null else 0
 	var max_hp := base_hp + (level - 1) * 2 + _equipment_bonus(equipment, items, "hpBonus")
@@ -263,7 +265,7 @@ static func project_combat_member(source: Dictionary, member: Dictionary, derive
 	for key in ["moveRange", "jumpHeight", "pushResistance"]:
 		unit[key] = int(derived.get(key, unit.get(key, 0)))
 	var status_resistances: Dictionary = unit.get("statusResistances", {}).duplicate(true)
-	if derived.has("statusResistances"): status_resistances["wet"] = int(derived.statusResistances.get("wet", status_resistances.get("wet", 0)))
+	status_resistances.merge(derived.get("statusResistances", {}), true)
 	unit["statusResistances"] = status_resistances
 	unit["arenaAtk"] = int(derived.get("arenaAtk", EmberEquipment.UNARMED_ATK))
 	return unit

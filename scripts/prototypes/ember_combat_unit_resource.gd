@@ -15,6 +15,7 @@ const ActionCatalog := preload("res://scripts/prototypes/ember_combat_action_cat
 const AiProfileCatalog := preload("res://scripts/prototypes/ember_combat_ai_profile_catalog.gd")
 const ItemCatalog := preload("res://scripts/ember_item_catalog.gd")
 const EffectRules := preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
+const StatusCatalog := preload("res://scripts/prototypes/ember_combat_status_catalog.gd")
 
 @export_group("Боец")
 @export var unit_id := ""
@@ -52,6 +53,7 @@ const EffectRules := preload("res://scripts/prototypes/ember_combat_effect_rules
 @export var combat_consumables: Dictionary[String, int] = {}
 
 @export_group("Сопротивления, %")
+@export_range(-100, 100, 1) var neutral_damage_resistance := 0
 @export_range(-100, 100, 1) var fire_resistance := 0
 @export_range(-100, 100, 1) var water_resistance := 0
 @export_range(-100, 100, 1) var cold_resistance := 0
@@ -60,6 +62,8 @@ const EffectRules := preload("res://scripts/prototypes/ember_combat_effect_rules
 @export_range(-100, 100, 1) var earth_resistance := 0
 
 @export_group("Устойчивость к эффектам, сокращение ходов")
+## Status ID -> turns removed; -1 is immunity. Absent IDs use the legacy fields.
+@export var status_resistance_turns: Dictionary[String, int] = {}
 @export_range(0, 2, 1) var wet_resistance := 0
 @export_range(0, 2, 1) var frozen_resistance := 0
 @export_range(0, 2, 1) var burning_resistance := 0
@@ -119,6 +123,7 @@ func to_definition() -> Dictionary:
 		"eva": derived_evasion,
 		"crit": derived_crit,
 		"resistances": {
+			"physical": neutral_damage_resistance,
 			"fire": fire_resistance,
 			"water": water_resistance,
 			"cold": cold_resistance,
@@ -135,7 +140,7 @@ func to_definition() -> Dictionary:
 			"wet": wet_resistance,
 			"frozen": frozen_resistance,
 			"burning": burning_resistance,
-		},
+		}.merged(status_resistance_turns, true),
 		"zone": prototype_zone,
 		"nextAt": prototype_next_at,
 		"statuses": {},
@@ -165,6 +170,12 @@ func validation_errors(known_action_ids: PackedStringArray = PackedStringArray()
 		errors.append("Сила и Магия должны быть больше нуля.")
 	if defense < 0 or resistance < 0:
 		errors.append("Защита и Сопротивление не могут быть отрицательными.")
+	if absi(neutral_damage_resistance) > 100:
+		errors.append("Сопротивление урону без стихии: от −100 до 100%.")
+	for id in status_resistance_turns:
+		var turns: int = status_resistance_turns[id]
+		if StatusCatalog.resource(id) == null or turns < -1 or turns > 99:
+			errors.append("Устойчивость: нужен ID известного статуса и число −1…99 (%s)." % id)
 	if speed <= 0:
 		errors.append("Скорость должна быть больше нуля.")
 	if accuracy <= 0:
@@ -234,10 +245,10 @@ func content_signature() -> String:
 		str(strength), str(magic), str(defense), str(resistance),
 		str(speed), str(accuracy), str(luck), str(move_range),
 		str(jump_height), str(weight_class), str(push_resistance),
-		str(fire_resistance), str(water_resistance), str(cold_resistance),
+		str(neutral_damage_resistance), str(fire_resistance), str(water_resistance), str(cold_resistance),
 		str(lightning_resistance), str(air_resistance), str(earth_resistance),
 		str(wet_resistance), str(frozen_resistance),
-		str(burning_resistance),
+		str(burning_resistance), str(status_resistance_turns),
 		",".join(action_ids), _action_signature(), ai_profile_id, _ai_profile_signature(),
 		loot_table.content_signature() if loot_table != null else "", ",".join(combat_tags),
 		battle_color.to_html(true), portrait.resource_path if portrait != null else "",

@@ -8,6 +8,8 @@ enum Element { PHYSICAL, WATER, COLD, LIGHTNING, FIRE, AIR, SUPPORT, DUO, EARTH 
 enum Target { ENEMY, ALLY, SELF, UNIT, CELL }
 enum Effect { DAMAGE, DOUSE, CHILL, SPARK, KINDLE, GUST, GUARD, DEFEND, DUO_PULSE, LIFT_THROW, STEAM_BREACH, EFFECT_CHAIN, FREEZE_SURFACE }
 enum Scaling { NONE, STRENGTH, MAGIC }
+enum AttackChannel { LEGACY, PHYSICAL, MAGICAL }
+enum DamageKind { UNSPECIFIED, SLASH, PIERCE, BLUNT }
 enum MenuGroup { BASIC, SKILL, MAGIC }
 enum AreaShape { LEGACY, POINT, LINE, RADIUS }
 enum AreaAnchor { AIM, TARGET, ACTOR }
@@ -19,7 +21,7 @@ const PRESENTATION_IDS := ["auto", "melee", "shot", "water", "fire", "frost", "l
 const ELEMENT_IDS := ["physical", "water", "cold", "lightning", "fire", "air", "support", "duo", "earth"]
 const TARGET_IDS := ["enemy", "ally", "self", "unit", "cell"]
 const EFFECT_IDS := ["damage", "douse", "chill", "spark", "kindle", "gust", "guard", "defend", "duo_pulse", "lift_throw", "steam_breach", "effect_chain", "freeze_surface"]
-const ELEMENT_LABELS := ["Физический", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля"]
+const ELEMENT_LABELS := ["Без стихии", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля"]
 const TARGET_LABELS := ["Враг", "Союзник", "На себя", "Любой боец", "Клетка"]
 const EFFECT_LABELS := ["Урон", "Обливание", "Холод", "Искра", "Уголёк", "Порыв", "Прикрытие", "Защита", "Грозовая связка", "Подъём и бросок", "Паровой пробой", "Цепочка эффектов", "Заморозить поверхность"]
 const SCALING_IDS := ["none", "strength", "magic"]
@@ -37,7 +39,7 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 @export_enum("Основное", "Умение", "Магия") var menu_group: int = MenuGroup.BASIC
 
 @export_group("Правила")
-@export_enum("Физический", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля") var element: int = Element.PHYSICAL
+@export_enum("Без стихии", "Вода", "Холод", "Молния", "Огонь", "Воздух", "Поддержка", "Парное", "Земля") var element: int = Element.PHYSICAL
 ## Impact is independent of the damage element. Empty means no elemental impact.
 @export_flags("По базовому действию", "Намокание", "Тушение", "Охлаждение", "Проводимость", "Нагрев", "Воспламенение") var elemental_impacts := 1
 @export_enum("Враг", "Союзник", "На себя", "Любой боец", "Клетка") var target: int = Target.ENEMY
@@ -46,6 +48,10 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 @export_range(0, 999, 1) var mp_cost := 0
 @export_range(-50, 50, 1) var accuracy_modifier := 0
 @export_enum("Без характеристики", "Сила", "Магия") var scaling: int = Scaling.STRENGTH
+## Legacy preserves the defense selected by the element in existing cards.
+@export_enum("По прежнему правилу", "Физический", "Магический") var attack_channel: int = AttackChannel.LEGACY
+@export_enum("Не указан", "Режущий", "Колющий", "Дробящий") var damage_kind: int = DamageKind.UNSPECIFIED
+@export var requires_casting := false
 @export_range(1, 999, 1) var delay := 100
 @export_range(0, 99, 1) var range_cells := 1
 @export_range(0, 12, 1) var throw_range_cells := 0
@@ -154,6 +160,9 @@ func to_definition() -> Dictionary:
 		"mpCost": mp_cost,
 		"accuracyModifier": accuracy_modifier,
 		"scaling": scaling_id(),
+		"attackChannel": ["legacy", "physical", "magical"][clampi(attack_channel, 0, AttackChannel.MAGICAL)],
+		"damageKind": ["", "slash", "pierce", "blunt"][clampi(damage_kind, 0, DamageKind.BLUNT)],
+		"requiresCasting": requires_casting,
 		"delay": delay,
 		"range": range_cells,
 		"throwRange": throw_range_cells,
@@ -206,6 +215,10 @@ func validation_errors() -> Array[String]:
 		errors.append("Задержка должна быть больше нуля.")
 	if mp_cost < 0:
 		errors.append("Стоимость MP не может быть отрицательной.")
+	if attack_channel < AttackChannel.LEGACY or attack_channel > AttackChannel.MAGICAL:
+		errors.append("Выберите поддерживаемый характер атаки.")
+	if damage_kind < DamageKind.UNSPECIFIED or damage_kind > DamageKind.BLUNT:
+		errors.append("Выберите поддерживаемый вид удара.")
 	if power > 0 and scaling == Scaling.NONE:
 		errors.append("Действию с уроном нужна характеристика Сила или Магия.")
 	if power == 0 and scaling != Scaling.NONE:
@@ -319,6 +332,7 @@ func content_signature() -> String:
 		action_id, display_name, hint, requirements_text, menu_group_id(),
 		element_id(), target_id(), effect_id(), str(elemental_impacts), str(presentation),
 		str(power), str(mp_cost), str(accuracy_modifier), scaling_id(),
+		str(attack_channel), str(damage_kind), str(requires_casting),
 		str(delay), str(range_cells), str(throw_range_cells),
 		str(max_lift_weight), str(force), partner_unit_id, str(partner_range_cells),
 		str(partner_mp_cost), str(partner_delay), ui_color.to_html(true),
@@ -337,7 +351,11 @@ func behavior_summary() -> String:
 		if elemental_impacts & (1 << index):
 			impacts.append(labels[index])
 	lines.append("Стихийное воздействие: %s." % (", ".join(impacts) if not impacts.is_empty() else "нет"))
-	if power > 0: lines.append("Сила %d, характеристика: %s. Попадание и итоговый урон рассчитывает бой." % [power, scaling_label()])
+	if power > 0:
+		var defense_labels := ["по стихии (прежнее правило)", "физическая", "магическая"]
+		lines.append("Сила %d. Характеристика: %s. Защита цели: %s." % [power, scaling_label(), defense_labels[clampi(attack_channel, 0, AttackChannel.MAGICAL)]])
+	if requires_casting:
+		lines.append("Требует произнесения. Некоторые состояния запрещают этот приём.")
 	if windup > 0:
 		lines.append("Время подготовки %d · восстановление %d." % [windup, delay])
 	if area_shape != AreaShape.LEGACY:

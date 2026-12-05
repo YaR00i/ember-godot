@@ -366,7 +366,9 @@ func _refresh_equipment() -> void:
 		"  [выбрано]" if _mode == MODE_EQUIPMENT else "",
 		"\n".join(lines),
 	]
-	_equipment.text += "\n\nВ бою: MOVE %d · JUMP %d\nСтойкость к толчку %d · Мокрый: −%d хода" % [int(_view.get("moveRange", 0)), int(_view.get("jumpHeight", 0)), int(_view.get("pushResistance", 0)), int(_view.get("statusResistances", {}).get("wet", 0))]
+	var wet_resistance := int(_view.get("statusResistances", {}).get("wet", 0))
+	var wet_copy := "иммунитет" if wet_resistance == -1 else "−%d хода" % wet_resistance
+	_equipment.text += "\n\nВ бою: MOVE %d · JUMP %d\nСтойкость к толчку %d · Мокрый: %s" % [int(_view.get("moveRange", 0)), int(_view.get("jumpHeight", 0)), int(_view.get("pushResistance", 0)), wet_copy]
 
 
 func _refresh_bag(rows: Array) -> void:

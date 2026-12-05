@@ -9,6 +9,7 @@ display_name = "Холодный укол"
 hint = "По Wet создаёт Frozen."
 requirements_text = "Выбери видимого врага или мокрую клетку в пределах 2 клеток. Мокрый боец при попадании замерзает с учётом устойчивости, связанная вода покрывается льдом."
 menu_group = 2
+requires_casting = true
 element = 2
 elemental_impacts = 8
 effect = 2

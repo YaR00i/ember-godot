@@ -57,7 +57,13 @@ const AREA_HINTS := {
 	"area_teams": "Враги и союзники определяются относительно того, кто применяет приём.",
 }
 const RULE_LABELS := {"max_stacks": "Предел независимых доз (1 — прежний одиночный статус)","turn_end_hp_change": "HP в конце своего хода (+ лечение / − урон, 0 — выключено)", "target_required_status_ids": "У цели есть все выбранные статусы", "target_forbidden_status_ids": "У цели нет ни одного выбранного статуса", "operation": "Операция", "status_duration": "Длительность (0 — из статуса)", "remove_status_ids": "Снять статусы", "force": "Сила толчка", "elevation_delta": "Изменение высоты", "block_mode": "Преграда", "add_cell_tags": "Добавить теги клетки", "remove_cell_tags": "Убрать теги клетки", "spread_radius": "Радиус распространения", "spread_status_ids": "Перенести статусы", "spread_cell_tags": "Перенести теги", "spread_status_duration": "Длительность из клетки", "spread_to_units": "Переносить на бойцов", "spread_to_cells": "Переносить на клетки", "restore_hp_amount": "Восстановить HP", "move_max_height_delta": "Допустимый перепад высоты", "default_duration": "Ходов по умолчанию", "reapply": "Повторное наложение", "max_duration": "Предел накопленных ходов", "power_bonus": "Прибавка к силе приёма", "outgoing_damage_percent": "Исходящий прямой урон, %", "incoming_damage_percent": "Входящий урон, %", "remove_on_damage": "Снимать при получении урона"}
-const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration"], "remove_status": ["remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["move_max_height_delta"], "activate_focus": []}
+const EFFECT_FIELDS := {"apply_status": ["status_id", "status_duration"], "remove_status": ["remove_status_kind", "remove_status_ids"], "push": ["force"], "cell_patch": ["elevation_delta", "block_mode", "add_cell_tags", "remove_cell_tags"], "spread": ["spread_radius", "spread_status_ids", "spread_cell_tags", "spread_status_duration", "spread_to_units", "spread_to_cells"], "restore_hp": ["restore_hp_amount"], "move_actor": ["move_max_height_delta"], "activate_focus": []}
+const BATTLE_RULE_LABELS := {
+	"attack_channel": "Характер атаки / выбор защиты", "damage_kind": "Вид удара",
+	"requires_casting": "Требует произнесения", "blocks_casting": "Блокирует произнесение",
+	"neutral_damage_resistance": "Сопротивление урону без стихии, %", "status_resistance_turns": "Устойчивость по статусам",
+	"stat_modifiers": "Модификаторы характеристик", "remove_status_kind": "Правило снятия",
+}
 const LABELS := {"display_name": "Название", "description": "Описание", "hint": "Описание для игрока", "power": "Сила эффекта", "mp_cost": "Стоимость MP", "delay": "Задержка", "range_cells": "Дальность", "action_ids": "Приёмы", "effect_steps": "Последовательность эффектов", "status_id": "Статус", "ai_profile_id": "Профиль ИИ", "loot_table": "Таблица лута", "partner_unit_id": "Напарник", "entries": "Предметы в таблице", "battlefield": "Боевое поле", "arena_scene": "Сцена арены", "party_unit_ids": "Герои", "enemy_unit_ids": "Враги", "max_hp": "Максимум HP", "max_mp": "Максимум MP", "strength": "Сила", "magic": "Магия", "defense": "Защита", "resistance": "Сопротивление", "speed": "Скорость", "accuracy": "Точность", "luck": "Удача", "move_range": "Перемещение", "jump_height": "Прыжок", "icon": "Иконка", "glyph": "Символ", "ui_color": "Цвет", "team": "Сторона", "requirements_text": "Условия применения"}
 
 func setup(session: RefCounted) -> void:
@@ -191,7 +197,7 @@ func _build_fields() -> void:
 				_group_keys[group].append("application_conditions")
 			continue
 		var label := Label.new()
-		label.text = "Боевой показ" if key == "presentation" else str(LABELS.get(key, RULE_LABELS.get(key, key.capitalize())))
+		label.text = "Боевой показ" if key == "presentation" else str(LABELS.get(key, RULE_LABELS.get(key, BATTLE_RULE_LABELS.get(key, key.capitalize()))))
 		if _session.module == "status" and key == "kind": label.text = "Категория"
 		if _session.module == "action" and ACTION_LABELS.has(key): label.text = ACTION_LABELS[key]
 		if _session.module == "action" and AREA_LABELS.has(key): label.text = AREA_LABELS[key]
@@ -400,6 +406,8 @@ func _update_rule_fields() -> void:
 	if _session.draft == null or _session.draft != _draft: return
 	if _session.module == "effect":
 		var allowed: Array = ["display_name", "description", "operation", "ui_color", "icon", "target_required_status_ids", "target_forbidden_status_ids"] + EFFECT_FIELDS.get(_session.draft.call("operation_id"), [])
+		if int(_session.draft.remove_status_kind) != 0:
+			allowed.erase("remove_status_ids")
 		for key in _field_controls:
 			for control in _field_controls[key]: control.visible = key in allowed
 	elif _session.module == "status" and _field_controls.has("max_duration"):
@@ -437,6 +445,13 @@ func _update_rule_fields() -> void:
 
 func _field(property: Dictionary, value: Variant) -> Control:
 	var key := str(property.name)
+	if key == "stat_modifiers":
+		return _combat_rule_numbers(key, EmberCombatStatusResource.STAT_LABELS, value, -99, 99)
+	if key == "status_resistance_turns":
+		var statuses := {}
+		for id in Catalog.Statuses.ids():
+			statuses[id] = str(Catalog.Statuses.resource(id).display_name)
+		return _combat_rule_numbers(key, statuses, value, -1, 99)
 	if _session.module == "unit" and key == "action_ids": return _action_list(value)
 	if _session.module == "unit" and key == "ai_profile_id": return _catalog_picker(key, "ai", value, false)
 	if _session.module == "unit" and key == "loot_table": return _catalog_picker(key, "loot", value, true)
@@ -1169,6 +1184,43 @@ func _edit_equipment_condition(index: int, key: String, value: String) -> void:
 		if next[index].slot.is_empty(): next[index].slot = "weapon"
 	_set_condition_value(Conditions.EQUIPMENT_FIELD, next)
 	_build_fields()
+
+
+func _combat_rule_numbers(key: String, labels: Dictionary, values: Dictionary, low: int, high: int) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	if key == "status_resistance_turns":
+		var hint := Label.new()
+		hint.text = "−1 · иммунитет, 0 · базовое значение, больше 0 · вычесть ходы."
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(hint)
+	var ids: Array = labels.keys()
+	for id in values:
+		if id not in ids:
+			ids.append(id)
+	for id in ids:
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		var label := Label.new()
+		label.text = str(labels.get(id, id))
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var number := SpinBox.new()
+		number.name = "DraftRule_" + str(id)
+		number.min_value = low
+		number.max_value = high
+		number.value = int(values.get(id, 0))
+		row.add_child(number)
+		number.value_changed.connect(func(amount: float) -> void:
+			if _session.draft != _draft:
+				return
+			var next: Dictionary = _draft.get(key).duplicate()
+			if int(amount) == 0:
+				next.erase(id)
+			else:
+				next[id] = int(amount)
+			_set_value(key, next, key + "_" + str(id))
+		)
+	return box
 
 
 func _status_choices(key: String, current: Variant) -> VBoxContainer:
