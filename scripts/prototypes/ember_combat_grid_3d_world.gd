@@ -902,6 +902,7 @@ func _add_elemental_surface(
 	material.set_shader_parameter("preview", preview_only)
 	material.set_shader_parameter("fire", kind == Cover.FIRE)
 	material.set_shader_parameter("liquid_tint", liquid_tint)
+	material.set_shader_parameter("oil", kind == Cover.WET and liquid_tint != Vector3.ONE)
 	material.set_shader_parameter("crystal", kind == Cover.CRYSTAL)
 	material.set_shader_parameter("smolder", Cover.is_smolder(kind))
 	material.set_shader_parameter("pattern_unit", CELL_SIZE * global_basis.x.length())
@@ -2170,6 +2171,19 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 	var markers := Node3D.new()
 	markers.name = "CombatActionMarkers"
 	_overlay_root.add_child(markers)
+	var active := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	if existing_world_surface and active.get("team") == "hero" and active.has("cell"):
+		var footing := MeshInstance3D.new()
+		var thread := TorusMesh.new()
+		thread.inner_radius = CELL_SIZE * 0.28
+		thread.outer_radius = CELL_SIZE * 0.31
+		thread.rings = 20
+		thread.ring_segments = 5
+		thread.material = _material(Color("84cfc2"), true)
+		footing.mesh = thread
+		footing.position = _world_position(active.cell, 0.055)
+		footing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		markers.add_child(footing)
 	if _shows_staged_position():
 		_add_staged_position_marker(markers)
 	var route_color := Color("67eedb")

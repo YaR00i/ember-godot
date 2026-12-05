@@ -22,6 +22,7 @@ var _key_lights: Array[OmniLight3D] = []
 var _key_energy: Array[float] = []
 var _clock := 0.0
 var _sample_time := 0.0
+var _sealed: Dictionary[String, Node3D] = {}
 
 
 func build(plan: Dictionary, style: int, wall: Material, trim: Material, roof: Material) -> void:
@@ -63,16 +64,43 @@ func height_at(cell: Vector2i) -> float:
 	return _heights.get(cell, CORRIDOR_HEIGHT)
 
 
+func seal_cache(id: String, room: Rect2i, corridor: Array[Vector2i]) -> void:
+	var concealment := Node3D.new()
+	concealment.name = "ConcealedCache_" + id
+	add_child(concealment)
+	_sealed[id] = concealment
+	var matte := _rock_material()
+	var center := Vector2(room.position) + Vector2(room.size) * 0.5
+	var surround := _box(concealment, Vector3(center.x, 2.6, center.y),
+		Vector3(room.size.x + 0.7, 5.8, room.size.y + 0.7), matte)
+	surround.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for cell in corridor:
+		if room.has_point(cell):
+			continue
+		var cap := _box(concealment, Vector3(cell.x + 0.5, 1.31, cell.y + 0.5), Vector3(1.02, 2.7, 1.02), matte)
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func reveal_cache(id: String) -> void:
+	var concealment: Node3D = _sealed.get(id)
+	if is_instance_valid(concealment):
+		concealment.hide()
+		concealment.queue_free()
+	_sealed.erase(id)
+
+
 func _process(dt: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
 		return
 	var origin := camera.global_position
 	var axis := camera.global_basis.z
-	var high := camera.projection == Camera3D.PROJECTION_ORTHOGONAL or (origin.y > 2.50 and axis.y > 0.34)
+	var rig := camera.get_parent() as OrbitCamera
+	var tactical := rig != null and rig.tactical
+	var high := tactical or camera.projection == Camera3D.PROJECTION_ORTHOGONAL or (origin.y > 2.50 and axis.y > 0.34)
 	if high != _cutaway or camera != _previous_camera or (high and (
 		origin.distance_squared_to(_previous_position) > 0.18 or axis.distance_squared_to(_previous_axis) > 0.0025)):
-		_set_view(camera, high)
+		_set_view(camera, high, rig)
 		_previous_camera = camera
 		_previous_position = origin
 		_previous_axis = axis
@@ -88,7 +116,7 @@ func _process(dt: float) -> void:
 			source.light_energy = _key_energy[index] * (1.0 + 0.036 * sin(phase) + 0.018 * sin(phase * 2.08))
 
 
-func _set_view(camera: Camera3D, high: bool) -> void:
+func _set_view(camera: Camera3D, high: bool, rig: OrbitCamera) -> void:
 	if high != _cutaway:
 		for cover in _ceilings:
 			cover.cast_shadow = SHADOWS_ONLY if high else SOLID
@@ -96,17 +124,24 @@ func _set_view(camera: Camera3D, high: bool) -> void:
 	var parallel := camera.projection == Camera3D.PROJECTION_ORTHOGONAL
 	var origin := camera.global_position
 	var axis := camera.global_basis.z
+	var focus := rig.target if rig != null and rig.tactical else origin - axis * (origin.y / maxf(0.01, axis.y))
+	var view_ray_origin := focus + axis * (origin - focus).dot(axis) if parallel else origin
 	for index in _upper_walls.size():
 		var wall := _upper_walls[index]
 		var facing := axis if parallel else (origin - wall.global_position).normalized()
-		var cut := high and facing.dot(_wall_normals[index]) > 0.06
+		var threshold := 0.025 if wall.cast_shadow == SHADOWS_ONLY else 0.10
+		var cut := high and facing.dot(_wall_normals[index]) > threshold
+		if high and not cut:
+			var bounds := wall.global_transform * wall.get_aabb()
+			cut = bounds.grow(0.09 if wall.cast_shadow == SHADOWS_ONLY else 0.0).intersects_segment(view_ray_origin, focus) != null
 		var state := SHADOWS_ONLY if cut else SOLID
 		if wall.cast_shadow != state:
 			wall.cast_shadow = state
 	for index in _wall_details.size():
 		var detail := _wall_details[index]
 		var facing := axis if parallel else (origin - detail.global_position).normalized()
-		detail.visible = not high or facing.dot(_detail_normals[index]) <= 0.06
+		var threshold := 0.10 if detail.visible else 0.025
+		detail.visible = not high or facing.dot(_detail_normals[index]) <= threshold
 
 
 func _room_height(room: Dictionary, style: int) -> float:
@@ -155,17 +190,21 @@ func _rock_backing(rooms: Array) -> void:
 		bounds = bounds.merge(room.bounds)
 	var surface := PlaneMesh.new()
 	surface.size = Vector2(bounds.size) + Vector2(280, 280)
-	var matte := StandardMaterial3D.new()
-	matte.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	matte.albedo_color = Color.BLACK
 	var rock := MeshInstance3D.new()
 	var center := bounds.get_center()
 	rock.name = "RockSection"
 	rock.mesh = surface
-	rock.material_override = matte
+	rock.material_override = _rock_material()
 	rock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rock.position = Vector3(center.x, -0.55, center.y)
 	add_child(rock)
+
+
+func _rock_material() -> StandardMaterial3D:
+	var matte := StandardMaterial3D.new()
+	matte.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	matte.albedo_color = Color.BLACK
+	return matte
 
 
 func _walls(cells: Dictionary, material: Material, trim: Material) -> void:

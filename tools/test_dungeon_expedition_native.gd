@@ -93,6 +93,11 @@ func _secret_fixture(dungeon: Dungeon) -> bool:
 	var secret: Dictionary = dungeon.plan.rooms.filter(func(room: Dictionary) -> bool: return room.role == "secret").front()
 	var chest := dungeon.get_node("Map/Regions/Chest_" + str(secret.id)) as EmberRegion
 	var seam := dungeon.get_node("Map/Props/Seam_" + str(secret.id)) as EmberRegion
+	var cover_path := NodePath("Map/Props/DungeonDressing/Enclosure/ConcealedCache_" + str(secret.id))
+	var art := dungeon.get_node_or_null("Map/Props/DungeonDressing/Enclosure")
+	if art != null and not _check(dungeon.get_node_or_null(cover_path) is Node3D,
+			"closed secret has a cover independent of the architectural cutaway"):
+		return false
 	if not _check(not chest.visible and not dungeon._opened_secrets.has(secret.id), "secret chest starts concealed"):
 		return false
 	var at := seam.global_position
@@ -107,8 +112,12 @@ func _secret_fixture(dungeon: Dungeon) -> bool:
 		return false
 	var restored := current_scene as Dungeon
 	var visible_chest := restored.get_node("Map/Regions/Chest_" + str(secret.id)) as EmberRegion
-	return _check(restored._opened_secrets.has(secret.id) and visible_chest.visible
-		and not restored.has_node("Map/Props/Secret_" + str(secret.id)), "secret stays open after resume")
+	var verified := _check(restored._opened_secrets.has(secret.id) and visible_chest.visible
+		and not restored.has_node("Map/Props/Secret_" + str(secret.id)) and not restored.has_node(cover_path),
+		"open secret stays visible and has no cover after resume")
+	if verified:
+		print("EXPEDITION SECRET PASS")
+	return verified
 
 
 func _checkpoint_fixture(dungeon: Dungeon) -> bool:

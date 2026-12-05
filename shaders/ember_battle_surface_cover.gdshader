@@ -16,6 +16,7 @@ uniform sampler2D coverage_map : source_color, filter_linear_mipmap, repeat_disa
 uniform bool frozen = true;
 uniform bool preview = false;
 uniform bool fire = false;
+uniform bool oil = false;
 uniform vec3 liquid_tint = vec3(1.0);
 uniform bool crystal = false;
 uniform bool smolder = false;
@@ -99,9 +100,26 @@ void fragment() {
 		SPECULAR = 0.22;
 		ALPHA = patch.a * ember_snow_powder(patch.r,cover_world_position,vec3(0.0,1.0,0.0)) * mix(1.0-pressure,1.0,smoothstep(0.25,0.68,patch.r)) * (preview ? 0.7 : 1.0);
 	} else if (frozen) {
-		ROUGHNESS = mix(0.12, 0.59, smoothstep(0.62, 0.96, patch.b));
+		vec2 grain = cover_world_position.xz / max(pattern_unit, 0.01);
+		vec2 fracture = abs(fract(vec2(grain.x + grain.y * 1.4, grain.y - grain.x * 0.69) * 2.4) - 0.5);
+		float seams = 1.0 - smoothstep(0.012, 0.056, min(fracture.x, fracture.y));
+		float frost = smoothstep(0.10, 0.62, patch.a);
+		ALBEDO = mix(patch.rgb, vec3(0.57, 0.80, 0.94), 0.19 + seams * 0.18);
+		EMISSION = vec3(0.28, 0.50, 0.64) * (0.18 * frost + 0.30 * seams * frost);
+		ROUGHNESS = mix(0.14, 0.59, max(seams, smoothstep(0.62, 0.96, patch.b)));
 		SPECULAR = 0.65;
 		ALPHA = patch.a * (preview ? 0.71 : 0.97);
+	} else if (oil) {
+		vec2 grain = cover_world_position.xz / max(pattern_unit, 0.01);
+		float swirl = grain.x * 3.9 + grain.y * 2.5 + sin(grain.y * 3.3 - grain.x * 2.0) * 1.35;
+		float film = 0.5 + 0.5 * sin(swirl + pow(1.0 - abs(dot(normalize(NORMAL), VIEW)), 1.8) * 4.3);
+		float edge = smoothstep(0.04, 0.46, patch.a) * (1.0 - smoothstep(0.55, 0.95, patch.a));
+		vec3 sheen = mix(vec3(0.29, 0.14, 0.045), vec3(0.24, 0.10, 0.22), film);
+		ALBEDO = mix(patch.rgb * liquid_tint * 0.5, sheen, 0.58);
+		EMISSION = sheen * (0.21 + film * 0.22 + edge * 1.25);
+		ROUGHNESS = 0.12 + film * 0.16;
+		SPECULAR = 0.88;
+		ALPHA = patch.a * (preview ? 0.70 : 0.87);
 	} else {
 		ALBEDO *= liquid_tint;
 		float pool = smoothstep(0.055, 0.16, patch.b);

@@ -13,6 +13,7 @@ const MOSS := preload("res://content/terrain_materials/textures/moss_albedo.res"
 const LANTERN := preload("res://prefabs/construction_parts/amber_wall_lantern.tscn")
 const BARREL := preload("res://content/mesh_models/street_barrel/source.glb")
 const SHRUB := preload("res://content/mesh_models/stylized_berry_bush/source.glb")
+const BENCH := preload("res://content/mesh_models/residential_storage_bench/source.glb")
 const STATUE := preload("res://prefabs/voxels/meshes/vox_fan_statue.res")
 const WATER := preload("res://shaders/ember_voxel_surface_water.gdshader")
 const FLAME := preload("res://scenes/ember_dungeon/dungeon_lantern.gdshader")
@@ -84,7 +85,7 @@ func light(environment_node: WorldEnvironment, sun: DirectionalLight3D) -> void:
 	sun.hide()
 
 
-func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int, floor_number: int) -> void:
+func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int, floor_number: int, opened_secrets: Dictionary) -> void:
 	var decoration := Node3D.new()
 	decoration.name = "DungeonDressing"
 	parent.add_child(decoration)
@@ -99,6 +100,16 @@ func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int,
 	for passage: Dictionary in plan.passages:
 		var edge: Vector2i = passage.edge
 		if plan.rooms[edge.y].role == "secret":
+			var secret: Dictionary = plan.rooms[edge.y]
+			if not opened_secrets.has(secret.id):
+				var axis: Vector2i = passage.axis
+				var start: Vector2i = Floor._door(plan.rooms[edge.x], axis)
+				var finish: Vector2i = Floor._door(secret, -axis)
+				var hidden: Array[Vector2i] = []
+				for cell: Vector2i in Floor._corridor(start, finish, axis):
+					if Vector2(cell - (passage.door as Vector2i)).dot(Vector2(axis)) > 0.0:
+						hidden.append(cell)
+				_enclosure.seal_cache(secret.id, secret.bounds, hidden)
 			continue
 		_threshold(decoration, plan.floor, passage, edge.y == int(plan.exit))
 
@@ -115,6 +126,10 @@ func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int,
 	_flush(decoration)
 	_instances.clear()
 	_meshes.clear()
+
+
+func reveal_cache(id: String) -> void:
+	_enclosure.reveal_cache(id)
 
 
 func cover(host: Node3D) -> void:
@@ -228,8 +243,10 @@ func _dress_room(parent: Node3D, tall: Node3D, floor_cells: Dictionary, room: Di
 		shrub.position = base - anchor.outward * 0.18 + Vector3.UP * 0.07
 		shrub.scale = Vector3.ONE * 0.56
 		parent.add_child(shrub)
+		_camp_niche(parent, base, anchor.outward)
 	if room.role in ["entry", "rest", "exit"]:
 		_emblem(_point(room.center), 1.25 if room.role != "exit" else 1.75)
+	if not safe or room.role in ["entry", "rest"]:
 		_local_motes(parent, key.position + Vector3.UP * 0.16, lamp_color)
 	if finale:
 		_crest(tall, base - anchor.outward * 0.08, anchor.outward)
@@ -321,9 +338,9 @@ func _wall_source(parent: Node3D, at: Vector3, outward: Vector3, height: float, 
 	light.shadow_bias = 0.06
 	light.shadow_normal_bias = 0.48
 	light.distance_fade_enabled = true
-	light.distance_fade_begin = 27.0
-	light.distance_fade_shadow = 29.0
-	light.distance_fade_length = 4.0
+	light.distance_fade_begin = 30.0
+	light.distance_fade_shadow = 32.0
+	light.distance_fade_length = 9.0
 	if fire:
 		_enclosure.track_flame(light)
 	return source
@@ -379,17 +396,50 @@ func _corridor_arch(parent: Node3D, door: Vector2i, yaw: float) -> void:
 	arch.position = _point(door)
 	arch.rotation.y = yaw
 	parent.add_child(arch)
-	for slot in range(-3, 4):
-		var arch_stone := MeshInstance3D.new()
-		var block := BoxMesh.new()
-		block.size = Vector3(0.53, 0.36 if style != 2 else 0.44, 0.55)
-		arch_stone.mesh = block
-		arch_stone.material_override = inlay_material if slot == 0 and style == 2 else trim_material
-		var tier := 2.64 - absf(slot) * 0.055
-		arch_stone.position = Vector3(slot * 0.44, tier, 0)
-		arch_stone.rotation.z = slot * -0.09
-		arch.add_child(arch_stone)
-		_enclosure.track_ceiling(arch_stone)
+	var voussoirs := SurfaceTool.new()
+	voussoirs.begin(Mesh.PRIMITIVE_TRIANGLES)
+	voussoirs.set_smooth_group(-1)
+	var span := 1.51
+	var rise := 0.44 if style != 2 else 0.48
+	var depth := 0.31 if style != 1 else 0.42
+	for section in 14:
+		var b := float(section) * PI / 14.0
+		var e := float(section + 1) * PI / 14.0
+		var inner_b := Vector2(cos(b) * span, 2.18 + sin(b) * rise)
+		var inner_e := Vector2(cos(e) * span, 2.18 + sin(e) * rise)
+		var outer_b := Vector2(cos(b) * (span + 0.17), 2.18 + sin(b) * (rise + 0.24))
+		var outer_e := Vector2(cos(e) * (span + 0.17), 2.18 + sin(e) * (rise + 0.24))
+		var ib := Vector3(inner_b.x, inner_b.y, depth)
+		var ie := Vector3(inner_e.x, inner_e.y, depth)
+		var ob := Vector3(outer_b.x, outer_b.y, depth)
+		var oe := Vector3(outer_e.x, outer_e.y, depth)
+		var back := Vector3.BACK * depth * 2.0
+		_arch_quad(voussoirs, ib, ie, oe, ob)
+		_arch_quad(voussoirs, ob - back, oe - back, ie - back, ib - back)
+		_arch_quad(voussoirs, ib - back, ie - back, ie, ib)
+	voussoirs.generate_normals()
+	var masonry := MeshInstance3D.new()
+	masonry.mesh = voussoirs.commit()
+	var material := trim_material.duplicate() as StandardMaterial3D
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	masonry.material_override = material
+	arch.add_child(masonry)
+	_enclosure.track_ceiling(masonry)
+
+
+func _arch_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for point in [a, b, c, a, c, d]:
+		surface.add_vertex(point)
+
+
+func _camp_niche(parent: Node3D, wall: Vector3, outward: Vector3) -> void:
+	var tangent := Vector3(-outward.z, 0, outward.x)
+	var bench := BENCH.instantiate() as Node3D
+	bench.position = wall - outward * 0.53 + tangent * 1.22
+	bench.rotation.y = atan2(-outward.x, -outward.z)
+	bench.scale = Vector3.ONE * 0.60
+	parent.add_child(bench)
+	_add("CampFoldedCloth", inlay_material, bench.position + Vector3.UP * 0.31, Vector3(0.46, 0.07, 0.30), bench.rotation.y)
 
 
 func _pilaster(at: Vector3, material: StandardMaterial3D) -> void:

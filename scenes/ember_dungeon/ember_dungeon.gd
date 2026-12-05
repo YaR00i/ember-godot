@@ -156,7 +156,7 @@ func _enter_tree() -> void:
 	_build_floor_and_walls()
 	_install_rooms()
 	if _dressing != null:
-		_dressing.build($Map/Props, $Map/Geometry/Walls, plan, run_seed, floor_number)
+		_dressing.build($Map/Props, $Map/Geometry/Walls, plan, run_seed, floor_number, _opened_secrets)
 		_dressing.stations($Map/Props)
 	floor_timing["sceneBuildUs"] = Time.get_ticks_usec() - started
 	if not _resume_run.is_empty():
@@ -953,6 +953,8 @@ func _install_secret(props: Node3D, passage: Dictionary, id: String) -> void:
 	spot.unlocked = true
 	spot.show_summary = func() -> void:
 		_opened_secrets[id] = true
+		if _dressing != null:
+			_dressing.reveal_cache(id)
 		var chest := get_node_or_null("Map/Regions/Chest_" + id) as EmberRegion
 		if is_instance_valid(chest):
 			chest.show()
