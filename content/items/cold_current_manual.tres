@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "cold_current_manual"
+definition = {
+"id": "cold_current_manual",
+"kind": "consumable",
+"nameRu": "Урок холодного течения",
+"notesRu": "Мира может изучить «Холодный укол» по этой книге. Изученная техника готовится отдельно в меню отряда.",
+"stackMax": 1,
+"teachesAbility": {"kind": "active", "id": "chill"},
+"unsellable": true,
+"useIn": "explore"
+}

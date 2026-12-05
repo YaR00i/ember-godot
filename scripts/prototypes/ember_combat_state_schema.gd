@@ -87,14 +87,26 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 			errors.append("Боец %s: actions должен быть Array." % unit_id)
 		if unit.has("timeModifiers"):
 			errors.append_array(TimeModifiers.validation_errors(unit.timeModifiers))
+		var ability_reactions: Variant = unit.get("abilityReactions", {})
+		if not ability_reactions is Dictionary:
+			errors.append("Боец %s: некорректные пассивные реакции." % unit_id)
+			ability_reactions = {}
+		for id in ability_reactions:
+			var source: Variant = ability_reactions[id]
+			if (not source is Dictionary or id != "ability:" + str(source.get("abilityId", ""))
+				or source.get("kind") != "counter" or not source.get("capacity") is int or source.capacity < 1
+				or not source.get("range") is int or source.range < 0 or not source.get("mpCost") is int or source.mpCost < 0
+				or not source.get("actionId") is String or source.actionId.is_empty()
+				or not source.get("priority") is int or source.get("refreshOnTurn") != false):
+				errors.append("Боец %s: некорректное определение пассивной реакции %s." % [unit_id, id])
 		if unit.has("reactionState"):
 			if not unit.reactionState is Dictionary:
 				errors.append("Боец %s: ожидаются данные защитных реакций." % unit_id)
 			else:
 				for id in unit.reactionState:
 					var slot: Variant = unit.reactionState[id]
-					if not slot is Dictionary or not slot.get("remaining") is int or int(slot.remaining) < 0 \
-							or not unit.get("statuses", {}).has(id):
+					if (not slot is Dictionary or not slot.get("remaining") is int or int(slot.remaining) < 0
+						or (not unit.get("statuses", {}).has(id) and not ability_reactions.has(id))):
 						errors.append("Боец %s: некорректный запас реакции %s." % [unit_id, id])
 	if state.has("grid"):
 		_validate_grid(state.get("grid", {}), errors)

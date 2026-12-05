@@ -150,6 +150,7 @@ static func inventory_views(inventory: Dictionary, items: Dictionary) -> Array[D
 					int(item.get("hpRestore", 0)) > 0
 					or int(item.get("mpRestore", 0)) > 0
 					or int(item.get("reviveHp", 0)) > 0
+					or not item.get("teachesAbility", {}).is_empty()
 				)
 			),
 		})
@@ -237,7 +238,7 @@ static func use_item(
 	var revive_hp := int(item.get("reviveHp", 0))
 	if (
 		str(item.get("useIn", "explore")) not in ["explore", "both"]
-		or (heal <= 0 and mana <= 0 and revive_hp <= 0)
+		or (heal <= 0 and mana <= 0 and revive_hp <= 0 and item.get("teachesAbility", {}).is_empty())
 	):
 		return _failure("cannot_use", inv, eq)
 	if int(inv.get(item_id, 0)) < 1:

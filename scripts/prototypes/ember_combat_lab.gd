@@ -1550,6 +1550,8 @@ func _add_lab_effect_actions(unit_id: String, action_ids: Array[String]) -> void
 	if not units.has(unit_id):
 		return
 	var unit: Dictionary = units[unit_id]
+	if unit.has("abilityLoadout"):
+		return
 	var actions: Array = unit.get("actions", []).duplicate()
 	for action_id in action_ids:
 		if action_id not in actions:

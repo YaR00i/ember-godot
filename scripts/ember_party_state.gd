@@ -4,6 +4,7 @@ extends RefCounted
 ## remains the only mutable/persistent owner; combat receives deep copies only.
 
 const UnitCatalog := preload("res://scripts/prototypes/ember_combat_unit_catalog.gd")
+const Abilities := preload("res://scripts/ember_ability_rules.gd")
 
 const LEADER_ID := "protagonist"
 const STARTING_HERO_IDS: Array[String] = [LEADER_ID, "mira"]
@@ -107,6 +108,9 @@ static func normalize(raw: Variant, items: Dictionary = {}) -> Dictionary:
 		}
 		var equipment_result := _normalize_equipment(member.get("equipment", {}), hero_id, items)
 		normalized["equipment"] = equipment_result.get("equipment", EmberEquipment.empty())
+		var abilities := Abilities.normalize(member.get("abilities", {}), hero_id, ability_roster(hero_id))
+		if not abilities.is_empty():
+			normalized["abilities"] = abilities
 		returned_items.append_array(equipment_result.get("returnedItems", []))
 		var derived := derived_stats(hero_id, normalized, items)
 		normalized["hp"] = clampi(int(normalized["hp"]), 0, int(derived.get("maxHp", 1)))
@@ -127,6 +131,8 @@ static func serialize(raw: Variant, items: Dictionary = {}) -> Dictionary:
 			"mp": int(member.get("mp", 0)),
 			"equipment": EmberEquipment.normalize(member.get("equipment", {})),
 		}
+		if member.has("abilities"):
+			result[hero_id]["abilities"] = member.abilities
 	return result
 
 
@@ -140,6 +146,11 @@ static func member_view(raw: Variant, hero_id: String, items: Dictionary = {}) -
 static func unit_definition(hero_id: String) -> Dictionary:
 	var unit := _unit_resource(hero_id)
 	return unit.to_definition() if unit != null else {}
+
+
+static func ability_roster(hero_id: String) -> Array:
+	var unit := _unit_resource(hero_id)
+	return Array(unit.action_ids) if unit != null else []
 
 
 static func hero_display_name(hero_id: String) -> String:
@@ -203,7 +214,7 @@ static func derived_stats_for_unit(unit: EmberCombatUnitResource, member: Dictio
 	var speed_value := base_speed + floori(float(level_steps) / 4.0)
 	var accuracy_value := base_accuracy + floori(float(level_steps) / 2.0)
 	var luck_value := base_luck + floori(float(level_steps) / 3.0)
-	return {
+	var result := {
 		"maxHp": maxi(1, max_hp),
 		"maxMp": maxi(0, max_mp),
 		"atk": int(combat_stats.get("atk", EmberEquipment.UNARMED_ATK)),
@@ -224,6 +235,22 @@ static func derived_stats_for_unit(unit: EmberCombatUnitResource, member: Dictio
 		"statusResistances": status_resistances,
 		"arenaAtk": int(combat_stats.get("arenaAtk", EmberEquipment.UNARMED_ATK)),
 	}
+	var passive := Abilities.passive_projection(member.get("abilities", {}))
+	for key in passive.stats:
+		if key in ["def", "moveRange", "pushResistance", "maxHp", "maxMp"]:
+			result[key] = maxi(1 if key == "maxHp" else 0, int(result[key]) + int(passive.stats[key]))
+	for key in passive.resistances:
+		result.resistances[key] = mini(100, int(result.resistances.get(key, 0)) + int(passive.resistances[key]))
+	for key in passive.statusResistances:
+		var value := int(result.statusResistances.get(key, 0))
+		if value >= 0:
+			result.statusResistances[key] = value + int(passive.statusResistances[key])
+	result.timeModifiers.append_array(passive.timeModifiers)
+	if not passive.reactions.is_empty():
+		result["abilityReactions"] = passive.reactions
+	if not passive.sources.is_empty():
+		result["abilitySources"] = passive.sources
+	return result
 
 
 static func battle_snapshot(raw: Variant, items: Dictionary = {}) -> Dictionary:
@@ -260,7 +287,7 @@ static func project_combat_member(source: Dictionary, member: Dictionary, derive
 	unit["maxMp"] = int(derived.get("maxMp", 0))
 	unit["equipment"] = EmberEquipment.normalize(member.get("equipment", {}))
 	var time_modifiers: Array = unit.get("timeModifiers", []).filter(func(row: Dictionary) -> bool:
-		return row.get("sourceKind", "") != "equipment")
+		return row.get("sourceKind", "") not in ["equipment", "ability"])
 	time_modifiers.append_array(derived.get("timeModifiers", []))
 	if not time_modifiers.is_empty():
 		unit["timeModifiers"] = time_modifiers
@@ -276,6 +303,19 @@ static func project_combat_member(source: Dictionary, member: Dictionary, derive
 	status_resistances.merge(derived.get("statusResistances", {}), true)
 	unit["statusResistances"] = status_resistances
 	unit["arenaAtk"] = int(derived.get("arenaAtk", EmberEquipment.UNARMED_ATK))
+	var abilities: Dictionary = member.get("abilities", {})
+	if abilities.get("enabled", false):
+		var hero := str(unit.get("templateId", unit.get("id", "")))
+		unit["actions"] = Abilities.combat_actions(unit.get("actions", []), abilities, hero, ability_roster(hero))
+		unit["abilityLoadout"] = abilities.get("ready_passive", []).duplicate()
+	var sources: Dictionary = derived.get("abilityReactions", {})
+	if not sources.is_empty():
+		unit["abilityReactions"] = sources.duplicate(true)
+		var charges: Dictionary = unit.get("reactionState", {}).duplicate(true)
+		for id in sources:
+			if not charges.has(id):
+				charges[id] = {"remaining": int(sources[id].capacity), "sourceId": str(sources[id].abilityId)}
+		unit["reactionState"] = charges
 	return unit
 
 
@@ -412,6 +452,9 @@ static func combat_progression_preview(
 			"mp": int(unit.get("mp", 0)),
 			"equipment": EmberEquipment.normalize(unit.get("equipment", {})),
 		}
+		if unit.has("abilityLoadout"):
+			var ready: Array = unit.abilityLoadout
+			party_data[hero_id]["abilities"] = {"enabled": true, "known_passive": ready, "ready_passive": ready}
 		fallen_heroes[hero_id] = int(unit.get("hp", 0)) <= 0
 	var progression := grant_equal_xp(party_data, xp_gain, items, combat_hero_ids(combat_state))
 	# A preview describes participants only; normalization must not invent rows

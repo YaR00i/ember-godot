@@ -1321,7 +1321,8 @@ static func defense_intent(state: Dictionary, action: Dictionary, target: Dictio
 			lines.append("Перехват · " + reason)
 		for row in ReactionRules.sources(recipient, "counter"):
 			var reason := _counter_block(state, recipient, actor, row)
-			lines.append("Возможен ответ при попадании и выживании" if reason.is_empty() else "Ответ · " + reason)
+			var title := str(row.get("sourceName", "Ответ"))
+			lines.append(title + " · сработает при попадании и выживании" if reason.is_empty() else title + " · " + reason)
 	for row in ReactionRules.sources(recipient, "barrier"):
 		if int(action.get("power", 0)) > 0:
 			lines.append("%s · %d HP%s" % [status_name(str(row.statusId)), int(row.remaining),
@@ -1380,7 +1381,9 @@ static func _append_counter(state: Dictionary, parent: Dictionary) -> void:
 		counter["mpAfter"] = int(defender.mp) - int(counter.mpCost)
 		counter["outOfTurn"] = true
 		ReactionRules.spend(counter, row, striker.id, 1, int(counter.mpCost), "confirmed_contact", ReactionRules.cause(state, parent))
-		ReactionRules.add_feedback(counter, "%s отвечает · −1 заряд%s · без нового хода" % [defender.name,
+		var title := str(row.get("sourceName", ""))
+		ReactionRules.add_feedback(counter, "%s отвечает%s · −1 заряд%s · без нового хода" % [defender.name,
+			" · " + title if not title.is_empty() else "",
 			" · −%d MP" % counter.mpCost if counter.mpCost > 0 else ""])
 		counter["summary"] = describe_preview(before, counter)
 		parent["counter"] = counter

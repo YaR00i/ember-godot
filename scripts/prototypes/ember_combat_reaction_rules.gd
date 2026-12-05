@@ -9,14 +9,21 @@ const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
 static func sources(unit: Dictionary, kind: String = "") -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	for id: String in unit.get("reactionState", {}):
-		if not Status.has(unit, id):
-			continue
-		var rules: Dictionary = Status.definition(id).get("reaction", {})
+		var rules := _rules(unit, id)
 		if rules.is_empty() or (not kind.is_empty() and rules.kind != kind):
 			continue
 		rows.append(unit.reactionState[id].merged(rules).merged({"statusId": id, "ownerId": unit.id}))
+	if rows.any(func(row: Dictionary) -> bool: return row.kind == "counter" and not row.has("abilityId")):
+		rows = rows.filter(func(row: Dictionary) -> bool: return row.kind != "counter" or not row.has("abilityId"))
 	rows.sort_custom(_has_priority)
 	return rows
+
+
+static func _rules(unit: Dictionary, id: String) -> Dictionary:
+	var ability: Dictionary = unit.get("abilityReactions", {}).get(id, {})
+	if not ability.is_empty():
+		return ability
+	return Status.definition(id).get("reaction", {}) if Status.has(unit, id) else {}
 
 
 static func cover_sources(state: Dictionary, target: Dictionary) -> Array[Dictionary]:
@@ -101,7 +108,7 @@ static func spend(packet: Dictionary, source: Dictionary, target_id: String, amo
 	var changes: Dictionary = packet.get("reactionStateChanges", {})
 	var slots: Dictionary = changes.get(owner, {})
 	var remaining := int(source.remaining) - amount
-	if remaining == 0 and not source.refreshOnTurn:
+	if remaining == 0 and not source.refreshOnTurn and not source.has("abilityId"):
 		Status.remove_status(packet, owner, status, true)
 	else:
 		slots[status] = {"remaining": remaining, "sourceId": source.get("sourceId", ""),
@@ -113,6 +120,8 @@ static func spend(packet: Dictionary, source: Dictionary, target_id: String, amo
 	var entry := {"phase": phase, "kind": source.kind, "ownerId": owner, "sourceId": source.get("sourceId", owner),
 		"sourceActionId": source.get("sourceActionId", ""), "statusId": status, "targetId": target_id,
 		"amount": amount, "mp": mp, "remaining": remaining, "cause": event}
+	if source.has("abilityId"):
+		entry["abilityId"] = source.abilityId
 	if phase == "absorb":
 		events.append(entry)
 	else:
@@ -124,12 +133,11 @@ static func apply_state(unit: Dictionary, resolved: Dictionary, reset_on_turn :=
 	var slots: Dictionary = unit.get("reactionState", {}).duplicate()
 	slots.merge(resolved.get("reactionStateChanges", {}).get(str(unit.id), {}), true)
 	for id: String in slots.keys():
-		if not Status.has(unit, id):
+		var rules := _rules(unit, id)
+		if rules.is_empty():
 			slots.erase(id)
-		elif reset_on_turn:
-			var rules: Dictionary = Status.definition(id).get("reaction", {})
-			if rules.get("refreshOnTurn", false):
-				slots[id] = slots[id].merged({"remaining": int(rules.capacity)}, true)
+		elif reset_on_turn and rules.get("refreshOnTurn", false):
+			slots[id] = slots[id].merged({"remaining": int(rules.capacity)}, true)
 	if slots.is_empty():
 		unit.erase("reactionState")
 	else:

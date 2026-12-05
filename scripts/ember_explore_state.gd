@@ -6,6 +6,8 @@ extends Node
 
 const QuestCatalog = preload("res://scripts/ember_quest_catalog.gd")
 const PartyState = preload("res://scripts/ember_party_state.gd")
+const Abilities := preload("res://scripts/ember_ability_rules.gd")
+const AbilityConditions := preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
 const GameStart = preload("res://scripts/ember_game_start_resource.gd")
 const WorldItems = preload("res://scripts/ember_world_items.gd")
 
@@ -699,6 +701,101 @@ func party_member_view(hero_id: String) -> Dictionary:
 	return PartyState._member_view_from_normalized(party, hero_id, _items())
 
 
+func ability_learning_reason(hero_id: String, kind: String, id: String) -> String:
+	if combat_party_locked:
+		return "Набор закрыт до конца боя."
+	if hero_id not in active_hero_ids:
+		return "Герой не участвует в отряде."
+	var member: Dictionary = party.get(hero_id, {})
+	var roster := PartyState.ability_roster(hero_id)
+	var loadout := Abilities.enabled_loadout(member.get("abilities", {}), hero_id, roster, false)
+	return Abilities.valid_knowledge(loadout, hero_id, roster, kind, id)
+
+
+func learn_ability(hero_id: String, kind: String, id: String, autosave := true) -> Dictionary:
+	var reason := ability_learning_reason(hero_id, kind, id)
+	if not reason.is_empty():
+		return {"ok": false, "reason": reason}
+	var member: Dictionary = party[hero_id]
+	var existing: Dictionary = member.get("abilities", {})
+	var loadout := Abilities.enabled_loadout(existing, hero_id, PartyState.ability_roster(hero_id), existing.get("enabled", false))
+	loadout["known_" + kind].append(id)
+	member["abilities"] = loadout
+	if autosave:
+		_publish_ability_change()
+	return {"ok": true, "learned": id, "kind": kind}
+
+
+func ability_prepare_reason(hero_id: String, kind: String, id: String) -> String:
+	if combat_party_locked:
+		return "Набор закрыт до конца боя."
+	var member: Dictionary = party.get(hero_id, {})
+	if hero_id not in active_hero_ids or member.is_empty():
+		return "Герой не участвует в отряде."
+	var reason := Abilities.readiness(member.get("abilities", {}), hero_id, PartyState.ability_roster(hero_id), kind, id)
+	if reason.is_empty() and kind == "active":
+		reason = ability_actor_reason(hero_id, id, true)
+	return reason
+
+
+func ability_actor_reason(hero_id: String, id: String, gear_only := false) -> String:
+	var definition := Abilities.Actions.definition(id)
+	var rules: Dictionary = definition.get("applicationConditions", {})
+	if gear_only:
+		rules = {AbilityConditions.EQUIPMENT_FIELD: rules.get(AbilityConditions.EQUIPMENT_FIELD, [])}
+	var actor := PartyState._member_view_from_normalized(party, hero_id, _items())
+	actor["name"] = actor.get("nameRu", hero_id)
+	return AbilityConditions.unit_reason(actor, rules, "actor")
+
+
+func set_ability_prepared(hero_id: String, kind: String, id: String, prepared: bool) -> Dictionary:
+	if combat_party_locked or hero_id not in active_hero_ids or kind not in ["active", "passive"]:
+		return {"ok": false, "reason": "Сейчас набор недоступен."}
+	var member: Dictionary = party.get(hero_id, {})
+	var loadout: Dictionary = member.get("abilities", {})
+	var ids: Array = loadout.get("ready_" + kind, [])
+	var reason := ability_prepare_reason(hero_id, kind, id) if prepared else ""
+	if not reason.is_empty():
+		return {"ok": false, "reason": reason}
+	if not prepared and (not loadout.get("enabled", false) or id not in ids):
+		return {"ok": false, "reason": "Способность не подготовлена."}
+	if prepared:
+		ids.append(id)
+	else:
+		ids.erase(id)
+	loadout["ready_" + kind] = ids
+	_publish_ability_change()
+	return {"ok": true}
+
+
+func set_training_trial(enabled: bool, unlock_library := false) -> bool:
+	if combat_party_locked or persistence_enabled or not EmberMapTransition.test_mode(self):
+		return false
+	_sync_party_from_compatibility()
+	for hero: String in PartyState.HERO_IDS:
+		var member: Dictionary = party[hero]
+		var roster := PartyState.ability_roster(hero)
+		var existing: Dictionary = member.get("abilities", {})
+		if not enabled and existing.is_empty():
+			continue
+		var loadout := Abilities.enabled_loadout(existing, hero, roster, enabled)
+		if unlock_library:
+			for id in Abilities.passive_ids(hero):
+				if id not in loadout.known_passive:
+					loadout.known_passive.append(id)
+			for id in Abilities.Library.additional_active:
+				if Abilities.allowed("active", id, hero, roster) and id not in loadout.known_active:
+					loadout.known_active.append(id)
+		member["abilities"] = loadout
+	_publish_ability_change()
+	return true
+
+
+func _publish_ability_change() -> void:
+	progress_changed.emit()
+	save_autosave()
+
+
 func equip_item(item_id: String, slot := "") -> Dictionary:
 	return equip_item_for_member(PartyState.LEADER_ID, item_id, slot)
 
@@ -758,6 +855,26 @@ func use_item_on_member(hero_id: String, item_id: String, autosave := true) -> D
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
 	var member: Dictionary = party.get(hero_id, {})
 	var item := (_items().get(item_id.strip_edges(), {}) as Dictionary)
+	var lesson: Dictionary = item.get("teachesAbility", {})
+	if not lesson.is_empty():
+		var kind := str(lesson.get("kind", ""))
+		var id := str(lesson.get("id", ""))
+		var reason := ability_learning_reason(hero_id, kind, id)
+		if not reason.is_empty():
+			return {"ok": false, "reason": "cannot_use", "message": reason}
+		var consumption := EmberEquipment.use_item(inventory, member.get("equipment", {}), item_id.strip_edges(), _items())
+		if not consumption.ok:
+			return consumption
+		var learned := learn_ability(hero_id, kind, id, false)
+		if not learned.ok:
+			return {"ok": false, "reason": "cannot_use", "message": learned.reason}
+		inventory = consumption.inventory
+		economy_changed.emit()
+		if autosave:
+			_publish_ability_change()
+		else:
+			progress_changed.emit()
+		return learned
 	if int(item.get("reviveHp", 0)) > 0 and int(member.get("hp", 0)) > 0:
 		return {"ok": false, "reason": "target_alive", "inventory": inventory.duplicate(true)}
 	var result := EmberEquipment.use_item(

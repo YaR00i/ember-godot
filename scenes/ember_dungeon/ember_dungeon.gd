@@ -76,6 +76,9 @@ var _restart_confirmation: ConfirmationDialog
 const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 var _test_hud_variant := -1
 var _test_control_skills := false
+var _control_trial_toggle: CheckButton
+var _training_toggle: CheckButton
+var _training_library: Button
 
 const CONTROL_TRIAL_ACTIONS := {"mira": ["trial_lullaby"], "orik": ["trial_stagger"],
 	"sena": ["trial_paralyze", "trial_confuse"], "protagonist": ["trial_frenzy"]}
@@ -482,15 +485,20 @@ func _install_rooms() -> void:
 
 	var storage: Dictionary = rooms[Layout.STORAGE_SLOT]
 	var side_recipe := _room_types[Layout.STORAGE_SLOT]
+	var storage_reward: Array[String] = []
+	if side_recipe != null:
+		storage_reward = side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT).duplicate()
+	if _test_tools_available():
+		storage_reward.append("cold_current_manual")
 	if side_recipe != null and side_recipe.pressure_cache:
-		var cache := PressureCache.build(map_id, side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT))
+		var cache := PressureCache.build(map_id, storage_reward)
 		# Leave the plate and its approach inside the uncut center of the room.
 		var cache_cell: Vector2i = storage.center + Vector2i(storage.cache.x, -storage.cache_facing)
 		cache.position = _point(cache_cell)
 		cache.rotation.y = 0.0 if storage.cache_facing > 0 else PI
 		props.add_child(cache)
 	elif side_recipe != null:
-		var chest := PressureCache.make_chest(map_id, side_recipe.reward_for_seed(run_seed, Layout.STORAGE_SLOT))
+		var chest := PressureCache.make_chest(map_id, storage_reward)
 		chest.position = _point(storage.center + storage.cache)
 		regions.add_child(chest)
 	for index in range(rooms.size()):
@@ -734,6 +742,7 @@ func _install_controls() -> void:
 		_add_tempo_kit("mira", "time_healer_charm", "Быстрая Мира · Подвеска лекаря")
 		_add_tempo_kit("orik", "time_defender_charm", "Медленный Орик · Печать выдержки")
 		var controls := CheckButton.new()
+		_control_trial_toggle = controls
 		controls.name = "DungeonControlSkills"
 		controls.text = "Проверочные техники контроля"
 		controls.tooltip_text = "Открывает проверочные техники в следующих встречах этого запуска."
@@ -742,8 +751,18 @@ func _install_controls() -> void:
 			if _can_checkpoint(): _test_control_skills = on
 			else: controls.set_pressed_no_signal(_test_control_skills))
 		_run_controls.add_child(controls)
+		_training_toggle = CheckButton.new()
+		_training_toggle.name = "DungeonTrainingTrial"
+		_training_toggle.text = "Подготовка способностей"
+		_training_toggle.tooltip_text = "Включает пять слотов техник и отдельное мастерство. Учебная книга лежит в припасах."
+		_training_toggle.toggled.connect(_set_training_trial)
+		_run_controls.add_child(_training_toggle)
+		_training_library = _add_button(_run_controls, "Открыть проверочные знания", _open_training_library)
+		_training_library.name = "DungeonTrainingLibrary"
 		_progress().progress_changed.connect(_refresh_tempo_kits)
+		_progress().progress_changed.connect(_refresh_training_controls)
 		_refresh_tempo_kits()
+		_refresh_training_controls()
 	_run_controls.visible = not is_instance_valid(_journey)
 	_restart_confirmation = ConfirmationDialog.new()
 	_restart_confirmation.name = "DungeonRestartConfirmation"
@@ -777,12 +796,13 @@ func _mount_test_hud_setting(parent: VBoxContainer) -> void:
 	parent.add_child(hud)
 
 
-func _add_button(parent: Control, label: String, action: Callable) -> void:
+func _add_button(parent: Control, label: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(action)
 	parent.add_child(button)
+	return button
 
 
 func _add_tempo_kit(hero_id: String, item_id: String, label: String) -> void:
@@ -805,6 +825,30 @@ func _refresh_tempo_kits() -> void:
 		var row: Dictionary = _tempo_kit_buttons[id]
 		row.button.disabled = id not in progress.active_hero_ids or progress.combat_party_locked
 		row.button.set_pressed_no_signal(row.item in progress.party_member_view(id).get("equipment", {}).values())
+
+
+func _refresh_training_controls() -> void:
+	var progress := _progress()
+	if not is_instance_valid(_training_toggle) or not is_instance_valid(progress):
+		return
+	var member: Dictionary = progress.party.get(EmberPartyState.LEADER_ID, {})
+	var enabled: bool = member.get("abilities", {}).get("enabled", false)
+	_training_toggle.set_pressed_no_signal(enabled)
+	_training_library.disabled = not enabled or progress.combat_party_locked
+	_control_trial_toggle.disabled = enabled
+	_control_trial_toggle.set_pressed_no_signal(not enabled and _test_control_skills)
+	_control_trial_toggle.tooltip_text = "Техники выбираются в разделе «Техники»." if enabled else "Открывает проверочные техники в следующих встречах этого запуска."
+
+
+func _set_training_trial(enabled: bool) -> void:
+	if not _can_checkpoint() or not _progress().set_training_trial(enabled):
+		_refresh_training_controls()
+
+
+func _open_training_library() -> void:
+	if _can_checkpoint() and _training_toggle.button_pressed and _progress().set_training_trial(true, true):
+		if is_instance_valid(_storybook_hud):
+			_storybook_hud.notice("Проверочные знания доступны в разделе «Техники».")
 
 
 func _set_tempo_kit(hero_id: String, item_id: String, equipped: bool) -> void:

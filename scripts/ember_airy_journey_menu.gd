@@ -4,10 +4,13 @@ extends Control
 
 const Art := preload("res://scripts/ember_storybook_ui.gd")
 const Actions := preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
+const AbilityMenu := preload("res://scripts/ember_ability_menu.gd")
+const AbilityIcon := preload("res://assets/ui/compass/command_icons/skills.svg")
 const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
-const TABS := [&"party", &"hero", &"bag", &"equipment"]
+const TABS := [&"party", &"hero", &"bag", &"equipment", &"abilities"]
 const TITLES := {
 	&"party": "Отряд", &"hero": "Персонаж", &"bag": "Сумка", &"equipment": "Экипировка",
+	&"abilities": "Техники",
 	&"system": "Пауза", &"save": "Сохранить игру", &"load": "Загрузить игру",
 	&"settings": "Настройки", &"controls": "Управление", &"help": "Справка",
 	&"tools": "Карты и инструменты проверки", &"journal": "Журнал заданий",
@@ -68,6 +71,7 @@ var _hero_art: TextureRect
 var _hero_resources: HBoxContainer
 var _hero_stats: Array[Label] = []
 var _hero_notes: Label
+var _ability_page: AbilityMenu
 
 var _category: OptionButton
 var _sort: OptionButton
@@ -296,7 +300,7 @@ func _show_page(page: StringName, push := true, focus := true) -> void:
 	_tab_row.visible = page in TABS or page == &"journal"
 	for id in _tabs:
 		_tabs[id].set_pressed_no_signal(id == page)
-	_hero_picker.visible = page in [&"hero", &"equipment"]
+	_hero_picker.visible = page in [&"hero", &"equipment", &"abilities"]
 	if page == &"tools":
 		pause_owner.refresh_journey_tools()
 	if page == &"journal":
@@ -352,6 +356,8 @@ func _refresh_page() -> void:
 			_refresh_bag()
 		&"equipment":
 			_refresh_equipment(member)
+		&"abilities":
+			_ability_page.refresh(member)
 		&"save", &"load":
 			_refresh_saves(current_page)
 		&"system":
@@ -499,7 +505,10 @@ func _build() -> void:
 		var tab := _button(_tab_row, str(TITLES[id]), _show_page.bind(id), &"JourneyTab")
 		tab.name = "JourneyTab_%s" % id
 		tab.toggle_mode = true
-		tab.icon = Art.journey_tab_icon(index)
+		tab.icon = Art.journey_tab_icon(index) if id != &"abilities" else AbilityIcon
+		if id == &"abilities":
+			for state in ["normal", "pressed", "hover", "focus"]:
+				tab.add_theme_color_override("icon_%s_color" % state, Color("a88553"))
 		tab.add_theme_constant_override("icon_max_width", 45)
 		tab.add_theme_font_size_override("font_size", 21)
 		_tabs[id] = tab
@@ -522,6 +531,11 @@ func _build() -> void:
 	_build_hero()
 	_build_bag()
 	_build_equipment()
+	_ability_page = AbilityMenu.new()
+	_ability_page.name = "JourneyAbilities"
+	_ability_page.progress = progress
+	_register_page(&"abilities", _ability_page)
+	_entry_focus[&"abilities"] = _ability_page.entries
 	_build_system()
 	_build_tools()
 	_build_journal()
@@ -1008,6 +1022,7 @@ func _activate_bag_item() -> void:
 func _open_recipients(item: Dictionary) -> void:
 	_recipient.clear()
 	var useful_target := -1
+	var lesson: Dictionary = item.get("teachesAbility", {})
 	for member in _party:
 		var revive := int(item.get("reviveHp", 0))
 		var hp_gain := mini(int(member.maxHp) - int(member.hp), int(item.get("hpRestore", 0)))
@@ -1019,6 +1034,15 @@ func _open_recipients(item: Dictionary) -> void:
 		else:
 			caption += " · " + ("+%d HP, +%d MP" % [hp_gain, mp_gain] if hp_gain > 0 or mp_gain > 0 else "Нет эффекта")
 		var index := _recipient.item_count
+		if not lesson.is_empty():
+			var reason := progress.ability_learning_reason(member.heroId, str(lesson.kind), str(lesson.id))
+			caption = "%s · %s" % [member.nameRu, "Изучить технику" if reason.is_empty() else reason]
+			if useful_target < 0 and reason.is_empty():
+				useful_target = index
+			_recipient.add_item(caption, index)
+			_recipient.set_item_metadata(index, {"hero": member.heroId, "item": item_id})
+			_recipient.set_item_disabled(index, not reason.is_empty())
+			continue
 		if useful_target < 0 and ((not alive if revive > 0 else hp_gain > 0 or mp_gain > 0)):
 			useful_target = index
 		_recipient.add_item(caption, index)
@@ -1039,7 +1063,12 @@ func _use_on_recipient(index: int) -> void:
 	if int(result.get("gainedMp", 0)) > 0:
 		gained.append("+%d MP" % int(result.gainedMp))
 	var message := "Нет эффекта" if gained.is_empty() else " · ".join(gained)
-	_notify(message if result.ok else EmberEquipment.failure_ru(str(result.reason)))
+	if result.has("learned"):
+		var definition := Actions.definition(str(result.learned)) if result.kind == "active" else AbilityMenu.Abilities.passive(str(result.learned))
+		message = "Изучено · " + str(definition.get("name", result.learned))
+	if not result.ok:
+		message = str(result.get("message", EmberEquipment.failure_ru(str(result.reason))))
+	_notify(message)
 	_refresh_page()
 	_bag_list.grab_focus.call_deferred()
 
