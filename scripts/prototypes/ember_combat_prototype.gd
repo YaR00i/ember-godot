@@ -120,7 +120,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 	if command_id == "push_world_item":
 		return {"id": command_id, "name": "Толкнуть", "element": "physical",
 			"target": "unit", "effect": "gust", "power": 0, "mpCost": 0,
-			"range": 1, "force": 1, "delay": 100,
+			"range": 1, "force": 1, "delay": 100, "requiresBodyControl": true,
 			"hint": "Толкнуть соседний ящик на одну свободную клетку от себя."}
 	if command_id in [HELD_THROW_COMMAND, HELD_LOWER_COMMAND, HELD_GUARD_COMMAND]:
 		var carrier_id := current_unit_id(state)
@@ -130,6 +130,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 			HELD_THROW_COMMAND: {
 				"id": HELD_THROW_COMMAND, "name": "Бросить", "element": "physical",
 				"target": "cell", "effect": "held_throw", "mpCost": 0,
+				"requiresBodyControl": true,
 				"delay": 100, "range": _held_throw_range(state, carrier_id),
 				"power": int(_held_lift_action(state, carrier_id).get("power", 0)),
 				"hint": "Бросить удерживаемую цель на выбранную клетку.",
@@ -617,7 +618,7 @@ static func _unit_target_ids(
 			continue
 		if target_team == "self" and target_id != actor_id:
 			continue
-		if target_team == "enemy" and same_team:
+		if target_team == "enemy" and same_team and not _confused_ally_contact(actor, target, action):
 			continue
 		if target_team == "ally" and not same_team:
 			continue
@@ -646,6 +647,12 @@ static func _unit_target_ids(
 			continue
 		result.append(target_id)
 	return result
+
+
+static func _confused_ally_contact(actor: Dictionary, target: Dictionary, action: Dictionary) -> bool:
+	return actor.get("team") == target.get("team") and actor.get("id") != target.get("id") \
+		and not target.has("worldItemId") and StatusRules.forced_control(actor).get("mode", "") == "confused" \
+		and StatusRules.allows_forced_attack("confused", action)
 
 
 static func has_valid_target(state: Dictionary, action_id: String) -> bool:
@@ -794,6 +801,11 @@ static func duo_partner_unavailable_reason(state: Dictionary, action_id: String)
 		return "Партнёр недоступен"
 	if int(partner.get("hp", 0)) <= 0:
 		return "%s выведен из боя" % str(partner.get("name", partner_id))
+	if is_held(state, partner_id) or not held_target_id(state, partner_id).is_empty():
+		return "%s не может участвовать, пока удерживается боец." % str(partner.name)
+	var partner_block := StatusRules.action_block_reason(partner, action)
+	if not partner_block.is_empty():
+		return "%s не может участвовать · %s" % [partner.name, partner_block]
 	var context := duo_partner_context(state, action_id)
 	if not bool(context.get("hasGridDistance", false)):
 		return "Для связки требуется клеточное поле"
@@ -1074,6 +1086,7 @@ static func _apply_area(
 	result["reaction"] = " · ".join(reactions)
 	result["contactEvents"] = contacts
 	result["conductionSources"] = conduction_sources
+	result["directDamageIds"] = direct_hits.keys()
 	_apply_barriers(state, result, action)
 	var breach := action_definition("break_barrier")
 	for barrier: Vector2i in projection.barriers:
@@ -1094,10 +1107,15 @@ static func prepared_action(state: Dictionary) -> Dictionary:
 	var aim := _prepared_aim(state, intent)
 	var result: Dictionary
 	var block := StatusRules.action_block_reason(actor, action)
+	if block.is_empty(): block = duo_partner_unavailable_reason(state, str(action.id))
 	if not block.is_empty():
 		result = _area_result(state, action, actor, aim, {"cells": [], "barriers": []})
-		result.notes.append(block)
-		StatusRules.add_feedback(result, block)
+		result["blockedRelease"] = true
+		result["consumedControl"] = StatusRules.action_loss(actor)
+		if str(result.consumedControl).is_empty():
+			result["consumedControl"] = StatusRules.forced_control(actor).get("status", "")
+		result.notes.append("Выпуск сорван · " + block)
+		StatusRules.add_feedback(result, "Выпуск сорван · " + block)
 	elif _has_authored_area(action):
 		result = _apply_area(state, action, actor, aim, _prepared_projection(state, action, actor.cell, aim))
 		if result.areaCells.is_empty():
@@ -1123,6 +1141,67 @@ static func prepared_action(state: Dictionary) -> Dictionary:
 	result["aimMode"] = "cell" if _prepared_targets_cell(action, intent) else "unit"
 	result["summary"] = describe_preview(state, result)
 	return result
+
+
+## The planner callback may supply a path, but only the resolver may consume
+## an opportunity or choose the deterministic action/target pair.
+static func automatic_command(state: Dictionary, planner: Callable = Callable()) -> Dictionary:
+	var prepared := prepared_action(state)
+	if not prepared.is_empty():
+		return prepared
+	var actor := unit_definition(state, current_unit_id(state))
+	var lost := StatusRules.action_loss(actor)
+	var forced := StatusRules.forced_control(actor)
+	if lost.is_empty() and forced.is_empty():
+		return {}
+	var reply := _ai_idle_preview(state, actor, "", [])
+	if not lost.is_empty():
+		reply["automaticControl"] = "skip"
+		reply["controlStatus"] = lost
+		if state.get("charges", {}).has(str(actor.id)):
+			reply["releaseCharge"] = true
+			reply["blockedRelease"] = true
+			reply["consumedControl"] = lost
+		reply["summary"] = "%s пропускает действие · %s." % [actor.name, status_name(lost)]
+	elif state.get("charges", {}).has(str(actor.id)):
+		reply["automaticControl"] = str(forced.mode)
+		reply["controlStatus"] = str(forced.status)
+		reply["releaseCharge"] = true
+		reply["blockedRelease"] = true
+		reply["consumedControl"] = str(forced.status)
+		reply["summary"] = "%s срывает подготовку · %s." % [actor.name, status_name(str(forced.status))]
+	else:
+		var options: Array[Dictionary] = []
+		var ids: Array = actor.get("actions", []).duplicate()
+		ids.sort()
+		for action_id: String in ids:
+			var action := command_definition(state, action_id)
+			if not StatusRules.allows_forced_attack(forced.mode, action):
+				continue
+			var targets := eligible_target_ids(state, action_id) if planner.is_valid() else valid_target_ids(state, action_id)
+			targets.sort()
+			for id in targets:
+				if unit_definition(state, id).has("worldItemId"):
+					continue
+				var row: Dictionary = planner.call(action_id, id) if planner.is_valid() else {"resolved": preview(state, action_id, id), "willExecute": true}
+				var packet: Dictionary = row.get("resolved", {})
+				if row.get("willExecute", false) and packet.get("ok", false) and packet.get("actionId") == action_id:
+					options.append({"packet": packet, "cost": float(row.get("movementCost", 0.0))})
+		if not options.is_empty():
+			var index := 0
+			if forced.mode == "confused":
+				index = (DamageRules.locked_roll(state, actor, {"id": "forced_control"}, actor, INVALID_CELL, "confusion") - 1) % options.size()
+			else:
+				for candidate in range(1, options.size()):
+					if float(options[candidate].cost) < float(options[index].cost): index = candidate
+			reply = options[index].packet
+		else:
+			reply["summary"] = "%s выжидает · допустимой атаки нет." % actor.name
+		reply["automaticControl"] = str(forced.mode)
+		reply["controlStatus"] = str(forced.status)
+		reply["summary"] = status_name(str(forced.status)) + " · " + str(reply.summary)
+	StatusRules.add_feedback(reply, str(reply.summary))
+	return reply
 
 
 static func _prepared_targets_cell(action: Dictionary, intent: Dictionary) -> bool:
@@ -1278,7 +1357,7 @@ static func _reaction_actor_view(state: Dictionary, unit: Dictionary, action_id:
 
 static func _append_counter(state: Dictionary, parent: Dictionary) -> void:
 	var target := unit_definition(state, str(parent.targetId))
-	if ReactionRules.sources(target, "counter").is_empty():
+	if ReactionRules.sources(target, "counter").is_empty() or not StatusRules.reaction_block_reason(target).is_empty():
 		return
 	var before := response_state(state, parent)
 	var defender := unit_definition(before, str(parent.targetId))
@@ -1369,7 +1448,7 @@ static func _contact_application(
 	var contact_cell: Vector2i = target_cell if target_cell != INVALID_CELL else target.get("cell", INVALID_CELL)
 	var surface := EffectRules.surface_reaction(state, action, contact_cell, not target.is_empty() or action.get("target") == "cell")
 	var hostile: bool = not terrain_item and not target.is_empty() and not target.has("worldItemId") \
-		and str(actor.get("team", "")) != str(target.get("team", ""))
+		and (actor.get("team") != target.get("team") or _confused_ally_contact(actor, target, action))
 	result["hostile"] = hostile
 	result["hitChance"] = 100
 	result["hitRoll"] = 0
@@ -1521,6 +1600,8 @@ static func _contact_application(
 		_strip_held_effects(state, result)
 	_finalize_action_damage(state, result, actor, action)
 	_filter_world_item_effects(state,result)
+	if hostile and result.get("hit", false) and not target_id.is_empty() and target_id not in result.get("conductedDamage", {}):
+		result["directDamageIds"] = [target_id]
 	_apply_guard_preview(state, result, action, area_contact)
 	return result
 
@@ -1559,10 +1640,10 @@ static func _apply_elemental_contact(
 		if mask & EffectRules.Impact.SOAK:
 			_set_hostile_status(result, target, "wet", 2)
 		if (mask & EffectRules.Impact.CHILL) and wet:
-			_set_hostile_status(result, target, "frozen", 1)
-			_remove_status(result, target_id, "wet")
-			if effect == "chill": _set_damage(result, target_id, power + 1)
-			result["reaction"] = "Заморозка"
+			if _set_hostile_status(result, target, "frozen", 1):
+				_remove_status(result, target_id, "wet")
+				if effect == "chill": _set_damage(result, target_id, power + 1)
+				result["reaction"] = "Заморозка"
 		elif (mask & EffectRules.Impact.HEAT) and _has_status(target, "frozen"):
 			_remove_status(result, target_id, "frozen")
 			result["reaction"] = "Оттепель"
@@ -1606,10 +1687,12 @@ static func _apply_unit_effects(unit: Dictionary, resolved: Dictionary) -> void:
 		unit.hp = maxi(0, int(unit.get("hp", 0)) - int(resolved.damage[id]))
 	if unit.has("worldItemId"):return
 	if resolved.get("removeStatuses", {}).has(id) or resolved.get("setStatuses", {}).has(id):
+		var had_control := StatusRules.has_hard_control(unit)
 		var statuses: Dictionary = unit.get("statuses", {}).duplicate()
 		for status in resolved.get("removeStatuses", {}).get(id, []): statuses.erase(str(status))
 		for status in resolved.get("setStatuses", {}).get(id, {}): statuses[str(status)] = ((resolved.setStatuses[id][status] as Array).duplicate() as Variant) if resolved.setStatuses[id][status] is Array else int(resolved.setStatuses[id][status])
 		unit.statuses = statuses
+		StatusRules.remember_control_exit(unit, had_control)
 	if unit.has("reactionState") or resolved.get("reactionStateChanges", {}).has(id):
 		ReactionRules.apply_state(unit, resolved)
 	if resolved.get("restoreHp", {}).has(id): unit.hp = clampi(int(resolved.restoreHp[id]), 0, int(unit.get("maxHp", 1)))
@@ -1649,7 +1732,7 @@ static func response_state(state: Dictionary, parent: Dictionary) -> Dictionary:
 static func turn_end_preview(state: Dictionary, resolved: Dictionary) -> Dictionary:
 	# Internal exact projection; do not expose it through the player intent UI,
 	# which deliberately hides the action's hit/crit/damage before commit.
-	if not resolved.get("ok", false): return {}
+	if not resolved.get("ok", false) or resolved.get("blockedRelease", false): return {}
 	var actor := unit_definition(state, str(resolved.get("actorId", "")))
 	if actor.is_empty(): return {}
 	var ids: Array = actor.get("statuses", {}).keys()
@@ -1706,11 +1789,17 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 	if resolved.has("actionConditionsHash") and int(resolved.actionConditionsHash) != hash(condition_action.get("applicationConditions", {})): return state.duplicate(true)
 	if resolved.has("effectConditionsHash") and int(resolved.effectConditionsHash) != EffectRules.conditions_hash(condition_action): return state.duplicate(true)
 	var releases_area := bool(resolved.get("releaseAuthored", false))
+	var auto := str(resolved.get("automaticControl", ""))
+	var source := unit_definition(state, current_unit_id(state))
+	var control := "skip" if not StatusRules.action_loss(source).is_empty() else str(StatusRules.forced_control(source).get("mode", ""))
+	if resolved.get("actorId") != source.get("id") or (not releases_area and control != auto):
+		return state.duplicate(true)
 	if releases_area:
 		var intent: Dictionary = state.get("charges", {}).get(resolved.get("actorId", ""), {})
 		if resolved.actorId != current_unit_id(state) or intent.get("preparedAction", "") != resolved.actionId:
 			return state.duplicate(true)
-	elif not action_condition_reason(state, str(resolved.get("actionId", "")), str(resolved.get("targetId", ""))).is_empty():
+	elif (auto.is_empty() or not str(resolved.get("actionId", "")).is_empty()) \
+			and not action_condition_reason(state, str(resolved.get("actionId", "")), str(resolved.get("targetId", ""))).is_empty():
 		return state.duplicate(true)
 	var partner_id := str(resolved.get("partnerId", ""))
 	if not partner_id.is_empty():
@@ -1816,14 +1905,25 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		if resolved.has("chargeDelay"):
 			var charge_timing := TimeRules.action(action.merged({"delay": resolved.chargeDelay}, true), source_actor)
 			actor.nextAt = float(source_actor.nextAt) + float(charge_timing.recovery)
-		if not releases_area:
+		var had_control := StatusRules.has_hard_control(actor)
+		var blocked_release := bool(resolved.get("blockedRelease", false))
+		if not releases_area and not blocked_release:
 			var ending := _turn_ending(actor, _on_burning_surface(result, actor.get("cell", INVALID_CELL)),
 				StatusRules.fresh_control_statuses(resolved, actor_id))
 			ending_copy = _turn_end_copy(actor, ending)
 			actor["hp"] = ending.hp
 			actor["statuses"] = ending.statuses
 			if actor.has("reactionState"):
-				ReactionRules.apply_state(actor, {}, true)
+				ReactionRules.apply_state(actor, {}, auto != "skip")
+		elif blocked_release:
+			var consumed_id := str(resolved.get("consumedControl", ""))
+			if StatusRules.has(actor, consumed_id):
+				var left := StatusRules.remaining(actor.statuses[consumed_id]) - 1
+				if left == 0: actor.statuses.erase(consumed_id)
+				else: actor.statuses[consumed_id] = left
+		StatusRules.remember_control_exit(actor, had_control)
+		if auto.is_empty() and not blocked_release and source_actor.get("controlRelief", false):
+			actor.erase("controlRelief")
 		units[actor_id] = actor
 		# Effects are applied once. Reprice the remaining wait of other units
 		# before adding any new partner action to the same schedule.
@@ -1932,11 +2032,11 @@ static func enemy_command(
 ) -> Dictionary:
 	var actor_id := current_unit_id(state)
 	var actor := unit_definition(state, actor_id)
+	var automatic := automatic_command(state)
+	if not automatic.is_empty():
+		return automatic
 	if str(actor.get("team", "")) != "enemy":
 		return _invalid_preview("Сейчас ход не врага.")
-	var prepared := prepared_action(state)
-	if not prepared.is_empty():
-		return prepared
 	var profile_id := str(actor.get("aiProfileId", "")).strip_edges()
 	var profile := AiProfileCatalog.definition(profile_id)
 	if profile.is_empty():
@@ -2407,6 +2507,16 @@ static func _ai_passage_preview(state: Dictionary, actor: Dictionary, choose_pas
 		return {}
 	var origin: Vector2i = actor.cell
 	var pending: Dictionary = state.get("charges", {}).get(actor.id, {})
+	var blocked := StatusRules.action_block_reason(actor, action_definition("shift_passage"))
+	if not blocked.is_empty():
+		if not pending.has("openCell"):
+			return {}
+		var release := _ai_idle_preview(state, actor, "", [])
+		release["releaseCharge"] = true
+		release["blockedRelease"] = true
+		release["summary"] = "%s: подготовка сорвана · %s" % [rule.name, blocked]
+		StatusRules.add_feedback(release, str(release.summary))
+		return release
 	if pending.is_empty():
 		for intent: Dictionary in state.get("charges", {}).values():
 			if intent.has("openCell"):
@@ -2490,6 +2600,16 @@ static func _ai_charge_preview(state: Dictionary, actor: Dictionary, profile: Di
 	var pending: Dictionary = state.get("charges", {}).get(actor_id, {})
 	var result := _ai_idle_preview(state, actor, "", [])
 	var action_name := str(action.name)
+	var block := StatusRules.action_block_reason(actor, action)
+	if block.is_empty(): block = StatusRules.movement_block_reason(actor)
+	if not block.is_empty():
+		if pending.is_empty(): return {}
+		result["releaseCharge"] = true
+		result["blockedRelease"] = true
+		result["chargeDelay"] = int(action.delay)
+		result["summary"] = "Выпуск сорван · " + block
+		StatusRules.add_feedback(result, str(result.summary))
+		return result
 	if not pending.is_empty():
 		result["releaseCharge"] = true
 		result["chargeTargetCell"] = pending.cells[-1]
@@ -2510,6 +2630,7 @@ static func _ai_charge_preview(state: Dictionary, actor: Dictionary, profile: Di
 					impact_actor.cell = path[-1]
 					_apply_authored_effects(state, result, impact_actor, target, action, target.cell)
 					_finalize_action_damage(state, result, actor, action)
+					result["directDamageIds"] = [target_id]
 					_apply_guard_preview(state, result, action)
 				result["targetId"] = target_id
 				result["summary"] = "%s · %s: %s" % [action_name, target.name, "−%d HP" % result.damage.get(target_id, 0) if hit else "промах"]
@@ -2573,7 +2694,7 @@ static func _charge_target(state: Dictionary, actor: Dictionary, reach: int, pro
 static func _charge_interrupted(state: Dictionary, actor: Dictionary, origin: Vector2i) -> bool:
 	return int(actor.get("hp", 0)) <= 0 or actor.get("cell", INVALID_CELL) != origin \
 		or is_held(state, str(actor.id)) or not held_target_id(state, str(actor.id)).is_empty() \
-		or _has_status(actor, "frozen")
+		or not StatusRules.preparation_interrupt(actor).is_empty()
 
 
 static func _update_charges(state: Dictionary, consumed: String) -> void:
@@ -2587,7 +2708,8 @@ static func _update_charges(state: Dictionary, consumed: String) -> void:
 		var aim := _prepared_aim(state, intent) if authored else INVALID_CELL
 		var area := authored and _has_authored_area(action)
 		if _charge_interrupted(state, actor, intent.origin) or (area and aim == INVALID_CELL):
-			state.log.append("%s: подготовка сорвана." % intent.name)
+			var control := StatusRules.preparation_interrupt(actor)
+			state.log.append("%s: подготовка сорвана%s." % [intent.name, " · " + status_name(control) if not control.is_empty() else ""])
 			charges.erase(id)
 		elif authored:
 			if area:
@@ -3137,6 +3259,7 @@ static func _ai_effect_intent_score(state: Dictionary, actor: Dictionary, target
 				var changes_unit: bool = not rules.get("statModifiers", {}).is_empty() or not rules.get("timeModifiers", []).is_empty() \
 					or rules.get("blocksCasting", false) or rules.get("blocksVoluntaryMovement", false) \
 					or rules.get("blocksBodyControl", false) or int(rules.get("turnEndHpChange", 0)) != 0 \
+					or rules.get("blocksActions", false) or not str(rules.get("forcedBehavior", "")).is_empty() \
 					or not rules.get("reaction", {}).is_empty()
 				var active := StatusRules.remaining(target.get("statuses", {}).get(status, 0))
 				var resilience := int(observed_resistances(state, team, id, "status").get(status, 0))
@@ -3862,7 +3985,8 @@ static func _apply_barriers(state: Dictionary, resolved: Dictionary, action: Dic
 		var eligible := int(damage[id]) - unabsorbable
 		if eligible > 0 and not ReactionRules.sources(unit, "barrier").is_empty():
 			damage[id] = unabsorbable + ReactionRules.absorb(state, resolved, unit, action, eligible)
-		StatusRules.remove_after_damage(resolved, unit, int(damage[id]))
+		var direct := maxi(0, int(damage[id]) - unabsorbable) if id in resolved.get("directDamageIds", []) else 0
+		StatusRules.remove_after_damage(resolved, unit, int(damage[id]), direct)
 
 
 ## Geometric intent only: never read resolved damage, hit, crit or cell deltas.

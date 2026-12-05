@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "kindle"
+berserk_attack = true
 attack_channel = 1
 display_name = "Уголёк"
 hint = "Создаёт Burning; лёд разбивает паровым импульсом."

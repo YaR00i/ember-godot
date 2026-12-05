@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "berserk_lock"
+display_name = "Берсерк"
+description = "Одно принудительное агрессивное действие. Физический урон повышен на 25%."
+kind = 1
+default_duration = 1
+forced_behavior = 1
+exclusive_group = "forced_behavior"
+blocks_reactions = true
+physical_outgoing_percent = 125
+ui_color = Color(0.96, 0.48, 0.35, 1)

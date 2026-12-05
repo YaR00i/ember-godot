@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "orik_intercept"
+requires_body_control = true
 display_name = "Перехват"
 hint = "Одна одиночная атака по союзнику может перейти на защитника за 1 MP."
 requirements_text = "Другой союзник. При атаке защитник в двух клетках от союзника и доступен атакующему."

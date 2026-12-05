@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "break_barrier"
+requires_body_control = true
 attack_channel = 3
 display_name = "Сломать преграду"
 hint = "Разбивает разрушаемый заслон и освобождает клетку."

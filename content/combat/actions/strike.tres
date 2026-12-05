@@ -5,6 +5,8 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "strike"
+berserk_attack = true
+confusion_attack = true
 requires_body_control = true
 attack_channel = 1
 damage_kind = 1

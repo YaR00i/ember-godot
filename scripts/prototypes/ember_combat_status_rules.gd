@@ -65,13 +65,14 @@ static func set_status(
 	duration: int,
 	current: Dictionary = {},
 	source: Dictionary = {},
-) -> void:
+	protected := false,
+) -> bool:
 	var authored := StatusCatalog.resource(status_id)
 	var errors: Array = authored.call("validation_errors") if authored != null else ["Статус отсутствует в каталоге."]
 	if not errors.is_empty():
 		resolved["ok"] = false
 		resolved["error"] = "Статус %s: %s" % [status_id, " ".join(errors)]
-		return
+		return false
 	var all_statuses: Dictionary = resolved.get("setStatuses", {})
 	var statuses: Dictionary = all_statuses.get(unit_id, {})
 	var pending := statuses.has(status_id)
@@ -80,8 +81,12 @@ static func set_status(
 	var existing := remaining(previous)
 	var incoming := duration_for(status_id, duration)
 	var rules := definition(status_id)
+	var control_reason := control_rejection(current, statuses, status_id, protected)
+	if not control_reason.is_empty():
+		add_feedback(resolved, control_reason)
+		return false
 	if int(rules.get("maxStacks", 1)) == 1 and existing > 0 and rules.get("reapply", "") == "ignore":
-		return
+		return false
 	var group := str(rules.get("exclusiveGroup", ""))
 	if not group.is_empty():
 		for other in current.keys() + statuses.keys():
@@ -113,6 +118,7 @@ static func set_status(
 		slots[status_id] = source.merged({"remaining": int(reaction.capacity)}, true)
 		changes[unit_id] = slots
 		resolved["reactionStateChanges"] = changes
+	return true
 
 
 static func set_hostile_status(
@@ -137,7 +143,9 @@ static func set_hostile_status(
 		)
 		add_feedback(resolved, "Не наложено · " + display_name(status_id))
 		return false
-	set_status(resolved, str(target.get("id", "")), status_id, applied_duration, target.get("statuses", {}), source)
+	if not set_status(resolved, str(target.get("id", "")), status_id, applied_duration, target.get("statuses", {}), source,
+			target.get("controlRelief", false)):
+		return false
 	if resistance > 0:
 		(resolved.get("notes", []) as Array).append(
 			"Устойчивость цели сокращает %s до %d хода." % [
@@ -161,6 +169,12 @@ static func stat(unit: Dictionary, key: String, fallback := 0) -> int:
 
 
 static func action_block_reason(unit: Dictionary, action: Dictionary) -> String:
+	var lost := action_loss(unit)
+	if not lost.is_empty():
+		return "%s: действие недоступно." % display_name(lost)
+	var forced := forced_control(unit)
+	if not forced.is_empty() and not allows_forced_attack(forced.mode, action):
+		return "%s: доступна только принудительная атака." % display_name(forced.status)
 	var status := _blocking_status(unit, "blocksCasting") if action.get("requiresCasting", false) else ""
 	if not status.is_empty():
 		return "%s: приём требует произнесения." % display_name(status)
@@ -174,12 +188,14 @@ static func action_block_reason(unit: Dictionary, action: Dictionary) -> String:
 
 
 static func reaction_block_reason(unit: Dictionary) -> String:
-	var status := _blocking_status(unit, "blocksReactions")
+	var status := action_loss(unit)
+	if status.is_empty(): status = _blocking_status(unit, "blocksReactions")
 	return display_name(status) + ": реакции подавлены." if not status.is_empty() else ""
 
 
 static func movement_block_reason(unit: Dictionary) -> String:
-	var status := _blocking_status(unit, "blocksVoluntaryMovement")
+	var status := action_loss(unit)
+	if status.is_empty(): status = _blocking_status(unit, "blocksVoluntaryMovement")
 	return "%s: добровольное движение недоступно." % display_name(status) if not status.is_empty() else ""
 
 
@@ -202,6 +218,50 @@ static func fresh_control_statuses(resolved: Dictionary, id: String) -> Array[St
 		if definition(str(status)).get("keepSelfApplicationTurn", false):
 			result.append(str(status))
 	return result
+
+
+static func action_loss(unit: Dictionary) -> String:
+	return _blocking_status(unit, "blocksActions")
+
+
+static func preparation_interrupt(unit: Dictionary) -> String:
+	return _blocking_status(unit, "interruptsPreparation")
+
+
+static func has_hard_control(unit: Dictionary) -> bool:
+	return not _blocking_status(unit, "hardControl").is_empty()
+
+
+static func control_rejection(current: Dictionary, pending: Dictionary, id: String, protected: bool) -> String:
+	if not definition(id).get("hardControl", false):
+		return ""
+	if protected:
+		return "Передышка · %s недоступно до следующего нормального действия цели." % display_name(id)
+	if has_hard_control({"statuses": current}) or has_hard_control({"statuses": pending}):
+		return "Жёсткий контроль уже действует · %s не продлевает его." % display_name(id)
+	return ""
+
+
+static func remember_control_exit(unit: Dictionary, had_control: bool) -> void:
+	if had_control and not has_hard_control(unit):
+		unit["controlRelief"] = true
+
+
+static func forced_control(unit: Dictionary) -> Dictionary:
+	var ids: Array = unit.get("statuses", {}).keys()
+	ids.sort()
+	for id: String in ids:
+		var mode := str(definition(id).get("forcedBehavior", ""))
+		if not mode.is_empty() and has(unit, id):
+			return {"status": id, "mode": mode}
+	return {}
+
+
+static func allows_forced_attack(mode: String, action: Dictionary) -> bool:
+	return bool(action.get("confusionAttack" if mode == "confused" else "berserkAttack", false)) \
+		and action.get("target") == "enemy" and int(action.get("power", 0)) > 0 and int(action.get("windup", 0)) == 0 \
+		and str(action.get("partnerId", "")).is_empty() and not action.has("itemId") \
+		and (mode != "confused" or (int(action.get("mpCost", 0)) == 0 and action.get("areaShape", "legacy") == "legacy"))
 
 
 static func add_feedback(resolved: Dictionary, message: String) -> void:
@@ -234,13 +294,15 @@ static func power_bonus(unit: Dictionary) -> int:
 	return result
 
 
-static func damage_amount(unit: Dictionary, amount: int, outgoing: bool) -> int:
+static func damage_amount(unit: Dictionary, amount: int, outgoing: bool, physical := false) -> int:
 	var multiplier := 1.0
 	var ids: Array = (unit.get("statuses", {}) as Dictionary).keys()
 	ids.sort()
 	for status_id in ids:
 		if has(unit, str(status_id)):
-			multiplier *= float(definition(str(status_id)).get("outgoingDamagePercent" if outgoing else "incomingDamagePercent", 100)) / 100.0
+			var rules := definition(str(status_id))
+			multiplier *= float(rules.get("outgoingDamagePercent" if outgoing else "incomingDamagePercent", 100)) / 100.0
+			if outgoing and physical: multiplier *= float(rules.get("physicalOutgoingPercent", 100)) / 100.0
 	return maxi(0, ceili(minf(float(amount) * multiplier, 2147483647.0)))
 
 
@@ -255,11 +317,15 @@ static func _tick_hp(unit: Dictionary, rules: Dictionary, doses: int) -> int:
 	return -damage_after_resistance(unit, -change, element) if change < 0 and not element.is_empty() else change
 
 
-static func remove_after_damage(resolved: Dictionary, unit: Dictionary, amount: int) -> void:
+static func remove_after_damage(resolved: Dictionary, unit: Dictionary, amount: int, direct_hp := 0) -> void:
 	if amount <= 0: return
 	for status_id in unit.get("statuses", {}):
-		if has(unit, str(status_id)) and bool(definition(str(status_id)).get("removeOnDamage", false)):
+		if not has(unit, str(status_id)): continue
+		var rules := definition(str(status_id))
+		if rules.get("removeOnDamage", false) or (direct_hp > 0 and rules.get("wakesOnDirectDamage", false)):
 			remove_status(resolved, str(unit.get("id", "")), str(status_id), true)
+			if rules.get("wakesOnDirectDamage", false):
+				add_feedback(resolved, "%s просыпается от урона." % unit.name)
 
 
 static func content_hash() -> int:

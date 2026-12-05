@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "boar_charge"
+requires_body_control = true
 attack_channel = 1
 damage_kind = 3
 display_name = "Рывок кабана"

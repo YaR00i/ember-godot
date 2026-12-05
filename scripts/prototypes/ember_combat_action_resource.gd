@@ -53,6 +53,8 @@ const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.
 @export_enum("Не указан", "Режущий", "Колющий", "Дробящий") var damage_kind: int = DamageKind.UNSPECIFIED
 @export var requires_casting := false
 @export var requires_body_control := false
+@export var berserk_attack := false
+@export var confusion_attack := false
 @export_range(1, 999, 1) var delay := 100
 @export_range(0, 99, 1) var range_cells := 1
 @export_range(0, 12, 1) var throw_range_cells := 0
@@ -165,6 +167,8 @@ func to_definition() -> Dictionary:
 		"damageKind": ["", "slash", "pierce", "blunt"][clampi(damage_kind, 0, DamageKind.BLUNT)],
 		"requiresCasting": requires_casting,
 		"requiresBodyControl": requires_body_control,
+		"berserkAttack": berserk_attack,
+		"confusionAttack": confusion_attack,
 		"delay": delay,
 		"range": range_cells,
 		"throwRange": throw_range_cells,
@@ -204,6 +208,10 @@ func application_conditions() -> Dictionary:
 
 func validation_errors() -> Array[String]:
 	var errors: Array[String] = []
+	if berserk_attack and (target != Target.ENEMY or power <= 0 or windup > 0 or not partner_unit_id.is_empty()):
+		errors.append("Берсерк выбирает только самостоятельные атакующие действия без подготовки.")
+	if confusion_attack and (not berserk_attack or menu_group != MenuGroup.BASIC or mp_cost != 0 or area_shape != AreaShape.LEGACY):
+		errors.append("Замешательство использует только одиночную бесплатную базовую атаку.")
 	errors.append_array(Conditions.validation_errors(application_conditions(), target_id()))
 	if not _valid_id(action_id):
 		errors.append("ID действия: используйте a-z, 0-9, _ или -.")
@@ -346,7 +354,9 @@ func content_signature() -> String:
 		str(application_conditions()),
 		str([area_shape, area_anchor, area_size, area_walls, aim_needs_sight, area_teams, windup]),
 	])
-	return signature + "|body_control" if requires_body_control else signature
+	if requires_body_control: signature += "|body_control"
+	if berserk_attack or confusion_attack: signature += "|forced:" + str([berserk_attack, confusion_attack])
+	return signature
 
 
 func behavior_summary() -> String:

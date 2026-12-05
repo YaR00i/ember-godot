@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "trial_paralyze_effect"
+display_name = "Связать движения"
+description = "Цель теряет шаги и приёмы с контролем тела. Заклинания с места остаются доступны."
+status_id = "paralysis_lock"
+status_duration = 2

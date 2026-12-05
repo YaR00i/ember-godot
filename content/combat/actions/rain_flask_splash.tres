@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "rain_flask_splash"
+requires_body_control = true
 attack_channel = 3
 display_name = "Бросить флягу"
 hint = "Оставляет лужу в выбранной клетке и по соседству. При попадании смачивает бойца на 2 хода."

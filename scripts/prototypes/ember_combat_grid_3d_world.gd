@@ -1293,6 +1293,8 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var visual := _combat_actor_visual(actor_id)
 		var action := Combat.command_definition(before, str(resolved.get("actionId", "")))
 		var style := ActionEffects.style_for(action, resolved)
+		var control_wait := bool(resolved.get("blockedRelease", false)) \
+			or (resolved.has("automaticControl") and str(resolved.get("actionId", "")).is_empty())
 		action_phase.emit(&"prepare", resolved)
 		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
 			bool(resolved.get("releaseCharge", false)), before, resolved.get("actorRelocationKind", "") == "teleport")
@@ -1314,7 +1316,7 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 				_effects.cue("utility", _world_position(cell, 0.16), presentation_speed)
 			if not await _presentation_delay(0.13, generation):
 				return
-		else:
+		elif not control_wait:
 			if resolved.get("passageSwitched", false) and is_instance_valid(visual) and visual.has_method("play_combat_clip"):
 				visual.play_combat_clip(&"attack")
 			if not await _play_windup(visual, actor_root, style, from, aim, generation):
@@ -1337,7 +1339,7 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 				if is_instance_valid(defender):
 					_effects.cue("guard", defender.position + Vector3.UP * 0.3, presentation_speed)
 		action_phase.emit(&"impact", resolved)
-		if preparation.is_empty():
+		if preparation.is_empty() and not control_wait:
 			_show_action_contacts(before, resolved, style, aim)
 			_play_object_breaks(before, resolved)
 		if not await _play_displacements(before, resolved, generation):

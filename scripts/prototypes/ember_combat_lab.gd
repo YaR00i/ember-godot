@@ -192,6 +192,12 @@ func _action_presenting() -> bool:
 
 
 func _action_presentation_finished() -> void:
+	if not entry_transition_active and not _deployment_active and not _transition_in_progress:
+		var turn := int(_state.get("turn", 0))
+		_advance_enemy_turns()
+		if int(_state.get("turn", 0)) != turn:
+			_refresh()
+			return
 	_refresh(false)
 
 
@@ -1453,6 +1459,11 @@ func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -
 			_add_lab_effect_actions("mira", ["douse"])
 	if _authored_encounter == null and _is_grid_mode():
 		_add_lab_effect_actions("mira", ["earth_raise", "earth_wall", "wind_spread"])
+	var trials: Dictionary = _test_run().get("trialActions", {})
+	for unit_id: String in trials:
+		var action_ids: Array[String] = []
+		action_ids.assign(trials[unit_id])
+		_add_lab_effect_actions(unit_id, action_ids)
 	var battle_inventory := (
 		_inventory_snapshot
 		if _authored_encounter != null
@@ -4063,7 +4074,7 @@ func _advance_enemy_turns() -> void:
 		if Combat.outcome(_state) != "active":
 			return
 		var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
-		var command := Combat.prepared_action(_state)
+		var command := Grid.automatic_command(_state) if _is_grid_mode() else Combat.automatic_command(_state)
 		if command.is_empty() and str(actor.get("team", "")) != "enemy":
 			return
 		# Keep the reasoning in the standalone lab journal.
@@ -4077,10 +4088,19 @@ func _advance_enemy_turns() -> void:
 			return
 		if explain:
 			_last_enemy_decision = _describe_enemy_decision(actor, command.get("aiDecision", {}))
-		if _compass_visible() and not command.get("statusFeedback", []).is_empty():
+		if _compass_visible() and not _has_control_presentation(command) and not command.get("statusFeedback", []).is_empty():
 			_compass.notify(_combat_feedback(command, false))
 		_queue_world_animation(_state, command, committed)
 		_state = committed
+	if not _is_grid_mode() or not is_instance_valid(_external_3d_world):
+		call_deferred("_continue_automatic_turns")
+
+
+func _continue_automatic_turns() -> void:
+	if _transition_in_progress or _deployment_active or entry_transition_active:
+		return
+	_advance_enemy_turns()
+	_refresh()
 
 
 func _combat_feedback(resolved: Dictionary, include_reaction: bool) -> String:
@@ -4145,7 +4165,10 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 		and _external_3d_world.has_method("queue_action_animation")
 	):
 		var notice := ""
-		if _compass_visible() and not resolved.get("releaseAuthored", false):
+		var control := ""
+		if _compass_visible():
+			control = _control_presentation(before_state, resolved, after_state)
+		if _compass_visible() and not resolved.get("releaseAuthored", false) and not resolved.get("blockedRelease", false):
 			var ending := Combat.turn_end_preview(before_state, resolved)
 			if int(ending.get("beforeHp", 0)) > 0:
 				var lines := PackedStringArray()
@@ -4156,20 +4179,60 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 					lines.append("Горящая поверхность −%d HP" % ending.surfaceDamage)
 				notice = " · ".join(lines)
 		var counter: Dictionary = resolved.get("counter", {})
+		var main := resolved if control.is_empty() else resolved.merged({"compassControl": control}, true)
 		if counter.is_empty():
-			var visual := resolved if notice.is_empty() else resolved.merged({"compassFireTicks": notice}, true)
+			var visual := main if notice.is_empty() else main.merged({"compassFireTicks": notice}, true)
 			_external_3d_world.call("queue_action_animation", before_state, visual, after_state)
 		else:
 			var intermediate := Combat.response_state(before_state, resolved)
 			var visual := counter if notice.is_empty() else counter.merged({"compassFireTicks": notice}, true)
-			_external_3d_world.call("queue_action_animation", before_state, resolved, intermediate)
+			_external_3d_world.call("queue_action_animation", before_state, main, intermediate)
 			_external_3d_world.call("queue_action_animation", intermediate, visual, after_state)
+
+
+func _has_control_presentation(resolved: Dictionary) -> bool:
+	return resolved.has("automaticControl") or resolved.get("blockedRelease", false)
+
+
+func _control_presentation(before_state: Dictionary, resolved: Dictionary, after_state: Dictionary) -> String:
+	var lines := PackedStringArray()
+	var id := str(resolved.get("actorId", ""))
+	if _has_control_presentation(resolved):
+		var unit := Combat.unit_definition(after_state, id)
+		var actor := Combat.unit_definition(before_state, id)
+		var status := Combat.status_name(str(resolved.get("controlStatus", "")))
+		var action := Combat.command_definition(before_state, str(resolved.get("actionId", "")))
+		if resolved.get("blockedRelease", false):
+			var feedback: Array = resolved.get("statusFeedback", [])
+			lines.append(str(feedback.front()) if not feedback.is_empty() else "Подготовка прервана.")
+		elif resolved.get("automaticControl") == "skip":
+			lines.append("%s пропускает действие · %s." % [actor.name, status])
+		elif action.is_empty():
+			lines.append("%s выжидает · %s · нет допустимой атаки." % [actor.name, status])
+		else:
+			var target := Combat.unit_definition(before_state, str(resolved.get("targetId", "")))
+			lines.append("%s · %s: %s → %s" % [status, actor.name, action.name, target.get("name", "")])
+		if int(unit.get("hp", 0)) > 0:
+			var next_at := float(unit.get("nextAt", 0.0))
+			var current_at := float(Combat.unit_definition(before_state, id).get("nextAt", 0.0))
+			if next_at > current_at:
+				lines.append("%s · следующий ход через %d времени" % [unit.name, roundi(next_at - current_at)])
+	for pending_id: String in before_state.get("charges", {}):
+		if (pending_id == id and resolved.get("releaseCharge", false)) or after_state.get("charges", {}).has(pending_id):
+			continue
+		var unit := Combat.unit_definition(after_state, pending_id)
+		var reason := Combat.StatusRules.preparation_interrupt(unit)
+		if not reason.is_empty():
+			lines.append("%s · подготовка прервана: %s" % [unit.name, Combat.status_name(reason)])
+	return "\n".join(lines)
 
 
 func _show_compass_fire_ticks(phase: StringName, resolved: Dictionary) -> void:
 	if phase != &"impact" or not _compass_visible():
 		return
 	var lines := PackedStringArray(resolved.get("reactionFeedback", []))
+	if resolved.has("compassControl"):
+		lines.append(str(resolved.compassControl))
 	if resolved.has("compassFireTicks"):
 		lines.append(str(resolved.compassFireTicks))
 	if not lines.is_empty():
@@ -5320,10 +5383,16 @@ func _observed_damage_copy(value: int) -> String:
 
 func _status_details(unit: Dictionary) -> PackedStringArray:
 	var lines := PackedStringArray()
+	if unit.get("controlRelief", false):
+		lines.append("Передышка · жёсткий контроль не действует до нормального действия.")
 	for id in unit.get("statuses", {}):
 		var definition := Combat.status_definition(str(id))
 		var removal := "Рассеивание" if definition.get("kind") == "buff" else "Очищение"
-		lines.append("%s · %s · %s" % [definition.get("name", id), definition.get("description", ""), removal])
+		var remaining: Variant = unit.statuses[id]
+		var duration := Combat.StatusRules.timer_text(remaining)
+		if not remaining is Array:
+			duration += " х."
+		lines.append("%s · %s · %s · %s" % [definition.get("name", id), duration, definition.get("description", ""), removal])
 	return lines
 
 

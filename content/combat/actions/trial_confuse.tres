@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/effects/trial_confuse_effect.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+action_id = "trial_confuse"
+display_name = "Сбить с толку"
+hint = "Цель выполняет одну бесплатную базовую атаку и может ударить союзника."
+requirements_text = "Живой боец в пределах трёх клеток и в линии обзора. Проверочная техника."
+menu_group = 2
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+requires_casting = true
+target = 3
+effect = 11
+scaling = 0
+mp_cost = 4
+delay = 100
+range_cells = 3
+effect_steps = Array[Resource]([ExtResource("2")])

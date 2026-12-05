@@ -130,7 +130,7 @@ static func simulate(start: Dictionary, style: String, carry_out: Dictionary = {
 			break
 		var unit: Dictionary = state.units[id]
 		var hero: bool = unit.team == "hero"
-		var action := Combat.prepared_action(state)
+		var action := Grid.automatic_command(state)
 		if action.is_empty():
 			if hero:
 				var chosen := Policy.choice(state, style)

@@ -7,6 +7,8 @@
 [resource]
 script = ExtResource("1")
 action_id = "kai_armor_break"
+requires_body_control = true
+berserk_attack = true
 display_name = "Рассечь защиту"
 hint = "Удар мечом снижает физическую защиту цели на 2 её хода."
 requirements_text = "Живая цель в пределах дальности и линии обзора."

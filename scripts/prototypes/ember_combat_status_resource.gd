@@ -50,6 +50,14 @@ const STAT_LABELS := {
 @export var blocks_body_control := false
 @export var blocks_reactions := false
 
+@export_group("Управление бойцом")
+@export var blocks_actions := false
+@export var interrupts_preparation := false
+@export var hard_control := false
+@export var wakes_on_direct_damage := false
+@export_enum("Свободный выбор", "Берсерк", "Замешательство") var forced_behavior := 0
+@export_range(0, 400, 1) var physical_outgoing_percent := 100
+
 @export_group("Защитная реакция")
 @export_enum("Нет", "Барьер", "Перехват", "Ответный приём") var reaction_kind: int = Reaction.NONE
 @export_range(1, 999, 1) var reaction_capacity := 1
@@ -113,6 +121,12 @@ func to_definition() -> Dictionary:
 		"blocksVoluntaryMovement": blocks_voluntary_movement,
 		"blocksBodyControl": blocks_body_control,
 		"blocksReactions": blocks_reactions,
+		"blocksActions": blocks_actions,
+		"interruptsPreparation": interrupts_preparation,
+		"hardControl": hard_control,
+		"wakesOnDirectDamage": wakes_on_direct_damage,
+		"forcedBehavior": ["", "berserk", "confused"][clampi(forced_behavior, 0, 2)],
+		"physicalOutgoingPercent": physical_outgoing_percent,
 		"reaction": reaction_definition(),
 		"turnEndHpChange": turn_end_hp_change,
 		"turnEndDamageElement": TICK_ELEMENTS[clampi(turn_end_damage_element, 0, TICK_ELEMENTS.size() - 1)],
@@ -154,7 +168,11 @@ func validation_errors() -> Array[String]:
 	if turn_end_hp_change < -999 or turn_end_hp_change > 999: errors.append("HP в конце своего хода: от -999 до 999; плюс — лечение, минус — урон.")
 	if turn_end_damage_element < 0 or turn_end_damage_element >= TICK_ELEMENTS.size() or (turn_end_damage_element != 0 and turn_end_hp_change >= 0):
 		errors.append("Стихия тика применяется только к периодическому урону.")
-	for percent in [outgoing_damage_percent, incoming_damage_percent]:
+	if forced_behavior not in [0, 1, 2] or (forced_behavior != 0 and blocks_actions):
+		errors.append("Выберите либо блокировку действий, либо одно принудительное поведение.")
+	if hard_control and (kind != Kind.DEBUFF or max_stacks != 1):
+		errors.append("Жёсткий контроль должен быть ослаблением с одним сроком.")
+	for percent in [outgoing_damage_percent, incoming_damage_percent, physical_outgoing_percent]:
 		if percent < 0 or percent > 400: errors.append("Множитель урона: от 0 до 400 процентов.")
 	for key in stat_modifiers:
 		if not STAT_LABELS.has(key) or absi(stat_modifiers[key]) > 99:
@@ -172,8 +190,11 @@ func content_signature() -> String:
 		str(turn_end_hp_change), str(turn_end_damage_element), str(max_stacks), str(stat_modifiers), str(blocks_casting), str(time_modifiers),
 		exclusive_group, str(keep_self_application_turn), str(blocks_voluntary_movement), str(blocks_body_control),
 	])
-	return signature if reaction_kind == Reaction.NONE and not blocks_reactions \
-		else signature + "|reaction:" + str(reaction_definition()) + "|" + str(blocks_reactions)
+	if reaction_kind != Reaction.NONE or blocks_reactions:
+		signature += "|reaction:" + str(reaction_definition()) + "|" + str(blocks_reactions)
+	if blocks_actions or interrupts_preparation or hard_control or wakes_on_direct_damage or forced_behavior != 0 or physical_outgoing_percent != 100:
+		signature += "|control:" + str([blocks_actions, interrupts_preparation, hard_control, wakes_on_direct_damage, forced_behavior, physical_outgoing_percent])
+	return signature
 
 
 func behavior_summary() -> String:
@@ -190,6 +211,11 @@ func behavior_summary() -> String:
 		lines.append("%s: %+d." % [STAT_LABELS.get(key, key), stat_modifiers[key]])
 	if blocks_casting: lines.append("Запрещает приёмы с признаком «Требует произнесения».")
 	if blocks_reactions: lines.append("Подавляет активные перехваты и ответы.")
+	if blocks_actions: lines.append("Боец пропускает своё действие.")
+	if interrupts_preparation: lines.append("Срывает уже объявленную подготовку при наложении.")
+	if hard_control: lines.append("Повторный жёсткий контроль блокируется до следующего нормального действия.")
+	if wakes_on_direct_damage: lines.append("Снимается прямым повреждением HP после поглощения.")
+	if forced_behavior != 0: lines.append("Следующее действие выбирает общая тактика контроля.")
 	if reaction_kind == Reaction.BARRIER: lines.append("Барьер: %d HP поглощения." % reaction_capacity)
 	if reaction_kind in [Reaction.COVER, Reaction.COUNTER]:
 		lines.append("Реакция: %d зар., дальность %d, цена %d MP сверх цены ответного приёма." % [reaction_capacity, reaction_range, reaction_mp_cost])

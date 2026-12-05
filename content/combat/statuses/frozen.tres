@@ -8,5 +8,7 @@ status_id = "frozen"
 display_name = "Заморозка"
 description = "Замёрзшая цель теряет подготовку Wet и уязвима к нагреву."
 blocks_reactions = true
+hard_control = true
+interrupts_preparation = true
 glyph = "◆"
 ui_color = Color(0.662745, 0.933333, 1, 1)

@@ -3,6 +3,9 @@
 [resource]
 script = ExtResource("1")
 action_id = "raider_shot"
+requires_body_control = true
+berserk_attack = true
+confusion_attack = true
 attack_channel = 1
 damage_kind = 2
 display_name = "Выстрел"

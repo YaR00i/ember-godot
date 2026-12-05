@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "steam_breach"
+requires_body_control = true
 attack_channel = 1
 damage_kind = 3
 display_name = "Паровой пробой"

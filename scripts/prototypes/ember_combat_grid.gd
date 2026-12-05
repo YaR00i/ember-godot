@@ -563,9 +563,9 @@ static func _passage_routes(state: Dictionary, heroes: Array, guarded: Array, al
 
 
 static func enemy_command(state: Dictionary, explain := false) -> Dictionary:
-	var prepared := Combat.prepared_action(state)
-	if not prepared.is_empty():
-		return prepared
+	var automatic := automatic_command(state)
+	if not automatic.is_empty():
+		return automatic
 	var actor_id := Combat.current_unit_id(state)
 	var actor := Combat.unit_definition(state, actor_id)
 	if str(actor.get("team", "")) != "enemy" or not actor.has("cell"):
@@ -603,6 +603,13 @@ static func enemy_command(state: Dictionary, explain := false) -> Dictionary:
 					unified[key] = resolved.get(key)
 			resolved = unified
 	return resolved
+
+
+static func automatic_command(state: Dictionary) -> Dictionary:
+	return Combat.automatic_command(state, func(action_id: String, target_id: String) -> Dictionary:
+		var target := Combat.unit_definition(state, target_id)
+		return action_plan(state, action_id, target.get("cell", Combat.INVALID_CELL), Combat.INVALID_CELL,
+			Combat.INVALID_CELL, "throw", {}, target_id))
 
 
 static func _enemy_movement_options(state: Dictionary, actor: Dictionary) -> Array[Dictionary]:

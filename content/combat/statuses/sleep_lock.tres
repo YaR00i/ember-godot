@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "sleep_lock"
+display_name = "Сон"
+description = "Пропускает действие, подавляет активные реакции. Прямой урон HP пробуждает."
+kind = 1
+default_duration = 1
+blocks_actions = true
+hard_control = true
+wakes_on_direct_damage = true
+ui_color = Color(0.61, 0.77, 0.98, 1)

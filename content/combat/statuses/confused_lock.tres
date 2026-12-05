@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "confused_lock"
+display_name = "Замешательство"
+description = "Одно принудительное действие. Цель может атаковать союзника бесплатной базовой атакой."
+kind = 1
+default_duration = 1
+forced_behavior = 2
+exclusive_group = "forced_behavior"
+blocks_reactions = true
+ui_color = Color(0.85, 0.59, 0.95, 1)

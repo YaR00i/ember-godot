@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1")
 action_id = "kai_light_step"
+requires_body_control = true
 display_name = "Лёгкий шаг"
 hint = "Даёт +2 MOVE на два следующих действия Кая."
 requirements_text = "Применяется на себя."

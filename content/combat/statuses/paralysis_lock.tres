@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1")
 status_id = "paralysis_lock"
-display_name = "Паралич: контроль и шаги"
+display_name = "Паралич"
 description = "Проба. Блокирует приёмы с признаком контроля тела, шаги и физические рывки."
 kind = 1
 blocks_body_control = true

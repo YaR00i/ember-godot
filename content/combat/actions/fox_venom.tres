@@ -7,6 +7,8 @@
 [resource]
 script = ExtResource("1")
 action_id = "fox_venom"
+requires_body_control = true
+berserk_attack = true
 display_name = "Ядовитый укус"
 hint = "Слабый прокол накладывает яд. Лиса выбирает уязвимое место и отходит при возможности."
 requirements_text = "Живая цель в пределах дальности и линии обзора."

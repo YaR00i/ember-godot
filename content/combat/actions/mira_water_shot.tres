@@ -4,6 +4,8 @@
 [resource]
 script = ExtResource("1_action")
 action_id = "mira_water_shot"
+berserk_attack = true
+confusion_attack = true
 attack_channel = 2
 display_name = "Водяной выстрел"
 hint = "Базовый дальний выстрел от посоха, расход MP 0."

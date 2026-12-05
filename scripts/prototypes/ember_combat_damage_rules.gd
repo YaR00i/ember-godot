@@ -69,7 +69,7 @@ static func scaled_action_damage(
 	amount = StatusRules.damage_after_resistance(target, amount, element_id)
 	if StatusRules.has(target, "overheated") and amount > 0:
 		amount = ceili(float(amount) * 1.25)
-	amount = StatusRules.damage_amount(actor, amount, true)
+	amount = StatusRules.damage_amount(actor, amount, true, defense_stat(action) == "def")
 	if critical and amount > 0:
 		amount = ceili(float(amount) * 1.5)
 	return amount

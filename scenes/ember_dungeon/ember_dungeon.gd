@@ -75,6 +75,10 @@ var _checkpoint_warning := ""
 var _restart_confirmation: ConfirmationDialog
 const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 var _test_hud_variant := -1
+var _test_control_skills := false
+
+const CONTROL_TRIAL_ACTIONS := {"mira": ["trial_lullaby"], "orik": ["trial_stagger"],
+	"sena": ["trial_paralyze", "trial_confuse"], "protagonist": ["trial_frenzy"]}
 var _run_controls: VBoxContainer
 var _tempo_kit_buttons := {}
 var _status: Label
@@ -729,6 +733,15 @@ func _install_controls() -> void:
 		_add_button(_run_controls, "Восстановить HP / MP отряда", _restore_test_party)
 		_add_tempo_kit("mira", "time_healer_charm", "Быстрая Мира · Подвеска лекаря")
 		_add_tempo_kit("orik", "time_defender_charm", "Медленный Орик · Печать выдержки")
+		var controls := CheckButton.new()
+		controls.name = "DungeonControlSkills"
+		controls.text = "Проверочные техники контроля"
+		controls.tooltip_text = "Открывает проверочные техники в следующих встречах этого запуска."
+		controls.button_pressed = _test_control_skills
+		controls.toggled.connect(func(on: bool) -> void:
+			if _can_checkpoint(): _test_control_skills = on
+			else: controls.set_pressed_no_signal(_test_control_skills))
+		_run_controls.add_child(controls)
 		_progress().progress_changed.connect(_refresh_tempo_kits)
 		_refresh_tempo_kits()
 	_run_controls.visible = not is_instance_valid(_journey)
@@ -870,6 +883,7 @@ func _battle_test_context(index: int) -> Dictionary:
 		"stage": cleared_count + 1, "stages": Layout.BATTLE_STAGES.size(),
 		"battleSeed": hosts[index].battle_seed, "hud": _test_hud_variant,
 		"selectHud": _set_test_hud_variant,
+		"trialActions": CONTROL_TRIAL_ACTIONS if _test_control_skills else {},
 	}
 
 

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="EmberCombatEffectResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+effect_id = "trial_confuse_effect"
+display_name = "Сбить с толку"
+description = "Цель выполняет одну бесплатную базовую атаку и может ударить союзника."
+status_id = "confused_lock"
+status_duration = 1

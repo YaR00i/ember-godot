@@ -389,7 +389,10 @@ static func status_intent(action: Dictionary, target: Dictionary) -> PackedStrin
 				var id := str(effect.get("statusId", ""))
 				var turns := StatusRules.adjusted_duration(target, id, int(effect.get("statusDuration", 0)))
 				var label := StatusRules.display_name(id)
-				if not target.is_empty() and turns == 0:
+				var control := StatusRules.control_rejection(target.get("statuses", {}), {}, id, target.get("controlRelief", false))
+				if not control.is_empty():
+					lines.append(control)
+				elif not target.is_empty() and turns == 0:
 					lines.append("Устойчивость блокирует · " + label)
 				else:
 					lines.append("%s · %d х." % [label, turns])
