@@ -15,6 +15,7 @@ const ReactionRules = preload("res://scripts/prototypes/ember_combat_reaction_ru
 const ActionConditions = preload("res://scripts/prototypes/ember_combat_action_conditions.gd")
 const DamageRules = preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
 const TimeRules = preload("res://scripts/prototypes/ember_combat_time.gd")
+const TechniqueRules = preload("res://scripts/prototypes/ember_combat_technique_rules.gd")
 const EffectRules = preload("res://scripts/prototypes/ember_combat_effect_rules.gd")
 const StateSchema = preload("res://scripts/prototypes/ember_combat_state_schema.gd")
 const Mechanisms = preload("res://scripts/ember_combat_mechanisms.gd")
@@ -71,11 +72,11 @@ static func action_definition(action_id: String) -> Dictionary:
 	return ActionCatalog.definition(action_id)
 
 
-static func command_definition(state: Dictionary, command_id: String) -> Dictionary:
+static func command_definition(state: Dictionary, command_id: String, actor_id := "") -> Dictionary:
 	# Draft previews supply local definitions without publishing them to the catalog.
 	var draft: Dictionary = state.get("authoringActions", {}).get(command_id, {})
 	if not draft.is_empty():
-		return draft
+		return _effective_command(state, draft, actor_id)
 	if command_id.begins_with(Mechanisms.CHARGE_PREFIX):
 		return Mechanisms.charge_commands(state, current_unit_id(state)).get(command_id, {})
 	if command_id == "freeze_surface":
@@ -150,7 +151,7 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		}
 		return (definitions[command_id] as Dictionary).duplicate(true)
 	if not is_item_command(command_id):
-		return action_definition(command_id)
+		return _effective_command(state, action_definition(command_id), actor_id)
 	var item_id := item_id_from_command(command_id)
 	var item := combat_item_definition(state, item_id)
 	if item.is_empty():
@@ -201,6 +202,17 @@ static func command_definition(state: Dictionary, command_id: String) -> Diction
 		"mpRestore": int(item.get("mpRestore", 0)),
 		"reviveHp": int(item.get("reviveHp", 0)),
 	}
+
+
+static func _effective_command(state: Dictionary, base: Dictionary, actor_id: String) -> Dictionary:
+	if base.is_empty():
+		return base
+	if not actor_id.is_empty():
+		return TechniqueRules.effective(base, unit_definition(state, actor_id))
+	for unit: Dictionary in state.get("units", {}).values():
+		if unit.has("techniqueSources"):
+			return TechniqueRules.effective(base, unit_definition(state, current_unit_id(state)))
+	return base
 
 
 static func is_item_command(command_id: String) -> bool:
@@ -396,7 +408,7 @@ static func timeline(state: Dictionary, count: int = 8, pending_action_id: Strin
 	for id in state.get("charges", {}):
 		var intent: Dictionary = state.charges[id]
 		if intent.has("preparedAction"):
-			releases[id] = command_definition(state, intent.preparedAction)
+			releases[id] = command_definition(state, intent.preparedAction, str(id))
 	var units: Dictionary = state.get("units", {})
 	for raw_id in units:
 		var unit_id := str(raw_id)
@@ -1062,7 +1074,7 @@ static func _apply_area(
 		var reaction := str(contact.get("reaction", ""))
 		if not reaction.is_empty() and reaction not in reactions:
 			reactions.append(reaction)
-		for key in ["fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp", "reactionStateChanges", "unabsorbableDamage"]:
+		for key in ["fixedDamage", "setStatuses", "removeStatuses", "cellChanges", "restoreHp", "restoreMp", "reactionStateChanges", "unabsorbableDamage", "conditionalPushes"]:
 			if contact.has(key):
 				var entries: Dictionary = result.get(key, {})
 				entries.merge(contact[key], true)
@@ -1327,6 +1339,21 @@ static func defense_intent(state: Dictionary, action: Dictionary, target: Dictio
 		if int(action.get("power", 0)) > 0:
 			lines.append("%s · %d HP%s" % [status_name(str(row.statusId)), int(row.remaining),
 				"" if ReactionRules.absorbs_action(row, action) else " · пропускает этот урон"])
+	if not recipient.is_empty():
+		var rule: Dictionary = action.get("overhealBarrier", {})
+		var hp := int(recipient.get("hp", 0))
+		var offer := ReactionRules.overheal_offer(recipient, TechniqueRules.direct_healing(action), rule, hp)
+		if offer.get("improves", false):
+			var amount := mini(TechniqueRules.direct_healing(action), int(recipient.maxHp) - hp)
+			var healing := "Лечение +%d HP" % amount if amount > 0 else "HP полны"
+			lines.append("%s · остаточный барьер %d HP" % [healing, offer.remaining])
+		if recipient.get("abilityConditions", {}).get("anchorWhileShielded", false) and ReactionRules.own_barrier_remaining(recipient):
+			lines.append("Несокрушимый · защищён от толчка, пока цел собственный барьер.")
+		if int(action.get("power", 0)) > 0 and not ReactionRules.sources(recipient, "barrier").is_empty():
+			for row in ReactionRules.sources(recipient, "event"):
+				if row.event == "barrier_broken" and int(row.remaining) > 0:
+					lines.append("%s · %s при разрушении барьера ударом врага." % [
+						row.sourceName, status_name(str(row.statusIdOnEvent))])
 	return {"targetId": recipient.get("id", ""), "lines": lines}
 
 
@@ -1334,7 +1361,7 @@ static func _counter_block(state: Dictionary, owner: Dictionary, attacker: Dicti
 	var reason := ReactionRules.unavailable(state, owner, attacker, row)
 	if not reason.is_empty():
 		return reason
-	var action := command_definition(state, str(row.actionId))
+	var action := command_definition(state, str(row.actionId), str(owner.id))
 	if action.is_empty() or action.get("target") != "enemy" or int(action.get("windup", 0)) > 0 \
 			or not str(action.get("partnerId", "")).is_empty() or action_moves_actor(action) \
 			or not _reactive_direct_contact(state, owner, attacker, action, INVALID_CELL):
@@ -2707,7 +2734,7 @@ static func _update_charges(state: Dictionary, consumed: String) -> void:
 		var intent: Dictionary = charges[id]
 		var actor := unit_definition(state, id)
 		var authored := intent.has("preparedAction")
-		var action := command_definition(state, intent.preparedAction) if authored else {}
+		var action := command_definition(state, intent.preparedAction, id) if authored else {}
 		var aim := _prepared_aim(state, intent) if authored else INVALID_CELL
 		var area := authored and _has_authored_area(action)
 		if _charge_interrupted(state, actor, intent.origin) or (area and aim == INVALID_CELL):
@@ -3274,7 +3301,12 @@ static func _ai_effect_intent_score(state: Dictionary, actor: Dictionary, target
 					score += 3600
 			"restore_hp":
 				if not opposing and "support" in roles:
-					score += mini(int(target.maxHp) - int(target.hp), int(effect.get("restoreHpAmount", 0))) * 950
+					var amount := int(effect.get("restoreHpAmount", 0))
+					score += mini(int(target.maxHp) - int(target.hp), amount) * 950
+					var offer := ReactionRules.overheal_offer(target, amount, action.get("overhealBarrier", {}), int(target.hp))
+					if offer.get("improves", false):
+						var current := int(target.get("reactionState", {}).get(action.overhealBarrier.statusId, {}).get("remaining", 0))
+						score += maxi(0, int(offer.remaining) - current) * 480
 	return score
 
 
@@ -3988,8 +4020,41 @@ static func _apply_barriers(state: Dictionary, resolved: Dictionary, action: Dic
 		var eligible := int(damage[id]) - unabsorbable
 		if eligible > 0 and not ReactionRules.sources(unit, "barrier").is_empty():
 			damage[id] = unabsorbable + ReactionRules.absorb(state, resolved, unit, action, eligible)
+	_apply_conditional_pushes(state, resolved)
+	ReactionRules.apply_events(state, resolved)
+	for id: String in damage:
+		var unit := unit_definition(state, id)
+		var unabsorbable := mini(int(damage[id]), int(resolved.get("unabsorbableDamage", {}).get(id, 0)))
 		var direct := maxi(0, int(damage[id]) - unabsorbable) if id in resolved.get("directDamageIds", []) else 0
 		StatusRules.remove_after_damage(resolved, unit, int(damage[id]), direct)
+
+
+static func _apply_conditional_pushes(state: Dictionary, resolved: Dictionary) -> void:
+	for id: String in resolved.get("conditionalPushes", {}):
+		var target := unit_definition(state, id)
+		if ReactionRules.own_barrier_remaining(target, resolved):
+			ReactionRules.add_feedback(resolved, "%s · Несокрушимый: барьер удержал от толчка." % target.name)
+			continue
+		var push := {}
+		EffectRules.apply_push(state, push, resolved.conditionalPushes[id], target)
+		if not push.get("moves", {}).has(id) or push.moves[id] in resolved.moves.values():
+			continue
+		resolved.moves[id] = push.moves[id]
+		if push.get("iceSlides", {}).has(id):
+			var slides: Dictionary = resolved.get("iceSlides", {})
+			slides[id] = push.iceSlides[id]
+			resolved["iceSlides"] = slides
+		var fall := int(push.get("fallDamage", 0))
+		if fall > 0:
+			var actual := StatusRules.damage_amount(target, fall, false)
+			if _has_status(target, "guard"):
+				actual = ceili(float(actual) * 0.5)
+			_add_fixed_damage(resolved, id, actual)
+			var bypass: Dictionary = resolved.get("unabsorbableDamage", {})
+			bypass[id] = int(bypass.get(id, 0)) + actual
+			resolved["unabsorbableDamage"] = bypass
+			resolved["fallDamage"] = int(resolved.get("fallDamage", 0)) + actual
+	resolved.erase("conditionalPushes")
 
 
 ## Geometric intent only: never read resolved damage, hit, crit or cell deltas.
@@ -4019,6 +4084,8 @@ static func target_unavailable_reason(state: Dictionary, action_id: String, _cel
 		return "Действие применяется к врагу."
 	if str(action.get("target", "")) == "ally" and str(actor.get("team", "")) != str(target.get("team", "")):
 		return "Действие применяется к союзнику."
+	if action.has("overhealBarrier") and int(target.get("hp", 0)) >= int(target.get("maxHp", 1)):
+		return "HP цели полны, остаточный барьер не обновится."
 	return "Состояние цели или условия действия не позволяют применить его."
 
 

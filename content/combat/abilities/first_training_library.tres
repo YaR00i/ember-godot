@@ -18,6 +18,10 @@ starting_passives = {
 "sena": ["focused_mind", "sensitivity"]
 }
 passives = {
+"inverse_flow": {"name": "Обратный поток", "cost": 4, "description": "Превращает обе перевязи в атаки по противнику. Магический урон без стихии. Дальность, MP и базовое восстановление прежние.", "heroes": ["mira"], "exclusiveGroup": "healing_conversion", "technique": {"operation": "invert_heal", "actions": ["mira_light_heal", "mira_mend"]}},
+"overflow_ward": {"name": "Остаточная защита", "cost": 3, "description": "Половина избытка прямого лечения двух перевязей даёт барьер до 5 HP на два действия цели. Запас не складывается.", "heroes": ["mira"], "exclusiveGroup": "healing_conversion", "technique": {"operation": "overheal_barrier", "actions": ["mira_light_heal", "mira_mend"], "statusId": "ward_overheal", "percent": 50, "duration": 2}},
+"unbreakable": {"name": "Несокрушимый", "cost": 2, "description": "Обычное отбрасывание не сдвигает тебя, если после поглощения удара у твоего барьера остался запас.", "heroes": ["orik"], "conditions": {"anchorWhileShielded": true}},
+"second_wave": {"name": "Вторая волна", "cost": 3, "description": "Первый вражеский удар, исчерпавший барьер, даёт Ускорение на одно собственное действие.", "heroes": ["orik"], "reaction": {"kind": "event", "event": "barrier_broken", "capacity": 1, "priority": 0, "mpCost": 0, "refreshOnTurn": false, "statusIdOnEvent": "haste", "duration": 1}},
 "focused_mind": {"name": "Сосредоточенный разум", "cost": 3, "description": "На 25% короче подготовка приёмов, требующих произнесения.", "timeModifiers": [{"parameter": "windup", "filter": "casting", "percent": -25}]},
 "free_step": {"name": "Свободный шаг", "cost": 3, "description": "+1 MOVE.", "stats": {"moveRange": 1}},
 "hardened_defender": {"name": "Закалённый защитник", "cost": 2, "description": "+2 DEF.", "stats": {"def": 2}},

@@ -5,6 +5,7 @@ extends RefCounted
 const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
 const StatusRules := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
 const DamageRules := preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
+const Reactions := preload("res://scripts/prototypes/ember_combat_reaction_rules.gd")
 const INVALID_CELL := Vector2i(-999999, -999999)
 
 enum Impact { PRESET = 1, SOAK = 2, QUENCH = 4, CHILL = 8, CONDUCT = 16, HEAT = 32, IGNITE = 64 }
@@ -128,6 +129,15 @@ static func set_push(
 	if force <= int(target.get("pushResistance", 0)):
 		(resolved.get("notes", []) as Array).append("Устойчивость цели блокирует отбрасывание.")
 		return
+	if target.get("abilityConditions", {}).get("anchorWhileShielded", false) and Reactions.own_barrier_remaining(target):
+		var pending: Dictionary = resolved.get("conditionalPushes", {})
+		pending[str(target.id)] = {"cell": actor.get("cell", INVALID_CELL), "zone": actor.get("zone", 0)}
+		resolved["conditionalPushes"] = pending
+		return
+	apply_push(state, resolved, actor, target)
+
+
+static func apply_push(state: Dictionary, resolved: Dictionary, actor: Dictionary, target: Dictionary) -> void:
 	if state.has("grid") and actor.has("cell") and target.has("cell"):
 		var target_cell: Vector2i = target.get("cell", Vector2i.ZERO)
 		var path := _push_path(state, actor.cell, target_cell, not target.has("worldItemId"))
@@ -511,8 +521,12 @@ static func apply_authored_effects(
 			"restore_hp":
 				if not target.is_empty():
 					var target_id := str(target.get("id", ""))
-					var healed := mini(int(target.get("maxHp", 1)), int(target.get("hp", 0)) + int(effect.get("restoreHpAmount", 0)))
+					var before := int(resolved.get("restoreHp", {}).get(target_id, target.get("hp", 0)))
+					var amount := int(effect.get("restoreHpAmount", 0))
+					var healed := mini(int(target.get("maxHp", 1)), before + amount)
 					(resolved["restoreHp"] as Dictionary)[target_id] = healed
+					var rule: Dictionary = action.get("overhealBarrier", {})
+					Reactions.apply_overheal(resolved, actor, target, rule, Reactions.overheal_offer(target, amount, rule, before))
 			"move_actor":
 				_apply_actor_move_effect(state, resolved, actor, cell, str(effect.get("movementKind", "jump")))
 			"activate_focus":
@@ -535,7 +549,9 @@ static func authored_effects_allow_unit_target(action: Dictionary, target: Dicti
 			continue
 		active = true
 		if str(effect.get("operation", "")) == "restore_hp" and int(target.get("hp", 0)) >= int(target.get("maxHp", 1)):
-			return false
+			var offer := Reactions.overheal_offer(target, int(effect.get("restoreHpAmount", 0)),
+				action.get("overhealBarrier", {}), int(target.get("hp", 0)))
+			return offer.get("improves", false)
 	return active or _has_base_effect(action, state)
 
 

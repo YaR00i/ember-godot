@@ -94,10 +94,7 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 		for id in ability_reactions:
 			var source: Variant = ability_reactions[id]
 			if (not source is Dictionary or id != "ability:" + str(source.get("abilityId", ""))
-				or source.get("kind") != "counter" or not source.get("capacity") is int or source.capacity < 1
-				or not source.get("range") is int or source.range < 0 or not source.get("mpCost") is int or source.mpCost < 0
-				or not source.get("actionId") is String or source.actionId.is_empty()
-				or not source.get("priority") is int or source.get("refreshOnTurn") != false):
+				or not _valid_ability_reaction(source)):
 				errors.append("Боец %s: некорректное определение пассивной реакции %s." % [unit_id, id])
 		if unit.has("reactionState"):
 			if not unit.reactionState is Dictionary:
@@ -111,6 +108,21 @@ static func validation_errors(state: Dictionary) -> Array[String]:
 	if state.has("grid"):
 		_validate_grid(state.get("grid", {}), errors)
 	return errors
+
+
+static func _valid_ability_reaction(source: Dictionary) -> bool:
+	if (not source.get("capacity") is int or source.capacity < 1 or not source.get("mpCost") is int
+		or source.mpCost < 0 or not source.get("priority") is int or source.get("refreshOnTurn") != false):
+		return false
+	match source.get("kind"):
+		"counter":
+			return (source.get("range") is int and source.range >= 0
+				and source.get("actionId") is String and not source.actionId.is_empty())
+		"event":
+			return (source.get("event") == "barrier_broken" and source.get("statusIdOnEvent") is String
+				and StatusCatalog.resource(source.statusIdOnEvent) != null
+				and source.get("duration") is int and source.duration > 0 and source.mpCost == 0)
+	return false
 
 
 static func result_validation_errors(resolved: Dictionary) -> Array[String]:

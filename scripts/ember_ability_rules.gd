@@ -41,6 +41,8 @@ static func normalize(raw: Variant, hero: String, roster: Array) -> Dictionary:
 		for id in _ids(raw.get("ready_" + kind, [])):
 			if id not in known or not allowed(kind, id, hero, roster):
 				continue
+			if kind == "passive" and not conflict(prepared, id).is_empty():
+				continue
 			var cost := 1 if kind == "active" else int(passive(id).cost)
 			if used + cost <= limit:
 				prepared.append(id)
@@ -95,9 +97,23 @@ static func readiness(loadout: Dictionary, hero: String, roster: Array, kind: St
 		return "Сначала изучи способность."
 	if id in loadout.get("ready_" + kind, []):
 		return "Уже подготовлено."
+	if kind == "passive":
+		var other := conflict(loadout.get("ready_passive", []), id)
+		if not other.is_empty():
+			return "Несовместимо с «%s»." % passive(other).name
 	var cost := 1 if kind == "active" else int(passive(id).cost)
 	if usage(loadout, kind) + cost > (ACTIVE_SLOTS if kind == "active" else MASTERY_BUDGET):
 		return "Нет свободного слота." if kind == "active" else "Не хватает очков мастерства."
+	return ""
+
+
+static func conflict(prepared: Array, id: String) -> String:
+	var group := str(passive(id).get("exclusiveGroup", ""))
+	if group.is_empty():
+		return ""
+	for other: String in prepared:
+		if other != id and passive(other).get("exclusiveGroup", "") == group:
+			return other
 	return ""
 
 
@@ -113,7 +129,8 @@ static func combat_actions(existing: Array, loadout: Dictionary, hero: String, r
 
 
 static func passive_projection(loadout: Dictionary) -> Dictionary:
-	var result := {"stats": {}, "resistances": {}, "statusResistances": {}, "timeModifiers": [], "reactions": {}, "sources": []}
+	var result := {"stats": {}, "resistances": {}, "statusResistances": {}, "timeModifiers": [],
+		"reactions": {}, "sources": [], "techniqueSources": [], "conditions": {}}
 	if not loadout.get("enabled", false):
 		return result
 	var ids: Array = loadout.get("ready_passive", []).duplicate()
@@ -131,4 +148,10 @@ static func passive_projection(loadout: Dictionary) -> Dictionary:
 				result.timeModifiers.append(modifier.merged({"sourceKind": "ability", "sourceId": id, "sourceName": row.name}))
 		if row.has("reaction"):
 			result.reactions[REACTION_PREFIX + id] = row.reaction.merged({"sourceName": row.name, "abilityId": id})
+		var source := {"sourceKind": "ability", "sourceId": id, "sourceName": str(row.name)}
+		if row.has("technique"):
+			result.techniqueSources.append(row.technique.merged(source))
+		for modifier: Dictionary in row.get("techniqueModifiers", []):
+			result.techniqueSources.append(modifier.merged(source))
+		result.conditions.merge(row.get("conditions", {}))
 	return result

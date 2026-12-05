@@ -4,6 +4,7 @@ extends VBoxContainer
 const Art := preload("res://scripts/ember_storybook_ui.gd")
 const Abilities := preload("res://scripts/ember_ability_rules.gd")
 const Timing := preload("res://scripts/prototypes/ember_combat_time.gd")
+const Techniques := preload("res://scripts/prototypes/ember_combat_technique_rules.gd")
 
 var progress: EmberExploreState
 var entries: ItemList
@@ -170,16 +171,21 @@ func _refresh_detail() -> void:
 	_reason.text = reason
 	_change.disabled = not reason.is_empty() or progress.combat_party_locked
 	if not action.is_empty():
-		var explanation := str(action.get("requirements", ""))
+		var effective := Techniques.effective(action, _member)
+		_heading.text = str(effective.get("name", _heading.text))
+		var explanation := str(effective.get("requirements", ""))
 		if explanation.is_empty():
-			explanation = str(action.get("hint", ""))
+			explanation = str(effective.get("hint", ""))
 		_description.text = "%s\nMP %d · дальность %d · 1 слот" % [
-			explanation, action.get("mpCost", 0), action.get("range", 0)]
-		var actual := Timing.action(action, _member)
+			explanation, effective.get("mpCost", 0), effective.get("range", 0)]
+		var actual := Timing.action(effective, _member)
 		var base := _member.duplicate()
 		base.timeModifiers = []
 		var ordinary := Timing.action(action, base)
 		var lines := _stats(_member)
+		if effective.has("techniqueSources"):
+			lines.append(_technique_change(action, effective))
+			lines.append("Источники техники · " + ", ".join(PackedStringArray(effective.techniqueSources)))
 		lines.append(_timing_line("", ordinary, actual))
 		lines.append("Источники времени · " + _sources(actual.sources))
 		if prepared:
@@ -187,7 +193,27 @@ func _refresh_detail() -> void:
 		_comparison.text = "\n".join(lines)
 	else:
 		_description.text = "%s\n%d из %d очков мастерства" % [passive.description, passive.cost, Abilities.MASTERY_BUDGET]
-		_comparison.text = _passive_comparison(loadout, prepared)
+		if prepared or Abilities.conflict(loadout.get("ready_passive", []), _selected_id).is_empty():
+			_comparison.text = _passive_comparison(loadout, prepared)
+
+
+func _technique_change(before: Dictionary, after: Dictionary) -> String:
+	var targets := {"ally": "союзник", "enemy": "противник", "cell": "клетка", "self": "себя"}
+	var original := str(targets.get(before.get("target", ""), before.get("target", "")))
+	var effective := str(targets.get(after.get("target", ""), after.get("target", "")))
+	var line := "Цель · %s → %s" % [original, effective] if original != effective else "Цель · " + effective
+	var healed := Techniques.direct_healing(before)
+	if after.get("techniqueTransform") == "invert_heal":
+		line += "\nЛечение %d HP → магический урон, основа %d" % [healed, after.power]
+	elif before.get("techniqueTransform") == "invert_heal":
+		line += "\nМагический урон, основа %d → лечение %d HP" % [before.power, Techniques.direct_healing(after)]
+	elif after.has("overhealBarrier"):
+		line += "\nЛечение до %d HP · избыток частично даёт барьер" % Techniques.direct_healing(after)
+	elif before.has("overhealBarrier"):
+		line += "\nЛечение до %d HP · без остаточного барьера" % Techniques.direct_healing(after)
+	elif healed != Techniques.direct_healing(after):
+		line += "\nЛечение %d → %d HP" % [healed, Techniques.direct_healing(after)]
+	return line
 
 
 func _stats(member: Dictionary) -> PackedStringArray:
@@ -232,10 +258,14 @@ func _passive_comparison(loadout: Dictionary, prepared: bool) -> String:
 		lines.append("SPEED · %.0f → %.0f" % [Timing.speed(_member), Timing.speed(after)])
 	for key in loadout.get("known_active", []):
 		var action := Abilities.Actions.definition(key)
-		var before_time := Timing.action(action, _member)
-		var after_time := Timing.action(action, after)
+		var before_action := Techniques.effective(action, _member)
+		var after_action := Techniques.effective(action, after)
+		var before_time := Timing.action(before_action, _member)
+		var after_time := Timing.action(after_action, after)
 		if before_time.preparation != after_time.preparation or before_time.recovery != after_time.recovery:
 			lines.append(_timing_line(str(action.get("name", key)) + " · ", before_time, after_time))
+		if before_action.get("techniqueSources", []) != after_action.get("techniqueSources", []):
+			lines.append("%s · %s" % [action.get("name", key), _technique_change(before_action, after_action)])
 	for row in Abilities.passive(_selected_id).get("resistances", {}):
 		lines.append("Сопротивление урону · %d%% → %d%%" % [_member.resistances.get(row, 0), after.resistances.get(row, 0)])
 	for row in Abilities.passive(_selected_id).get("statusResistances", {}):

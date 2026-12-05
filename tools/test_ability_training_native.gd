@@ -251,6 +251,7 @@ func _probe_timing() -> bool:
 			break
 	if not _check(not foe.is_empty() and _reaction_positions(state, foe), "real room provides a lane for an interception"):
 		return false
+	state.units.protagonist.hp = 1
 	for unit: Dictionary in state.units.values():
 		unit.nextAt = 400.0
 	state.units.orik.nextAt = 0.0
@@ -278,13 +279,21 @@ func _probe_timing() -> bool:
 	state.units.sena.nextAt = 60.0
 	state.units[foe].nextAt = 0.0
 	state.units[foe].actions = ["enemy_strike"]
+	var exposed := state.duplicate(true)
+	exposed.units.orik.statuses.erase("warden_cover")
+	exposed.units.orik.reactionState.erase("warden_cover")
 	var packet := {}
+	var unprotected_damage := 0
 	for seed in range(1, 150):
 		state.rngSeed = seed
+		exposed.rngSeed = seed
 		packet = Grid.command_preview(state, "enemy_strike", "protagonist", state.units[foe].cell)
-		if packet.get("targetId") == "orik" and packet.has("counter"):
+		var direct := Grid.command_preview(exposed, "enemy_strike", "protagonist", exposed.units[foe].cell)
+		unprotected_damage = int(direct.get("damage", {}).get("protagonist", 0))
+		if packet.get("targetId") == "orik" and packet.has("counter") and unprotected_damage >= exposed.units.protagonist.hp:
 			break
-	if not _check(packet.has("counter") and packet.counter.reactionEvents[0].get("abilityId") == "response_stance"
+	if not _check(packet.has("counter") and unprotected_damage >= exposed.units.protagonist.hp
+			and packet.counter.reactionEvents[0].get("abilityId") == "response_stance"
 			and packet.get("reactionEvents", []).any(func(row: Dictionary) -> bool: return row.kind == "barrier" and row.amount > 0),
 			"normal resolver chooses a single passive response on the covered hit"):
 		return false
@@ -296,7 +305,8 @@ func _probe_timing() -> bool:
 	await _settle()
 	await _capture("09-cover-barrier-and-passive")
 	print("NATIVE_TRAINING COVER ", JSON.stringify({"impacts": _defense_impacts,
-		"orikMp": [state.units.orik.mp, after.units.orik.mp], "orikReactsAt": [state.units.orik.nextAt, after.units.orik.nextAt]}))
+		"orikMp": [state.units.orik.mp, after.units.orik.mp], "orikReactsAt": [state.units.orik.nextAt, after.units.orik.nextAt],
+		"withoutCoverDamage": unprotected_damage, "kaiHp": after.units.protagonist.hp}))
 	if not _check(_defense_impacts.size() == 2 and after.units.orik.reactionState[SOURCE].remaining == 0
 			and after.units.orik.mp == state.units.orik.mp - 2 and after.units.orik.nextAt == state.units.orik.nextAt
 			and after.units.protagonist.hp == state.units.protagonist.hp,

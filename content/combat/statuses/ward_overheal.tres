@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberCombatStatusResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_status_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+status_id = "ward_overheal"
+display_name = "Остаточный барьер"
+description = "Поглощает урон боевых приёмов. Избыточное лечение обновляет запас до большего, максимум 5 HP."
+kind = 0
+reaction_kind = 1
+default_duration = 2
+keep_self_application_turn = true
+reaction_capacity = 5
+reaction_priority = -1
+glyph = "◇"
+ui_color = Color(0.61, 0.8, 0.94, 1)

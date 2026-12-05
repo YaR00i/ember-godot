@@ -78,6 +78,14 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 			value += 0.9 if contact >= hp else 0.3
 		if float(target.get("res", 0)) < float(target.get("def", 0)) and id == "mira_water_shot":
 			value += 0.3
+	if action.get("techniqueTransform") == "invert_heal":
+		return value - float(action.get("mpCost", 0)) * 0.14
+	if action.has("overhealBarrier") and not opposing:
+		var amount := Combat.TechniqueRules.direct_healing(action)
+		var offer := Combat.ReactionRules.overheal_offer(target, amount, action.overhealBarrier, hp)
+		if offer.get("improves", false) and _nearby_threat(state, target, 3):
+			var current := int(target.get("reactionState", {}).get(action.overhealBarrier.statusId, {}).get("remaining", 0))
+			return value + mini(int(target.maxHp) - hp, amount) * 0.7 + float(offer.remaining - current) * 0.92
 	match id:
 		"orik_barrier":
 			if not Status.has(target, "ward_barrier") and _nearby_threat(state, target, 3):

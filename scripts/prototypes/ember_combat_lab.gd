@@ -4933,6 +4933,8 @@ func _action_color(action: Dictionary) -> Color:
 
 
 func _command_icon(command: Dictionary) -> Texture2D:
+	if command.get("techniqueTransform") == "invert_heal":
+		return preload("res://assets/ui/compass/command_icons/attack.svg")
 	var icon := command.get("icon", null) as Texture2D
 	if icon != null:
 		return icon
@@ -5418,6 +5420,9 @@ func _compass_ability_summary(action: Dictionary) -> String:
 	if str(action.get("areaShape", "")) == "radius":
 		line += " · область"
 	var traits := _attack_traits(action)
+	var sources: Array = action.get("techniqueSources", [])
+	if not sources.is_empty():
+		line += "\n" + ", ".join(PackedStringArray(sources))
 	return line + ("\n" + traits if not traits.is_empty() else "") + "\n" + str(action.get("hint", ""))
 
 

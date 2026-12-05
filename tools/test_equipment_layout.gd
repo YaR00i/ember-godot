@@ -40,6 +40,7 @@ func _test_slots() -> void:
 	var state := EmberExploreState.new()
 	state.persistence_enabled = false
 	state.reset_new_game()
+	state.set_active_hero_ids(Party.HERO_IDS, false)
 	state.inventory = {ACCESSORY: 3, SHOES: 1, Fixture.WEAPON: 1, Fixture.ARMOR: 1}
 	_check(bool(state.equip_item_for_member("orik", ACCESSORY).get("ok")), "accessory should be universal")
 	_check(not bool(state.equip_item_for_member("orik", SHOES).get("ok")), "restricted footwear accepted wrong hero")

@@ -250,6 +250,10 @@ static func derived_stats_for_unit(unit: EmberCombatUnitResource, member: Dictio
 		result["abilityReactions"] = passive.reactions
 	if not passive.sources.is_empty():
 		result["abilitySources"] = passive.sources
+	if not passive.techniqueSources.is_empty():
+		result["techniqueSources"] = passive.techniqueSources
+	if not passive.conditions.is_empty():
+		result["abilityConditions"] = passive.conditions
 	return result
 
 
@@ -308,6 +312,9 @@ static func project_combat_member(source: Dictionary, member: Dictionary, derive
 		var hero := str(unit.get("templateId", unit.get("id", "")))
 		unit["actions"] = Abilities.combat_actions(unit.get("actions", []), abilities, hero, ability_roster(hero))
 		unit["abilityLoadout"] = abilities.get("ready_passive", []).duplicate()
+	for key in ["techniqueSources", "abilityConditions"]:
+		if derived.has(key):
+			unit[key] = derived[key].duplicate(true)
 	var sources: Dictionary = derived.get("abilityReactions", {})
 	if not sources.is_empty():
 		unit["abilityReactions"] = sources.duplicate(true)

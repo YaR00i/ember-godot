@@ -80,13 +80,83 @@ static func absorb(state: Dictionary, resolved: Dictionary, unit: Dictionary, ac
 		remaining -= amount
 		spend(resolved, row, unit.id, amount, 0, "absorb", cause(state, resolved))
 		add_feedback(resolved, "%s · барьер поглотил %d, осталось %d" % [unit.name, amount, int(row.remaining) - amount])
+		if amount == int(row.remaining):
+			var events: Array = resolved.get("combatEvents", [])
+			events.append({"kind": "barrier_broken", "ownerId": unit.id,
+				"actorId": resolved.get("actorId", ""), "shieldId": row.statusId, "cause": cause(state, resolved)})
+			resolved["combatEvents"] = events
 	return remaining
+
+
+static func own_barrier_remaining(unit: Dictionary, packet: Dictionary = {}) -> bool:
+	var id := str(unit.get("id", ""))
+	var changes: Dictionary = packet.get("reactionStateChanges", {}).get(id, {})
+	var removed: Array = packet.get("removeStatuses", {}).get(id, [])
+	for row in sources(unit, "barrier"):
+		if row.get("sourceId", "") != id or row.statusId in removed:
+			continue
+		if int(changes.get(row.statusId, {}).get("remaining", row.remaining)) > 0:
+			return true
+	return false
+
+
+static func overheal_offer(target: Dictionary, value: int, rule: Dictionary, before_hp: int) -> Dictionary:
+	if rule.is_empty() or before_hp <= 0:
+		return {}
+	var id := str(rule.statusId)
+	var capacity := int(Status.definition(id).get("reaction", {}).get("capacity", 0))
+	var excess := maxi(0, value - maxi(0, int(target.get("maxHp", 1)) - before_hp))
+	var amount := mini(capacity, floori(float(excess * int(rule.percent)) / 100.0))
+	if amount <= 0:
+		return {}
+	var current := int(target.get("reactionState", {}).get(id, {}).get("remaining", 0))
+	var duration := int(rule.duration)
+	var expires := Status.remaining(target.get("statuses", {}).get(id, 0))
+	return {"remaining": maxi(current, amount), "duration": maxi(expires, duration),
+		"improves": amount > current or duration > expires}
+
+
+static func apply_overheal(
+	packet: Dictionary, actor: Dictionary, target: Dictionary, rule: Dictionary, offer: Dictionary,
+) -> void:
+	if not offer.get("improves", false):
+		return
+	var status := str(rule.statusId)
+	var id := str(target.id)
+	var source := {"sourceId": str(actor.id), "sourceActionId": str(packet.get("actionId", ""))}
+	if not Status.set_status(packet, id, status, int(offer.duration), target.get("statuses", {}), source):
+		return
+	packet.reactionStateChanges[id][status]["remaining"] = int(offer.remaining)
+	add_feedback(packet, "%s · остаточный барьер %d HP" % [target.name, offer.remaining])
+
+
+static func apply_events(state: Dictionary, packet: Dictionary) -> void:
+	# Consume the recorded absorption events once, outside their production loop.
+	# A triggered effect does not enter the attack resolver and cannot break a shield.
+	for event: Dictionary in packet.get("combatEvents", []):
+		var unit: Dictionary = state.units.get(event.ownerId, {})
+		var source: Dictionary = state.units.get(event.actorId, {})
+		if (unit.is_empty() or source.is_empty() or source.team == unit.team or event.ownerId not in packet.get("directDamageIds", [])
+			or int(packet.get("damage", {}).get(unit.id, 0)) >= int(unit.hp)):
+			continue
+		var pending: Dictionary = packet.get("reactionStateChanges", {}).get(unit.id, {})
+		for row in sources(unit, "event"):
+			if row.event != event.kind or int(pending.get(row.statusId, {}).get("remaining", row.remaining)) <= 0:
+				continue
+			var metadata := {"sourceId": str(unit.id), "sourceActionId": str(packet.get("actionId", ""))}
+			if Status.set_status(packet, str(unit.id), str(row.statusIdOnEvent),
+					int(row.duration), unit.statuses, metadata):
+				spend(packet, row, str(unit.id), 1, 0, str(event.kind), str(event.cause))
+				add_feedback(packet, "%s · %s: %s" % [unit.name, row.sourceName, Status.display_name(row.statusIdOnEvent)])
+				pending = packet.get("reactionStateChanges", {}).get(unit.id, {})
 
 
 static func absorbs_action(row: Dictionary, action: Dictionary) -> bool:
 	var filter: String = row.damageFilter
 	var channel := "physical" if Damage.defense_stat(action) == "def" else "magical"
-	return filter == "all" or filter == channel or filter == action.get("element", "physical")
+	if filter in ["physical", "magical"]:
+		return filter == channel
+	return filter == "all" or filter == action.get("element", "physical")
 
 
 static func cause(state: Dictionary, action: Dictionary) -> String:

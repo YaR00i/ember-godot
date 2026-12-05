@@ -97,7 +97,8 @@ static func _value(base: float, rows: Array[Dictionary], parameter: String, acti
 	var percent := 0.0
 	var applied: Array[Dictionary] = []
 	for row in rows:
-		if row.get("parameter", "") != parameter or not Modifiers.valid(row) or not _matches(str(row.get("filter", "all")), action_def):
+		var category_view: Dictionary = action_def if row.get("basis", "original") == "effective" else action_def.get("originalTimingAction", action_def)
+		if row.get("parameter", "") != parameter or not Modifiers.valid(row) or not _matches(str(row.get("filter", "all")), category_view):
 			continue
 		flat += float(row.get("flat", 0))
 		percent += float(row.get("percent", 0))

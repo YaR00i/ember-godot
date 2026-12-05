@@ -26,6 +26,7 @@ static func valid(raw: Variant) -> bool:
 	var parameter: Variant = raw.get("parameter", "")
 	var filter: Variant = raw.get("filter", "all")
 	return PARAMETERS.has(parameter) and FILTERS.has(filter) and (parameter != "speed" or filter == "all") \
+		and raw.get("basis", "original") in ["original", "effective"] \
 		and _integer(raw.get("flat", 0)) and _integer(raw.get("percent", 0))
 
 
