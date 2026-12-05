@@ -64,6 +64,24 @@ var _axis_drag_degrees := 0.0
 var _camera_tween: Tween
 var _rotation_tween: Tween
 var _axis_target_yaw := 0.0
+var tactical := false
+var following := false
+var follow_new_turn := false
+var action_camera_enabled := false
+var _tactical_input_enabled := true
+var _focus_bounds := AABB()
+var _has_focus_bounds := false
+var _manual_shift := Vector3.ZERO
+var _manual_turn := Vector2.ZERO
+var _zoom_target := 0.0
+var _action_target := Vector3.INF
+var _pad_axis := Vector2.ZERO
+var _pad_modifier := false
+var _pad_device := -1
+var _mouse_drag := 0
+
+const PAD_DEADZONE := 0.22
+const MANUAL_RESPONSE := 28.0
 
 
 func _validate_property(property: Dictionary) -> void:
@@ -100,13 +118,15 @@ func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		_apply()
 		return
-	if controls_enabled and keyboard_pan_enabled:
+	if tactical:
+		_tick_tactical(delta)
+	elif controls_enabled and keyboard_pan_enabled:
 		_apply_keyboard_input(delta)
 	_apply()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if Engine.is_editor_hint():
+	if Engine.is_editor_hint() or tactical:
 		return
 	# Field controls forward their own camera input. Wheel events passed up by
 	# other GUI controls, such as a scroll container at its limit, stay in UI.
@@ -119,6 +139,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func handle_input(event: InputEvent) -> bool:
 	if not controls_enabled or _cam == null:
 		return false
+	if tactical:
+		return _handle_tactical(event)
 	if event is InputEventMouseMotion:
 		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			_kill_view_tween()
@@ -226,6 +248,9 @@ func restore_authored_home() -> void:
 func return_home_view(smooth: bool = true) -> void:
 	if _initial_view.is_empty():
 		return
+	if tactical:
+		_begin_manual_view()
+		_clear_manual_motion()
 	_kill_camera_tween()
 	projection_mode = int(_initial_view.get("projectionMode", projection_mode))
 	fov = float(_initial_view.get("fov", fov))
@@ -298,6 +323,9 @@ func control_snapshot() -> Dictionary:
 		"horizontalLock": horizontal_rotation_locked,
 		"verticalLock": vertical_rotation_locked,
 		"angleLock": horizontal_rotation_locked and vertical_rotation_locked,
+		"following": following,
+		"followNewTurn": follow_new_turn,
+		"actionCamera": action_camera_enabled,
 	}
 
 
@@ -327,6 +355,8 @@ func _resolve_camera() -> void:
 func _apply(force: bool = false) -> void:
 	if _cam == null:
 		return
+	if _has_focus_bounds:
+		target = target.clamp(_focus_bounds.position, _focus_bounds.end)
 	var signature := "%s|%.4f|%.4f|%.4f|%d|%.4f|%.4f|%.4f|%.4f" % [
 		target, distance, yaw_degrees, pitch_degrees, projection_mode,
 		orthographic_size, fov, camera_near, camera_far,
@@ -344,7 +374,8 @@ func _apply(force: bool = false) -> void:
 	_cam.fov = fov
 	_cam.near = camera_near
 	_cam.far = camera_far
-	_cam.current = true
+	if not tactical:
+		_cam.current = true
 	var yaw := deg_to_rad(yaw_degrees)
 	var pitch := deg_to_rad(pitch_degrees)
 	var direction := Vector3(
@@ -380,6 +411,197 @@ func _pan_pixels(relative: Vector2) -> void:
 	target += (
 		right * -relative.x + forward * relative.y
 	) * world_per_pixel * mouse_pan_sensitivity
+
+
+func set_focus_bounds(bounds: AABB) -> void:
+	_focus_bounds = bounds
+	_has_focus_bounds = true
+
+
+func set_tactical_input_enabled(enabled: bool) -> void:
+	if enabled == _tactical_input_enabled:
+		return
+	_tactical_input_enabled = enabled
+	if not enabled:
+		_pad_axis = Vector2.ZERO
+		_pad_modifier = false
+		_mouse_drag = 0
+		_clear_manual_motion()
+
+
+func focus_tactical(point: Vector3, follow: bool, smooth := true) -> void:
+	_begin_manual_view()
+	_clear_manual_motion()
+	following = follow
+	focus_on(point, smooth)
+
+
+func update_follow_point(point: Vector3, delta: float) -> void:
+	if following and not _action_target.is_finite() and (_camera_tween == null or not _camera_tween.is_running()):
+		target = target.lerp(point, 1.0 - exp(-10.0 * delta))
+
+
+func begin_action_view(point: Vector3) -> void:
+	if not action_camera_enabled:
+		return
+	if not _action_target.is_finite():
+		_action_target = target
+	_clear_manual_motion()
+	focus_on(point)
+
+
+func end_action_view() -> void:
+	if not _action_target.is_finite():
+		return
+	var saved := _action_target
+	_action_target = Vector3.INF
+	focus_on(saved)
+
+
+func camera_modifier_active() -> bool:
+	return _pad_modifier
+
+
+func mouse_drag_active() -> bool:
+	return _mouse_drag != 0
+
+
+func _handle_tactical(event: InputEvent) -> bool:
+	if not _tactical_input_enabled:
+		return false
+	if event is InputEventJoypadMotion and event.axis in [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]:
+		if _pad_device != event.device:
+			_pad_axis = Vector2.ZERO
+			_pad_modifier = false
+		_pad_device = event.device
+		_pad_axis[event.axis - JOY_AXIS_RIGHT_X] = event.axis_value
+		return true
+	if event.is_action(&"battle_camera_modifier"):
+		if _pad_device != event.device:
+			_pad_axis = Vector2.ZERO
+		_pad_device = event.device
+		_pad_modifier = event.is_pressed()
+		return true
+	if _pad_modifier and event is InputEventJoypadButton and event.pressed:
+		match event.button_index:
+			JOY_BUTTON_DPAD_UP: _manual_zoom(1.0 - zoom_step)
+			JOY_BUTTON_DPAD_DOWN: _manual_zoom(1.0 / (1.0 - zoom_step))
+			JOY_BUTTON_DPAD_LEFT: _manual_height(-1.0)
+			JOY_BUTTON_DPAD_RIGHT: _manual_height(1.0)
+			_: return false
+		return true
+	if event is InputEventMouseButton:
+		if event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+			var bit: int = 1 << (event.button_index - 1)
+			if event.pressed:
+				_mouse_drag |= bit
+			else:
+				_mouse_drag &= ~bit
+			return true
+		if event.button_index == MOUSE_BUTTON_LEFT and _mouse_drag != 0:
+			return true
+		if mouse_wheel_zoom_enabled and event.pressed:
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_manual_zoom(1.0 - zoom_step)
+				return true
+			if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_manual_zoom(1.0 / (1.0 - zoom_step))
+				return true
+	if event is InputEventMouseMotion:
+		var buttons: int = event.button_mask | _mouse_drag
+		if buttons & MOUSE_BUTTON_MASK_RIGHT:
+			_rotate_manual(event.relative * orbit_sensitivity)
+			return true
+		if buttons & MOUSE_BUTTON_MASK_MIDDLE:
+			var height := maxf(1.0, get_viewport().get_visible_rect().size.y)
+			var screen_scale := orthographic_size if projection_mode == 0 else distance * tan(deg_to_rad(fov * 0.5)) * 2.0
+			_queue_pan(Vector2(-event.relative.x, event.relative.y) * screen_scale / height * mouse_pan_sensitivity)
+			return true
+	if event.is_action_pressed(&"battle_camera_overview"):
+		return_home_view()
+		return true
+	if event.is_action_pressed(&"battle_camera_raise") or event.is_action_pressed(&"battle_camera_lower"):
+		_manual_height(1.0 if event.is_action(&"battle_camera_raise") else -1.0)
+		return true
+	return false
+
+
+func _tick_tactical(delta: float) -> void:
+	if not controls_enabled or not _tactical_input_enabled or _cam == null or not _cam.is_current():
+		return
+	var blend := 1.0 - exp(-MANUAL_RESPONSE * delta)
+	var stick := _pad_axis.limit_length(1.0)
+	var strength := maxf(0.0, stick.length() - PAD_DEADZONE) / (1.0 - PAD_DEADZONE)
+	stick = stick.normalized() * strength
+	var pan := Input.get_vector(&"battle_camera_left", &"battle_camera_right", &"battle_camera_back", &"battle_camera_forward") if keyboard_pan_enabled else Vector2.ZERO
+	if _pad_modifier:
+		pan = (pan + Vector2(stick.x, -stick.y)).limit_length(1.0)
+	elif strength > 0.0:
+		_rotate_manual(stick * keyboard_rotate_speed * delta)
+	if not pan.is_zero_approx():
+		var home := float(_initial_view.get("orthographicSize" if projection_mode == 0 else "distance", 1.0))
+		var scale_ratio := (orthographic_size if projection_mode == 0 else distance) / maxf(0.1, home)
+		_queue_pan(pan * keyboard_pan_speed * clampf(scale_ratio, 0.35, 2.0) * delta)
+	target += _manual_shift * blend
+	_manual_shift *= 1.0 - blend
+	yaw_degrees += _manual_turn.x * blend
+	pitch_degrees = clampf(pitch_degrees + _manual_turn.y * blend, min_pitch_degrees, max_pitch_degrees)
+	_manual_turn *= 1.0 - blend
+	if _zoom_target > 0.0:
+		if projection_mode == 0:
+			orthographic_size = lerpf(orthographic_size, _zoom_target, blend)
+		else:
+			distance = lerpf(distance, _zoom_target, blend)
+
+
+func _queue_pan(axis: Vector2) -> void:
+	if axis.is_zero_approx():
+		return
+	_begin_manual_view()
+	var right := _ground_axis(_cam.global_basis.x, Vector3.RIGHT)
+	var forward := _ground_axis(-_cam.global_basis.z, Vector3.FORWARD)
+	_manual_shift += right * axis.x + forward * axis.y
+
+
+func _rotate_manual(input: Vector2) -> void:
+	if input.is_zero_approx():
+		return
+	_begin_manual_view()
+	if not vertical_rotation_locked:
+		_manual_turn.y += input.y * (1.0 if invert_vertical_axis else -1.0)
+	if not horizontal_rotation_locked:
+		if axis_lock_enabled:
+			_axis_drag_degrees -= input.x
+			_apply_axis_drag_steps()
+		else:
+			_kill_rotation_tween()
+			_manual_turn.x -= input.x
+
+
+func _manual_height(direction: float) -> void:
+	_begin_manual_view()
+	_manual_shift.y += direction * maxf(0.2, _focus_bounds.size.y * 0.14)
+
+
+func _manual_zoom(factor: float) -> void:
+	_begin_manual_view()
+	if projection_mode == 0:
+		_zoom_target = clampf((_zoom_target if _zoom_target > 0.0 else orthographic_size) * factor,
+			min_orthographic_size, max_orthographic_size)
+	else:
+		_zoom_target = clampf((_zoom_target if _zoom_target > 0.0 else distance) * factor, min_distance, max_distance)
+
+
+func _begin_manual_view() -> void:
+	following = false
+	_action_target = Vector3.INF
+	_kill_view_tween()
+
+
+func _clear_manual_motion() -> void:
+	_manual_shift = Vector3.ZERO
+	_manual_turn = Vector2.ZERO
+	_zoom_target = 0.0
 
 
 func _apply_keyboard_input(delta: float) -> void:

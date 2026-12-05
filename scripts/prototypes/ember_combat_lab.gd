@@ -32,6 +32,10 @@ const CAMERA_MENU_STEP_ROTATION := 2
 const CAMERA_MENU_LOCK_HORIZONTAL := 3
 const CAMERA_MENU_LOCK_VERTICAL := 4
 const CAMERA_MENU_CLOSE_FIELD := 5
+const CAMERA_MENU_FOLLOW := 6
+const CAMERA_MENU_TARGET := 7
+const CAMERA_MENU_FOLLOW_TURN := 8
+const CAMERA_MENU_ACTION := 9
 
 var _header_panel: PanelContainer
 var _header_title_box: VBoxContainer
@@ -345,6 +349,8 @@ func _install_encounter_arena() -> bool:
 
 
 func _process(_delta: float) -> void:
+	if is_instance_valid(_external_3d_world):
+		_external_3d_world.set_tactical_input_enabled(_tactical_camera_available())
 	if _radial_menu != null and _radial_menu.visible and not _uses_field_dock():
 		_position_radial_menu()
 
@@ -826,9 +832,13 @@ func _build_header() -> Control:
 	_camera_menu = MenuButton.new()
 	_camera_menu.name = "CombatCameraMenu"
 	_camera_menu.text = "Камера ▾"
-	_camera_menu.tooltip_text = "Колесо над полем — масштаб. Home — весь план."
+	_camera_menu.tooltip_text = "WASD / СКМ — панорама · ПКМ — поворот и наклон · колесо — масштаб\nPgUp/PgDn — высота · F — план · V — цель · End — следовать · Home — весь план\nСтик R — поворот · удерживать L3: стик R — панорама, крестовина — масштаб и высота, A — герой, X — цель, Y — обзор"
 	var camera_popup := _camera_menu.get_popup()
-	camera_popup.add_item("Весь план", CAMERA_MENU_OVERVIEW)
+	camera_popup.add_item("Весь план · Home", CAMERA_MENU_OVERVIEW)
+	camera_popup.add_item("Следовать за бойцом · End", CAMERA_MENU_FOLLOW)
+	camera_popup.add_item("К выбранной цели · V", CAMERA_MENU_TARGET)
+	camera_popup.add_check_item("Следовать при смене хода", CAMERA_MENU_FOLLOW_TURN)
+	camera_popup.add_check_item("Камера действий", CAMERA_MENU_ACTION)
 	if _uses_field_dock():
 		camera_popup.add_check_item("Приближённый обзор · проба", CAMERA_MENU_CLOSE_FIELD)
 	camera_popup.add_separator()
@@ -2177,9 +2187,6 @@ func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
 	if _action_presenting() or _external_3d_world == null:
 		return
 	if bool(_external_3d_world.call("handle_camera_input", event)):
-		if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			_inspect_unit_at(event.global_position)
-			_preview_target_at(event.global_position)
 		surface.accept_event()
 		return
 	if event is InputEventMouseMotion:
@@ -3806,6 +3813,14 @@ func _on_camera_menu_pressed(item_id: int) -> void:
 	match item_id:
 		CAMERA_MENU_OVERVIEW:
 			_show_camera_overview()
+		CAMERA_MENU_FOLLOW:
+			_external_3d_world.follow_active_unit()
+		CAMERA_MENU_TARGET:
+			_focus_tactical_target()
+		CAMERA_MENU_FOLLOW_TURN:
+			_external_3d_world.set_camera_preference("battle_follow_turn", not bool(settings.get("followNewTurn", false)))
+		CAMERA_MENU_ACTION:
+			_external_3d_world.set_camera_preference("battle_action_camera", not bool(settings.get("actionCamera", false)))
 		CAMERA_MENU_CLOSE_FIELD:
 			_external_3d_world.set_field_closeup(not bool(settings.get("fieldCloseup", false)))
 		CAMERA_MENU_INVERT_VERTICAL:
@@ -3838,6 +3853,8 @@ func _sync_camera_controls() -> void:
 		return
 	var settings := _external_3d_world.call("camera_control_snapshot") as Dictionary
 	var popup := _camera_menu.get_popup()
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_FOLLOW_TURN), bool(settings.get("followNewTurn", false)))
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_ACTION), bool(settings.get("actionCamera", false)))
 	var close_index := popup.get_item_index(CAMERA_MENU_CLOSE_FIELD)
 	if close_index >= 0:
 		popup.set_item_checked(close_index, bool(settings.get("fieldCloseup", false)))
@@ -4679,6 +4696,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if _compass_visible():
 		_update_compass_device(event)
+	if _handle_tactical_camera_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _handle_field_walk_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4696,6 +4716,55 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey or event is InputEventJoypadButton or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		get_viewport().set_input_as_handled()
+
+
+func _tactical_camera_available() -> bool:
+	return is_instance_valid(_external_3d_world) and _is_grid_mode() and _field_view_mode == "3d" \
+		and not entry_transition_active and not _transition_in_progress and not _defeat_load_open \
+		and (_pause_overlay == null or not _pause_overlay.visible) \
+		and (_console_input == null or not _console_input.has_focus()) and Combat.outcome(_state) == "active"
+
+
+func _focus_tactical_target() -> void:
+	var id := _selected_target
+	if id.is_empty() or not _radial_targeting:
+		id = _compass_inspected if not _compass_inspected.is_empty() else _hovered_unit_id
+	if not id.is_empty():
+		_external_3d_world.focus_battle_unit(id)
+
+
+func _handle_tactical_camera_input(event: InputEvent) -> bool:
+	if not _tactical_camera_available():
+		return false
+	var rig := _external_3d_world.get_node_or_null("CameraRig") as OrbitCamera
+	if rig == null or not rig.tactical:
+		return false
+	rig.set_tactical_input_enabled(true)
+	var pad := event as InputEventJoypadButton
+	if pad != null and pad.pressed and rig.camera_modifier_active():
+		match pad.button_index:
+			JOY_BUTTON_A:
+				_external_3d_world.follow_active_unit()
+				return true
+			JOY_BUTTON_X:
+				_focus_tactical_target()
+				return true
+			JOY_BUTTON_Y:
+				_show_camera_overview()
+				return true
+	if event.is_action_pressed(&"battle_camera_follow"):
+		_external_3d_world.follow_active_unit()
+		return true
+	if event.is_action_pressed(&"battle_camera_target"):
+		_focus_tactical_target()
+		return true
+	if event is InputEventMouse:
+		# Field GUI owns drag starts and wheel, while a captured drag can cross the HUD.
+		if not rig.mouse_drag_active():
+			return false
+		if event is InputEventMouseButton and event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+			return false
+	return _external_3d_world.handle_camera_input(event)
 
 
 func _cell_input_direction(event: InputEvent) -> Vector2i:
@@ -4827,16 +4896,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			_compass_console_open = true
 			_console_panel.show()
 		_console_input.grab_focus()
-		get_viewport().set_input_as_handled()
-		return
-	if (
-		event.keycode == KEY_F
-		and _external_3d_world != null
-		and _is_grid_mode()
-		and _field_view_mode == "3d"
-		and _external_3d_world.has_method("focus_active_unit")
-	):
-		_external_3d_world.call("focus_active_unit", true)
 		get_viewport().set_input_as_handled()
 		return
 	var outcome := Combat.outcome(_state)
@@ -5585,8 +5644,9 @@ func _compass_legend(user_turn: bool, has_details: bool) -> Array:
 			if keyboard and not _manual_move_selected:
 				entries.append(["Esc", "Пауза"])
 		if keyboard:
-			entries.append(["Колесо", "Масштаб"])
+			entries.append(["ПКМ / СКМ", "Камера"])
 		else:
+			entries.append(["R / L3", "Камера"])
 			entries.append(["Options" if _compass_device == "playstation" else "Menu", "Пауза"])
 		return entries
 	if user_turn:
@@ -5609,5 +5669,5 @@ func _compass_legend(user_turn: bool, has_details: bool) -> Array:
 	if _compass_device != "keyboard" or not (_radial_targeting or _radial_page != "root"):
 		entries.append(["Esc" if _compass_device == "keyboard" else "Options" if _compass_device == "playstation" else "Menu", "Пауза"])
 	if polished and _compass_device == "keyboard" and not _radial_targeting and _radial_page == "root":
-		entries.append(["Колесо", "Масштаб"])
+		entries.append(["ПКМ / СКМ", "Камера"])
 	return entries

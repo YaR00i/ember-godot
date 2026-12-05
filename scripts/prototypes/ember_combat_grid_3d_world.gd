@@ -115,12 +115,19 @@ var _deployment_hover_cell := Combat.INVALID_CELL
 
 @onready var _grid_map := get_node("CombatGridMap") as GridMap
 @onready var _camera := get_node("CameraRig/CombatCamera3D") as Camera3D
+@onready var _camera_rig := _camera.get_parent() as OrbitCamera
 @onready var _dynamic_root := get_node("CombatActors3D") as Node3D
 @onready var _overlay_root := get_node("CombatOverlays3D") as Node3D
 @onready var _pair_context_root := get_node("CombatPairContext3D") as Node3D
 
 
 func _ready() -> void:
+	if not Engine.is_editor_hint() and not authoring_replay and _camera_rig != null:
+		_camera_rig.tactical = true
+		var preferences := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
+		if preferences != null:
+			_camera_rig.follow_new_turn = preferences.ui_preference("battle_follow_turn", false)
+			_camera_rig.action_camera_enabled = preferences.ui_preference("battle_action_camera", false)
 	if _grid_map.mesh_library == null:
 		_grid_map.mesh_library = TileLibrary.default_library()
 	set_process(true)
@@ -132,7 +139,12 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if not Engine.is_editor_hint() or authoring_replay:
-		_update_occlusion()
+		if _camera_rig != null and _camera_rig.tactical and _camera_rig.following:
+			var actor := _presentation_root(Combat.current_unit_id(_state))
+			if is_instance_valid(actor):
+				_camera_rig.update_follow_point(actor.global_position, delta)
+		else:
+			_update_occlusion()
 		if not get_tree().paused:
 			_presentation_frame.emit(delta)
 		return
@@ -434,6 +446,8 @@ func cancel_action_presentation() -> void:
 
 
 func _stop_action_cues() -> void:
+	if is_instance_valid(_camera_rig) and _camera_rig.tactical:
+		_camera_rig.end_action_view()
 	_disconnect_cue_signals()
 	if _active_presentation_tween != null:
 		_active_presentation_tween.kill()
@@ -472,6 +486,33 @@ func camera_control_snapshot() -> Dictionary:
 	return settings
 
 
+func set_tactical_input_enabled(enabled: bool) -> void:
+	if is_instance_valid(_camera_rig):
+		_camera_rig.set_tactical_input_enabled(enabled)
+
+
+func set_camera_preference(key: String, enabled: bool) -> void:
+	if key == "battle_follow_turn":
+		_camera_rig.follow_new_turn = enabled
+	elif key == "battle_action_camera":
+		_camera_rig.action_camera_enabled = enabled
+	var preferences := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
+	if preferences != null:
+		preferences.set_ui_preference(key, enabled)
+
+
+func follow_active_unit(smooth := true) -> bool:
+	return focus_battle_unit(Combat.current_unit_id(_state), true, smooth)
+
+
+func focus_battle_unit(id: String, follow := false, smooth := true) -> bool:
+	var unit := Combat.unit_definition(_state, id)
+	if not unit.has("cell") or int(unit.get("hp", 0)) <= 0:
+		return false
+	_camera_rig.focus_tactical(to_global(_world_position(unit.cell, 0.0)), follow, smooth)
+	return true
+
+
 func set_field_closeup(enabled: bool) -> void:
 	if _field_closeup == enabled:
 		return
@@ -503,7 +544,7 @@ func set_camera_angle_lock(enabled: bool) -> void:
 
 func handle_camera_input(event: InputEvent) -> bool:
 	var camera_rig := get_node_or_null("CameraRig")
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
+	if event.is_action_pressed(&"battle_camera_focus"):
 		focus_active_unit(true)
 		return true
 	return (
@@ -1295,6 +1336,9 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var style := ActionEffects.style_for(action, resolved)
 		var control_wait := bool(resolved.get("blockedRelease", false)) \
 			or (resolved.has("automaticControl") and str(resolved.get("actionId", "")).is_empty())
+		if _camera_rig != null and _camera_rig.tactical and not control_wait and is_instance_valid(actor_root):
+			var destination := _action_aim(before, resolved, actor_root)
+			_camera_rig.begin_action_view(to_global(actor_root.position.lerp(destination, 0.57)))
 		action_phase.emit(&"prepare", resolved)
 		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
 			bool(resolved.get("releaseCharge", false)), before, resolved.get("actorRelocationKind", "") == "teleport")
@@ -1358,6 +1402,8 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		action_phase.emit(&"recovery", resolved)
 	if generation != _animation_generation:
 		return
+	if _camera_rig != null and _camera_rig.tactical:
+		_camera_rig.end_action_view()
 	_state = _presentation_final
 	_presentation_busy = false
 	_presentation_final = {}
@@ -2741,6 +2787,8 @@ func _update_camera_context() -> void:
 		and (field_changed or _camera_overview_requested)
 	):
 		_last_field_size = field_size
+		if camera_rig is OrbitCamera and camera_rig.tactical and field_size.x > 0 and field_size.y > 0:
+			_fit_tactical_bounds(camera_rig, field_size)
 		if existing_world_surface or field_size.x > Grid.WIDTH or field_size.y > Grid.HEIGHT:
 			var first := _world_position(Vector2i.ZERO, 0.0)
 			var last := _world_position(
@@ -2782,8 +2830,26 @@ func _update_camera_context() -> void:
 	_last_active_focus_cell = active_focus_cell
 	if authoring_replay:
 		return
-	if field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
+	if _camera_rig != null and _camera_rig.tactical:
+		if active_changed and _camera_rig.follow_new_turn:
+			if _presentation_busy:
+				_camera_rig.following = true
+			else:
+				follow_active_unit(true)
+	elif field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
 		_focus_active_unit(true)
+
+
+func _fit_tactical_bounds(rig: OrbitCamera, field_size: Vector2i) -> void:
+	var bounds := AABB(to_global(_world_position(Vector2i.ZERO)), Vector3.ZERO)
+	for y in field_size.y:
+		for x in field_size.x:
+			bounds = bounds.expand(to_global(_world_position(Vector2i(x, y))))
+	var unit := CELL_SIZE * global_basis.x.length()
+	bounds = bounds.grow(unit * 1.15)
+	bounds.position.y += unit * 1.20
+	bounds.size.y = maxf(unit * 2.65, bounds.size.y + unit * 1.25)
+	rig.set_focus_bounds(bounds)
 
 
 func _focus_active_unit(smooth: bool = true) -> bool:
@@ -2793,7 +2859,11 @@ func _focus_active_unit(smooth: bool = true) -> bool:
 	var focus_cell := _active_focus_cell()
 	if focus_cell == Vector2i(-1, -1):
 		return false
-	camera_rig.call("focus_on", to_global(_world_position(focus_cell, 0.0)), smooth)
+	var point := to_global(_world_position(focus_cell, 0.0))
+	if camera_rig is OrbitCamera and camera_rig.tactical:
+		camera_rig.focus_tactical(point, false, smooth)
+	else:
+		camera_rig.call("focus_on", point, smooth)
 	return true
 
 
@@ -2828,6 +2898,8 @@ func _set_camera_control(method: String, enabled: bool) -> void:
 
 
 func _update_occlusion(force: bool = false) -> void:
+	if _camera_rig != null and _camera_rig.tactical:
+		return
 	if _camera == null or _grid_map == null or _state.is_empty():
 		return
 	var active_cell := _active_focus_cell()

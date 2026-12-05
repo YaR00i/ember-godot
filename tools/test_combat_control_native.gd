@@ -36,6 +36,8 @@ func _before_dungeon_contact() -> bool:
 
 func _probe_timing() -> bool:
 	var original: Dictionary = _hud.state_snapshot()
+	var camera_probe := "--control-camera" in OS.get_cmdline_user_args()
+	var rig := _world.get_node("CameraRig") as OrbitCamera
 	if not _check(original.units.has("orik") and original.units.has("sena")
 			and not original.units.mira.get("timeModifiers", []).is_empty(),
 			"tool kit and four heroes enter the real battle snapshot"):
@@ -56,6 +58,8 @@ func _probe_timing() -> bool:
 		var actor: String = row[0]
 		var id: String = row[1]
 		var target: String = row[2]
+		if camera_probe and id not in ["frost_line", "duo_pulse"]:
+			continue
 		var state := original.duplicate(true)
 		state.erase("charges")
 		for unit: Dictionary in state.units.values():
@@ -96,8 +100,29 @@ func _probe_timing() -> bool:
 		if id == "sena_lag" and not _check(plan.get("conditionalInitiative", {}).has(target)
 				and not plan.get("waitingInitiative", {}).has(target), "hostile timeline remains conditional"):
 			return false
+		var before_camera := {}
+		var camera_targets: Array[Vector3] = []
+		var observe := func(phase: StringName, solved: Dictionary):
+			if phase == &"prepare" and solved.get("actionId") == id:
+				camera_targets.append(rig._action_target)
+		if camera_probe:
+			rig.action_camera_enabled = true
+			rig.focus_tactical(rig.target + Vector3(0.27, 0.1, 0.19), false, false)
+			before_camera = rig.view_snapshot()
+			_world.action_phase.connect(observe)
 		await _play(state, {"action": id, "target": target, "basic": false, "capture": true})
 		await _settle()
+		if camera_probe:
+			_world.action_phase.disconnect(observe)
+			await create_timer(rig.focus_smoothing_duration + 0.14).timeout
+			var after_camera := rig.view_snapshot()
+			if not _check(not camera_targets.is_empty() and camera_targets[0].is_finite()
+				and camera_targets[0].distance_to(before_camera.target) < 0.04
+				and after_camera.target.distance_to(before_camera.target) < 0.04
+				and after_camera.pitchDegrees == before_camera.pitchDegrees
+				and after_camera.orthographicSize == before_camera.orthographicSize
+				and after_camera.distance == before_camera.distance, "camera restores the player view after " + id):
+				return false
 		var after: Dictionary = _hud.state_snapshot()
 		if not _check(after.turn == state.turn + 1 and after.units[actor].mp < state.units[actor].mp, "normal input commits the real card " + id):
 			return false
@@ -127,6 +152,9 @@ func _probe_timing() -> bool:
 			return false
 		print("NATIVE_CONTROL ", JSON.stringify({"action": id, "target": target, "at": after.units[target].nextAt,
 			"hp": after.units[target].hp, "statuses": after.units[target].statuses}))
+	if camera_probe:
+		print("NATIVE CONTROL CAMERA PASS area and pair")
+		return true
 	if not await _probe_root_movement(original, enemy):
 		return false
 	_control_probe_toast()

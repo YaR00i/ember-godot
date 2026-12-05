@@ -84,6 +84,51 @@ camera_zoom_out={
 )]
 }
 
+battle_camera_left={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":65)]
+}
+battle_camera_right={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":68)]
+}
+battle_camera_forward={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":87)]
+}
+battle_camera_back={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":83)]
+}
+battle_camera_raise={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":4194323)]
+}
+battle_camera_lower={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":4194324)]
+}
+battle_camera_follow={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":4194318)]
+}
+battle_camera_focus={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":70)]
+}
+battle_camera_target={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":86)]
+}
+battle_camera_overview={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"keycode":4194317)]
+}
+battle_camera_modifier={
+"deadzone": 0.22,
+"events": [Object(InputEventJoypadButton,"device":-1,"button_index":7)]
+}
+
 [layer_names]
 
 3d_render/layer_17="Occupied house"
