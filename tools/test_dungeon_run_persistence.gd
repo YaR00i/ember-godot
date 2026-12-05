@@ -7,6 +7,7 @@ const Party := preload("res://scripts/ember_party_state.gd")
 const ISLAND := "res://scenes/ember_village_island/ember_village_island.tscn"
 const STORY_FLAG := "dungeon_slot_origin_probe"
 var _phase := ""
+var _full_party := false
 var _progress: EmberExploreState
 var _story_bytes := PackedByteArray()
 
@@ -23,6 +24,8 @@ func _run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--run-slot-phase="):
 			_phase = arg.trim_prefix("--run-slot-phase=")
+		elif arg == "--full-party":
+			_full_party = true
 	if _phase not in ["record", "resume", "crash", "finish"]:
 		quit(2)
 		return
@@ -38,6 +41,8 @@ func _run() -> void:
 	await scene_changed
 	await physics_frame
 	if _phase == "record":
+		if _full_party and not _check(_progress.set_active_hero_ids(Party.HERO_IDS, false), "select four heroes on island"):
+			return
 		_progress.inventory["herb"] = 9
 		_progress.set_flag(STORY_FLAG, "before", false)
 		_progress.set_party_follow_mode("train")
@@ -74,6 +79,9 @@ func _record() -> bool:
 	var first := _read_slot()
 	if not _check(dungeon.run_seed == 4 and not first.is_empty() and first.victories.is_empty(), "seeded start and safe opening checkpoint"):
 		return false
+	var active: Array[String] = Party.HERO_IDS if _full_party else Party.STARTING_HERO_IDS
+	if not _check(first.explore.activeHeroIds == Array(active), "new dungeon keeps the selected roster"):
+		return false
 	if not await _check_cache(dungeon, dungeon._player, _progress):
 		return false
 	_progress.party.mira.xp = Party.xp_to_next(1) - 1
@@ -92,14 +100,17 @@ func _record() -> bool:
 		return false
 	if not _check(not _equip_branch_reward(dungeon, Layout.HARD_SLOT).is_empty(), "equip an item from the branch chest"):
 		return false
-	dungeon._player.cycle_controlled_hero()
+	for _index in active.size():
+		if dungeon._player.controlled_hero_id == "protagonist":
+			break
+		dungeon._player.cycle_controlled_hero()
 	_progress.set_party_follow_mode("train")
 	await physics_frame
 	await _escape()
 	dungeon.find_child("ExploreDungeonSave", true, false).pressed.emit()
 	var saved := _read_slot()
 	if not _check(saved.get("leader") == "protagonist" and saved.get("followMode") == "train"
-			and saved.get("heroPoses", {}).size() == 2 and _same_progress(saved.explore, _progress.capture_save()),
+			and saved.get("heroPoses", {}).size() == active.size() and _same_progress(saved.explore, _progress.capture_save()),
 			"manual save includes hero positions, equipment, inventories, levels and resources"):
 		return false
 	print("DUNGEON_SLOT RECORD ", {"seed": saved.seed, "layout": saved.structure, "leader": saved.leader,

@@ -92,9 +92,15 @@ func _enter_tree() -> void:
 	if not _prepared:
 		prepare_dungeon(progress, 0)
 	if _resume_run.is_empty():
+		var selected := progress.active_hero_ids.duplicate()
+		var slots := progress.party_slot_order.duplicate()
+		var strategy := progress.battle_strategy.duplicate()
 		if not progress.reset_new_game():
 			_setup_error = "Не удалось создать группу из записи «Старт игры»."
-		progress.set_active_hero_ids(["protagonist", "mira"], false)
+		elif not progress.set_party_slots(slots, selected, false):
+			_setup_error = "Не удалось применить выбранный состав отряда."
+		else:
+			progress.set_battle_strategy(strategy)
 	else:
 		starting_controlled_hero = ""
 		progress.restore_enabled = true

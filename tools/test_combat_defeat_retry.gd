@@ -46,6 +46,10 @@ func _run() -> void:
 	progress.persistence_enabled = true
 	progress.restore_enabled = true
 	progress.reset_new_game()
+	if not progress.set_active_hero_ids(EmberPartyState.HERO_IDS, false):
+		printerr("FAIL combat defeat/retry: four-hero fixture selection was refused")
+		quit(1)
+		return
 	var manual_bytes := PackedByteArray()
 	var autosave_bytes := PackedByteArray()
 
@@ -109,7 +113,7 @@ func _run() -> void:
 					await process_frame
 					var retried: Dictionary = hud.call("state_snapshot")
 					_assert_retry_state(
-						retried, first_seed, prebattle_party, prebattle_inventory, errors
+						retried, first_seed, prebattle_party, prebattle_inventory, _hero_cells(first_state), errors
 					)
 					if progress.party != persistent_party or progress.inventory != persistent_inventory or progress.flags != persistent_flags:
 						errors.append("Retry mutated persistent party, inventory or flags")
@@ -335,6 +339,7 @@ func _assert_retry_state(
 	first_seed: int,
 	prebattle_party: Dictionary,
 	prebattle_inventory: Dictionary,
+	first_hero_cells: Dictionary,
 	errors: Array[String],
 ) -> void:
 	if EmberCombatPrototype.outcome(state) != "active":
@@ -349,11 +354,8 @@ func _assert_retry_state(
 		var member := prebattle_party.get(hero_id, {}) as Dictionary
 		if int(unit.get("hp", -1)) != int(member.get("hp", -2)) or int(unit.get("mp", -1)) != int(member.get("mp", -2)):
 			errors.append("Retry did not restore pre-battle HP/MP for %s" % hero_id)
-	var encounter := EmberEncounterCatalog.definition(ENCOUNTER_ID)
-	for index in encounter.party_unit_ids.size():
-		var hero_id := str(encounter.party_unit_ids[index])
-		if (units.get(hero_id, {}) as Dictionary).get("cell", Vector2i(-1, -1)) != encounter.battlefield.party_deployment_cells[index]:
-			errors.append("Retry changed authored deployment for %s" % hero_id)
+	if first_hero_cells.size() != EmberPartyState.HERO_IDS.size() or _hero_cells(state) != first_hero_cells:
+		errors.append("Retry did not restore the four deployed positions")
 
 
 func _assert_load_choices(errors: Array[String]) -> void:
