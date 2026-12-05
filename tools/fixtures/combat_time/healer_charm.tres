@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "time_healer_charm"
+definition = {
+"iconId": "charm",
+"id": "time_healer_charm",
+"kind": "accessory",
+"name": "Healer charm",
+"nameRu": "Подвеска лекаря",
+"notesRu": "Проверочный предмет. SPEED +2, восстановление лечебных действий −20%.",
+"rarity": "uncommon",
+"slot": "accessory",
+"stackMax": 1,
+"timeModifiers": [{"parameter": "speed", "flat": 2}, {"parameter": "recovery", "filter": "healing", "percent": -20}],
+"useIn": "explore"
+}

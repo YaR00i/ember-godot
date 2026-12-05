@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "time_defender_charm"
+definition = {
+"iconId": "charm",
+"id": "time_defender_charm",
+"kind": "accessory",
+"name": "Defender charm",
+"nameRu": "Печать выдержки",
+"notesRu": "Проверочный предмет. SPEED −2, −12 восстановления приёмов из группы умений.",
+"rarity": "uncommon",
+"slot": "accessory",
+"stackMax": 1,
+"timeModifiers": [{"parameter": "speed", "flat": -2}, {"parameter": "recovery", "filter": "skill", "flat": -12}],
+"useIn": "explore"
+}

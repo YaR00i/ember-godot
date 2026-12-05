@@ -15,6 +15,10 @@ var _rounds: Array[Dictionary] = []
 var _before_contact := {}
 var _seed := 0
 var _full_party := false
+var _time_loadout := false
+var _wounded_start := false
+var _time_captured := {}
+var _support_delays := Vector2i.ZERO
 var _metrics := Economy.new_metrics()
 var _first_at := 0.0
 var _last_at := 0.0
@@ -30,6 +34,14 @@ func _run() -> void:
 			_strategy = token.trim_prefix("--strategy=")
 		elif token == "--full-party":
 			_full_party = true
+		elif token == "--time-loadout":
+			_time_loadout = true
+		elif token == "--wounded-start":
+			_wounded_start = true
+		elif token.begins_with("--support-delays="):
+			var values := token.trim_prefix("--support-delays=").split(",")
+			if values.size() == 2 and int(values[0]) > 0 and int(values[1]) > 0:
+				_support_delays = Vector2i(int(values[0]), int(values[1]))
 	root.size = Vector2i(1920, 1080)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
@@ -64,12 +76,23 @@ func _run() -> void:
 	await physics_frame
 	if _full_party and not _check(_progress.active_hero_ids == Party.HERO_IDS, "normal dungeon start preserves four heroes"):
 		return
+	if _time_loadout:
+		for loadout in [["mira", "time_healer_charm"], ["orik", "time_defender_charm"]]:
+			_progress.inventory[loadout[1]] = 1
+			if not _check(_progress.equip_item_for_member(loadout[0], loadout[1], "accessory1").get("ok", false),
+					"equip the fixture through party inventory " + loadout[1]):
+				return
+	if _wounded_start:
+		_progress.party.mira.hp = 7
+		_progress.party.orik.hp = 10
 	var host: Node = _dungeon.hosts[_dungeon._fight_slots.find(1)]
 	if not _check(host.encounter_id == MATCHES[_match], "real first encounter " + host.encounter_id):
 		return
 	_place_for_field_contact(_dungeon, host)
-	if await _attach(host) and await _win_and_return(host, _match):
-		quit()
+	if await _attach(host):
+		var passed := await _probe_timing() if _strategy == "tempo-probe" else await _win_and_return(host, _match)
+		if passed:
+			quit()
 
 
 func _opening_seed(encounter_id: String) -> int:
@@ -87,10 +110,70 @@ func _opening_seed(encounter_id: String) -> int:
 	return 0
 
 
+func _probe_timing() -> bool:
+	var original: Dictionary = _hud.state_snapshot()
+	if not _check(Party.HERO_IDS.all(func(id: String) -> bool: return original.units.has(id)), "timing probe has four deployed heroes"):
+		return false
+	for variant: String in ["haste", "slow", "cast"]:
+		var fixture := original.duplicate(true)
+		fixture.erase("charges")
+		for unit: Dictionary in fixture.units.values():
+			unit.nextAt = 140.0
+		fixture.units.mira.nextAt = 0.0
+		fixture.units.mira.statuses = {"cast_focus": 2}
+		fixture.units.orik.nextAt = 20.0 if variant == "cast" else 90.0
+		fixture.units.orik.speed = 10
+		fixture.units.orik.hp = 8
+		var id := "time_probe_" + variant
+		var action := Combat.action_definition("mira_mend")
+		action.merge({"id": id, "name": {"haste": "Ускорение", "slow": "Замедление", "cast": "Подготовка перевязи"}[variant]}, true)
+		if variant == "cast":
+			action.windup = 48
+		else:
+			action.mpCost = 0
+			action.hint = "Изменяет боевой SPEED в течение двух ходов цели."
+			action.requirements = "Видимый союзник в пределах трёх клеток."
+			action.effects = [{"operation": "apply_status", "statusId": variant, "statusDuration": 2}]
+		fixture["authoringActions"] = {id: action}
+		fixture.units.mira.actions.append(id)
+		_hud._state = fixture
+		_hud._refresh()
+		await _settle()
+		var expected := 30.0 if variant == "cast" else 900.0 / (14.0 if variant == "haste" else 6.0)
+		var choice := {"action": id, "target": "orik", "basic": false, "probeAt": expected}
+		await _play(fixture, choice)
+		await _settle()
+		var actual: Dictionary = _hud.state_snapshot()
+		var scheduled := float(actual.units.mira.nextAt if variant == "cast" else actual.units.orik.nextAt)
+		var applied: bool = actual.get("charges", {}).has("mira") if variant == "cast" else Status.has(actual.units.orik, variant)
+		if not _check(actual.turn == fixture.turn + 1 and applied and is_equal_approx(scheduled, expected),
+				"native confirmation schedules " + variant):
+			return false
+		if variant == "cast":
+			await _key(KEY_G)
+			await _settle()
+			var released: Dictionary = _hud.state_snapshot()
+			if not _check(not released.get("charges", {}).has("mira") and released.units.orik.hp > 8,
+					"native prepared heal releases after the intervening ally turn"):
+				return false
+		print("NATIVE_TIME ", JSON.stringify({"variant": variant, "predicted": expected, "committed": scheduled}))
+	return true
+
+
 func _win_and_return(host: Node, label: String) -> bool:
 	var initial: Dictionary = _hud.state_snapshot()
+	if _support_delays != Vector2i.ZERO:
+		initial["authoringActions"] = {
+			"mira_mend": Combat.action_definition("mira_mend").merged({"delay": _support_delays.x}, true),
+			"mira_regen": Combat.action_definition("mira_regen").merged({"delay": _support_delays.y}, true)}
+		_hud._state = initial
+		_hud._refresh()
+		await _settle()
 	if _full_party and not _check(Party.HERO_IDS.all(func(id: String) -> bool: return initial.units.has(id)),
 			"all four selected heroes are deployed"):
+		return false
+	if _time_loadout and not _check(not initial.units.mira.get("timeModifiers", []).is_empty()
+			and not initial.units.orik.get("timeModifiers", []).is_empty(), "time rules follow equipped items into battle"):
 		return false
 	_first_at = float(initial.units[Combat.current_unit_id(initial)].nextAt)
 	_world.action_phase.connect(_record_contact)
@@ -117,6 +200,8 @@ func _win_and_return(host: Node, label: String) -> bool:
 	var end := _hud.state_snapshot() as Dictionary
 	var outcome := Combat.outcome(end)
 	var report := {"match": label, "strategy": _strategy, "seed": _seed, "battleSeed": initial.rngSeed,
+		"supportDelays": [_support_delays.x, _support_delays.y] if _support_delays != Vector2i.ZERO else [
+			Combat.action_definition("mira_mend").delay, Combat.action_definition("mira_regen").delay],
 		"turns": end.turn - initial.turn, "outcome": outcome, "combatants": initial.units.keys(), "rounds": _rounds,
 		"initiative": snappedf(_last_at - _first_at, 0.01), "metrics": _metrics, "hpLeft": 0, "mpLeft": 0}
 	for unit: Dictionary in end.units.values():
@@ -257,6 +342,17 @@ func _play(state: Dictionary, choice: Dictionary) -> void:
 			await _key(KEY_TAB)
 			if _hud._selected_target == choice.target:
 				break
+	if choice.has("probeAt"):
+		var waiting: Dictionary = _hud._action_plan.get("waitingInitiative", {})
+		var timings: Dictionary = _hud._action_plan.get("timing", {})
+		var projected := float(waiting.get(choice.target, {}).get("at", timings.get("preparation", -1.0)))
+		if not _check(is_equal_approx(projected, choice.probeAt) and not _hud._compass._queue_note.text.is_empty(),
+				"native Compass shows the projected interval"):
+			return
+		if not _hud._compass_details:
+			await _key(KEY_I)
+		await create_timer(0.9).timeout
+		await _capture(_match + "-" + str(choice.action))
 	if choice.action == "mira_cleanse" and _hud.has_method("_planned_timeline_action"):
 		var timeline := Combat.timeline(state, 7, choice.action)
 		var next_mira := timeline.filter(func(entry: Dictionary) -> bool: return entry.unitId == MIRA)
@@ -264,11 +360,24 @@ func _play(state: Dictionary, choice: Dictionary) -> void:
 			func(key: String) -> bool: return key.begins_with("mira::" + str(next_mira[0].at) + ":"))
 		if not _check(_hud._planned_timeline_action() == choice.action and queue_matches, "Compass shows the actual cleanse recovery"):
 			return
-		await _key(KEY_I)
+		if not _hud._compass_details:
+			await _key(KEY_I)
 		if not _check(_hud._compass_details and _hud._state.turn == state.turn, "recovery details open without committing the action"):
 			return
 		await create_timer(0.9).timeout
 		await _capture(_match + "-cleanse-forecast")
+	var actor := Combat.current_unit_id(state)
+	var capture_key := "mira_mend" if choice.action == "mira_mend" else actor
+	if _time_loadout and actor in [MIRA, "orik"] and not _time_captured.has(capture_key):
+		var timing: Dictionary = _hud._action_plan.get("timing", {})
+		if not _check(timing.get("sources", []).any(func(row: Dictionary) -> bool: return row.sourceKind == "equipment"),
+				"Compass action plan records the equipped timing source"):
+			return
+		_time_captured[capture_key] = true
+		if not _hud._compass_details:
+			await _key(KEY_I)
+		print("TACTICS_TIME ", JSON.stringify({"actor": actor, "action": choice.action, "timing": timing}))
+		await _capture(_match + "-time-" + capture_key)
 	await _key(KEY_ENTER)
 	if _hud._state.turn == state.turn:
 		await _click(_world.screen_position_for_cell(cell))

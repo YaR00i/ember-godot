@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+action_id = "time_light_bolt"
+display_name = "Малый разряд"
+hint = "Лёгкий одиночный разряд с коротким восстановлением."
+requirements_text = "Видимый противник в пределах трёх клеток."
+menu_group = 2
+element = 3
+elemental_impacts = 0
+attack_channel = 2
+requires_casting = true
+power = 3
+scaling = 2
+mp_cost = 3
+delay = 88
+range_cells = 3

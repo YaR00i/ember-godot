@@ -38,7 +38,7 @@ func _run() -> void:
 			if id == "lake_tactics":
 				_gallery_trial(start)
 			for style: String in styles:
-				var metrics := _simulate(start, style)
+				var metrics := simulate(start, style)
 				print("ECONOMY_RUN ", JSON.stringify({"room": id, "seed": seed, "style": style, "party": active, "metrics": metrics}))
 	quit()
 
@@ -116,7 +116,7 @@ func _matrix() -> void:
 			"accuracy": clear, "blind": Damage.hit_chance(actor, target, action)}))
 
 
-func _simulate(start: Dictionary, style: String) -> Dictionary:
+static func simulate(start: Dictionary, style: String) -> Dictionary:
 	var state := start.duplicate(true)
 	var active := Combat.current_unit_id(state)
 	var from := float(state.units[active].nextAt)
@@ -156,7 +156,7 @@ func _simulate(start: Dictionary, style: String) -> Dictionary:
 	return result
 
 
-func _advance(state: Dictionary) -> Dictionary:
+static func _advance(state: Dictionary) -> Dictionary:
 	var id := Combat.current_unit_id(state)
 	var cell := Policy.approach_cell(state)
 	var stop: Vector2i = state.units[id].cell if cell == Combat.INVALID_CELL else cell

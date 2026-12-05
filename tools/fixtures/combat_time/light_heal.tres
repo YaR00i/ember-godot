@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="EmberCombatActionResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_action_resource.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_combat_effect_resource.gd" id="2"]
+
+[sub_resource type="Resource" id="Heal"]
+script = ExtResource("2")
+effect_id = "time_restore_light"
+display_name = "Малое лечение"
+description = "Восстанавливает до 5 HP живой цели."
+operation = 5
+restore_hp_amount = 5
+
+[resource]
+script = ExtResource("1")
+action_id = "time_light_heal"
+display_name = "Малая перевязь"
+hint = "Восстанавливает до 5 HP и быстро возвращает целителя в очередь."
+requirements_text = "Живой союзник в пределах дальности и линии обзора."
+menu_group = 2
+element = 6
+elemental_impacts = 0
+attack_channel = 3
+requires_casting = true
+target = 1
+effect = 11
+power = 0
+scaling = 0
+mp_cost = 4
+delay = 72
+range_cells = 3
+effect_steps = Array[Resource]([SubResource("Heal")])

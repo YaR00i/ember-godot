@@ -7,6 +7,7 @@ const Combat := preload("res://scripts/prototypes/ember_combat_prototype.gd")
 const Damage := preload("res://scripts/prototypes/ember_combat_damage_rules.gd")
 const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
 const Terrain := preload("res://scripts/prototypes/ember_combat_terrain.gd")
+const TimeRules := preload("res://scripts/prototypes/ember_combat_time.gd")
 
 const MIXED := [
 	"kindle", "kai_armor_break", "mira_cleanse", "mira_mend", "mira_regen",
@@ -23,6 +24,8 @@ static func choice(state: Dictionary, style: String) -> Dictionary:
 		candidates.append_array(MIXED)
 	if style == "elemental":
 		candidates.append_array(ELEMENTAL)
+	if style == "light-heal":
+		candidates.append("time_light_heal")
 	var legal := Combat.command_ids_for_current_actor(state, false)
 	var options: Array[Dictionary] = []
 	for id: String in candidates:
@@ -75,6 +78,11 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 			if missing < 7 or int(tick.hp) > 7:
 				return 0.0
 			value += mini(missing, 12) * 0.7 + (3.0 if int(tick.hp) <= 4 else 0.0)
+		"time_light_heal":
+			var missing := int(target.maxHp) - hp
+			if missing < 5 or int(tick.hp) > 10:
+				return 0.0
+			value += mini(missing, 5) * 0.85 + (2.5 if int(tick.hp) <= 5 else 0.0)
 		"mira_regen":
 			if Status.has(target, "regeneration") or hp < 7 or hp + 6 > int(target.maxHp) or _foe_hp(state) < 22:
 				return 0.0
@@ -122,7 +130,10 @@ static func _value(state: Dictionary, actor: Dictionary, target: Dictionary, act
 			if _wet(state, target):
 				value += 8.0 if style == "elemental" else 1.5
 	var spent := float(action.get("mpCost", 0)) + float(action.get("partnerMpCost", 0))
-	var delay := float(action.get("delay", 100)) + float(action.get("windup", 0)) + float(action.get("partnerDelay", 0)) * 0.65
+	var timing := TimeRules.action(action, actor, Combat.unit_definition(state, str(action.get("partnerId", ""))))
+	# Normalize within the actor's base speed to retain the previous policy
+	# scale while comparing the actual costs of modified abilities.
+	var delay := (float(timing.recovery) + float(timing.preparation) + float(timing.partner) * 0.65) * float(actor.get("speed", 10)) / 10.0
 	return value / (0.55 + delay * 0.0045) - spent * 0.16
 
 
