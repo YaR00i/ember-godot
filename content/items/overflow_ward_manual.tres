@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "overflow_ward_manual"
+definition = {
+"id": "overflow_ward_manual",
+"kind": "consumable",
+"nameRu": "Урок остаточной защиты",
+"notesRu": "Мира может изучить пассивную способность «Остаточная защита». Избыток прямого лечения даёт барьер.",
+"stackMax": 1,
+"teachesAbility": {"kind": "passive", "id": "overflow_ward"},
+"unsellable": true,
+"useIn": "explore"
+}

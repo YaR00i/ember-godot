@@ -3,6 +3,7 @@ extends SceneTree
 const Dungeon := preload("res://scenes/ember_dungeon/ember_dungeon.gd")
 const Scene := preload("res://scenes/ember_dungeon/ember_dungeon.tscn")
 const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
+const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const Placements := preload("res://scenes/ember_dungeon/dungeon_field_layout.gd")
 const ItemCatalog := preload("res://scripts/ember_item_catalog.gd")
 
@@ -14,6 +15,9 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if "--fallback-only" in OS.get_cmdline_user_args():
+		_test_fallback()
+		return
 	var progress := root.get_node("EmberExploreProgress") as EmberExploreState
 	var items := ItemCatalog.definitions()
 	var units := EmberCombatUnitCatalog.definitions()
@@ -74,6 +78,25 @@ func _run() -> void:
 	if _failures.is_empty():
 		print("FLOOR PASS geometry, connected graph, repeatable selections, encounter placement and rewards")
 	quit(0 if _failures.is_empty() else 1)
+
+
+func _test_fallback() -> void:
+	var total := 0
+	for seed in range(1, 257):
+		var graph := Floor.topology(seed, 1, Floor.MAX_ATTEMPTS, true)
+		var specs: Array[Dictionary] = []
+		for _room: String in graph.roles:
+			specs.append(Layout.DEFAULT_SPEC.merged({
+				"min_size": Vector2i(16, 16), "max_size": Vector2i(24, 26), "shapes": 7, "door_offset": 5,
+			}, true))
+		var plan := Floor.spatial(seed, 1, graph, specs)
+		if not Floor.valid(plan, 1) or not plan.fallback:
+			printerr("FLOOR FALLBACK FAIL seed ", seed)
+			quit(1)
+			return
+		total += 1
+	print("FLOOR FALLBACK PASS ", total)
+	quit()
 
 
 func _reclaim(dungeon: Dungeon) -> void:

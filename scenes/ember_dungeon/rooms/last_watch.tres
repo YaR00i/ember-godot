@@ -1,0 +1,16 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scenes/ember_dungeon/dungeon_room_type.gd" id="1"]
+[ext_resource type="Resource" path="res://content/combat/encounters/expedition_last_watch.tres" id="2"]
+[ext_resource type="Script" path="res://scripts/prototypes/ember_encounter_resource.gd" id="3"]
+
+[resource]
+script = ExtResource("1")
+title = "Последний караул"
+min_size = Vector2i(16, 14)
+max_size = Vector2i(20, 16)
+shapes = 5
+door_offset = 2
+accent = Color(0.72, 0.48, 0.37, 1)
+difficulty = 1
+encounters = Array[ExtResource("3")]([ExtResource("2")])

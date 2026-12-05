@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://scenes/ember_dungeon/dungeon_room_type.gd" id="8_type"]
 [ext_resource type="Resource" path="res://scenes/ember_dungeon/rooms/beetle_pass.tres" id="9_beetle"]
 [ext_resource type="Resource" path="res://scenes/ember_dungeon/rooms/boar_hall.tres" id="10_boar"]
+[ext_resource type="Resource" path="res://scenes/ember_dungeon/rooms/last_watch.tres" id="11_final"]
 
 [sub_resource type="Environment" id="DungeonLight"]
 background_mode = 1
@@ -29,6 +30,7 @@ starting_controlled_hero = "mira"
 recovery_floor_y = -2.0
 battle_room_types = Array[ExtResource("8_type")]([ExtResource("3_guard"), ExtResource("4_gallery"), ExtResource("6_dam"), ExtResource("9_beetle"), ExtResource("10_boar")])
 side_room_types = Array[ExtResource("8_type")]([ExtResource("5_warehouse"), ExtResource("7_quiet")])
+expedition_final_room = ExtResource("11_final")
 
 [node name="Map" type="Node3D" parent="."]
 script = ExtResource("2")

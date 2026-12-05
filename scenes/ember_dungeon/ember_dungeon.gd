@@ -2,6 +2,7 @@ extends "res://scripts/ember_explore_scene.gd"
 
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
+const Expedition := preload("res://scenes/ember_dungeon/dungeon_expedition_rules.gd")
 const FieldLayout := preload("res://scenes/ember_dungeon/dungeon_field_layout.gd")
 const FieldEncounter := preload("res://scripts/ember_field_encounter.gd")
 const FieldEnemy := preload("res://prefabs/combat_fields/field_enemy.tscn")
@@ -40,6 +41,9 @@ const BRANCH_COLORS := {Layout.STANDARD_SLOT: Color("#62bab1"), Layout.HARD_SLOT
 @export var battle_room_types: Array[RoomType] = []
 @export var side_room_types: Array[RoomType] = []
 @export_range(1, 12) var expedition_floors := 3
+@export var expedition_final_room: RoomType
+@export var expedition_route_budget := PackedInt32Array([22, 24, 28])
+@export var expedition_risk_budget := PackedInt32Array([27, 31, 35])
 
 @export_group("Награда развилки по умолчанию")
 @export var standard_branch_reward: Array[String] = ["meat_bun"]
@@ -60,6 +64,8 @@ var floor_count := 1
 var _floor_records: Array[Dictionary] = []
 var _floor_geometry := ""
 var _descent_confirmation: ConfirmationDialog
+var _rest_confirmation: ConfirmationDialog
+var _rest_point: RunExitRegion
 var floor_timing := {}
 var _defeated_rooms := {}
 var _discovered_rooms := {}
@@ -82,6 +88,7 @@ var _run_exit: RunExitRegion
 var _exit_label: Label3D
 var _exit_marker: MeshInstance3D
 var _run_summary: ConfirmationDialog
+var _summary_details: RichTextLabel
 var _leaving := false
 var _prepared := false
 var _resume_run := {}
@@ -126,6 +133,8 @@ func _enter_tree() -> void:
 			_setup_error = "Не удалось применить выбранный состав отряда."
 		else:
 			progress.set_battle_strategy(strategy)
+			if expedition:
+				progress.set_training_trial(true, false, true)
 	else:
 		starting_controlled_hero = ""
 		progress.restore_enabled = true
@@ -250,6 +259,7 @@ func _restore_run_route() -> void:
 				var slot := int(victory.slot)
 				_defeated_rooms[slot] = true
 				hosts[_fight_slots.find(slot)].field_enabled = false
+				_install_expedition_reward(slot)
 				cleared_count += 1
 		if _exit_ready():
 			_unlock_run_exit()
@@ -416,6 +426,7 @@ func _prepare_expedition() -> void:
 		_room_types.clear()
 		_room_labels.clear()
 		var used: Array[RoomType] = []
+		var stage := Expedition.tier(floor_number, floor_count)
 		for slot in graph.roles.size():
 			var role: String = graph.roles[slot]
 			var recipe: RoomType
@@ -424,10 +435,16 @@ func _prepare_expedition() -> void:
 			var span := Vector2i.ZERO
 			var selector := Floor.seed_for(run_seed, floor_number, "recipe", slot)
 			if role in ["battle", "hard"]:
-				var choices := (hard if role == "hard" else normal).filter(func(card: RoomType) -> bool: return card not in used)
-				if choices.is_empty():
-					choices = hard if role == "hard" else normal
-				recipe = choices[selector % choices.size()]
+				var phase: int = graph.required.find(slot)
+				if phase == graph.required.size() - 1 and floor_number == floor_count and expedition_final_room != null:
+					recipe = expedition_final_room
+				else:
+					var advanced := role == "hard" or (phase >= 0 and stage > 0 and (phase == 1 or stage == 2))
+					var candidates := hard if advanced else normal
+					var budget := _budget_for(expedition_risk_budget if role == "hard" else expedition_route_budget, stage)
+					if stage == 0 and phase == 0:
+						budget = maxi(1, budget - 6)
+					recipe = _pick_threat_room(candidates, used, budget, selector)
 				used.append(recipe)
 				title = recipe.title
 			elif role in ["puzzle", "cache", "loot", "secret"]:
@@ -453,6 +470,32 @@ func _prepare_expedition() -> void:
 		if not plan.is_empty():
 			return
 	_setup_error = "Не удалось построить проходимый этаж для этого сида."
+
+
+func _budget_for(values: PackedInt32Array, stage: int) -> int:
+	return values[mini(stage, values.size() - 1)] if not values.is_empty() else 24
+
+
+func _pick_threat_room(candidates: Array, used: Array[RoomType], budget: int, selector: int) -> RoomType:
+	var eligible: Array[RoomType] = []
+	var repeatable: Array[RoomType] = []
+	var least: RoomType
+	var least_cost := 2147483647
+	for recipe: RoomType in candidates:
+		var cost := 0
+		for encounter: EmberEncounterResource in recipe.encounters:
+			if encounter != null and encounter.battlefield != null:
+				cost = maxi(cost, Expedition.score(encounter, recipe))
+		if cost < least_cost:
+			least_cost = cost
+			least = recipe
+		if cost <= budget:
+			repeatable.append(recipe)
+			if recipe not in used:
+				eligible.append(recipe)
+	if eligible.is_empty():
+		eligible = repeatable
+	return least if eligible.is_empty() else eligible[selector % eligible.size()]
 
 
 func _restore_expedition_floor(record: Dictionary) -> void:
@@ -594,7 +637,20 @@ func _build_floor_and_walls() -> void:
 	wall_body.name = "Walls"
 	geometry.add_child(wall_body)
 	_build_horizontal_runs(floor_body, floor_cells, 0.0, 0.36, 0.36, _floor_material)
-	_build_horizontal_runs(wall_body, boundary, 1.08, 1.08, 3.2, _wall_material)
+	if not expedition:
+		_build_horizontal_runs(wall_body, boundary, 1.08, 1.08, 3.2, _wall_material)
+		return
+	var by_height := {}
+	for cell: Vector2i in boundary:
+		var height := 1.08
+		for room: Dictionary in plan.rooms:
+			if (room.bounds as Rect2i).grow(1).has_point(cell):
+				height = clampf(float(room.get("wallTop", 1.08)), 0.8, 1.5)
+				break
+		var band: Dictionary = by_height.get_or_add(height, {})
+		band[cell] = true
+	for height: float in by_height:
+		_build_horizontal_runs(wall_body, by_height[height], height, height, 3.2, _wall_material)
 
 func _build_horizontal_runs(
 	body: StaticBody3D, cells: Dictionary, top: float, visible_height: float,
@@ -693,6 +749,8 @@ func _install_rooms() -> void:
 
 func _install_room_markers(props: Node3D, rooms: Array[Dictionary]) -> void:
 	for index in range(rooms.size()):
+		if expedition and rooms[index].role == "secret" and not _opened_secrets.has(rooms[index].id):
+			continue
 		var recipe := _room_types[index]
 		var color := recipe.accent if recipe != null else _mark_material.albedo_color
 		var accent := _material(color)
@@ -701,6 +759,8 @@ func _install_room_markers(props: Node3D, rooms: Array[Dictionary]) -> void:
 		var title: String = _room_labels[index]
 		if rooms[index].pool.has_area():
 			title = _gallery_title(title, room_is_wet(rooms[index]))
+		if expedition and rooms[index].role == "hard":
+			title += "\nНеобязательный бой · сундук"
 		_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
 		var room_label := _add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
 		room_label.add_to_group("ember_battle_redundant_labels")
@@ -720,6 +780,8 @@ func _install_run_exit(props: Node3D, exit_cell: Vector2i) -> void:
 	_run_exit.monitoring = false
 	_run_exit.monitorable = false
 	_run_exit.position = _point(exit_cell)
+	if expedition:
+		_run_exit.caption = "Открыть итоги забега"
 	_run_exit.show_summary = _open_run_summary
 	props.add_child(_run_exit)
 	_exit_marker = _add_box_mesh(props, _point(exit_cell, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
@@ -743,9 +805,13 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 			chest.region_id = room.id + "_chest"
 			chest.name = "Chest_" + room.id
 			chest.position = _point(room.center)
+			chest.visible = room.role != "secret" or _opened_secrets.has(room.id)
 			regions.add_child(chest)
 	_install_room_markers(props, rooms)
 	_install_run_exit(props, rooms[plan.exit].center)
+	_install_expedition_rest(props, rooms)
+	if floor_number == 2:
+		_install_supply_point(props, rooms[0].center)
 	for passage: Dictionary in plan.passages:
 		var edge: Vector2i = passage.edge
 		if plan.exit == edge.y:
@@ -755,9 +821,94 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 
 
 func _expedition_loot(slot: int) -> Array[String]:
-	if plan.rooms[slot].role not in ["puzzle", "cache", "loot", "secret"]:
-		return []
-	return _room_types[slot].reward_for_seed(Floor.seed_for(run_seed, floor_number, "loot"), slot)
+	var role: String = plan.rooms[slot].role
+	var roll := Floor.seed_for(run_seed, floor_number, "loot", slot)
+	var stage := Expedition.tier(floor_number, floor_count)
+	var rewards := Expedition.rewards(role, plan.required.find(slot), stage, roll)
+	if role in ["puzzle", "cache", "loot"]:
+		rewards.append_array(_room_types[slot].reward_for_seed(roll, slot))
+	return rewards
+
+
+func _install_expedition_reward(slot: int) -> void:
+	var rewards: Array[String] = []
+	rewards.assign(_run_cards[str(slot)].rewards)
+	if rewards.is_empty():
+		return
+	var room: Dictionary = plan.rooms[slot]
+	var chest := PressureCache.make_chest(map_id, rewards)
+	chest.region_id = room.id + "_reward"
+	chest.name = "Reward_" + room.id
+	var regions := get_node("Map/Regions")
+	if regions.has_node(NodePath(chest.name)):
+		chest.free()
+		return
+	chest.position = _point(Vector2i(room.center.x, room.bounds.end.y - 2))
+	regions.add_child(chest)
+	if chest.is_node_ready():
+		chest.refresh_chest_visual(1.0)
+
+
+func _rest_id() -> String:
+	return "expedition_rest_%d" % floor_number
+
+
+func _install_supply_point(props: Node3D, entry: Vector2i) -> void:
+	var place := entry + Vector2i(0, 2)
+	var supply := EmberInteract.new()
+	supply.name = "ExpeditionSupplies"
+	supply.kind = "shop"
+	supply.shop_id = "expedition_supplies"
+	supply.interaction_prompt = "Припасы отряда"
+	supply.position = _point(place)
+	props.add_child(supply)
+	_add_box_mesh(props, _point(place + Vector2i(0, 1), 0.21), Vector3(1.15, 0.42, 0.82), _gate_material)
+
+
+func _install_expedition_rest(props: Node3D, rooms: Array[Dictionary]) -> void:
+	var rest_at: Vector2i = rooms[0].center + Vector2i(0, -2)
+	for room in rooms:
+		if room.role == "rest":
+			rest_at = room.center
+			break
+	var used: bool = _progress().flags.get(_rest_id(), false) == true
+	_rest_point = RunExitRegion.new()
+	_rest_point.name = "ExpeditionRest"
+	_rest_point.position = _point(rest_at)
+	_rest_point.caption = "Отдохнуть · частичное восстановление" if not used else "Отдых на этом этаже уже использован"
+	_rest_point.unlocked = true
+	_rest_point.show_summary = _open_expedition_rest
+	props.add_child(_rest_point)
+	_add_box_mesh(props, _point(rest_at, 0.02), Vector3(1.1, 0.04, 1.1), _mark_material)
+
+
+func _open_expedition_rest() -> void:
+	if _progress().combat_party_locked:
+		return
+	if _progress().flags.get(_rest_id(), false) == true:
+		_notice_expedition(_rest_point.caption)
+		return
+	_rest_confirmation.popup_centered(Vector2i(490, 0))
+	get_tree().paused = true
+
+
+func _recover_expedition_party() -> void:
+	var progress := _progress()
+	if progress.flags.get(_rest_id(), false) == true:
+		return
+	var restored := progress.recover_party_resources(Expedition.REST_HP, Expedition.REST_MP)
+	if restored == Vector2i.ZERO:
+		_notice_expedition("Группе сейчас не нужно восстановление.")
+		return
+	progress.set_flag(_rest_id(), true, false)
+	_rest_point.caption = "Отдых на этом этаже уже использован"
+	_notice_expedition("Отдых · отряд восстановил %d HP и %d MP" % [restored.x, restored.y])
+	_queue_run_checkpoint()
+
+
+func _notice_expedition(message: String) -> void:
+	if is_instance_valid(_storybook_hud):
+		_storybook_hud.notice(message)
 
 
 func _add_corridor_gate(props: Node3D, passage: Dictionary, gate_name: String, concealed := false) -> StaticBody3D:
@@ -782,6 +933,9 @@ func _install_secret(props: Node3D, passage: Dictionary, id: String) -> void:
 	spot.unlocked = true
 	spot.show_summary = func() -> void:
 		_opened_secrets[id] = true
+		var chest := get_node_or_null("Map/Regions/Chest_" + id) as EmberRegion
+		if is_instance_valid(chest):
+			chest.show()
 		gate.queue_free()
 		spot.queue_free()
 		_update_status()
@@ -1275,6 +1429,7 @@ func _on_fight_returned(victory: bool, index: int) -> void:
 			receipt["slot"] = _fight_slots[index]
 			_victories.append(receipt)
 			cleared_count += 1
+			_install_expedition_reward(_fight_slots[index])
 			if _exit_ready():
 				_unlock_run_exit()
 			_update_status()
@@ -1353,6 +1508,27 @@ func _install_summary() -> void:
 		if is_inside_tree() and not _run_summary.visible and not _leaving:
 			get_tree().paused = false)
 	$CanvasLayer.add_child(_run_summary)
+	if expedition:
+		_summary_details = RichTextLabel.new()
+		_summary_details.name = "ExpeditionSummaryDetails"
+		_summary_details.custom_minimum_size = Vector2(560, 340)
+		_summary_details.fit_content = false
+		_summary_details.scroll_active = true
+		_summary_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_run_summary.add_child(_summary_details)
+		_rest_confirmation = ConfirmationDialog.new()
+		_rest_confirmation.name = "DungeonRestConfirmation"
+		_rest_confirmation.title = "Отдых отряда"
+		_rest_confirmation.dialog_text = "Один раз на этаже: до 40% HP и 35% MP каждому герою в сознании."
+		_rest_confirmation.ok_button_text = "Отдохнуть"
+		_rest_confirmation.cancel_button_text = "Пока нет"
+		_rest_confirmation.exclusive = true
+		_rest_confirmation.process_mode = Node.PROCESS_MODE_ALWAYS
+		_rest_confirmation.confirmed.connect(_recover_expedition_party)
+		_rest_confirmation.visibility_changed.connect(func() -> void:
+			if is_inside_tree() and not _rest_confirmation.visible:
+				get_tree().paused = false)
+		$CanvasLayer.add_child(_rest_confirmation)
 	if expedition and floor_number < floor_count:
 		_descent_confirmation = ConfirmationDialog.new()
 		_descent_confirmation.name = "DungeonDescentConfirmation"
@@ -1382,8 +1558,13 @@ func _open_run_summary() -> void:
 		_queue_run_checkpoint()
 	var tree := get_tree()
 	_run_summary.get_ok_button().disabled = not EmberMapTransition.has_dungeon_return(tree)
-	_run_summary.dialog_text = _summary_text()
-	_run_summary.popup_centered(Vector2i(610, 0))
+	if expedition:
+		_summary_details.text = _summary_text()
+		_run_summary.popup_centered(Vector2i(640, 460))
+		_summary_details.scroll_to_line(0)
+	else:
+		_run_summary.dialog_text = _summary_text()
+		_run_summary.popup_centered(Vector2i(610, 0))
 	tree.paused = true
 
 
@@ -1462,9 +1643,15 @@ func _summary_text() -> String:
 	for row: Dictionary in loot:
 		item_lines.append("%s × %d" % [row.nameRu, row.count])
 	var seconds := int(_progress().playtime_seconds)
+	var possible := Layout.BATTLE_STAGES.size()
+	if expedition:
+		possible = hosts.size()
+		for floor_index in range(floor_number - 1):
+			var cards: Dictionary = _floor_records[floor_index].cards
+			possible += cards.values().filter(func(card: Dictionary) -> bool: return card.has("encounter")).size()
 	var lines := PackedStringArray([
 		"Сид %d · %d:%02d" % [run_seed, seconds / 60, seconds % 60],
-		"Встречи %d/%d · противники %d · ходы %d" % [_victories.size(), hosts.size() if expedition else Layout.BATTLE_STAGES.size(), defeated, turns],
+		"Встречи %d/%d · противники %d · ходы %d" % [_victories.size(), possible, defeated, turns],
 		"\n".join(names),
 		"",
 		"Опыт и уровни",

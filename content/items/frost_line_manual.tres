@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "frost_line_manual"
+definition = {
+"id": "frost_line_manual",
+"kind": "consumable",
+"nameRu": "Урок ледяной полосы",
+"notesRu": "Орик может изучить «Ледяную полосу». Изученную технику можно подготовить в меню отряда.",
+"stackMax": 1,
+"teachesAbility": {"kind": "active", "id": "frost_line"},
+"unsellable": true,
+"useIn": "explore"
+}

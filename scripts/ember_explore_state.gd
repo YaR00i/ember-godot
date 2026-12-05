@@ -768,7 +768,7 @@ func set_ability_prepared(hero_id: String, kind: String, id: String, prepared: b
 	return {"ok": true}
 
 
-func set_training_trial(enabled: bool, unlock_library := false) -> bool:
+func set_training_trial(enabled: bool, unlock_library := false, starter_knowledge_only := false) -> bool:
 	if combat_party_locked or persistence_enabled or not EmberMapTransition.test_mode(self):
 		return false
 	_sync_party_from_compatibility()
@@ -779,16 +779,40 @@ func set_training_trial(enabled: bool, unlock_library := false) -> bool:
 		if not enabled and existing.is_empty():
 			continue
 		var loadout := Abilities.enabled_loadout(existing, hero, roster, enabled)
+		if starter_knowledge_only and existing.is_empty():
+			loadout.known_active = loadout.ready_active.duplicate()
 		if unlock_library:
 			for id in Abilities.passive_ids(hero):
 				if id not in loadout.known_passive:
 					loadout.known_passive.append(id)
-			for id in Abilities.Library.additional_active:
+			for id in roster + Abilities.Library.additional_active.keys():
 				if Abilities.allowed("active", id, hero, roster) and id not in loadout.known_active:
 					loadout.known_active.append(id)
 		member["abilities"] = loadout
 	_publish_ability_change()
 	return true
+
+
+func recover_party_resources(hp_fraction: float, mp_fraction: float) -> Vector2i:
+	if combat_party_locked:
+		return Vector2i.ZERO
+	_sync_party_from_compatibility()
+	var recovered := Vector2i.ZERO
+	var items := _items()
+	for hero: String in active_hero_ids:
+		var member: Dictionary = party[hero]
+		if int(member.hp) <= 0:
+			continue
+		var stats := PartyState.derived_stats(hero, member, items)
+		var hp_gain := clampi(ceili(float(stats.maxHp) * hp_fraction), 0, maxi(0, int(stats.maxHp) - int(member.hp)))
+		var mp_gain := clampi(ceili(float(stats.maxMp) * mp_fraction), 0, maxi(0, int(stats.maxMp) - int(member.mp)))
+		member.hp += hp_gain
+		member.mp += mp_gain
+		recovered += Vector2i(hp_gain, mp_gain)
+	if recovered != Vector2i.ZERO:
+		_sync_compatibility_from_party()
+		progress_changed.emit()
+	return recovered
 
 
 func _publish_ability_change() -> void:

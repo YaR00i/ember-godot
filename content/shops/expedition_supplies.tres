@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="EmberShopResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_shop_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+shop_id = "expedition_supplies"
+definition = {
+"id": "expedition_supplies",
+"nameRu": "Запас отряда",
+"listings": [
+{"itemId": "field_dressing", "buyPrice": 3, "sellPrice": 1, "stock": 2},
+{"itemId": "mint_drops", "buyPrice": 2, "sellPrice": 1, "stock": 2},
+{"itemId": "rain_flask", "buyPrice": 2, "sellPrice": 1, "stock": 1}
+]
+}

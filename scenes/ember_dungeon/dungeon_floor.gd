@@ -47,9 +47,9 @@ static func topology(run_seed: int, floor_number: int, attempt := 0, fallback :=
 				parents.append(slot)
 		if parents.is_empty():
 			return {}
-		var parent := parents[rng.randi_range(0, parents.size() - 1)]
+		var parent := 0 if fallback else parents[rng.randi_range(0, parents.size() - 1)]
 		var choices := _unoccupied_neighbours(positions[parent], positions)
-		positions.append(choices[rng.randi_range(0, choices.size() - 1)])
+		positions.append(positions[parent] + Vector2i.UP if fallback else choices[rng.randi_range(0, choices.size() - 1)])
 		edges.append(Vector2i(parent, index))
 		if index == main_count:
 			var supply_types := ["cache", "puzzle", "secret"]
@@ -108,6 +108,7 @@ static func spatial(run_seed: int, floor_number: int, graph: Dictionary, specs: 
 		room["cache_facing"] = -1
 		room["role"] = graph.roles[index]
 		room["id"] = room_id(floor_number, index)
+		room["wallTop"] = 1.38 if room.role in ["hard", "exit"] else 0.88 if room.role in ["rest", "cache", "entry"] else 1.08
 		var local := {}
 		Layout._carve_room(local, room)
 		for cell: Vector2i in local:
