@@ -326,6 +326,14 @@ func motion_strength() -> float:
 	return _motion_strength
 
 
+func surface_motion_speed() -> float:
+	return _surface_velocity.length()
+
+
+func surface_motion_velocity() -> Vector2:
+	return _surface_velocity
+
+
 func _resolve_projection() -> void:
 	_projections.clear()
 	_projections_dirty = false

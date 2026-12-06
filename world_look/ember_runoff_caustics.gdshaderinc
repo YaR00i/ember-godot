@@ -19,7 +19,7 @@ vec2 runoff_caustic_uv(vec2 ground_xz) {
 	return (ground_xz - runoff_caustic_frame.xy) * runoff_caustic_frame.zw;
 }
 
-vec2 runoff_caustic_point(vec3 bed, vec2 uv, float depth) {
+vec2 runoff_caustic_point(vec3 bed, vec2 uv, float depth, vec2 moving_focus) {
 	vec2 texel = 1.0 / vec2(textureSize(runoff_caustic_field, 0));
 	vec2 slope = vec2(
 		textureLod(runoff_caustic_field, uv + vec2(texel.x, 0.0), 0.0).r
@@ -31,7 +31,7 @@ vec2 runoff_caustic_point(vec3 bed, vec2 uv, float depth) {
 	vec2 offset = (sun_shift * 0.38 - slope * 0.85) * min(depth, 1.25);
 	// Keep the refraction displacement smaller than a cell in world space.
 	offset *= 0.11 / max(0.11, length(offset));
-	vec2 projected = (bed.xz + offset) * (3.15 / max(runoff_caustic_pattern_size, 0.5));
+	vec2 projected = (bed.xz + offset + moving_focus) * (3.15 / max(runoff_caustic_pattern_size, 0.5));
 	vec2 point = vec2(dot(projected, vec2(0.93, -0.37)), dot(projected, vec2(0.37, 0.93)));
 	float time = runoff_caustic_time;
 	point += vec2(sin(point.y * 1.2 + time * 0.93), sin(point.x * 1.05 - time * 0.87)) * 0.20;
@@ -100,8 +100,8 @@ float runoff_caustic_grid(vec2 tile, vec2 local) {
 	return 1.0 - darkness * runoff_caustic_contrast * (1.0 - highlight);
 }
 
-float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
-	vec2 point = runoff_caustic_point(bed, uv, depth);
+float runoff_caustic_map(vec3 bed, vec2 uv, float depth, vec2 moving_focus) {
+	vec2 point = runoff_caustic_point(bed, uv, depth, moving_focus);
 	vec2 tile = floor(point);
 	vec2 local = fract(point);
 	if (runoff_caustic_grid_blend <= 0.0) {
@@ -112,4 +112,8 @@ float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
 		return grid;
 	}
 	return mix(runoff_caustic_pools(tile, local), grid, runoff_caustic_grid_blend);
+}
+
+float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
+	return runoff_caustic_map(bed, uv, depth, vec2(0.0));
 }

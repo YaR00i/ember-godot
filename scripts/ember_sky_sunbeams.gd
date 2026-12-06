@@ -13,6 +13,7 @@ var _shadow: MeshInstance3D
 var _sky_material: ShaderMaterial
 var _fog_material: ShaderMaterial
 var _shadow_material: ShaderMaterial
+var _water_material: ShaderMaterial
 var _visible := false
 var _shaft_strength := 0.0
 var _shadow_strength := 0.0
@@ -21,7 +22,7 @@ var _offset := Vector2.ZERO
 var _last_direction := Vector3.ZERO
 var _last_color := Color.BLACK
 var _last_energy := -1.0
-var _night := false
+var _night_blend := 0.0
 
 
 func configure(sun: DirectionalLight3D, anchor: Vector3, unit: float, enabled: bool, cover: float,
@@ -47,8 +48,8 @@ func configure(sun: DirectionalLight3D, anchor: Vector3, unit: float, enabled: b
 		material.set_shader_parameter("cloud_cover", cover)
 		material.set_shader_parameter("cloud_offset", _offset)
 	if _fog_material != null:
-		_fog_material.set_shader_parameter("shaft_strength", strength * 2.5)
-		_fog_material.set_shader_parameter("shaft_density", density * 2.0 / unit)
+		_fog_material.set_shader_parameter("shaft_strength", strength * 1.8)
+		_fog_material.set_shader_parameter("shaft_density", density / unit)
 	if _shadow_material != null:
 		_shadow_material.set_shader_parameter("cloud_shadow_strength", shadow_strength)
 	_update_sun()
@@ -57,13 +58,36 @@ func configure(sun: DirectionalLight3D, anchor: Vector3, unit: float, enabled: b
 func set_colors(highlight: Color, shade: Color, fog_tint: Color, profile: int) -> void:
 	_sky_material.set_shader_parameter("cloud_highlight", highlight)
 	_sky_material.set_shader_parameter("cloud_shade", shade)
-	var grade: Array = EmberLights.CLOUD_LIGHT_GRADES[profile] if profile >= 0 else EmberLights.CLOUD_LIGHT_GRADES[1]
-	_sky_material.set_shader_parameter("cloud_highlight_grade", grade[0])
-	_sky_material.set_shader_parameter("cloud_shade_grade", grade[1])
 	if _fog_material != null:
 		_fog_material.set_shader_parameter("fog_tint", fog_tint)
-	_night = profile == EmberLights.NIGHT_LIGHT
+	var light_profile := profile if profile >= 0 else 1
+	blend_light_profiles(light_profile, light_profile, 0.0)
+
+
+func blend_light_profiles(from: int, to: int, weight: float) -> void:
+	var start_grade: Array = EmberLights.CLOUD_LIGHT_GRADES[from]
+	var end_grade: Array = EmberLights.CLOUD_LIGHT_GRADES[to]
+	var highlight: Vector3 = start_grade[0]
+	var shade: Vector3 = start_grade[1]
+	_sky_material.set_shader_parameter("cloud_highlight_grade", highlight.lerp(end_grade[0], weight))
+	_sky_material.set_shader_parameter("cloud_shade_grade", shade.lerp(end_grade[1], weight))
+	_night_blend = lerpf(float(from == EmberLights.NIGHT_LIGHT), float(to == EmberLights.NIGHT_LIGHT), weight)
 	_update_sun()
+	_sync_water_sky()
+
+
+func bind_water_material(material: ShaderMaterial) -> void:
+	_water_material = material
+	_sync_water_sky()
+
+
+func _sync_water_sky() -> void:
+	if _water_material == null or _sky_material == null: return
+	for parameter: StringName in [&"cloud_origin", &"cloud_unit", &"cloud_cover", &"cloud_offset",
+			&"cloud_sun_direction", &"cloud_sun_tint", &"cloud_daylight", &"cloud_highlight",
+			&"cloud_shade", &"cloud_highlight_grade", &"cloud_shade_grade"]:
+		_water_material.set_shader_parameter(parameter, _sky_material.get_shader_parameter(parameter))
+	_water_material.set_shader_parameter("water_cloud_active", _sky.visible)
 
 
 func _create_quad(node_name: String, shader: Shader, priority: int) -> MeshInstance3D:
@@ -102,6 +126,8 @@ func _process(delta: float) -> void:
 	if _speed > 0.0:
 		_offset += WIND * (_speed * delta)
 		_sky_material.set_shader_parameter("cloud_offset", _offset)
+		if _water_material != null:
+			_water_material.set_shader_parameter("cloud_offset", _offset)
 		if _shafts != null and _shafts.visible:
 			_fog_material.set_shader_parameter("cloud_offset", _offset)
 		if _shadow != null and _shadow.visible:
@@ -109,6 +135,7 @@ func _process(delta: float) -> void:
 	var energy := _sun.light_energy if _sun.is_visible_in_tree() else 0.0
 	if _sun.global_basis.z != _last_direction or _sun.light_color != _last_color or energy != _last_energy:
 		_update_sun()
+		_sync_water_sky()
 
 
 func _update_sun() -> void:
@@ -118,8 +145,8 @@ func _update_sun() -> void:
 		_last_color = _sun.light_color
 		_last_energy = _sun.light_energy if _sun.is_visible_in_tree() else 0.0
 		daylight = smoothstep(0.03, 0.22, _last_direction.normalized().y) * smoothstep(0.0, 0.3, _last_energy)
-	var sky_opacity := 0.82 if _night and _visible else daylight
-	if _night: daylight = 0.0
+	var sky_opacity := lerpf(daylight, 0.82, _night_blend) if _visible else 0.0
+	daylight *= lerpf(1.0, 0.42, _night_blend)
 	_sky.visible = sky_opacity > 0.0
 	if _shadow != null:
 		_shadow.visible = daylight > 0.0 and _shadow_strength > 0.0

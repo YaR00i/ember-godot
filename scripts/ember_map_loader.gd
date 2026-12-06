@@ -24,6 +24,7 @@ signal anomaly_materials_changed
 signal quality_changed
 signal surface_object_changed(bounds: AABB)
 signal detail_scatter_changed(patch: Node) # Derived publication/release;no authored state.
+signal world_light_will_change
 signal world_light_changed
 
 # Derived editor presentation only. Scene nodes, authored bindings and physical
@@ -955,6 +956,7 @@ func set_editor_surface_preview(source: EmberVoxelModelResource, origin := Vecto
 @export_range(0.0, 0.04, 0.0005) var volumetric_fog_density_m := 0.0015
 @export_range(12.0, 240.0, 1.0) var volumetric_fog_range_m := 115.0
 @export_range(0.0, 1.0, 0.01) var volumetric_sky_affect := 0.70
+@export_range(-0.9, 0.9, 0.01) var volumetric_anisotropy := 0.2
 @export_range(0.0, 2.0, 0.05) var sky_sunbeam_strength := 1.0
 @export_range(2.0, 14.0, 0.25) var exterior_view_distance_m := 6.5
 @export_range(0.0, 100.0, 1.0, "suffix:%") var exterior_blur_percent := 36.0
@@ -1126,6 +1128,7 @@ func uses_world_light_profile() -> bool:
 func apply_world_light(override: int = EmberLights.MAP_LIGHT) -> void:
 	if not supports_world_light():
 		return
+	world_light_will_change.emit()
 	var index := world_light_profile if override == EmberLights.MAP_LIGHT else override
 	var sun := world_sun_node()
 	var world := world_environment_node()
@@ -1191,9 +1194,15 @@ func apply_authored_atmosphere() -> void:
 	environment.volumetric_fog_density = volumetric_fog_density_m / unit
 	environment.volumetric_fog_length = volumetric_fog_range_m * unit
 	environment.volumetric_fog_sky_affect = volumetric_sky_affect
+	environment.volumetric_fog_anisotropy = volumetric_anisotropy
 	var night := environment.sky == EmberLights.world_light_sky(EmberLights.NIGHT_LIGHT)
 	environment.fog_sky_affect = minf(fog_sky_affect, 0.08) if night else fog_sky_affect
 	_refresh_sky_clouds(environment, unit)
+
+
+func bind_water_sky(material: ShaderMaterial) -> void:
+	if is_instance_valid(_sky_beams):
+		_sky_beams.bind_water_material(material)
 
 
 func _refresh_sky_clouds(environment: Environment, unit: float) -> void:

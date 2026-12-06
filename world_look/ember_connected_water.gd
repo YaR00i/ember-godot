@@ -12,6 +12,7 @@ const WaterOwnership = preload("res://world_look/ember_water_surface_ownership.g
 var _water_ownership := {}
 const Obstacle = preload("res://world_look/ember_water_obstacle.gd")
 const MAX_OBSTACLES := 8
+const MAX_UPSTREAM_CONTACTS := 6
 const OCEAN_OUTLET_CORE_M := 0.18
 const WAKE_LIFETIME := 4.0
 const INLET_PLAYER_RANGE := Vector2(18.0, 25.0)
@@ -234,6 +235,9 @@ var inlet_turbulence := FastNoiseLite.new()
 var water_bake_used := false
 var water_bake_error := OK
 var runoff: Node3D
+var _upstream_contact_points := PackedVector4Array()
+var _upstream_contact_motion := PackedVector4Array()
+var _upstream_contact_count := 0
 
 
 func _ready() -> void:
@@ -621,7 +625,9 @@ func _update_local_observer() -> void:
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player): player = get_node_or_null(player_path) as EmberPlayer
 	if is_instance_valid(runoff):
-		if is_instance_valid(player):
+		if runoff.uses_upstream_surface():
+			_feed_upstream_runoff_contacts()
+		elif is_instance_valid(player):
 			var velocity := player.get_real_velocity()
 			runoff.disturb(player.global_position, Vector2(velocity.x, velocity.z).length())
 		return
@@ -638,6 +644,50 @@ func _physics_process(delta: float) -> void:
 	field.publish()
 	for surface in water_surfaces:
 		surface.set_shader_parameter("wake_strength", smoothstep(0.0, 1.0, wake_time))
+
+
+func _feed_upstream_runoff_contacts() -> void:
+	# Pressure is still the solver's strongest input. Visible footprints
+	# include resting contacts and are independent of pressure arbitration.
+	var strongest := 0.0
+	var count := 0
+	var lower := Vector2.INF
+	var upper := -Vector2.INF
+	if _upstream_contact_points.is_empty():
+		_upstream_contact_points.resize(MAX_UPSTREAM_CONTACTS)
+		_upstream_contact_motion.resize(MAX_UPSTREAM_CONTACTS)
+	for node in get_tree().get_nodes_in_group(&"ember_water_contacts"):
+		var contact := node as EmberWaterContact3D
+		if contact == null or contact.get_viewport() != get_viewport(): continue
+		var mover := contact.get_parent() as Node3D
+		if mover == null or not mover.is_visible_in_tree() or not map.get_parent().is_ancestor_of(mover): continue
+		var velocity := contact.surface_motion_velocity()
+		if mover == player:
+			var real_velocity := player.get_real_velocity()
+			velocity = Vector2(real_velocity.x, real_velocity.z)
+		var feet := mover.global_position + Vector3.UP * contact.feet_offset_blocks
+		var speed := velocity.length()
+		if speed > strongest and runoff.disturb(feet, speed):
+			strongest = speed
+		if count >= MAX_UPSTREAM_CONTACTS: continue
+		var water_y: float = runoff.surface_at(feet)
+		var submerge := water_y - feet.y
+		if not is_finite(water_y) or submerge < -0.035 or submerge > contact.max_submerge_blocks: continue
+		var center := Vector2(feet.x, feet.z)
+		var sample: Vector4 = runoff.sample_at(center)
+		var relative := velocity - Vector2(sample.y, sample.z)
+		var radius := contact.radius_blocks
+		var opacity := smoothstep(-0.035, 0.085, submerge)
+		var reach := Vector2.ONE * radius * 4.0
+		lower = lower.min(center - reach)
+		upper = upper.max(center + reach)
+		_upstream_contact_points[count] = Vector4(center.x, center.y, radius, opacity)
+		_upstream_contact_motion[count] = Vector4(relative.x, relative.y, water_y, 0.0)
+		count += 1
+	if count > 0 or _upstream_contact_count != 0:
+		runoff.show_upstream_contacts(count, Vector4(lower.x, lower.y, upper.x, upper.y),
+			_upstream_contact_points, _upstream_contact_motion)
+	_upstream_contact_count = count
 
 
 func inject_inlet_waves() -> void:
