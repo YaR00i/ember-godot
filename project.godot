@@ -160,6 +160,31 @@ lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=3
 
 [shader_globals]
 
+ember_nature_preview={
+"type": "bool",
+"value": false
+}
+ember_nature_wind={
+"type": "vec4",
+"value": Vector4(0.92, 0.39, 0.63, 0.65)
+}
+ember_nature_wind_clock={
+"type": "vec2",
+"value": Vector2(3.2, -1.0)
+}
+ember_nature_mirror={
+"type": "sampler2D",
+"value": ""
+}
+ember_nature_mirror_clip={
+"type": "mat4",
+"value": Projection(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+}
+ember_nature_mirror_plane={
+"type": "vec4",
+"value": Vector4(0, 0.4, 0, 45)
+}
+
 ember_plant_motion_field={
 "type": "sampler2D",
 "value": ""

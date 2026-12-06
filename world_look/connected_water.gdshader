@@ -8,6 +8,8 @@ render_mode cull_back, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, 
 //////////////////////////////
 // Uniforms
 //////////////////////////////
+#include "res://world_look/ember_nature_water.gdshaderinc"
+
 group_uniforms water;
 uniform bool terrain_clipmap = true;
 uniform bool continuous_ocean = false;
@@ -1020,6 +1022,8 @@ void fragment() {
 		open_slope = ocean_slope(UV, time, fine_visibility, pixel_span,
 			near_foam_weight > 0.0, ripple_crest) * (sea_wave_calm ? 0.52 : 1.0);
 	}
+	if (ember_nature_preview && (salt > 0.0 || detail < 1.0))
+		open_slope = open_slope * 0.78 + ember_nature_ripple(UV, ember_nature_phase(time), pixel_span);
 	vec3 view_world = mat3(INV_VIEW_MATRIX) * VIEW;
 
 	// Both LODs use the same ocean optics and world-space wave field.
@@ -1183,6 +1187,10 @@ void fragment() {
 			vec2 surface_slope = mix(lake_ripple.yz * 0.14,
 				river_ripple.yz * (0.15 + wave_strength * 0.10), river_mix) * depth_response;
 			surface_slope = mix(surface_slope, open_slope, open_sea);
+			if (ember_nature_preview && open_sea < 1.0) {
+				surface_slope += ember_nature_ripple(UV, ember_nature_phase(time), pixel_span)
+					* mix(0.46, 0.16, river_mix) * (1.0 - open_sea) * depth_response;
+			}
 			if (sea > 0.0) {
 				float k = TAU / sea_wavelength();
 				float wave = swell_amplitude * sea_height_scale;
@@ -1393,6 +1401,11 @@ void fragment() {
 			vec3 mouth_tone = mix(water_color, vec3(0.25), 0.64);
 			ALBEDO = mix(ALBEDO, mouth_tone, mouth_optics * 0.82);
 			ALBEDO *= 1.0 - wet_edge * 0.24 - shore_deposit * 0.17;
+			if (ember_nature_preview && authored_depth < 1.75 && water_depth > 0.0) {
+				vec2 bed_at = (INV_VIEW_MATRIX * vec4(view_pos, 1.0)).xz;
+				float focus = ember_nature_caustic(bed_at, ember_nature_phase(time), authored_depth, pixel_span);
+				ALBEDO += vec3(0.20, 0.32, 0.27) * focus * (1.0 - salt * 0.31);
+			}
 			if (sea > 0.0) {
 				float swell_shading = (swell.x * 0.014 + dot(swell.yz, sea_wave_heading) * 0.019)
 					* mix(1.0, 0.50, smoothstep(0.4, 2.8, bed_depth));
@@ -1442,6 +1455,11 @@ void fragment() {
 				ROUGHNESS = mix(ROUGHNESS, 0.32, salt);
 			}
 			vec3 sky_reflection = mix(inland_reflection, marine_reflection, salt);
+			if (ember_nature_preview) {
+				vec4 mirror = ember_nature_reflection(v_vertex, world_normal, CAMERA_POSITION_WORLD);
+				sky_reflection = mix(sky_reflection, mirror.rgb * 0.71,
+					mirror.a * (0.26 + 0.61 * ocean_fresnel(view_world, world_normal)));
+			}
 			vec3 surface_highlight = sky_tone * (wake_light + shore_light
 				+ max(0.0, river_ripple.x) * wave_strength * 0.19 * river_mix
 				+ body_crest * mix(0.035, 0.22, contact_flow));
