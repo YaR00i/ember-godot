@@ -12,8 +12,11 @@ var blockers: Array[Control] = []
 var reset_mechanisms: Callable
 signal storybook_toggled(enabled: bool)
 
+const WorldLookPanel := preload("res://addons/ember_import/ember_world_look_panel.gd")
 const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 
+var _world_look: PanelContainer
+var _world_look_controls: EmberWorldLookPanel
 var _overlay: ColorRect
 var _resume_button: Button
 var _quit_button: Button
@@ -89,6 +92,14 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_shortcut_button()
 	_build_overlay()
+	if OS.is_debug_build() and FileAccess.file_exists(WorldLookPanel.UpstreamLook.LOCAL_WORLDS):
+		_restore_world_look.call_deferred()
+
+
+func _restore_world_look() -> void:
+	if not is_instance_valid(map_loader): return
+	_build_world_look()
+	_world_look_controls.restore_runtime_look()
 
 
 func _exit_tree() -> void:
@@ -102,7 +113,7 @@ func is_open() -> bool:
 
 
 func blocks_movement() -> bool:
-	return is_open()
+	return is_open() or (_world_look != null and _world_look.visible)
 
 
 func attach_journey(open_system: Callable) -> void:
@@ -132,6 +143,13 @@ func journey_popup() -> Window:
 
 
 func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBoxContainer) -> Control:
+	if OS.is_debug_build() and is_instance_valid(map_loader):
+		var look := Button.new()
+		look.name = "ExploreWorldLook"
+		look.text = "Вид мира"
+		look.tooltip_text = "Настройки этого мира в движении. F9 открывает панель прямо из игры."
+		look.pressed.connect(open_world_look)
+		options.add_child(look)
 	_test_panel.reparent(maps, false)
 	_party_row.reparent(party, false)
 	_feedback.reparent(party, false)
@@ -154,6 +172,83 @@ func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBo
 		reset.pressed.connect(_reset_scene_mechanisms)
 		options.add_child(reset)
 	return _test_destinations
+
+
+func open_world_look() -> void:
+	if not OS.is_debug_build() or not is_instance_valid(map_loader):
+		return
+	if is_open():
+		close_menu()
+	_build_world_look()
+	_world_look.show()
+
+
+func _build_world_look() -> void:
+	if _world_look != null: return
+	_world_look = PanelContainer.new()
+	_world_look.name = "ExploreWorldLookHost"
+	add_child(_world_look)
+	_world_look.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_world_look.offset_left = -540
+	_world_look.offset_top = 16
+	_world_look.offset_right = -16
+	_world_look.offset_bottom = -16
+	var column := VBoxContainer.new()
+	_world_look.add_child(column)
+	var bar := HBoxContainer.new()
+	column.add_child(bar)
+	var close := Button.new()
+	close.text = "Вернуться в игру (Esc)"
+	close.pressed.connect(close_world_look)
+	bar.add_child(close)
+	var undo := Button.new()
+	undo.text = "Отменить"
+	bar.add_child(undo)
+	var redo := Button.new()
+	redo.text = "Повторить"
+	bar.add_child(redo)
+	var history := UndoRedo.new()
+	undo.pressed.connect(func(): history.undo())
+	redo.pressed.connect(func(): history.redo())
+	var update_history := func():
+		undo.disabled = not history.has_undo()
+		redo.disabled = not history.has_redo()
+	history.version_changed.connect(update_history)
+	update_history.call()
+	var camera_help := Label.new()
+	camera_help.text = "Вне панели: ПКМ вращает камеру, колесо приближает."
+	camera_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(camera_help)
+	var status := Label.new()
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(status)
+	var save := Button.new()
+	save.text = "Записать"
+	save.tooltip_text = "Сохранить настройки этого мира для следующего запуска игры."
+	save.pressed.connect(func():
+		status.text = "Вид мира записан." if _world_look_controls.save_runtime_look() == OK else "Ошибка записи вида мира.")
+	bar.add_child(save)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	_world_look_controls = WorldLookPanel.new()
+	_world_look_controls.name = "WorldLook"
+	_world_look_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_world_look_controls)
+	_world_look_controls.set_target(map_loader.get_parent(), map_loader, history)
+	_world_look.hide()
+
+
+func world_look_open() -> bool:
+	return is_instance_valid(_world_look) and _world_look.visible
+
+
+func close_world_look() -> void:
+	if world_look_open():
+		_world_look_controls.finish_runtime_edit()
+		_world_look.hide()
 
 
 func refresh_journey_tools() -> void:

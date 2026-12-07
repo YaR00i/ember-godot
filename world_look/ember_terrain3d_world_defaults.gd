@@ -1,17 +1,19 @@
 @tool
 extends RefCounted
 
-const Meadow := preload("res://world_look/meadow/terrain_assets.tres")
+const MEADOW_LIBRARY := "res://world_look/meadow/terrain_assets.tres"
 const WaterShader := preload("res://world_look/water.gdshader")
 
 
 static func apply_plants(terrain: Terrain3D) -> void:
 	if not is_instance_valid(terrain) or terrain.assets == null: return
+	if terrain.has_method("uses_prepared_meadow") and terrain.uses_prepared_meadow(): return
 	var plants: Array[Terrain3DMeshAsset] = terrain.assets.get_mesh_list()
 	var names := {}
 	for plant in plants:
 		if plant != null: names[plant.name] = true
-	var library: Array[Terrain3DMeshAsset] = Meadow.get_mesh_list()
+	var meadow := load(MEADOW_LIBRARY) as Terrain3DAssets
+	var library := meadow.get_mesh_list()
 	var added := false
 	for plant in library:
 		if plant == null or names.has(plant.name): continue

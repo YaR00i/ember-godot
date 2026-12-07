@@ -188,8 +188,29 @@ func _available() -> bool:
 	return is_instance_valid(progress) and not progress.combat_party_locked
 
 
+const FishingControls := preload("res://scripts/ember_fishing_input.gd")
+var fishing_controls_enabled := false
+var keep_fishing_input: Callable
+var _rebinding_fishing := &""
+var _fishing_key_rows := {}
+var _fishing_bind_note: Label
+
+
 func _input(event: InputEvent) -> void:
+	if keep_fishing_input.is_valid() and keep_fishing_input.call(event): return
+	if _capture_fishing_key(event): return
 	if not _available():
+		return
+	if event is InputEventKey and event.pressed and not event.echo and OS.is_debug_build():
+		if pause_owner.world_look_open() and event.keycode in [KEY_ESCAPE, KEY_F9]:
+			pause_owner.close_world_look()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_F9 and _active_popup() == null and (is_open() or (can_open.is_valid() and can_open.call())):
+			_open_world_look()
+			get_viewport().set_input_as_handled()
+			return
+	if pause_owner.world_look_open():
 		return
 	if build_floor_map.is_valid() and event.is_action_pressed(&"dungeon_map_toggle") and not event.is_echo():
 		if _active_popup() != null or (is_open() and get_viewport().gui_get_focus_owner() is LineEdit):
@@ -1326,6 +1347,7 @@ func _build_system() -> void:
 		["Клавиатура и мышь", "Стрелки и Tab — фокус · Enter или ЛКМ — выбор · Backspace — назад · Esc — вернуться в игру"],
 		["Геймпад", "Menu — пауза / игра · View — отряд · крестовина — фокус · A — выбрать · B — назад · LB/RB — вкладки"],
 	])
+	if fishing_controls_enabled: _add_fishing_controls()
 	_build_reference(&"help", [
 		["Отряд", "Выбранный здесь герой открывает свои характеристики и экипировку. Лидер в мире остаётся прежним."],
 		["Сумка", "Расходник предложит выбрать получателя. Вещи с указанием слота можно сравнить с надетыми."],
@@ -1346,6 +1368,38 @@ func _build_reference(id: StringName, sections: Array) -> void:
 	for section: Array in sections:
 		Art.heading(_prose(copy, section[0], 24), 24, Art.JOURNEY_INK)
 		_prose(copy, section[1], 17)
+
+
+func _add_fishing_controls() -> void:
+	var wrapper: Control = _pages[&"controls"]
+	var copy := wrapper.get_child(0).get_child(0) as VBoxContainer
+	Art.heading(_prose(copy, "Рыбалка", 24), 24, Art.JOURNEY_INK)
+	_prose(copy, "Стрелки и левый стик управляют усилием. На геймпаде крестовина вверх берёт удочку, A забрасывает и подсекает, B отменяет.", 16)
+	_fishing_bind_note = _prose(copy, "", 14)
+	for id: StringName in FishingControls.DEFAULTS:
+		var button := Button.new()
+		button.text = FishingControls.key_name(id)
+		button.pressed.connect(func() -> void:
+			_rebinding_fishing = id
+			_fishing_bind_note.text = "Нажмите новую клавишу. Esc отменяет назначение.")
+		_fishing_key_rows[id] = button
+		_setting_row(copy, FishingControls.LABELS[id], button)
+
+
+func _capture_fishing_key(event: InputEvent) -> bool:
+	if not is_open() or current_page != &"controls":
+		_rebinding_fishing = &""
+		return false
+	if _rebinding_fishing == &"" or not event is InputEventKey or not event.pressed or event.echo: return false
+	var action := _rebinding_fishing
+	_rebinding_fishing = &""
+	if event.physical_keycode != KEY_ESCAPE:
+		_fishing_bind_note.text = FishingControls.set_key(action, event.physical_keycode)
+		_fishing_key_rows[action].text = FishingControls.key_name(action)
+	else:
+		_fishing_bind_note.text = ""
+	get_viewport().set_input_as_handled()
+	return true
 
 
 func _build_settings() -> void:
@@ -1493,9 +1547,18 @@ func _build_tools() -> void:
 	Art.heading(_prose(options, "Просмотр и диагностика"), 24, Art.JOURNEY_INK)
 	var party := VBoxContainer.new()
 	_entry_focus[&"tools"] = pause_owner.mount_journey_tools(maps, options, party)
+	var look := options.get_node_or_null("ExploreWorldLook") as Button
+	if look != null:
+		look.pressed.disconnect(pause_owner.open_world_look)
+		look.pressed.connect(_open_world_look)
 	if run_options.is_valid():
 		run_options.call(options)
 	content.add_child(party)
+
+
+func _open_world_look() -> void:
+	close()
+	pause_owner.open_world_look()
 
 
 func _build_journal() -> void:

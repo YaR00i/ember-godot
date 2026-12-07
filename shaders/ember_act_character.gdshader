@@ -1,4 +1,6 @@
 shader_type spatial;
+
+global uniform float ember_act_rim_probe;
 render_mode cull_disabled, specular_disabled;
 
 #include "res://shaders/ember_act_palette.gdshaderinc"
@@ -143,6 +145,14 @@ void light() {
 	float facing = dot(normal, LIGHT);
 	bool face = surface_role == 2 || surface_role == 3;
 	float rim = act_local_rim(normal, VIEW, LIGHT);
+	if (LIGHT_IS_DIRECTIONAL && ember_act_rim_probe > 0.0) {
+		float contour = 1.0 - smoothstep(0.025, 0.38, max(0.0, dot(normal, VIEW)));
+		float side_light = 1.0 - smoothstep(0.25, 0.74, dot(VIEW, LIGHT));
+		float edge = contour * side_light * smoothstep(0.04, 0.52, facing);
+		DIFFUSE_LIGHT += edge * ember_act_rim_probe * (face ? 0.09 : 0.75) * ATTENUATION
+			* LIGHT_COLOR * act_local_dye(ALBEDO, 0.25) / PI;
+	}
+
 	if (clothing_finish) {
 		vec3 h = LIGHT + VIEW;
 		h *= inversesqrt(max(dot(h,h),0.0001));

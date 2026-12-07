@@ -951,7 +951,14 @@ func set_editor_surface_preview(source: EmberVoxelModelResource, origin := Vecto
 @export var fog_color_mix := 0.2
 
 @export_subgroup("Объёмный свет и вид из дома")
+@export var day_cycle_enabled := false
+@export_range(0.0, 23.99, 0.01) var day_cycle_hour := 12.0
+@export_range(0.5, 120.0, 0.1) var day_cycle_minutes := 6.0
+@export_range(5.0, 85.0, 1.0) var day_cycle_elevation := 64.0
+@export_range(-180.0, 180.0, 1.0) var day_cycle_heading := -32.0
+var _world_clock: Node
 @export var volumetric_fog_enabled := true
+@export var canopy_light_sources: Array[NodePath] = []
 @export var volumetric_fog_albedo := Color.WHITE
 @export_range(0.0, 0.04, 0.0005) var volumetric_fog_density_m := 0.0015
 @export_range(12.0, 240.0, 1.0) var volumetric_fog_range_m := 115.0
@@ -1345,6 +1352,10 @@ func _ready() -> void:
 	refresh_style_rim.call_deferred()
 	_refresh_world_look.call_deferred()
 	apply_authored_lighting()
+	if not Engine.is_editor_hint():
+		apply_world_clock.call_deferred()
+		if not canopy_light_sources.is_empty():
+			_install_canopy_light.call_deferred()
 	_refresh_visual_surface_projection()
 	_apply_native_plant_defaults.call_deferred()
 	queue_native_road_finish()
@@ -1362,6 +1373,31 @@ func _ready() -> void:
 			load("res://addons/ember_import/ember_plot_construction.gd").install_saved_rampart_gates(props)
 
 	preload("res://scripts/ember_startup_diagnostics.gd").span("map_ready",begin)
+
+func _install_canopy_light() -> void:
+	if not is_inside_tree() or RenderingServer.get_current_rendering_method() != "forward_plus":
+		return
+	var light: Node3D = load("res://scripts/ember_canopy_light.gd").new()
+	light.name = "EmberCanopyLight"
+	add_child(light, false, Node.INTERNAL_MODE_BACK)
+	light.setup(self, canopy_light_sources)
+
+
+func apply_world_clock() -> void:
+	if not is_inside_tree() or not day_cycle_enabled:
+		if is_instance_valid(_world_clock): _world_clock.stop()
+		return
+	if world_environment_node() == null or world_sun_node() == null: return
+	if not is_instance_valid(_world_clock):
+		_world_clock = preload("res://scripts/ember_world_day_cycle.gd").new()
+		add_child(_world_clock, false, Node.INTERNAL_MODE_BACK)
+		_world_clock.setup(self)
+	_world_clock.minutes_per_day = day_cycle_minutes
+	_world_clock.noon_elevation = day_cycle_elevation
+	_world_clock.path_rotation = day_cycle_heading
+	_world_clock.seek(day_cycle_hour)
+	_world_clock.play(not Engine.is_editor_hint())
+
 
 func apply_authored_lighting() -> void:
 	if _voxel_mat == null:

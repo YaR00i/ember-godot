@@ -7,12 +7,11 @@ const Water = preload("res://addons/ember_import/ember_native_watercourse.gd")
 const Flow = preload("res://world_look/ember_water_flow_field.gd")
 const Ripple = preload("res://world_look/ember_water_ripple_field.gd")
 const RippleWorker = preload("res://world_look/ember_water_ripple_worker.gd")
-const WATER_SHADER = preload("res://world_look/connected_water.gdshader")
+const LEGACY_WATER_SHADER := "res://world_look/connected_water.gdshader"
 const WaterOwnership = preload("res://world_look/ember_water_surface_ownership.gd")
 var _water_ownership := {}
 const Obstacle = preload("res://world_look/ember_water_obstacle.gd")
 const MAX_OBSTACLES := 8
-const MAX_UPSTREAM_CONTACTS := 6
 const OCEAN_OUTLET_CORE_M := 0.18
 const WAKE_LIFETIME := 4.0
 const INLET_PLAYER_RANGE := Vector2(18.0, 25.0)
@@ -21,12 +20,25 @@ const INLET_FADE_IN := 0.55
 const INLET_FADE_OUT := 0.9
 const MarineBoundaries := preload("res://world_look/ember_marine_boundaries.gd")
 const NativeBake := preload("res://world_look/ember_native_water_bake.gd")
+const UpstreamLook := preload("res://world_look/ember_upstream_water_look.gd")
 const TerrainRunoff := preload("res://world_look/ember_runoff_terrain.gd")
 
 enum WaterMode { AUTHORED, OFF, GRID }
 
 @export var map: EmberMapLoader
 @export_enum("Штатная вода", "Выключена", "Сетка и глубина") var water_mode: int = WaterMode.AUTHORED
+@export var nature_water_enabled := false
+@export var nature_water_values := {}:
+	set(value):
+		nature_water_values = value
+		refresh_nature_regions()
+@export var nature_region_overrides := {}:
+	set(value):
+		nature_region_overrides = value
+		refresh_nature_regions()
+var nature_region_labels := UpstreamLook.REGION_LIST.duplicate(true)
+var nature_region_field: Image
+var nature_material_defaults := {}
 @export var player_path: NodePath = ^"../Player"
 @export_range(0.0, 1.0, 0.01) var river_foam_strength := 0.64
 @export_range(0.0, 2.0, 0.01) var river_wave_strength := 1.0
@@ -114,9 +126,9 @@ var player: EmberPlayer
 
 var terrain: Terrain3D
 var water_level: float
-var field = RippleWorker.new()
+var field: RippleWorker
 var wake_time := 0.0
-var flow := Flow.new()
+var flow: Flow
 var water_surfaces: Array[ShaderMaterial] = []
 var obstacles := PackedVector4Array()
 var obstacle_shapes := PackedVector4Array()
@@ -235,13 +247,13 @@ var inlet_turbulence := FastNoiseLite.new()
 var water_bake_used := false
 var water_bake_error := OK
 var runoff: Node3D
-var _upstream_contact_points := PackedVector4Array()
-var _upstream_contact_motion := PackedVector4Array()
-var _upstream_contact_count := 0
+var _wet_pressure_positions := {}
+var _pressure_turn := 0
 
 
 func _ready() -> void:
 	set_physics_process(false)
+	set_process(false)
 	if map != null and water_mode != WaterMode.OFF: initialize.call_deferred()
 
 
@@ -269,7 +281,7 @@ func initialize() -> void:
 	var center: Vector2 = original.get_shader_parameter("_water_center")
 	if half.x <= 0.0 or half.y <= 0.0: return
 	var material := ShaderMaterial.new()
-	material.shader = WATER_SHADER
+	material.shader = load(LEGACY_WATER_SHADER)
 	material.set_shader_parameter("continuous_ocean", sea_wave_wrap_coast)
 	material.set_shader_parameter("sea_wave_calm", sea_wave_calm)
 	material.set_shader_parameter("comparison_center", center)
@@ -301,6 +313,41 @@ func _hide_replaced_water() -> void:
 	for surface in TerrainRunoff.replaced_surfaces(Site.new(map), self, Site.Plan.read(map)):
 		surface.hide()
 
+func refresh_nature_regions() -> void:
+	if not is_instance_valid(runoff) or not runoff.uses_upstream_surface(): return
+	var values := nature_material_defaults.merged(nature_water_values, true)
+	UpstreamLook.apply_regions(runoff.get("_upstream_material"), values, nature_region_overrides, nature_region_labels)
+	UpstreamLook.apply_physics(runoff, nature_region_overrides, nature_region_labels)
+	var height := float(UpstreamLook.resolve_field("sea", "sea_wind_height", runoff_wave_height,
+		nature_region_overrides, nature_region_labels))
+	var period := float(UpstreamLook.resolve_field("sea", "sea_wind_period", runoff_wave_period,
+		nature_region_overrides, nature_region_labels))
+	runoff.configure_waves(clampf(height, 0.0, 1.5), period, runoff_wave_edge)
+
+
+func nature_region_at(point: Vector3, level: float) -> String:
+	if nature_region_field != null:
+		var cell_at := Vector2i(((Vector2(point.x, point.z) - runoff.bounds.position) / runoff.cell).round())
+		if Rect2i(Vector2i.ZERO, nature_region_field.get_size()).has_point(cell_at):
+			var id := roundi(nature_region_field.get_pixelv(cell_at).r * 255.0)
+			if id > 0:
+				for key: String in nature_region_labels:
+					if int(nature_region_labels[key].id) == id: return key
+	if absf(level - runoff.sea_level) < 0.38: return "sea"
+	var lake := get_node_or_null(runoff_source) as MeshInstance3D
+	if lake != null and lake.mesh != null and absf(level - runoff.source_level) < 0.52:
+		var box := lake.global_transform * lake.mesh.get_aabb()
+		if Rect2(Vector2(box.position.x, box.position.z), Vector2(box.size.x, box.size.z)).has_point(Vector2(point.x, point.z)):
+			return "lake:" + str(lake.name)
+	return "lakes"
+
+
+func uses_nature_presentation() -> bool:
+	var args := OS.get_cmdline_user_args()
+	var legacy := "--legacy-nature" in args or "legacy-nature" in args
+	return nature_water_enabled and not Engine.is_editor_hint() and not legacy
+
+
 func _enable_runoff() -> bool:
 	var solver := TerrainRunoff.build(self, map, self, Site.Plan.read(map), runoff_prepared_path)
 	if solver == null: return false
@@ -312,6 +359,8 @@ func _enable_runoff() -> bool:
 		solver.queue_free()
 		return false
 	runoff = solver
+	if uses_nature_presentation():
+		UpstreamLook.install(self, UpstreamLook.DEFAULT_OPTIONS, true)
 	if runoff_flow_on_start: solver.active = true
 	if not is_instance_valid(player):
 		player = get_node_or_null(player_path) as EmberPlayer
@@ -327,7 +376,7 @@ func battle_surface_at(point: Vector3) -> float:
 		var height := terrain.data.get_height(point)
 		if terrain.ocean_enabled and (not is_finite(height) or height < water_level): return water_level
 		return -INF
-	return flow.top_surface_at(point)
+	return flow.top_surface_at(point) if flow != null else -INF
 
 
 func sync_sea_waves() -> void:
@@ -361,6 +410,9 @@ func _sync_world_light() -> void:
 
 
 func setup_water(material: ShaderMaterial, lake_bounds: Rect2) -> void:
+	field = RippleWorker.new()
+	flow = Flow.new()
+	set_process(true)
 	var site := Site.new(map)
 	var targets := Water.targets(site, "")
 	var lakes := Water._lake_meshes(site)
@@ -612,7 +664,7 @@ func _process(_delta: float) -> void:
 func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(update_surface_contact):
 		RenderingServer.frame_pre_draw.disconnect(update_surface_contact)
-	if field.threaded: field.drain(false)
+	if field != null and field.threaded: field.drain(false)
 
 
 func _update_local_observer() -> void:
@@ -647,47 +699,51 @@ func _physics_process(delta: float) -> void:
 
 
 func _feed_upstream_runoff_contacts() -> void:
-	# Pressure is still the solver's strongest input. Visible footprints
-	# include resting contacts and are independent of pressure arbitration.
-	var strongest := 0.0
-	var count := 0
-	var lower := Vector2.INF
-	var upper := -Vector2.INF
-	if _upstream_contact_points.is_empty():
-		_upstream_contact_points.resize(MAX_UPSTREAM_CONTACTS)
-		_upstream_contact_motion.resize(MAX_UPSTREAM_CONTACTS)
+	var wet := {}
+	var impulses: Array[Vector4] = []
+	var unit := maxf(map.imported_tile_size, 0.001)
 	for node in get_tree().get_nodes_in_group(&"ember_water_contacts"):
 		var contact := node as EmberWaterContact3D
 		if contact == null or contact.get_viewport() != get_viewport(): continue
 		var mover := contact.get_parent() as Node3D
 		if mover == null or not mover.is_visible_in_tree() or not map.get_parent().is_ancestor_of(mover): continue
 		var velocity := contact.surface_motion_velocity()
-		if mover == player:
-			var real_velocity := player.get_real_velocity()
-			velocity = Vector2(real_velocity.x, real_velocity.z)
-		var feet := mover.global_position + Vector3.UP * contact.feet_offset_blocks
-		var speed := velocity.length()
-		if speed > strongest and runoff.disturb(feet, speed):
-			strongest = speed
-		if count >= MAX_UPSTREAM_CONTACTS: continue
-		var water_y: float = runoff.surface_at(feet)
-		var submerge := water_y - feet.y
-		if not is_finite(water_y) or submerge < -0.035 or submerge > contact.max_submerge_blocks: continue
-		var center := Vector2(feet.x, feet.z)
-		var sample: Vector4 = runoff.sample_at(center)
-		var relative := velocity - Vector2(sample.y, sample.z)
-		var radius := contact.radius_blocks
-		var opacity := smoothstep(-0.035, 0.085, submerge)
-		var reach := Vector2.ONE * radius * 4.0
-		lower = lower.min(center - reach)
-		upper = upper.max(center + reach)
-		_upstream_contact_points[count] = Vector4(center.x, center.y, radius, opacity)
-		_upstream_contact_motion[count] = Vector4(relative.x, relative.y, water_y, 0.0)
-		count += 1
-	if count > 0 or _upstream_contact_count != 0:
-		runoff.show_upstream_contacts(count, Vector4(lower.x, lower.y, upper.x, upper.y),
-			_upstream_contact_points, _upstream_contact_motion)
-	_upstream_contact_count = count
+		var vertical := 0.0
+		if mover is CharacterBody3D or mover is RigidBody3D:
+			var motion: Vector3 = mover.get_real_velocity() if mover is CharacterBody3D else mover.linear_velocity
+			velocity = Vector2(motion.x, motion.z)
+			vertical = motion.y
+		var feet := mover.global_position + Vector3.UP * contact.feet_offset_blocks * unit
+		var surface: float = runoff.surface_at(feet)
+		var depth := (surface - feet.y) / unit
+		if not is_finite(surface) or depth < -0.035 or depth > contact.max_submerge_blocks: continue
+		var id := contact.get_instance_id()
+		var sample: Vector4 = runoff.sample_at(Vector2(feet.x, feet.z))
+		var speed := (velocity - Vector2(sample.y, sample.z)).length()
+		if not _wet_pressure_positions.has(id):
+			speed = maxf(speed, 0.90 + maxf(-vertical, 0.0) * 0.7)
+		wet[id] = feet
+		if speed >= 0.15: impulses.append(Vector4(feet.x, feet.y, feet.z, speed))
+	for id in _wet_pressure_positions:
+		if wet.has(id): continue
+		var last: Vector3 = _wet_pressure_positions[id]
+		impulses.append(Vector4(last.x, last.y, last.z, 0.60))
+	_wet_pressure_positions = wet
+	if impulses.is_empty(): return
+	# Keep the existing pressure slot. Alternate moving contacts so the
+	# resulting solver waves coexist instead of always dropping the smaller one.
+	var index := posmod(_pressure_turn, impulses.size())
+	for i in impulses.size():
+		var entry := impulses[posmod(index + i, impulses.size())]
+		var at := Vector3(entry.x, entry.y, entry.z)
+		var region := nature_region_at(at, runoff.surface_at(at))
+		var strength := float(UpstreamLook.resolve_field(region, "contact_strength", 2.8,
+			nature_region_overrides, nature_region_labels))
+		var decay := float(UpstreamLook.resolve_field(region, "contact_decay", 1.0,
+			nature_region_overrides, nature_region_labels))
+		if runoff.disturb(at, entry.w, strength, decay):
+			_pressure_turn += i + 1
+			break
 
 
 func inject_inlet_waves() -> void:

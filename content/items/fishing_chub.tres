@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "fishing_chub"
+definition = {
+"id": "fishing_chub",
+"nameRu": "Речной голавль",
+"iconId": "fishing_chub",
+"descriptionRu": "Блестящий речной житель, часто берёт хлеб и насекомых с поверхности.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 30,
+"useIn": "explore",
+"sellPrice": 5,
+"fishing": {
+"habitats": ["river"],
+"depth": Vector2(0.33, 10),
+"weight": Vector2(0.29, 1.39),
+"length": Vector2(0.19, 0.4),
+"chance": 4.7,
+"baits": {"fishing_bread": 1.8, "fishing_worm": 1.15, "fishing_insect": 1.9, "fishing_fry": 0.45},
+"strength": 0.72,
+"endurance": 1.13,
+"burst_interval": Vector2(2.6, 4.5),
+"burst_duration": 0.57,
+"turn_rate": 0.92,
+"hook": 1.08,
+"speed": 0.99,
+"color": Color(0.81, 0.73, 0.6, 1),
+"shape": Vector2(1, 0.19),
+"pattern": "plain"
+}
+}

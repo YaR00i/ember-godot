@@ -2,16 +2,85 @@
 extends Terrain3D
 ## Give grass shaders access to the color map of their own Terrain3D node.
 
-const GRASS_SHADER := preload("res://world_look/quarry_meadow_grass.gdshader")
-const ISLAND_SHADER := preload("res://world_look/meadow/island_grass.gdshader")
-const MEADOW_SHADER := preload("res://world_look/meadow/grass_zones.gdshader")
+const MALIDO_SHADER_PATH := "res://world_look/upstream/malido_grass/island_grass.gdshader"
+const LEGACY_COLOR_SHADERS := [
+	"res://world_look/quarry_meadow_grass.gdshader",
+	"res://world_look/meadow/island_grass.gdshader",
+	"res://world_look/meadow/grass_zones.gdshader",
+]
+const MEADOW_INSTALLER_PATH := "res://world_look/meadow/ember_malido_meadow.gd"
 
 @export var grass_color_shader: Shader
+@export var nature_meadow_enabled := false
+@export_file("*.tres") var legacy_meadow_assets_path := ""
+@export_range(-180.0, 180.0, 0.1) var meadow_wind_heading := -26.565051:
+	set(value):
+		meadow_wind_heading = value
+		_refresh_nature_grass()
+@export_range(0.0, 1.0, 0.01) var meadow_wind_strength := 0.23:
+	set(value):
+		meadow_wind_strength = value
+		_refresh_nature_grass()
+@export_range(0.0, 0.8, 0.01) var meadow_wind_speed := 0.13:
+	set(value):
+		meadow_wind_speed = value
+		_refresh_nature_grass()
+@export_range(0.0, 2.0, 0.01) var meadow_pigment_strength := 1.0:
+	set(value):
+		meadow_pigment_strength = value
+		_refresh_nature_grass()
+var _nature_grass := {}
+var _nature_leader_position := Vector3.INF
 var _grass_colors: ColorBinding
 
 
 func _enter_tree() -> void:
+	if not Engine.is_editor_hint():
+		var legacy := _legacy_requested()
+		if legacy and not legacy_meadow_assets_path.is_empty():
+			assets = load(legacy_meadow_assets_path) as Terrain3DAssets
+		elif nature_meadow_enabled:
+			_bind_nature_materials()
+	_refresh_nature_grass()
+	set_process(not _nature_grass.is_empty())
 	_connect_grass_colors.call_deferred()
+
+
+func uses_prepared_meadow() -> bool:
+	return nature_meadow_enabled and not legacy_meadow_assets_path.is_empty() \
+		and not _legacy_requested()
+
+
+func _legacy_requested() -> bool:
+	var args := OS.get_cmdline_user_args()
+	return "--legacy-nature" in args or "legacy-nature" in args
+
+
+func _bind_nature_materials() -> void:
+	for asset: Terrain3DMeshAsset in assets.get_mesh_list():
+		if asset == null: continue
+		var material := asset.material_override as ShaderMaterial
+		if material != null and material.shader != null and material.shader.resource_path == MALIDO_SHADER_PATH:
+			_nature_grass[asset.id] = material
+	if _nature_grass.is_empty():
+		_nature_grass = load(MEADOW_INSTALLER_PATH).install(self)
+
+
+func _refresh_nature_grass() -> void:
+	var wind := Vector2.from_angle(deg_to_rad(meadow_wind_heading)) * sqrt(1.25)
+	for material: ShaderMaterial in _nature_grass.values():
+		material.set_shader_parameter("wind_direction", Vector3(wind.x, -0.7, wind.y))
+		material.set_shader_parameter("wind_strength", meadow_wind_strength)
+		material.set_shader_parameter("wind_noise_speed", meadow_wind_speed)
+		material.set_shader_parameter("meadow_pigment_strength", meadow_pigment_strength)
+
+
+func _process(_delta: float) -> void:
+	var leader := get_clipmap_target()
+	if not is_instance_valid(leader) or _nature_leader_position == leader.global_position: return
+	_nature_leader_position = leader.global_position
+	for material: ShaderMaterial in _nature_grass.values():
+		material.set_shader_parameter("player_position", _nature_leader_position)
 
 
 func _exit_tree() -> void:
@@ -62,7 +131,8 @@ class ColorBinding extends RefCounted:
 			var grass := asset.material_override as ShaderMaterial
 			if grass == null or grass.shader == null:
 				continue
-			if grass.shader not in [GRASS_SHADER, ISLAND_SHADER, MEADOW_SHADER, alternate]:
+			var shader_path := grass.shader.resource_path
+			if grass.shader != alternate and shader_path != MALIDO_SHADER_PATH and shader_path not in LEGACY_COLOR_SHADERS:
 				continue
 			var material_rid := grass.get_rid()
 			# Keep renderer bindings out of the saved material and its Undo history.

@@ -2,75 +2,11 @@ extends PanelContainer
 ## In-game authoring controls for the same water material and map atmosphere.
 signal water_applied
 
-const PATH := "user://ember_nature_looks.cfg"
-const DayCycle := preload("res://tools/ember_nature_day_cycle.gd")
-const WATER := {
-	"Солнечный блик": {
-		"water_glint_strength": ["Сила блика", 0.0, 3.0, 0.01],
-		"ember_glint_coverage": ["Размер блика", 0.0, 1.0, 0.01],
-		"water_glint_edge_softness": ["Мягкость края", 0.0, 1.0, 0.01],
-		"ember_glint_crest_bias": ["Привязка к гребням", 0.0, 1.0, 0.01],
-		"water_glint_tint": ["Оттенок блика"],
-		"water_glint_shore_fade": ["Ослабление у берега", 0.0, 1.0, 0.01],
-	},
-	"Цвет и глубина": {
-		"color_shallow": ["Мелководье"],
-		"color_deep": ["Глубокая вода"],
-		"water_color_start_m": ["Начало перехода, м", 0.0, 15.0, 0.05],
-		"max_visible_depth": ["Цвет глубины с, м", 0.1, 45.0, 0.05],
-		"water_color_softness": ["Мягкость перехода", 0.0, 1.0, 0.01],
-		"transparency": ["Прозрачность у поверхности", 0.0, 1.0, 0.01],
-		"water_density": ["Оптическая плотность", 0.0, 6.0, 0.05],
-		"refraction_intensity": ["Преломление", 0.0, 0.8, 0.01],
-	},
-	"Рассеяние света": {
-		"water_scatter_color": ["Цвет света в толще"],
-		"water_scatter_strength": ["Сила рассеяния", 0.0, 2.0, 0.01],
-		"water_scatter_range_m": ["Глубина рассеяния, м", 0.1, 12.0, 0.05],
-		"water_caustic_gain": ["Световой рисунок на дне", 0.0, 2.0, 0.01],
-	},
-	"Отражение и кромка": {
-		"water_sky_reflection": ["Отражение неба", 0.0, 1.0, 0.01],
-		"water_cloud_reflection": ["Контраст облаков в отражении", 0.0, 1.0, 0.01],
-		"ssr_mix_strength": ["Отражение объектов", 0.0, 1.0, 0.01],
-		"water_fresnel": ["Усиление отражения под углом", 0.0, 1.0, 0.01],
-		"water_reflection_softness": ["Мягкость отражения", 0.0, 1.0, 0.01],
-		"border_color": ["Цвет пены"],
-		"water_foam_strength": ["Сила пены", 0.0, 2.0, 0.01],
-		"water_foam_width": ["Ширина пенной кромки", 0.25, 2.0, 0.01],
-		"water_contact_foam": ["Пена вокруг предметов", 0.0, 2.0, 0.01],
-	},
-}
-const ATMOSPHERE := {
-	"Дальняя дымка": {
-		"fog_enabled": ["Дымка", true],
-		"fog_light_color": ["Цвет дымки"],
-		"fog_strength": ["Плотность дымки", 0.0, 1.0, 0.01],
-		"fog_depth_begin": ["Начало дымки, м", 0.0, 240.0, 1.0],
-		"fog_depth_end": ["Полная дымка с, м", 1.0, 800.0, 1.0],
-		"fog_sky_affect": ["Затухание неба за дымкой", 0.0, 1.0, 0.01],
-		"fog_aerial": ["Цвет неба в дымке", 0.0, 1.0, 0.01],
-		"fog_sun_scatter": ["Свет солнца в дымке", 0.0, 1.0, 0.01],
-	},
-	"Объёмный свет": {
-		"volumetric_fog_enabled": ["Объёмный туман", true],
-		"volumetric_fog_albedo": ["Цвет объёмного тумана"],
-		"volumetric_fog_density_m": ["Плотность, 1/м", 0.0, 0.04, 0.0005],
-		"volumetric_fog_range_m": ["Дальность, м", 12.0, 240.0, 1.0],
-		"volumetric_anisotropy": ["Свет навстречу камере", -0.9, 0.9, 0.01],
-		"volumetric_sky_affect": ["Объёмный свет поверх неба", 0.0, 1.0, 0.01],
-		"light_volumetric_fog_energy": ["Сила солнца / луны в тумане", 0.0, 8.0, 0.05],
-		"sky_sunbeam_strength": ["Просветы между облаками", 0.0, 2.0, 0.05],
-	},
-	"Облака": {
-		"sky_clouds_enabled": ["Облака", true],
-		"sky_cloud_highlight": ["Цвет на свету"],
-		"sky_cloud_shade": ["Цвет в тени"],
-		"sky_cloud_cover": ["Облачность", 0.1, 0.95, 0.01],
-		"sky_cloud_speed_m": ["Скорость, м/с", 0.0, 16.0, 0.25],
-		"sky_cloud_shadow_strength": ["Тень от облаков", 0.0, 0.65, 0.01],
-	},
-}
+const PATH := UpstreamLook.USER_PRESETS
+const DayCycle := preload("res://scripts/ember_world_day_cycle.gd")
+const UpstreamLook := preload("res://world_look/ember_upstream_water_look.gd")
+const WATER := UpstreamLook.WATER
+const ATMOSPHERE := UpstreamLook.ATMOSPHERE
 
 const HELP := {
 	"water_glint_strength": "Яркость прямого блика на всех водоёмах. 0 выключает блик, 1 даёт исходную силу. Отражения остаются видны.",
@@ -539,10 +475,7 @@ func _apply(scope: String, config: ConfigFile, set_name: String) -> void:
 
 
 func _write_config(config: ConfigFile, scope: String) -> bool:
-	var temporary := PATH + ".tmp"
-	var error := config.save(temporary)
-	if error == OK:
-		error = DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(PATH))
+	var error := UpstreamLook.save_presets(config)
 	if error != OK:
 		_messages[scope].text = "Файл наборов недоступен. Настройки остаются в игре."
 	return error == OK

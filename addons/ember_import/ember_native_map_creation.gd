@@ -6,7 +6,7 @@ const Exploration := preload("res://scripts/ember_explore_scene.gd")
 const Region := preload("res://scripts/ember_region.gd")
 const ConnectedWater := preload("res://world_look/ember_connected_water.gd")
 const GrassBinding := preload("res://world_look/terrain3d_grass_colors.gd")
-const Meadow := preload("res://world_look/meadow/terrain_assets.tres")
+const MEADOW_LIBRARY := "res://world_look/meadow/terrain_assets.tres"
 const MeadowShader := preload("res://world_look/meadow/grass_zones.gdshader")
 const Daylight := preload("res://world_look/daylight.tscn")
 const WaterShader := preload("res://world_look/water.gdshader")
@@ -27,7 +27,7 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 	terrain.top_level = true
 	terrain.material = Terrain3DMaterial.new()
 	terrain.material.world_background = 0
-	terrain.assets = Meadow.duplicate(true) as Terrain3DAssets
+	terrain.assets = (load(MEADOW_LIBRARY) as Terrain3DAssets).duplicate(true) as Terrain3DAssets
 	terrain.set_script(GrassBinding)
 	terrain.set("grass_color_shader", MeadowShader)
 	tree.root.add_child(terrain)

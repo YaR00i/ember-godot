@@ -1,0 +1,386 @@
+[gd_resource type="Terrain3DAssets" format=4]
+
+[ext_resource type="Shader" path="res://world_look/upstream/malido_grass/island_grass.gdshader" id="1_qgym0"]
+[ext_resource type="PackedScene" path="res://world_look/flowers.tscn" id="2_08t25"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/daisies.tscn" id="3_txm0s"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/buttercups.tscn" id="4_odi72"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/lilac.tscn" id="5_xuhn8"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/wheat.tscn" id="6_qnndg"]
+[ext_resource type="Material" path="res://world_look/meadow/clover_material.tres" id="7_sdbhp"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/clover.tscn" id="8_o7sj6"]
+[ext_resource type="PackedScene" path="res://world_look/meadow/ripe_wheat.tscn" id="9_gwua7"]
+[ext_resource type="Texture2D" path="res://world_look/quarry_meadow_albedo.res" id="10_ll1gx"]
+[ext_resource type="Texture2D" path="res://world_look/neutral_ground_normal.res" id="11_l6qkf"]
+[ext_resource type="Texture2D" path="res://ember_assets/sand-albedo-height.png" id="12_sh65v"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_rock.tres" id="13_lpk3e"]
+[ext_resource type="Terrain3DTextureAsset" path="res://world_look/terrain_soil.tres" id="14_mpc0c"]
+[ext_resource type="Texture2D" path="res://ember_assets/grass-albedo-height.png" id="15_5jg5h"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/warm_soil_albedo.res" id="16_huf17"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/warm_soil_normal.res" id="17_pbu4s"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/grass_calm_drawn_albedo.res" id="18_wk607"]
+[ext_resource type="Texture2D" path="res://world_look/meadow/wheat_calm_drawn_albedo.res" id="19_4g72p"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_4o0t6"]
+frequency = 0.0043
+fractal_octaves = 2
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_tc6wy"]
+width = 1024
+height = 1024
+noise = SubResource("FastNoiseLite_4o0t6")
+seamless = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_nxhuc"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("1_qgym0")
+shader_parameter/meadow_pigment_variation = 0.6
+shader_parameter/meadow_pigment_strength = null
+shader_parameter/top_color = Color(0.45235002, 0.596125, 0.27324998, 1)
+shader_parameter/bottom_color = Color(0.300146, 0.42465502, 0.19326998, 1)
+shader_parameter/ambient_occlusion_factor = null
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13
+shader_parameter/player_position = null
+shader_parameter/_terrain_colors_bound = null
+shader_parameter/_terrain_region_map = null
+shader_parameter/_terrain_region_size = null
+shader_parameter/_terrain_vertex_spacing = null
+shader_parameter/blade_height_scale = 0.870967741935484
+shader_parameter/blade_width_scale = 1.2519266748428344
+shader_parameter/distance_thinning = null
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_ex62j"]
+_surfaces = [{
+"aabb": AABB(-0.27194253, -0.038, -0.26949993, 0.5489093, 0.42, 0.48255956),
+"attribute_data": PackedByteArray("AAAAPwAAgD8AAAAAzcwMPwAAgD/NzAw/AAAAAM3MDD8AAAA/AAAAAAAAgD/NzAw/AAAAPwAAgD8AAAAAzcwMPwAAgD/NzAw/AAAAAM3MDD8AAAA/AAAAAAAAgD/NzAw/AAAAPwAAgD8AAAAAzcwMPwAAgD/NzAw/AAAAAM3MDD8AAAA/AAAAAAAAgD/NzAw/AAAAPwAAgD8AAAAAzcwMPwAAgD/NzAw/AAAAAM3MDD8AAAA/AAAAAAAAgD/NzAw/AAAAPwAAgD8AAAAAzcwMPwAAgD/NzAw/AAAAAM3MDD8AAAA/AAAAAAAAgD/NzAw/"),
+"format": 34359738391,
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 30,
+"vertex_data": PackedByteArray("RoSQPOOlG70gXGq74PXMPb6fGj4o37g8cMiqPb6fGj4QxXS94PXMPb6fGj4o37g8l86NPoGVwz4z92W9cMiqPb6fGj4QxXS9qKYjOOOlG701tEi9F6ELPWq89D0MUuW9D+YKvWq89D1wbuW9F6ELPWq89D0MUuW9JgVhOXe+nz7l+4m+D+YKvWq89D1wbuW9VvMbveOlG73C6ki8URS9vc3MDD6OHZW9eZDwvc3MDD7Qvas7URS9vc3MDD6OHZW9DTyLvlg5tD6YYbO9eZDwvc3MDD7Qvas74F2SvOOlG70getk8byqevTzfzz0RmFw9NYaqvDzfzz3oDbw9byqevTzfzz0RmFw9JvUBvpZDiz6IGEE+NYaqvDzfzz3oDbw9iLIJPeOlG72HTDI9jLonPR6F6z2t6us9fg3PPR6F6z3Dx4w9jLonPR6F6z2t6us91X0oPr+fmj5PLFo+fg3PPR6F6z3Dx4w9/3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+/")
+}]
+
+[sub_resource type="PackedScene" id="PackedScene_ovsh5"]
+[node name="LOD0" type="MeshInstance3D" unique_id=116187333]
+mesh = SubResource("ArrayMesh_ex62j")
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_ah3hp"]
+name = "Луговая трава"
+scene_file = SubResource("PackedScene_ovsh5")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_nxhuc")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 138.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_20we2"]
+name = "Луговые цветы"
+id = 1
+scene_file = ExtResource("2_08t25")
+density = 10.0
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 56.0
+fade_margin = 8.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jmgo5"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("1_qgym0")
+shader_parameter/meadow_pigment_variation = 0.6
+shader_parameter/meadow_pigment_strength = null
+shader_parameter/top_color = Color(0.45235002, 0.596125, 0.27324998, 1)
+shader_parameter/bottom_color = Color(0.300146, 0.42465502, 0.19326998, 1)
+shader_parameter/ambient_occlusion_factor = null
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13
+shader_parameter/player_position = null
+shader_parameter/_terrain_colors_bound = null
+shader_parameter/_terrain_region_map = null
+shader_parameter/_terrain_region_size = null
+shader_parameter/_terrain_vertex_spacing = null
+shader_parameter/blade_height_scale = 0.870967741935484
+shader_parameter/blade_width_scale = 0.8343859875202179
+shader_parameter/distance_thinning = null
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_7hxv6"]
+name = "Узкая трава"
+id = 2
+scene_file = SubResource("PackedScene_ovsh5")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_jmgo5")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 138.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_iu2dk"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("1_qgym0")
+shader_parameter/meadow_pigment_variation = 0.6
+shader_parameter/meadow_pigment_strength = null
+shader_parameter/top_color = Color(0.5065, 0.637, 0.27775002, 1)
+shader_parameter/bottom_color = Color(0.35574, 0.46662, 0.19789, 1)
+shader_parameter/ambient_occlusion_factor = null
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13
+shader_parameter/player_position = null
+shader_parameter/_terrain_colors_bound = null
+shader_parameter/_terrain_region_map = null
+shader_parameter/_terrain_region_size = null
+shader_parameter/_terrain_vertex_spacing = null
+shader_parameter/blade_height_scale = 2.0770967741935484
+shader_parameter/blade_width_scale = 0.958346004486084
+shader_parameter/distance_thinning = null
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_mfxo1"]
+name = "Высокая трава"
+id = 3
+scene_file = SubResource("PackedScene_ovsh5")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_iu2dk")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 138.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_0dulq"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("1_qgym0")
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_pigment_strength = null
+shader_parameter/top_color = Color(0.45235002, 0.596125, 0.27324998, 1)
+shader_parameter/bottom_color = Color(0.300146, 0.42465502, 0.19326998, 1)
+shader_parameter/ambient_occlusion_factor = null
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13
+shader_parameter/player_position = null
+shader_parameter/_terrain_colors_bound = null
+shader_parameter/_terrain_region_map = null
+shader_parameter/_terrain_region_size = null
+shader_parameter/_terrain_vertex_spacing = null
+shader_parameter/blade_height_scale = 0.7677419354838709
+shader_parameter/blade_width_scale = 1.2519266748428344
+shader_parameter/distance_thinning = null
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_hx0av"]
+name = "Низкий сплошной луг"
+id = 4
+scene_file = SubResource("PackedScene_ovsh5")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_0dulq")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 138.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_b56sl"]
+name = "Ромашки · широкие лепестки"
+id = 5
+scene_file = ExtResource("3_txm0s")
+density = 1.35
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_4rfwp"]
+name = "Лютики · золотые чашечки"
+id = 6
+scene_file = ExtResource("4_odi72")
+density = 1.4
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_nqkfy"]
+name = "Сиреневые соцветия"
+id = 7
+scene_file = ExtResource("5_xuhn8")
+density = 1.1
+cast_shadows = 0
+last_lod = 1
+last_shadow_lod = 0
+lod0_range = 43.0
+lod1_range = 67.0
+fade_margin = 6.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_vag2m"]
+name = "Колосья · золотистые"
+id = 8
+scene_file = ExtResource("6_qnndg")
+density = 1.25
+cast_shadows = 0
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 61.0
+fade_margin = 3.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_q1dh4"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("1_qgym0")
+shader_parameter/meadow_pigment_variation = 0.84
+shader_parameter/meadow_pigment_strength = null
+shader_parameter/top_color = Color(0.45235002, 0.596125, 0.27324998, 1)
+shader_parameter/bottom_color = Color(0.300146, 0.42465502, 0.19326998, 1)
+shader_parameter/ambient_occlusion_factor = null
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13
+shader_parameter/player_position = null
+shader_parameter/_terrain_colors_bound = null
+shader_parameter/_terrain_region_map = null
+shader_parameter/_terrain_region_size = null
+shader_parameter/_terrain_vertex_spacing = null
+shader_parameter/blade_height_scale = 1.2903225806451615
+shader_parameter/blade_width_scale = 1.0514753401279449
+shader_parameter/distance_thinning = null
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_ayah8"]
+name = "Трава · средняя"
+id = 9
+scene_file = SubResource("PackedScene_ovsh5")
+density = 10.0
+cast_shadows = 0
+material_override = SubResource("ShaderMaterial_q1dh4")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 138.0
+metadata/ember_requires_meadow = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_85gl4"]
+name = "Клевер · низкий"
+id = 10
+scene_file = ExtResource("8_o7sj6")
+density = 2.4
+cast_shadows = 0
+material_override = ExtResource("7_sdbhp")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 55.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_qtcab"]
+name = "Пшеница · спелое поле"
+id = 11
+scene_file = ExtResource("9_gwua7")
+density = 5.4
+cast_shadows = 0
+last_lod = 1
+last_shadow_lod = 0
+lod0_range = 44.0
+lod1_range = 70.0
+fade_margin = 6.0
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_enmev"]
+name = "Луг · гладкий"
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("10_ll1gx")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_b0fls"]
+name = "Ember shore"
+id = 1
+albedo_texture = ExtResource("12_sh65v")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 1.1111112
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_quarry_textured"]
+name = "Луг · фактурный"
+id = 4
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("15_5jg5h")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_px6db"]
+name = "Луг · свежий"
+id = 5
+albedo_color = Color(0.98, 0.92, 1.05, 1)
+albedo_texture = ExtResource("15_5jg5h")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_uvqxs"]
+name = "Луг · сухой"
+id = 6
+albedo_color = Color(1.1, 0.95, 1.04, 1)
+albedo_texture = ExtResource("15_5jg5h")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_shvkj"]
+name = "Пашня · тёплая"
+id = 7
+albedo_texture = ExtResource("16_huf17")
+normal_texture = ExtResource("17_pbu4s")
+normal_depth = 0.95
+uv_scale = 0.36
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_oyc5y"]
+name = "Луг · рисованные травинки"
+id = 8
+albedo_color = Color(0.96, 0.98, 0.94, 1)
+albedo_texture = ExtResource("18_wk607")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.25
+metadata/ember_meadow_texture = true
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_6tmy6"]
+name = "Пашня · рисованные колосья"
+id = 9
+albedo_texture = ExtResource("19_4g72p")
+normal_texture = ExtResource("11_l6qkf")
+uv_scale = 0.32
+
+[resource]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_ah3hp"), SubResource("Terrain3DMeshAsset_20we2"), SubResource("Terrain3DMeshAsset_7hxv6"), SubResource("Terrain3DMeshAsset_mfxo1"), SubResource("Terrain3DMeshAsset_hx0av"), SubResource("Terrain3DMeshAsset_b56sl"), SubResource("Terrain3DMeshAsset_4rfwp"), SubResource("Terrain3DMeshAsset_nqkfy"), SubResource("Terrain3DMeshAsset_vag2m"), SubResource("Terrain3DMeshAsset_ayah8"), SubResource("Terrain3DMeshAsset_85gl4"), SubResource("Terrain3DMeshAsset_qtcab")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_enmev"), SubResource("Terrain3DTextureAsset_b0fls"), ExtResource("13_lpk3e"), ExtResource("14_mpc0c"), SubResource("Terrain3DTextureAsset_quarry_textured"), SubResource("Terrain3DTextureAsset_px6db"), SubResource("Terrain3DTextureAsset_uvqxs"), SubResource("Terrain3DTextureAsset_shvkj"), SubResource("Terrain3DTextureAsset_oyc5y"), SubResource("Terrain3DTextureAsset_6tmy6")])
+resource_local_to_scene = true
+resource_name = "Остров · рисованный луг и пашня"

@@ -1,5 +1,0 @@
-[gd_scene format=3]
-
-[ext_resource type="PackedScene" path="res://content/animation_workshop/hoshi/avatar.scn" id="1_base"]
-
-[node name="Character" instance=ExtResource("1_base")]

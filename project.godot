@@ -160,6 +160,11 @@ lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=3
 
 [shader_globals]
 
+ember_act_rim_probe={
+"type": "float",
+"value": 0.0
+}
+
 ember_nature_preview={
 "type": "bool",
 "value": false

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+icon_id = "fishing_herring"
+definition = {
+"id": "fishing_herring",
+"nameRu": "Серебряная сельдь",
+"size": 16,
+"palette": {".": "", "F": "#82cce0", "H": "#b0faff", "L": "#4f838b", "E": "#392d40"},
+"rows": ["................","................","................","................","................",".LL....HHH......",".LLLLFFFFFFFF...",".LLLFFFFFFFFEF..",".LLFFFFFFFFFFFF.",".LLLFFFFFFFFFF..",".LLLLLLLLLLLL...",".LL.............","................","................","................","................"]
+}

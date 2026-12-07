@@ -154,6 +154,11 @@ func _build_party() -> void:
 	add_child(_party_cards)
 
 
+const FishingControls := preload("res://scripts/ember_fishing_input.gd")
+var fishing: Node
+var _fishing_command: Button
+
+
 func _build_commands() -> void:
 	var column := VBoxContainer.new()
 	column.name = "ExplorationCommands"
@@ -182,6 +187,18 @@ func _build_commands() -> void:
 	_context.add_theme_font_size_override("font_size", 17)
 	_context_panel.add_child(_context)
 	_context_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	if is_instance_valid(fishing):
+		_fishing_command = Button.new()
+		_fishing_command.name = "ExplorationFishing"
+		_fishing_command.theme_type_variation = &"ExplorationCommand"
+		_fishing_command.size_flags_horizontal = SIZE_SHRINK_END
+		_fishing_command.focus_mode = FOCUS_NONE
+		_fishing_command.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		_fishing_command.pressed.connect(fishing.toggle)
+		_fishing_command.icon = _fishing_icon()
+		_fishing_command.add_theme_constant_override("icon_max_width", 18)
+		_fishing_command.hide()
+		column.add_child(_fishing_command)
 	_legend = HBoxContainer.new()
 	_legend.alignment = BoxContainer.ALIGNMENT_END
 	_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -192,6 +209,15 @@ func _build_commands() -> void:
 	_shortcut("StorybookOpenJournal", open_journal)
 	_shortcut("StorybookOpenPause", open_menu)
 	_update_legend()
+
+
+func _fishing_icon() -> Texture2D:
+	var icon := Image.new()
+	icon.load_svg_from_string("""<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<path d="M25 5c-8 1-13 5-17 11l-4 8M23 7l1 10v5c0 3-2 5-5 5s-4-2-4-4l1-3 2 2" fill="none" stroke="#fff0d6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="24" cy="17" r="2" fill="#d7a860"/>
+</svg>""")
+	return ImageTexture.create_from_image(icon)
 
 
 func _build_notices() -> void:
@@ -237,6 +263,11 @@ func _process(_delta: float) -> void:
 		_refresh_party()
 	var blocked: bool = progress.combat_party_locked or (menu_is_open.is_valid() and menu_is_open.call())
 	blocked = blocked or (is_instance_valid(player.interaction_ui) and player.interaction_ui.is_open())
+	if is_instance_valid(_fishing_command):
+		_fishing_command.visible = not blocked and fishing.available and not fishing.is_active()
+		if _fishing_command.visible:
+			var key := "↑" if _device == "pad" else FishingControls.key_name(FishingControls.START)
+			_fishing_command.text = "%s   Рыбалка" % key
 	_party_cards.visible = not blocked
 	_legend.visible = not blocked and not player._ui_blocks_movement()
 	_companion_hint.visible = not blocked and player.can_ask_mira_direction()

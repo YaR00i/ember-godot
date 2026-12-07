@@ -1,14 +1,37 @@
 [gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
 [ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
 [resource]
 script = ExtResource("1")
 item_id = "chapter1_raw_fish"
 definition = {
-  "id": "chapter1_raw_fish",
-  "nameRu": "Береговая рыбка",
-  "kind": "material",
-  "rarity": "common",
-  "slot": "none",
-  "stackMax": 10,
-  "useIn": "explore"
+"id": "chapter1_raw_fish",
+"nameRu": "Береговая рыбка",
+"iconId": "chapter1_raw_fish",
+"descriptionRu": "Небольшая серебристая рыбка держится там, где спокойная вода подходит к берегу.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 10,
+"useIn": "explore",
+"sellPrice": 2,
+"fishing": {
+"habitats": ["sea","lake"],
+"depth": Vector2(0.34, 8),
+"weight": Vector2(0.12, 0.54),
+"length": Vector2(0.17, 0.3),
+"chance": 5,
+"baits": {"fishing_bread": 1.65, "fishing_worm": 1.05, "fishing_insect": 1.35, "fishing_fry": 0.45},
+"strength": 0.7,
+"endurance": 0.95,
+"burst_interval": Vector2(2.8, 4.7),
+"burst_duration": 0.6,
+"turn_rate": 0.7,
+"hook": 1,
+"speed": 0.81,
+"color": Color(0.72, 0.8, 0.62, 1),
+"shape": Vector2(1, 0.19),
+"pattern": "plain"
+}
 }

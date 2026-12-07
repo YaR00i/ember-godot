@@ -168,6 +168,12 @@ func refresh_now() -> void:
 	):
 		_set_contact_visible(false)
 		return
+	if _uses_integrated_surface():
+		_wake_samples.clear()
+		_wake_origin_initialized = false
+		_set_contact_visible(true)
+		_wake_visual.hide()
+		return
 	global_position = water_position + Vector3.UP * block_world_size * 0.002
 	global_rotation = Vector3(0.0, _motion_yaw, 0.0)
 	_resize_visual(block_world_size)

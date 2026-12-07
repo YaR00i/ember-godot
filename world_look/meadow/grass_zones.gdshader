@@ -32,14 +32,7 @@ uniform vec2 meadow_tuft_transition = vec2(0.0);
 // Keep this edge length in sync with the meadow's far-only index buffer.
 const float MEADOW_FAR_EDGE = 0.078;
 
-float meadow_pigment_noise(vec2 point) {
-	vec2 tile = floor(point);
-	vec2 f = fract(point);
-	f = f * f * (3.0 - 2.0 * f);
-	vec4 dots = vec4(dot(tile, vec2(127.1,311.7))) + vec4(0.0,127.1,311.7,438.8);
-	vec4 values = fract(sin(dots) * 43758.54);
-	return mix(mix(values.x, values.y, f.x), mix(values.z, values.w, f.x), f.y);
-}
+#include "res://world_look/meadow/ember_meadow_pigment.gdshaderinc"
 
 varying flat vec3 root_view;
 varying flat vec3 root_tint;
@@ -64,10 +57,7 @@ vec3 sample_root_tint(vec2 root, vec3 fallback) {
 	return textureLod(_terrain_colors, vec3(fract(region_uv), float(layer)), 0.0).rgb;
 }
 
-float sample_meadow_pigment(vec2 root) {
-	return 0.77 * meadow_pigment_noise(root * 0.46)
-		+ 0.23 * meadow_pigment_noise(root * 0.91 + vec2(18.2,29.3));
-}
+
 
 void vertex() {
 	vec2 root = MODEL_MATRIX[3].xz;
@@ -164,7 +154,7 @@ void fragment() {
 	}
 	float lift = smoothstep(0.08, 0.92, blade_height);
 	vec3 depth = mix(vec3(0.82, 0.87, 0.85), vec3(1.06, 1.08, 1.025), lift);
-	vec3 field_tone = mix(vec3(0.81,0.94,1.22), vec3(1.17,1.06,0.73), smoothstep(0.10,0.88,pigment_variation));
+	vec3 field_tone = meadow_field_tone(pigment_variation);
 	ALBEDO = grass_tint.rgb * pigment * depth * (1.19 * wind_sweep) * mix(vec3(1.0), field_tone, meadow_pigment_variation);
 	if (meadow_blade_detail > 0.0) {
 		float texel_width = fwidth(UV.x);

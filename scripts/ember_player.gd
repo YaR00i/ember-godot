@@ -75,6 +75,8 @@ var _trial_swim_swell := 0.0
 var interact_hud: Label
 var camera_rig: EmberFollowCamera
 var interaction_ui: EmberInteractionUi
+var fishing_active := false
+var fishing_hands: Array[Dictionary] = []
 var inventory_ui: EmberInventoryUi
 var quest_journal_ui: EmberQuestJournalUi
 var journey_menu_active := false
@@ -934,7 +936,7 @@ func _physics_process(dt: float) -> void:
 			quest_journal_ui.toggle()
 	var interact_requested := _hud_interaction_requested
 	_hud_interaction_requested = false
-	if Input.is_action_just_pressed("interact") or interact_requested:
+	if not fishing_active and (Input.is_action_just_pressed("interact") or interact_requested):
 		if is_instance_valid(interaction_ui) and interaction_ui.is_open():
 			interaction_ui.advance()
 		elif is_instance_valid(inventory_ui) and inventory_ui.is_open():
@@ -2262,9 +2264,25 @@ func ask_mira_direction() -> bool:
 	return interaction_ui.show_companion_direction("Мира", quest_tracker_ui.current_direction())
 
 
+func can_begin_fishing() -> bool:
+	return is_on_floor() and can_take_over_companion() and not _trial_swimming \
+		and not has_meta("ember_carried_item") and not _ui_blocks_movement() and (not is_instance_valid(_hoshi_visual) or not _hoshi_visual.staff_strike_active())
+
+
+func set_fishing_pose(right: Dictionary, left: Dictionary) -> Dictionary:
+	if right.is_empty():
+		fishing_hands.clear()
+		return {}
+	fishing_hands = [right, left]
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.visible:
+		return _hoshi_visual.fishing_grip()
+	return right
+
+
 func _ui_blocks_movement() -> bool:
 	return (
 		_defeated
+		or fishing_active
 		or is_instance_valid(zipline)
 		or is_instance_valid(ice_sled)
 		or (is_instance_valid(interaction_ui) and interaction_ui.blocks_movement())

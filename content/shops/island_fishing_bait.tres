@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="EmberShopResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_shop_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+shop_id = "island_fishing_bait"
+definition = {
+"id": "island_fishing_bait",
+"nameRu": "Наживки у причала",
+"listings": [
+{"itemId": "fishing_bread", "buyPrice": 1, "sellPrice": 1},
+{"itemId": "fishing_worm", "buyPrice": 2, "sellPrice": 1},
+{"itemId": "fishing_insect", "buyPrice": 3, "sellPrice": 2},
+{"itemId": "fishing_fry", "buyPrice": 5, "sellPrice": 3},
+{"itemId": "fishing_rod", "buyPrice": 5, "sellPrice": 1}
+]
+}

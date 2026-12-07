@@ -3,6 +3,10 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_toon, specular_disabled;
 // Nice Shader by @_Malido ^^
 
+#include "res://world_look/meadow/ember_meadow_pigment.gdshaderinc"
+
+uniform float meadow_pigment_variation = 0.0;
+uniform float meadow_pigment_strength = 1.0;
 uniform vec3 top_color: source_color;
 uniform vec3 bottom_color: source_color;
 uniform float ambient_occlusion_factor: hint_range(0.0, 1.0, 0.01) = 0.3;
@@ -29,13 +33,13 @@ uniform vec2 distance_thinning = vec2(53.0, 108.0);
 varying flat vec3 island_tint;
 varying flat float distance_tint;
 
-vec3 island_ground_color(vec2 world_root) {
-	if (!_terrain_colors_bound) return vec3(1.0);
+vec3 island_ground_color(vec2 world_root, vec3 fallback) {
+	if (!_terrain_colors_bound) return fallback;
 	vec2 uv = (world_root / _terrain_vertex_spacing + vec2(0.5)) / _terrain_region_size;
 	ivec2 cell = ivec2(floor(uv)) + ivec2(16);
-	if (any(lessThan(cell, ivec2(0))) || any(greaterThan(cell, ivec2(31)))) return vec3(1.0);
+	if (any(lessThan(cell, ivec2(0))) || any(greaterThan(cell, ivec2(31)))) return fallback;
 	int layer = _terrain_region_map[cell.y * 32 + cell.x] - 1;
-	if (layer < 0) return vec3(1.0);
+	if (layer < 0) return fallback;
 	return textureLod(_terrain_colors, vec3(fract(uv), float(layer)), 0.0).rgb;
 }
 
@@ -49,7 +53,12 @@ void vertex() {
 	float coverage = 1.0 - smoothstep(seed * 0.81, seed * 0.81 + 0.19, distance_weight);
 	VERTEX.xz *= mix(0.92, 1.12, seed);
 	VERTEX.y *= mix(0.93, 1.12, seed);
-	island_tint = island_ground_color(root.xz);
+	island_tint = island_ground_color(root.xz, COLOR.rgb);
+	if (meadow_pigment_variation > 0.0) {
+		vec3 field = meadow_field_tone(sample_meadow_pigment(root.xz));
+		vec3 tuft = mix(vec3(0.93, 0.98, 1.045), vec3(1.07, 1.02, 0.94), seed);
+		island_tint *= mix(vec3(1.0), field * tuft, clamp(meadow_pigment_variation * meadow_pigment_strength, 0.0, 1.0));
+	}
 	distance_tint = distance_weight;
 	vec3 world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 
@@ -73,7 +82,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 color = mix(bottom_color, top_color, 1.0 - UV.y);
+	vec3 color = mix(bottom_color, top_color, smoothstep(0.06, 0.88, 1.0 - UV.y));
 
 	// Add fake ambient occlusion by darkening the base of the mesh
 	float ao_fallof = pow(UV.y, 5.0);

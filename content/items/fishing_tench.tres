@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "fishing_tench"
+definition = {
+"id": "fishing_tench",
+"nameRu": "Золотистый линь",
+"iconId": "fishing_tench",
+"descriptionRu": "Тяжёлая рыба тёплых заводей. Подолгу тянет в одну сторону и редко делает резкие рывки.",
+"kind": "material",
+"rarity": "uncommon",
+"slot": "none",
+"stackMax": 30,
+"useIn": "explore",
+"sellPrice": 7,
+"fishing": {
+"habitats": ["lake"],
+"depth": Vector2(0.35, 14),
+"weight": Vector2(0.62, 2.8),
+"length": Vector2(0.31, 0.57),
+"chance": 1.9,
+"baits": {"fishing_bread": 1.9, "fishing_worm": 1.8, "fishing_insect": 0.43, "fishing_fry": 0.5},
+"strength": 0.9,
+"endurance": 1.68,
+"burst_interval": Vector2(3, 5.1),
+"burst_duration": 1.1,
+"turn_rate": 0.55,
+"hook": 1.1,
+"speed": 0.79,
+"color": Color(0.78, 0.74, 0.36, 1),
+"shape": Vector2(1, 0.26),
+"pattern": "plain"
+}
+}

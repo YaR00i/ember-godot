@@ -19,6 +19,9 @@ layout(r32f, set = 0, binding = 8) uniform image2D shore_moisture;
 layout(rg32f, set = 0, binding = 9) uniform readonly image2D shore_detail_ground;
 layout(r32f, set = 0, binding = 10) uniform image2D shore_detail_moisture;
 layout(rg32f, set = 0, binding = 11) uniform readonly image2D shore_page_table;
+// Shared water region ownership and optional tuning of the existing flux solver.
+layout(r8ui, set = 0, binding = 12) uniform readonly uimage2D water_region_ids;
+layout(rg32f, set = 0, binding = 13) uniform readonly image2D water_region_physics;
 layout(push_constant, std430) uniform Parameters {
 	float pass_id;
 	float dt;
@@ -41,6 +44,7 @@ layout(push_constant, std430) uniform Parameters {
 	float shore_page_extent;
 	float shore_atlas_columns;
 	float terrain_aligned;
+	float tuned_region_physics;
 } p;
 
 const ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
@@ -285,7 +289,13 @@ void main() {
 			// Keep channel and shore resistance. Bottom drag attenuates less in deeper sea water.
 			float ocean_depth = floor_here.b == 0.0 ? floor_here.g : 0.0;
 			float drag = mix(1.65, 0.38, smoothstep(0.55, 2.8, ocean_depth));
-			float retention = exp(-p.dt * drag);
+			vec2 response = vec2(1.0);
+			if (p.tuned_region_physics > 0.5) {
+				uint region = imageLoad(water_region_ids, at).r;
+				response = imageLoad(water_region_physics, ivec2(int(region), 0)).rg;
+			}
+			float retention = exp(-p.dt * drag * response.y);
+			float acceleration = 9.81 * response.x * response.x;
 			for (int i = 0; i < 4; ++i) {
 				ivec2 there = at + offsets[i];
 				if (any(lessThan(there, ivec2(0))) || any(greaterThanEqual(there, extent))) continue;
@@ -297,7 +307,7 @@ void main() {
 				if (p.contact_strength > 0.0 && bed.a < 0.5) other_level += contact_pressure(there);
 				float section = min(previous.r, level - crest) * p.dx;
 				float head = head_here - max(crest, other_level);
-				flux[i] = clamp(last_flux[i] * retention + p.dt * 9.81 / p.dx * section * head,
+				flux[i] = clamp(last_flux[i] * retention + p.dt * acceleration / p.dx * section * head,
 					0.0, section * 5.0);
 			}
 			float total = dot(flux, vec4(1.0));

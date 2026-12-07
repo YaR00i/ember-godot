@@ -1328,7 +1328,8 @@ func _set_hand_pose(hand: WallHand, shoulder: Vector3, forward: Vector3, across:
 	hand.ik.influence = weight
 	hand.rotation.influence = weight
 
-func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward: Vector3, opening: float) -> void:
+func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward: Vector3, opening: float,
+		grasp_weight := -1.0) -> void:
 	var normal := outward.slide(tangent).normalized()
 	var across := normal.cross(tangent).normalized()
 	var local_basis := Basis(across, normal, across.cross(normal))
@@ -1336,7 +1337,7 @@ func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward:
 	var palm_contact := Vector3(0.061 * hand.side, -0.013, 0.003)
 	var palm := point + outward * (unit * lerpf(0.014, 0.12, opening))
 	hand.pose = Transform3D(local_basis, palm - local_basis * palm_contact * unit)
-	var grasp := _cable_weight * (1.0 - 0.90 * opening)
+	var grasp := (_cable_weight if grasp_weight < 0.0 else grasp_weight) * (1.0 - 0.90 * opening)
 	for index in hand.support_fingers.size():
 		var finger := hand.support_fingers[index]
 		var base := skeleton.get_bone_pose_rotation(finger)
@@ -1423,6 +1424,38 @@ func socket_item_hand_pose() -> Transform3D:
 	var pose := skeleton.global_transform * skeleton.get_bone_global_pose(int(bones.rightHand))
 	pose.basis = pose.basis.orthonormalized()
 	return pose
+
+
+var _fishing_grip_point := Vector3.INF
+var _fishing_left_point := Vector3.INF
+
+
+func fishing_grip() -> Dictionary:
+	return {"position": _fishing_grip_point, "left_position": _fishing_left_point} if _fishing_grip_point.is_finite() else {}
+
+
+func _apply_fishing_hands(dt: float) -> bool:
+	var player := actor as EmberPlayer
+	if player == null or player.fishing_hands.is_empty() or _wall_hands.size() < 2:
+		_fishing_grip_point = Vector3.INF
+		_fishing_left_point = Vector3.INF
+		return false
+	var facing := player.interaction_forward()
+	var heading := ActorFacing.local_yaw(self, facing)
+	rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-10.0 * dt))
+	var cross := facing.cross(Vector3.UP).normalized()
+	for i in 2:
+		var hand := _wall_hands[i]
+		var grip: Dictionary = player.fishing_hands[i]
+		_pose_climb_hand(hand, grip.position, grip.forward, Vector3.UP, 0.18, 1.0)
+		var shoulder := skeleton.to_global(skeleton.get_bone_global_pose(hand.shoulder).origin)
+		var max_reach := hand.arm_length * unit * 0.93
+		hand.pose.origin = shoulder + (hand.pose.origin - shoulder).limit_length(max_reach)
+		_set_hand_pose(hand, shoulder, facing, cross, 1.0)
+		var contact := hand.pose * (Vector3(0.061 * hand.side, -0.013, 0.003) * unit) - Vector3.UP * 0.027 * unit
+		if i == 0: _fishing_grip_point = contact
+		else: _fishing_left_point = contact
+	return true
 
 
 func _apply_socket_hand() -> bool:
@@ -3729,7 +3762,7 @@ func _process(dt:float)->void:
 		_apply_tempo_plant(dt)
 		_apply_mixamo_stop_pose(dt)
 		_apply_gait_stop(dt)
-		if not _apply_mantle_hands() and not _apply_cable_grip(dt) and not _apply_socket_hand() and not _apply_door_reach() and not _apply_crate_pose(dt):
+		if not _apply_mantle_hands() and not _apply_cable_grip(dt) and not _apply_fishing_hands(dt) and not _apply_socket_hand() and not _apply_door_reach() and not _apply_crate_pose(dt):
 			_update_wall_hand(dt)
 		_stage_staff_palm()
 		_draw_step_debug()

@@ -1,0 +1,386 @@
+extends RefCounted
+## Map-owned authoring values and shared setup for the GodotSSRWater surface.
+
+const SSR := preload("res://world_look/upstream/godot_ssr_water/material.tres")
+const ISLAND_SSR := preload("res://world_look/upstream/godot_ssr_water/island_water.gdshader")
+const Watercourse := preload("res://addons/ember_import/ember_native_watercourse.gd")
+const DEFAULT_OPTIONS := {
+	"sun-glints": true, "lake-style": true, "river-demo-optics": true,
+	"river-wave-filter": true, "river-stable-flow": true, "river-unified-flow": true,
+	"flow-caustics": true,
+}
+const USER_PRESETS := "user://ember_nature_looks.cfg"
+
+const WATER := {
+	"Солнечный блик": {
+		"water_glint_strength": ["Сила блика", 0.0, 3.0, 0.01],
+		"ember_glint_coverage": ["Размер блика", 0.0, 1.0, 0.01],
+		"water_glint_edge_softness": ["Мягкость края", 0.0, 1.0, 0.01],
+		"ember_glint_crest_bias": ["Привязка к гребням", 0.0, 1.0, 0.01],
+		"water_glint_tint": ["Оттенок блика"],
+		"water_glint_shore_fade": ["Ослабление у берега", 0.0, 1.0, 0.01],
+	},
+	"Цвет и глубина": {
+		"color_shallow": ["Мелководье"],
+		"color_deep": ["Глубокая вода"],
+		"water_color_start_m": ["Начало перехода, м", 0.0, 15.0, 0.05],
+		"max_visible_depth": ["Цвет глубины с, м", 0.1, 45.0, 0.05],
+		"water_color_softness": ["Мягкость перехода", 0.0, 1.0, 0.01],
+		"transparency": ["Прозрачность у поверхности", 0.0, 1.0, 0.01],
+		"water_density": ["Оптическая плотность", 0.0, 6.0, 0.05],
+		"refraction_intensity": ["Преломление", 0.0, 0.8, 0.01],
+	},
+	"Рассеяние света": {
+		"water_scatter_color": ["Цвет света в толще"],
+		"water_scatter_strength": ["Сила рассеяния", 0.0, 2.0, 0.01],
+		"water_scatter_range_m": ["Глубина рассеяния, м", 0.1, 12.0, 0.05],
+		"water_caustic_gain": ["Световой рисунок на дне", 0.0, 2.0, 0.01],
+	},
+	"Отражение и кромка": {
+		"water_sky_reflection": ["Отражение неба", 0.0, 1.0, 0.01],
+		"water_cloud_reflection": ["Контраст облаков в отражении", 0.0, 1.0, 0.01],
+		"ssr_mix_strength": ["Отражение объектов", 0.0, 1.0, 0.01],
+		"water_fresnel": ["Усиление отражения под углом", 0.0, 1.0, 0.01],
+		"water_reflection_softness": ["Мягкость отражения", 0.0, 1.0, 0.01],
+		"border_color": ["Цвет пены"],
+		"water_foam_strength": ["Сила пены", 0.0, 2.0, 0.01],
+		"water_foam_width": ["Ширина пенной кромки", 0.25, 2.0, 0.01],
+		"water_contact_foam": ["Пена вокруг предметов", 0.0, 2.0, 0.01],
+	},
+}
+const MOTION := {
+	"Фоновые волны": {
+		"wave_height": ["Высота волн, ×", 0.0, 2.0, 0.01, 1.0],
+		"wave_length": ["Длина волн, ×", 0.5, 3.0, 0.01, 1.0],
+		"wave_direction": ["Поворот волн, °", -180.0, 180.0, 1.0, 0.0],
+		"wave_speed": ["Скорость волн, ×", 0.0, 2.0, 0.01, 1.0],
+	},
+	"Рябь и течение поверхности": {
+		"ripple_strength": ["Сила мелкой ряби, ×", 0.0, 2.0, 0.01, 1.0],
+		"ripple_speed": ["Скорость мелкой ряби, ×", 0.0, 2.0, 0.01, 1.0],
+		"normal_speed": ["Скорость слоя нормалей, ×", 0.0, 2.0, 0.01, 1.0],
+		"flow_speed": ["Скорость видимого течения, ×", 0.0, 3.0, 0.01, 1.0],
+		"flow_direction": ["Поворот видимого течения, °", -180.0, 180.0, 1.0, 0.0],
+		"wind_strength": ["Влияние ветра на поверхность, ×", 0.0, 2.0, 0.01, 1.0],
+	},
+	"Движение пены": {
+		"foam_softness": ["Мягкость краёв пены, ×", 0.1, 2.0, 0.01, 1.0],
+		"foam_decay": ["Распад рисунка пены, ×", 0.0, 2.0, 0.01, 1.0],
+		"foam_speed": ["Скорость движения пены, ×", 0.0, 2.0, 0.01, 1.0],
+	},
+	"Контакт с водой": {
+		"contact_strength": ["Сила давления объектов, ×", 0.0, 5.0, 0.01, 2.8],
+		"contact_decay": ["Затухание воздействия после контакта, ×", 0.25, 3.0, 0.01, 1.0],
+	},
+	"Морской ветер в решателе": {
+		"sea_wind_height": ["Высота входной волны моря, м", 0.0, 1.5, 0.01, 0.65],
+		"sea_wind_period": ["Период входной волны моря, с", 3.0, 12.0, 0.1, 6.0],
+	},
+	"Физика воды": {
+		"contact_wave_speed": ["Скорость распространения волн, ×", 0.6, 1.35, 0.01, 1.0],
+		"contact_wave_damping": ["Затухание волн и сопротивление потоку, ×", 0.4, 2.5, 0.01, 1.0],
+	},
+}
+# Row order matches island_water.gdshader. Row zero supplies defaults outside
+# authored regions; other rows inherit the common values and then their type.
+const REGION_LIMIT := 16
+const MOTION_KEYS := [
+	"wave_height", "wave_length", "wave_direction", "wave_speed",
+	"ripple_strength", "ripple_speed", "normal_speed", "flow_speed",
+	"flow_direction", "wind_strength", "foam_softness", "foam_decay",
+	"foam_speed",
+]
+const REGION_DEFAULTS := {
+	"sea": {"wave_height": 0.68, "wave_speed": 0.68},
+	"lakes": {"wave_height": 0.55, "wave_speed": 0.46, "ripple_speed": 0.36, "normal_speed": 0.55},
+}
+const COMMON_REGION := "all"
+const REGION_LIST := {
+	"all": {"label": "Общее для карты", "id": 0},
+	"sea": {"label": "Море", "id": 1},
+	"lakes": {"label": "Все озёра", "id": 2},
+	"rivers": {"label": "Все реки и каналы", "id": 3},
+}
+const LOCAL_WORLDS := "user://ember_world_look.cfg"
+
+const ATMOSPHERE := {
+	"Дальняя дымка": {
+		"fog_enabled": ["Дымка", true],
+		"fog_light_color": ["Цвет дымки"],
+		"fog_strength": ["Плотность дымки", 0.0, 1.0, 0.01],
+		"fog_depth_begin": ["Начало дымки, м", 0.0, 240.0, 1.0],
+		"fog_depth_end": ["Полная дымка с, м", 1.0, 800.0, 1.0],
+		"fog_sky_affect": ["Затухание неба за дымкой", 0.0, 1.0, 0.01],
+		"fog_aerial": ["Цвет неба в дымке", 0.0, 1.0, 0.01],
+		"fog_sun_scatter": ["Свет солнца в дымке", 0.0, 1.0, 0.01],
+	},
+	"Объёмный свет": {
+		"volumetric_fog_enabled": ["Объёмный туман", true],
+		"volumetric_fog_albedo": ["Цвет объёмного тумана"],
+		"volumetric_fog_density_m": ["Плотность, 1/м", 0.0, 0.04, 0.0005],
+		"volumetric_fog_range_m": ["Дальность, м", 12.0, 240.0, 1.0],
+		"volumetric_anisotropy": ["Свет навстречу камере", -0.9, 0.9, 0.01],
+		"volumetric_sky_affect": ["Объёмный свет поверх неба", 0.0, 1.0, 0.01],
+		"light_volumetric_fog_energy": ["Сила солнца / луны в тумане", 0.0, 8.0, 0.05],
+		"sky_sunbeam_strength": ["Просветы между облаками", 0.0, 2.0, 0.05],
+	},
+	"Облака": {
+		"sky_clouds_enabled": ["Облака", true],
+		"sky_cloud_highlight": ["Цвет на свету"],
+		"sky_cloud_shade": ["Цвет в тени"],
+		"sky_cloud_cover": ["Облачность", 0.1, 0.95, 0.01],
+		"sky_cloud_speed_m": ["Скорость, м/с", 0.0, 16.0, 0.25],
+		"sky_cloud_shadow_strength": ["Тень от облаков", 0.0, 0.65, 0.01],
+	},
+}
+
+
+static func install(water: Node, options: Dictionary, with_caustics: bool) -> ShaderMaterial:
+	var runoff: Node = water.runoff
+	var material := SSR.duplicate() as ShaderMaterial
+	material.shader = ISLAND_SSR
+	# The demo draws at -128. On the island that can place the surface before
+	# the seabed at the boundary between the runoff and the sea extension.
+	material.render_priority = int(options.get("water-priority", 1)) if options.has("out") else 1
+	for parameter in ["surface_normals_a", "surface_normals_b"]:
+		var normal_map := material.get_shader_parameter(parameter) as NoiseTexture2D
+		var filtered := normal_map.duplicate() as NoiseTexture2D
+		filtered.generate_mipmaps = true
+		material.set_shader_parameter(parameter, filtered)
+	material.set_shader_parameter("color_shallow", Color(0.032, 0.31, 0.39))
+	material.set_shader_parameter("color_deep", Color(0.12, 0.37, 0.49))
+	material.set_shader_parameter("transparency", 0.51)
+	material.set_shader_parameter("roughness", 0.37)
+	material.set_shader_parameter("ember_drawn_sun_glints", options.has("sun-glints"))
+	material.set_shader_parameter("ember_lake_refraction", options.has("lake-style"))
+	var lake := water.get_node_or_null(water.get("runoff_source")) as MeshInstance3D
+	if lake != null and lake.mesh != null:
+		var footprint := lake.global_transform * lake.mesh.get_aabb()
+		material.set_shader_parameter("ember_lake_bounds",
+			Vector4(footprint.position.x, footprint.position.z, footprint.end.x, footprint.end.z))
+		material.set_shader_parameter("ember_lake_level", runoff.source_level)
+	material.set_shader_parameter("ssr_resolution", 0.6)
+	material.set_shader_parameter("ssr_max_travel", 17.0)
+	material.set_shader_parameter("ssr_max_diff", 0.50)
+	material.set_shader_parameter("ssr_mix_strength", 0.46)
+	material.set_shader_parameter("ssr_screen_border_fadeout", 0.28)
+	material.set_shader_parameter("refraction_intensity", 0.16)
+	material.set_shader_parameter("surface_texture_roughness", 0.12)
+	material.set_shader_parameter("border_color", Color(0.82, 0.93, 0.94))
+	if options.has("lake-style") or options.has("river-unified-flow") or options.has("flow-caustics") \
+			or options.has("river-demo-optics") or options.has("river-wave-filter") or options.has("river-stable-flow") \
+			or options.has("optics-review") or options.has("river-wave-review") or options.has("river-zigzag-review"):
+		var field := _river_optics_mask(water, runoff)
+		var river_mask: ImageTexture = field.get("optics")
+		water.nature_region_labels = field.get("regions", REGION_LIST.duplicate(true))
+		water.nature_region_field = field.get("ids")
+		if water.nature_region_field != null:
+			material.set_shader_parameter("ember_region_ids", ImageTexture.create_from_image(water.nature_region_field))
+			runoff.set_water_region_ids(water.nature_region_field.get_data())
+		if river_mask != null:
+			material.set_shader_parameter("ember_river_optics_mask", river_mask)
+			material.set_shader_parameter("ember_river_demo_optics", options.has("river-demo-optics"))
+			material.set_shader_parameter("ember_river_wave_filter", options.has("river-wave-filter"))
+			material.set_shader_parameter("ember_river_stable_flow", options.has("river-stable-flow"))
+			material.set_shader_parameter("ember_river_continuous_flow", options.has("river-unified-flow"))
+			material.set_shader_parameter("ember_caustic_flow", options.has("flow-caustics"))
+	var map: EmberMapLoader = water.map
+	material.set_shader_parameter("water_light_unit", maxf(map.imported_tile_size, 0.01))
+	map.bind_water_sky(material)
+	water.nature_material_defaults = material_defaults(material)
+	runoff.use_upstream_surface(material, with_caustics)
+	water.refresh_nature_regions()
+	return material
+
+
+static func _river_optics_mask(water: Node, runoff: Node) -> Dictionary:
+	# All inland watercourses share one field. The old river-only footprint
+	# remains available for the reference material and its optics.
+	var courses: Array[Dictionary] = []
+	var canal: Array[PackedVector2Array] = []
+	var props := water.map.get_node("Props") as Node3D
+	var step: float = runoff.cell
+	var last_bake := Time.get_ticks_msec()
+	var regions := REGION_LIST.duplicate(true)
+	var lake := water.get_node_or_null(water.get("runoff_source")) as MeshInstance3D
+	if lake != null:
+		regions["lake:" + str(lake.name)] = {"label": str(lake.name).replace("Озеро", " озеро"),
+			"id": 4, "parent": "lakes"}
+	for path: Path3D in props.find_children("*", "Path3D", true, false):
+		var polygon: PackedVector2Array = path.get_meta(Watercourse.FOOTPRINT, PackedVector2Array())
+		var is_canal := path.has_meta(Watercourse.LEGACY)
+		if polygon.size() < 3 or path.curve == null: continue
+		if not is_canal and str(path.get_meta(Watercourse.TAG, "")).is_empty(): continue
+		if is_canal:
+			canal.append_array(Geometry2D.offset_polygon(polygon, step * 2.0))
+		var axis := _river_flow_axis(path)
+		if axis.get_baked_length() > step:
+			var key := "course:" + str(props.get_path_to(path))
+			var region := 3
+			if regions.size() < REGION_LIMIT:
+				region = regions.size()
+				# Slot 4 belongs to the source lake, if this map has one.
+				regions[key] = {"label": str(path.name).replace("_", " "), "id": region, "parent": "rivers"}
+			courses.append({"axis": axis, "outline": polygon, "canal": is_canal, "id": region})
+	var size: Vector2i = runoff.dimensions
+	var ids := Image.create_empty(size.x, size.y, false, Image.FORMAT_R8)
+	var grid: Rect2 = runoff.bounds
+	# R is the legacy river mask. G and BA hold the weighted station and
+	# direction of the same flow, with the vector length fading at joins.
+	var mask := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBAH)
+	mask.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for course in courses:
+		var polygon: PackedVector2Array = course.outline
+		var axis: Curve2D = course.axis
+		var is_canal: bool = course.canal
+		var end := axis.get_baked_length()
+		var padded := Geometry2D.offset_polygon(polygon, step * 3.0)
+		var rect := Rect2(polygon[0], Vector2.ZERO)
+		for point in polygon: rect = rect.expand(point)
+		rect = rect.grow(step * 3.0)
+		var first := Vector2i(((rect.position - grid.position) / step).floor()).max(Vector2i.ZERO)
+		var last := Vector2i(((rect.end - grid.position) / step).ceil()).min(size - Vector2i.ONE)
+		for y in range(first.y, last.y + 1):
+			for x in range(first.x, last.x + 1):
+				var point := grid.position + Vector2(x, y) * step
+				var inside := Geometry2D.is_point_in_polygon(point, polygon)
+				if not inside and not _river_contains_any(point, padded): continue
+				if not is_canal and _river_contains_any(point, canal): continue
+				var previous := mask.get_pixel(x, y)
+				var station := axis.get_closest_offset(point)
+				var weight := smoothstep(0.0, step * 4.0, minf(station, end - station))
+				var sample := previous
+				if weight > Vector2(previous.b, previous.a).length():
+					var heading := axis.sample_baked(maxf(0.0, station - 1.0)).direction_to(
+						axis.sample_baked(minf(end, station + 1.0)))
+					sample = Color(previous.r, station * weight, heading.x * weight, heading.y * weight)
+				if inside:
+					ids.set_pixel(x, y, Color(float(course.id) / 255.0, 0.0, 0.0))
+					if not is_canal: sample.r = 1.0
+				mask.set_pixel(x, y, sample)
+	print("NATURE_OPTICS courses=", courses.size(), " canal_outlines=", canal.size(),
+		" field_mib=", float(mask.get_data_size()) / 1048576.0, " bake_ms=", Time.get_ticks_msec() - last_bake)
+	return {"optics": ImageTexture.create_from_image(mask), "ids": ids, "regions": regions}
+
+
+static func _river_contains_any(point: Vector2, polygons: Array[PackedVector2Array]) -> bool:
+	for polygon in polygons:
+		if Geometry2D.is_point_in_polygon(point, polygon):
+			return true
+	return false
+
+
+static func _river_flow_axis(path: Path3D) -> Curve2D:
+	var axis := Curve2D.new()
+	axis.bake_interval = 0.25
+	for local in path.curve.get_baked_points():
+		var world := path.to_global(local)
+		var flat := Vector2(world.x, world.z)
+		if axis.point_count > 0 and flat.distance_squared_to(axis.get_point_position(axis.point_count - 1)) < 0.000001:
+			continue
+		axis.add_point(flat)
+	return axis
+
+
+static func material_defaults(material: ShaderMaterial) -> Dictionary:
+	var defaults := {}
+	for key: String in optical_keys():
+		var value: Variant = material.get_shader_parameter(key)
+		if value == null:
+			value = RenderingServer.shader_get_parameter_default(material.shader.get_rid(), key)
+		if value is Vector3:
+			value = Color(value.x, value.y, value.z)
+		if value != null: defaults[key] = value
+	return defaults
+
+
+static func apply_values(material: ShaderMaterial, values: Dictionary) -> void:
+	for fields: Dictionary in WATER.values():
+		for key: String in fields:
+			if values.has(key):
+				material.set_shader_parameter(key, values[key])
+
+
+static func save_presets(config: ConfigFile, path := USER_PRESETS) -> Error:
+	var temporary := path + ".tmp"
+	var error := config.save(temporary)
+	if error == OK:
+		error = DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),
+			ProjectSettings.globalize_path(path))
+	return error
+
+
+static func fields() -> Dictionary:
+	var groups := WATER.duplicate()
+	groups.merge(MOTION)
+	return groups
+
+
+static func optical_keys() -> Array[String]:
+	var keys: Array[String] = []
+	for group: Dictionary in WATER.values():
+		keys.append_array(group.keys())
+	return keys
+
+
+static func resolve_field(region: String, key: String, base: Variant, overrides: Dictionary, regions: Dictionary) -> Variant:
+	var parent: String = regions.get(region, {}).get("parent", region)
+	var value: Variant = REGION_DEFAULTS.get(parent, {}).get(key, base)
+	value = overrides.get(COMMON_REGION, {}).get(key, value)
+	value = overrides.get(parent, {}).get(key, value)
+	return overrides.get(region, {}).get(key, value)
+
+
+static func apply_regions(material: ShaderMaterial, base: Dictionary, overrides: Dictionary, regions: Dictionary) -> void:
+	apply_values(material, base)
+	var motion := PackedVector4Array()
+	motion.resize(REGION_LIMIT * 4)
+	var keys := optical_keys()
+	var optics := PackedVector4Array()
+	optics.resize(REGION_LIMIT * keys.size())
+	var enabled := false
+	var motion_defaults := {}
+	for group: Dictionary in MOTION.values():
+		motion_defaults.merge(group)
+	for region: String in regions:
+		var id: int = regions[region].id
+		for index in MOTION_KEYS.size():
+			var key: String = MOTION_KEYS[index]
+			var value := float(resolve_field(region, key, motion_defaults[key][4], overrides, regions))
+			if key.ends_with("direction"): value = deg_to_rad(value)
+			var row := id * 4 + (index >> 2)
+			var vector := motion[row]
+			vector[index % 4] = value
+			motion[row] = vector
+		if id == 0: continue
+		var parent: String = regions[region].get("parent", region)
+		var local: Dictionary = overrides.get(parent, {}).merged(overrides.get(region, {}), true)
+		for i in keys.size():
+			if not local.has(keys[i]): continue
+			var value: Variant = local[keys[i]]
+			if value is Color:
+				var color: Color = value.srgb_to_linear()
+				optics[id * keys.size() + i] = Vector4(color.r, color.g, color.b, 1.0)
+			elif (value is float or value is int) and is_finite(float(value)):
+				optics[id * keys.size() + i] = Vector4(float(value), 0.0, 0.0, 1.0)
+			else:
+				continue
+			enabled = true
+	material.set_shader_parameter("ember_region_motion", motion)
+	material.set_shader_parameter("ember_region_optics", optics)
+	material.set_shader_parameter("ember_region_optics_enabled", enabled)
+
+
+static func apply_physics(runoff: Node, overrides: Dictionary, regions: Dictionary) -> void:
+	var settings := PackedFloat32Array()
+	settings.resize(REGION_LIMIT * 2)
+	settings.fill(1.0)
+	var enabled := false
+	for key: String in regions:
+		var id: int = regions[key].id
+		var speed := float(resolve_field(key, "contact_wave_speed", 1.0, overrides, regions))
+		var damping := float(resolve_field(key, "contact_wave_damping", 1.0, overrides, regions))
+		settings[id * 2] = clampf(speed, 0.6, 1.35)
+		settings[id * 2 + 1] = clampf(damping, 0.4, 2.5)
+		enabled = enabled or not is_equal_approx(speed, 1.0) or not is_equal_approx(damping, 1.0)
+	runoff.set_water_region_physics(settings, enabled)

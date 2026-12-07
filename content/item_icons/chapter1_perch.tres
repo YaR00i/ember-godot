@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+icon_id = "chapter1_perch"
+definition = {
+"id": "chapter1_perch",
+"nameRu": "Полосатый окунь",
+"size": 16,
+"palette": {".": "", "F": "#b3914d", "H": "#e0bf75", "L": "#6d5d2f", "E": "#392d40"},
+"rows": ["................","................","................","................","................",".LL...HHHHHH....",".LLLLLFLFLFFFF..",".LLLFLFLFLFFEF..",".LLFFLFLFLFFFFF.",".LLLFLFLFLFFFF..",".LLLLLLLLLLLLL..",".LL...LLLLLL....","................","................","................","................"]
+}

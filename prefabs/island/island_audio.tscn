@@ -1,0 +1,67 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_island_audio.gd" id="1"]
+[ext_resource type="PackedScene" path="res://prefabs/voxels/vox_leafy_berry_shrub.tscn" id="2"]
+
+[sub_resource type="BoxShape3D" id="WoodRoomVolume"]
+size = Vector3(3.43, 2.40, 2.55)
+
+[sub_resource type="SphereShape3D" id="BrushVolume"]
+radius = 1.22
+
+[node name="IslandAudio" type="Node3D"]
+script = ExtResource("1")
+
+[node name="RouteStart" type="Marker3D" parent="."]
+position = Vector3(199.0, 0.74, 97.15)
+rotation = Vector3(0, 1.57, 0)
+
+[node name="Shore" type="AudioStreamPlayer3D" parent="."]
+position = Vector3(201.25, 0.24, 97.15)
+unit_size = 8.0
+max_distance = 40.0
+attenuation_filter_db = -9.0
+panning_strength = 0.63
+volume_db = -8.0
+bus = &"IslandAmbience"
+
+[node name="Canopy" type="AudioStreamPlayer3D" parent="."]
+position = Vector3(189.6, 4.45, 98.15)
+unit_size = 7.0
+max_distance = 31.0
+attenuation_filter_db = -8.0
+panning_strength = 0.42
+volume_db = -17.0
+bus = &"IslandAmbience"
+
+[node name="WoodRoom" type="Area3D" parent="."]
+position = Vector3(178, 4.39, 87.08)
+collision_layer = 262144
+collision_mask = 2
+audio_bus_override = true
+audio_bus_name = &"IslandFoley"
+reverb_bus_enabled = true
+reverb_bus_name = &"IslandWoodRoom"
+reverb_bus_amount = 0.66
+
+[node name="Shape" type="CollisionShape3D" parent="WoodRoom"]
+shape = SubResource("WoodRoomVolume")
+
+[node name="Brush" type="Area3D" parent="."]
+position = Vector3(194.25, 2.7, 97.15)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="Brush"]
+shape = SubResource("BrushVolume")
+
+[node name="ShoreShrubA" parent="." instance=ExtResource("2")]
+position = Vector3(193.95, 2.13, 97.92)
+rotation = Vector3(0, -0.65, 0)
+scale = Vector3(0.058, 0.058, 0.058)
+
+[node name="ShoreShrubB" parent="." instance=ExtResource("2")]
+position = Vector3(194.56, 1.91, 96.50)
+rotation = Vector3(0, 1.35, 0)
+scale = Vector3(0.043, 0.043, 0.043)

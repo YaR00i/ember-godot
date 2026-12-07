@@ -29,10 +29,6 @@ uniform float water_fresnel = 0.70;
 uniform float water_foam_strength = 1.0;
 uniform float water_foam_width = 1.0;
 uniform float water_contact_foam = 1.0;
-uniform int water_contact_count = 0;
-uniform vec4 water_contact_bounds;
-uniform vec4 water_contact_points[6];
-uniform vec4 water_contact_motion[6];
 uniform float water_caustic_gain = 1.0;
 uniform float water_light_unit = 1.0;
 uniform bool water_cloud_active = false;
@@ -79,9 +75,20 @@ uniform bool ember_river_continuous_flow = false;
 uniform bool ember_caustic_flow = false;
 uniform int ember_river_wave_probe = 0;
 uniform float ember_river_probe_time = -1.0;
+uniform float ember_surface_time = -1.0;
+
+// Capture-only modes shared with Ember Nature's island diagnostic runner.
+uniform int ember_water_diagnostic = 0;
+const int DIAGNOSTIC_STATIC_MESH = 1;
+const int DIAGNOSTIC_FLAT_WAVE_NORMAL = 2;
+const int DIAGNOSTIC_CONSTANT = 3;
+const int DIAGNOSTIC_DEPTH_VISIBILITY = 4;
+const int DIAGNOSTIC_SCREEN_DEPTH = 5;
 uniform bool ember_drawn_sun_glints = false;
 uniform float ember_glint_coverage : hint_range(0.0, 1.0) = 0.20;
 uniform float ember_glint_crest_bias : hint_range(0.0, 1.0) = 1.0;
+uniform float water_sky_visibility = 1.0;
+uniform vec3 water_sky_fog_color : source_color = vec3(1.0);
 uniform float water_glint_strength = 1.0;
 uniform float water_glint_edge_softness = 0.5;
 uniform vec3 water_glint_tint : source_color = vec3(1.0);
@@ -103,6 +110,61 @@ uniform float runoff_optics_visibility = 3.6;
 #include "res://world_look/ember_runoff_caustics.gdshaderinc"
 #include "res://shaders/ember_cloud_lighting.gdshaderinc"
 
+// IDs are sampled from the authored watercourses. The only other regions
+// are the source lake, inland water, and the ocean.
+uniform sampler2D ember_region_ids : filter_nearest, repeat_disable, hint_default_black;
+uniform bool ember_region_optics_enabled = false;
+uniform vec4 ember_region_motion[64];
+const int LOOK_WATER_GLINT_STRENGTH = 0;
+const int LOOK_EMBER_GLINT_COVERAGE = 1;
+const int LOOK_WATER_GLINT_EDGE_SOFTNESS = 2;
+const int LOOK_EMBER_GLINT_CREST_BIAS = 3;
+const int LOOK_WATER_GLINT_TINT = 4;
+const int LOOK_WATER_GLINT_SHORE_FADE = 5;
+const int LOOK_COLOR_SHALLOW = 6;
+const int LOOK_COLOR_DEEP = 7;
+const int LOOK_WATER_COLOR_START_M = 8;
+const int LOOK_MAX_VISIBLE_DEPTH = 9;
+const int LOOK_WATER_COLOR_SOFTNESS = 10;
+const int LOOK_TRANSPARENCY = 11;
+const int LOOK_WATER_DENSITY = 12;
+const int LOOK_REFRACTION_INTENSITY = 13;
+const int LOOK_WATER_SCATTER_COLOR = 14;
+const int LOOK_WATER_SCATTER_STRENGTH = 15;
+const int LOOK_WATER_SCATTER_RANGE_M = 16;
+const int LOOK_WATER_CAUSTIC_GAIN = 17;
+const int LOOK_WATER_SKY_REFLECTION = 18;
+const int LOOK_WATER_CLOUD_REFLECTION = 19;
+const int LOOK_SSR_MIX_STRENGTH = 20;
+const int LOOK_WATER_FRESNEL = 21;
+const int LOOK_WATER_REFLECTION_SOFTNESS = 22;
+const int LOOK_BORDER_COLOR = 23;
+const int LOOK_WATER_FOAM_STRENGTH = 24;
+const int LOOK_WATER_FOAM_WIDTH = 25;
+const int LOOK_WATER_CONTACT_FOAM = 26;
+uniform vec4 ember_region_optics[432];
+
+vec4 region_optic(int region, int field) {
+	return ember_region_optics[region * 27 + field];
+}
+
+float region_value(int region, int field, float common) {
+	if (!ember_region_optics_enabled) return common;
+	vec4 value = region_optic(region, field);
+	return mix(common, value.x, value.w);
+}
+
+vec3 region_color(int region, int field, vec3 common) {
+	if (!ember_region_optics_enabled) return common;
+	vec4 value = region_optic(region, field);
+	return mix(common, value.rgb, value.w);
+}
+
+vec2 rotate_direction(vec2 direction, float angle) {
+	vec2 rotation = vec2(cos(angle), sin(angle));
+	return vec2(dot(direction, vec2(rotation.x, -rotation.y)), dot(direction, rotation.yx));
+}
+
 varying float ember_water_y;
 varying float ember_water_depth;
 varying float ember_body_depth;
@@ -111,8 +173,20 @@ varying float ember_sea_weight;
 varying float ember_wave_displacement;
 varying vec2 ember_current;
 varying float ember_bubbles;
+varying float regional_glint_strength;
+varying vec3 regional_glint_tint;
+
+int water_region(vec2 field_uv, vec2 world_xz, float level, float marine) {
+	if (any(lessThan(field_uv, vec2(0.0))) || any(greaterThan(field_uv, vec2(1.0)))) return 1;
+	int course = int(round(textureLod(ember_region_ids, field_uv, 0.0).r * 255.0));
+	if (course >= 3) return course;
+	if (marine > 0.5 || abs(level - ember_sea) < 0.38) return 1;
+	vec2 inside = min(world_xz - ember_lake_bounds.xy, ember_lake_bounds.zw - world_xz);
+	if (min(inside.x, inside.y) >= 0.0 && abs(level - ember_lake_level) < 0.52) return 4;
+	return 2;
+}
 varying vec3 reflected_view_ray;
-varying float glint_size;
+varying vec2 glint_profile;
 varying float glint_gain;
 
 
@@ -170,11 +244,13 @@ vec4 ember_level_at(vec2 uv, vec2 field_size, out float shore_support) {
 	return mix(level, vec4(ember_sea, 7.0, 7.0, 1.0), sea_blend);
 }
 
-float wave_pattern(vec2 world_xz, float wave_time) {
+float wave_pattern(vec2 world_xz, float wave_time, vec4 motion) {
 	// Keep the two upstream wave fields fixed in world space. A local change of
 	// wavelength multiplied by absolute coordinates used to tear the wavefront.
-	vec2 uv_a = world_xz / wave_noise_scale_a + wave_move_direction_a * wave_time * wave_time_scale_a;
-	vec2 uv_b = world_xz / wave_noise_scale_b + wave_move_direction_b * wave_time * wave_time_scale_b;
+	vec2 uv_a = world_xz / (wave_noise_scale_a * motion.y)
+		+ rotate_direction(wave_move_direction_a, motion.z) * wave_time * wave_time_scale_a * motion.w;
+	vec2 uv_b = world_xz / (wave_noise_scale_b * motion.y)
+		+ rotate_direction(wave_move_direction_b, motion.z) * wave_time * wave_time_scale_b * motion.w;
 	return get_wave_height(uv_a, uv_b) - 0.5;
 }
 
@@ -182,14 +258,19 @@ float wave_amplitude(float marine, float depth) {
 	return wave_height_scale * mix(0.14, 0.87, marine) * smoothstep(0.11, 0.95, depth);
 }
 
-float surface_height(vec4 level, vec2 world_xz, vec2 camera_xz) {
-	float wave_time = ember_river_probe_time < 0.0 ? TIME : ember_river_probe_time;
-	float camera_distance = length(camera_xz - world_xz);
-	float sea_mesh_fade = 1.0 - smoothstep(23.0, 53.0, camera_distance) * level.w;
-	return level.x + wave_pattern(world_xz, wave_time) * wave_amplitude(level.w, level.z) * sea_mesh_fade;
+float wave_clock() {
+	if (ember_river_probe_time >= 0.0) return ember_river_probe_time;
+	return ember_surface_time >= 0.0 ? ember_surface_time : TIME;
 }
 
-float water_slope(vec2 uv, vec2 world_xz, vec2 axis, vec2 field_size, vec4 center, float center_y, vec2 camera_xz, float river) {
+float surface_height(vec4 level, vec2 world_xz, vec2 camera_xz, vec4 motion) {
+	float wave_time = wave_clock();
+	float camera_distance = length(camera_xz - world_xz);
+	float sea_mesh_fade = 1.0 - smoothstep(23.0, 53.0, camera_distance) * level.w;
+	return level.x + wave_pattern(world_xz, wave_time, motion) * motion.x * wave_amplitude(level.w, level.z) * sea_mesh_fade;
+}
+
+float water_slope(vec2 uv, vec2 world_xz, vec2 axis, vec2 field_size, vec4 center, float center_y, vec2 camera_xz, float river, vec4 motion) {
 	vec2 step_uv = axis / field_size;
 	float unused_support;
 	vec4 left = ember_level_at(uv - step_uv, field_size, unused_support);
@@ -205,8 +286,8 @@ float water_slope(vec2 uv, vec2 world_xz, vec2 axis, vec2 field_size, vec4 cente
 	// In the open sea the fragment samples the undisplaced field. Only local
 	// level slopes are needed at these vertices, including on the coarse mesh.
 	if (center.w < 0.99) {
-		a = left_wet > 0.0 ? surface_height(left, world_xz - step_world, camera_xz) : center_y;
-		b = right_wet > 0.0 ? surface_height(right, world_xz + step_world, camera_xz) : center_y;
+		a = left_wet > 0.0 ? surface_height(left, world_xz - step_world, camera_xz, motion) : center_y;
+		b = right_wet > 0.0 ? surface_height(right, world_xz + step_world, camera_xz, motion) : center_y;
 	}
 	float slope = (b - a) / samples;
 	if (river > 0.0 && (ember_river_wave_probe == 1 || ember_river_wave_filter)) {
@@ -252,12 +333,14 @@ void vertex() {
 	if (ember_river_wave_filter || ember_river_wave_probe == 1) {
 		river = textureLod(ember_river_optics_mask, UV, 0.0).r;
 	}
-	float height = surface_height(level, vertex_uv, camera_xz);
+	int region = water_region(UV, vertex_uv, level.x, level.w);
+	vec4 motion = ember_region_motion[region * 4];
+	float height = surface_height(level, vertex_uv, camera_xz, motion);
 	ember_wave_displacement = height - level.x;
-	VERTEX.y = height;
+	VERTEX.y = ember_water_diagnostic == DIAGNOSTIC_STATIC_MESH ? level.x : height;
 	vec2 slope = vec2(
-		water_slope(UV, vertex_uv, vec2(1.0, 0.0), field_size, level, height, camera_xz, river),
-		water_slope(UV, vertex_uv, vec2(0.0, 1.0), field_size, level, height, camera_xz, river));
+		water_slope(UV, vertex_uv, vec2(1.0, 0.0), field_size, level, height, camera_xz, river, motion),
+		water_slope(UV, vertex_uv, vec2(0.0, 1.0), field_size, level, height, camera_xz, river, motion));
 	NORMAL = normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 
@@ -387,32 +470,6 @@ float lake_style_weight(vec2 world_xz, float river) {
 	return boundary * same_level * (1.0 - river);
 }
 
-float contact_foam(vec2 point, float noise_value) {
-	if (water_contact_count == 0 || any(lessThan(point, water_contact_bounds.xy))
-		|| any(greaterThan(point, water_contact_bounds.zw))) return 0.0;
-
-	float foam = 0.0;
-	for (int i = 0; i < water_contact_count; i++) {
-		vec4 footprint = water_contact_points[i];
-		vec4 motion = water_contact_motion[i];
-		if (abs(ember_water_y - motion.z) > 0.34) continue;
-		vec2 local = (point - footprint.xy) / footprint.z;
-		float distance_to_center = length(local);
-		if (distance_to_center > 4.0) continue;
-		float crest = 1.02 + (noise_value - 0.5) * 0.33;
-		float bow = 1.0 - smoothstep(0.08, 0.28, abs(distance_to_center - crest));
-		float speed = length(motion.xy);
-		vec2 direction = motion.xy / max(speed, 0.01);
-		float aft = -dot(local, direction);
-		float width = abs(dot(local, vec2(-direction.y, direction.x)));
-		float wake = 1.0 - smoothstep(0.07, 0.22, abs(width - (0.62 + max(0.0, aft) * 0.34)));
-		wake *= smoothstep(0.23, 0.62, aft) * (1.0 - smoothstep(1.3, 3.8, aft));
-		wake *= smoothstep(0.12, 0.9, speed) * 0.78;
-		foam = max(foam, max(bow * 0.85, wake) * footprint.w);
-	}
-	return foam;
-}
-
 void fragment() {
 	float wet_depth = ember_visible_depth(vertex_uv);
 	if (wet_depth <= 0.0) discard;
@@ -423,7 +480,7 @@ void fragment() {
 	float raw_travel = length(raw_surface - raw_bottom);
 	vec3 world_up_view = normalize(mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0));
 
-	float wave_time = ember_river_probe_time < 0.0 ? TIME : ember_river_probe_time;
+	float wave_time = wave_clock();
 	vec3 wave_normal_view = normalize(NORMAL);
 	float crest_height = ember_wave_displacement;
 	vec4 river = (ember_river_continuous_flow || ember_caustic_flow || ember_river_demo_optics || ember_river_stable_flow || ember_lake_refraction)
@@ -437,19 +494,28 @@ void fragment() {
 		* (1.0 - smoothstep(0.18, 0.38, abs(ember_water_y - ember_sea))) * (1.0 - channel);
 	float marine = max(smoothstep(0.78, 0.99, ember_sea_weight), coast);
 	float coast_depth = smoothstep(0.015, 0.60, wet_depth);
+	int region = water_region(UV, vertex_uv, ember_water_y, ember_sea_weight);
+	regional_glint_strength = region_value(region, LOOK_WATER_GLINT_STRENGTH, water_glint_strength);
+	regional_glint_tint = region_color(region, LOOK_WATER_GLINT_TINT, water_glint_tint);
+	vec4 motion = ember_region_motion[region * 4];
+	vec4 detail = ember_region_motion[region * 4 + 1];
+	vec4 motion_var = ember_region_motion[region * 4 + 2];
+	float foam_rate = ember_region_motion[region * 4 + 3].x;
 	if (marine > 0.0) {
-		float swell = wave_pattern(vertex_uv, wave_time);
-		float amplitude = wave_amplitude(ember_sea_weight, mix(ember_body_depth, wet_depth, coast));
+		float swell = wave_pattern(vertex_uv, wave_time, motion);
+		float amplitude = wave_amplitude(ember_sea_weight, mix(ember_body_depth, wet_depth, coast)) * motion.x;
 		const float sample_distance = 0.45;
 		// A fixed world-space footprint avoids a distance-dependent slope
 		// and averages the texel quantization visible in pixel derivatives.
-		vec2 ahead = vec2(wave_pattern(vertex_uv + vec2(sample_distance, 0.0), wave_time),
-			wave_pattern(vertex_uv + vec2(0.0, sample_distance), wave_time));
+		vec2 ahead = vec2(wave_pattern(vertex_uv + vec2(sample_distance, 0.0), wave_time, motion),
+			wave_pattern(vertex_uv + vec2(0.0, sample_distance), wave_time, motion));
 		vec2 slope = (ahead - swell) * (amplitude / sample_distance);
 		vec3 swell_normal = mat3(VIEW_MATRIX) * normalize(vec3(-slope.x, 1.0, -slope.y));
 		wave_normal_view = normalize(mix(wave_normal_view, swell_normal, marine));
 		crest_height = mix(crest_height, swell * amplitude, marine);
 	}
+	// Bypass both vertex slopes and the independent sea derivative.
+	if (ember_water_diagnostic == DIAGNOSTIC_FLAT_WAVE_NORMAL) wave_normal_view = world_up_view;
 	vec3 world_right_view = mat3(VIEW_MATRIX) * vec3(1.0, 0.0, 0.0);
 	vec3 tangent_view = normalize(world_right_view - dot(world_right_view, wave_normal_view) * wave_normal_view);
 	vec3 bitangent_view = cross(tangent_view, wave_normal_view);
@@ -459,11 +525,11 @@ void fragment() {
 	// scroll. Only the phase at zero weight wraps, even when velocity varies.
 	float stream = smoothstep(0.05, 0.68, length(ember_current)) * (1.0 - max(ember_sea_weight, coast));
 	vec2 flow_scroll = -ember_current / max(length(ember_current), 0.05);
-	float phase_a = fract(wave_time * surface_texture_time_scale * 3.0);
+	float phase_a = fract(wave_time * surface_texture_time_scale * 3.0 * detail.y);
 	float phase_b = fract(phase_a + 0.5);
 	float phase_blend = abs(2.0 * phase_a - 1.0);
-	vec2 drift_a = wave_time * surface_normals_move_direction_a * surface_texture_time_scale;
-	vec2 drift_b = wave_time * surface_normals_move_direction_b * surface_texture_time_scale;
+	vec2 drift_a = wave_time * surface_normals_move_direction_a * surface_texture_time_scale * detail.z * detail.y * motion_var.y;
+	vec2 drift_b = wave_time * surface_normals_move_direction_b * surface_texture_time_scale * detail.z * detail.y * motion_var.y;
 	vec2 normal_uv = vertex_uv * surface_texture_scale;
 	float flow_coverage = channel * (1.0 - ember_sea_weight);
 	float river_profile = ember_river_continuous_flow ? flow_coverage : 0.0;
@@ -473,9 +539,11 @@ void fragment() {
 	vec3 normal_a;
 	vec3 normal_b;
 	if (river_profile > 0.0) {
-		vec2 flow = -(heading * (0.17 + speed * 0.09) + ember_current * 0.025);
-		normal_a = texture(surface_normals_a, normal_uv + flow * phase_a).xyz;
-		normal_b = texture(surface_normals_b, normal_uv + flow * phase_b).xyz;
+		vec2 flow = -rotate_direction(heading * (0.17 + speed * 0.09) + ember_current * 0.025, motion_var.x);
+		float flow_phase = wave_time * surface_texture_time_scale * 3.0 * detail.w * detail.z;
+		phase_blend = abs(2.0 * fract(flow_phase) - 1.0);
+		normal_a = texture(surface_normals_a, normal_uv + drift_a * 0.18 + flow * fract(flow_phase)).xyz;
+		normal_b = texture(surface_normals_b, normal_uv + drift_b * 0.18 + flow * fract(flow_phase + 0.5)).xyz;
 		if (river_profile < 0.999) {
 			// Crossfade complete normals at confluences. The water outside the
 			// channel never interpolates a time-growing UV offset with a flow UV.
@@ -490,7 +558,7 @@ void fragment() {
 	vec3 texture_normal = normalize(mix(normal_a, normal_b, phase_blend) * 2.0 - 1.0);
 	float ripple_weight = mix(surface_texture_roughness, 0.32, float(ember_drawn_sun_glints));
 	ripple_weight *= smoothstep(0.035, 0.24, wet_depth) * (1.0 - 0.4 * max(stable_flow, river_profile));
-	ripple_weight *= mix(1.0, coast_depth, coast);
+	ripple_weight *= mix(1.0, coast_depth, coast) * detail.x;
 	if (ember_river_wave_probe == 2) ripple_weight = 0.0;
 	vec3 surface_normal = normalize(mix(wave_normal_view, ripple_to_view * texture_normal, ripple_weight));
 	float river_optics = ember_river_demo_optics ? max(river_mask, river_profile) : 0.0;
@@ -499,7 +567,7 @@ void fragment() {
 
 	vec2 refraction_uv = SCREEN_UV;
 	vec3 bottom_view = raw_bottom;
-	if (ember_river_wave_probe != 3 && refraction_intensity > 0.0 && screen_depth_raw > EPSILON) {
+	if (ember_river_wave_probe != 3 && region_value(region, LOOK_REFRACTION_INTENSITY, refraction_intensity) > 0.0 && screen_depth_raw > EPSILON) {
 		vec2 bent_uv = get_refracted_uv(SCREEN_UV, raw_bottom, VIEW, refraction_normal, PROJECTION_MATRIX);
 		bent_uv = SCREEN_UV + clamp(bent_uv - SCREEN_UV, vec2(-0.012), vec2(0.012));
 		if (lake_style > 0.0 && ember_river_wave_probe != 7) {
@@ -526,19 +594,19 @@ void fragment() {
 
 	float travel = length(raw_surface - bottom_view);
 	float distance_m = travel / water_light_unit;
-	float depth_blend = clamp((distance_m - water_color_start_m)
-		/ max(max_visible_depth - water_color_start_m, 0.01), 0.0, 1.0);
-	float clarity = 1.0 - mix(depth_blend, smoothstep(0.0, 1.0, depth_blend), water_color_softness);
-	float transmission = water_density <= 0.0 ? 1.0 : pow(clarity, water_density);
+	float depth_blend = clamp((distance_m - region_value(region, LOOK_WATER_COLOR_START_M, water_color_start_m))
+		/ max(region_value(region, LOOK_MAX_VISIBLE_DEPTH, max_visible_depth) - region_value(region, LOOK_WATER_COLOR_START_M, water_color_start_m), 0.01), 0.0, 1.0);
+	float clarity = 1.0 - mix(depth_blend, smoothstep(0.0, 1.0, depth_blend), region_value(region, LOOK_WATER_COLOR_SOFTNESS, water_color_softness));
+	float transmission = region_value(region, LOOK_WATER_DENSITY, water_density) <= 0.0 ? 1.0 : pow(clarity, region_value(region, LOOK_WATER_DENSITY, water_density));
 	vec3 screen_color = texture(SCREEN_TEXTURE, refraction_uv).rgb;
-	vec3 water_color = mix(color_deep, color_shallow, clarity);
-	water_color = mix(water_color, screen_color, transmission * transparency);
-	if (water_scatter_strength > 0.0) {
+	vec3 water_color = mix(region_color(region, LOOK_COLOR_DEEP, color_deep), region_color(region, LOOK_COLOR_SHALLOW, color_shallow), clarity);
+	water_color = mix(water_color, screen_color, transmission * region_value(region, LOOK_TRANSPARENCY, transparency));
+	if (region_value(region, LOOK_WATER_SCATTER_STRENGTH, water_scatter_strength) > 0.0) {
 		vec3 light_dir = mat3(VIEW_MATRIX) * runoff_sun_direction;
 		float towards_light = clamp(dot(-VIEW, light_dir), 0.0, 1.0);
-		float scatter = 1.0 - exp(-distance_m / water_scatter_range_m);
+		float scatter = 1.0 - exp(-distance_m / region_value(region, LOOK_WATER_SCATTER_RANGE_M, water_scatter_range_m));
 		scatter *= mix(0.32, 1.0, towards_light) * smoothstep(0.01, 0.22, wet_depth);
-		water_color += water_scatter_color * runoff_sun * scatter * water_scatter_strength
+		water_color += region_color(region, LOOK_WATER_SCATTER_COLOR, water_scatter_color) * runoff_sun * scatter * region_value(region, LOOK_WATER_SCATTER_STRENGTH, water_scatter_strength)
 			* mix(0.12, 1.0, clamp(runoff_sun_strength, 0.0, 1.0)) * 0.38;
 	}
 	vec3 ray = reflect(-VIEW, surface_normal);
@@ -552,19 +620,20 @@ void fragment() {
 	float sky_gradient = mix(sqrt(sky_elevation), smoothstep(0.04, 0.80, sky_elevation), warm_horizon);
 	vec3 sky_color = mix(runoff_sky_horizon, runoff_sky_zenith, sky_gradient);
 	float crest = smoothstep(-0.02, 0.08, crest_height);
-	float coverage = max(0.0, ember_glint_coverage - (1.0 - crest) * ember_glint_crest_bias * 0.24);
-	if (water_cloud_active && water_cloud_reflection > 0.0 && hit < 0.99 && water_sky_reflection > 0.0) {
+	float coverage = max(0.0, region_value(region, LOOK_EMBER_GLINT_COVERAGE, ember_glint_coverage) - (1.0 - crest) * region_value(region, LOOK_EMBER_GLINT_CREST_BIAS, ember_glint_crest_bias) * 0.24);
+	if (water_cloud_active && region_value(region, LOOK_WATER_CLOUD_REFLECTION, water_cloud_reflection) > 0.0 && hit < 0.99 && region_value(region, LOOK_WATER_SKY_REFLECTION, water_sky_reflection) > 0.0) {
 		vec3 point = (vec3(vertex_uv.x, ember_water_y, vertex_uv.y) - cloud_origin) / cloud_unit;
 		vec4 clouds = ember_cloud_sample(point, sky_ray, 2);
-		float cloud_detail = water_cloud_reflection * mix(1.0, 0.35, water_reflection_softness);
+		float cloud_detail = region_value(region, LOOK_WATER_CLOUD_REFLECTION, water_cloud_reflection) * mix(1.0, 0.35, region_value(region, LOOK_WATER_REFLECTION_SOFTNESS, water_reflection_softness));
 		sky_color = mix(sky_color, clouds.rgb, clouds.a * cloud_detail);
 	}
-	float sky_amount = water_sky_reflection
-		+ warm_horizon * 0.72 * water_sky_reflection * (1.0 - water_sky_reflection);
-	float sky_weight = sky_amount * mix(1.0, mix(0.22, 1.0, grazing), water_fresnel);
+	sky_color = mix(water_sky_fog_color, sky_color, water_sky_visibility);
+	float sky_amount = region_value(region, LOOK_WATER_SKY_REFLECTION, water_sky_reflection)
+		+ warm_horizon * 0.72 * region_value(region, LOOK_WATER_SKY_REFLECTION, water_sky_reflection) * (1.0 - region_value(region, LOOK_WATER_SKY_REFLECTION, water_sky_reflection));
+	float sky_weight = sky_amount * mix(1.0, mix(0.22, 1.0, grazing), region_value(region, LOOK_WATER_FRESNEL, water_fresnel));
 	float shore_finish = mix(1.0, mix(0.18, 1.0, coast_depth), coast);
 	sky_weight *= shore_finish;
-	float object_weight = ssr_mix_strength * mix(1.0, mix(0.35, 1.0, grazing), water_fresnel);
+	float object_weight = region_value(region, LOOK_SSR_MIX_STRENGTH, ssr_mix_strength) * mix(1.0, mix(0.35, 1.0, grazing), region_value(region, LOOK_WATER_FRESNEL, water_fresnel));
 	water_color += (sky_color - water_color) * (1.0 - hit) * sky_weight
 		+ (reflection.rgb - water_color) * hit * object_weight;
 	vec3 bed = (INV_VIEW_MATRIX * vec4(bottom_view, 1.0)).xyz;
@@ -579,51 +648,78 @@ void fragment() {
 			vec2 across = vec2(-heading.y, heading.x);
 			moving_focus = (heading * sin(phase) + across * (0.22 * cos(phase))) * amplitude;
 		}
-		water_color += ember_bottom_light(vertex_uv, bed, raw_travel, moving_focus) * water_caustic_gain;
+		water_color += ember_bottom_light(vertex_uv, bed, raw_travel, moving_focus) * region_value(region, LOOK_WATER_CAUSTIC_GAIN, water_caustic_gain);
 	}
 
 	// Use true shore depth for the beach and the original demo's screen
 	// intersection idea for exposed structures. Both paint the same surface.
-	float foam_noise = texture(wave_b, vertex_uv * 0.47 + vec2(0.028, -0.019) * wave_time).g;
-	float breaks = smoothstep(0.37, 0.70, foam_noise);
-	float bank_width = max(0.015, water_foam_width * mix(0.115, 0.21, coast) * mix(0.53, 1.27, breaks));
-	float shore = smoothstep(0.004, 0.016, wet_depth)
-		* (1.0 - smoothstep(bank_width * 0.63, bank_width, wet_depth));
-	shore *= mix(0.16, 0.80, breaks);
+	float foam_time = wave_time * foam_rate;
+	vec2 foam_uv = vertex_uv * 0.47 + vec2(0.028, -0.019) * foam_time;
+	// Break the repeated strip with the other upstream wave texture on a
+	// broad, differently oriented domain. The intersection still owns the edge.
+	float breakup = texture(wave_a, vec2(-vertex_uv.y, vertex_uv.x) * 0.121
+		- vec2(0.014, 0.022) * foam_time).g;
+	vec2 drift = -ember_current * 0.25;
+	float foam_noise = texture(wave_b, foam_uv + drift * phase_a).g;
+	if (dot(drift, drift) > 0.0004) {
+		foam_noise = mix(foam_noise, texture(wave_b, foam_uv + drift * phase_b).g, phase_blend);
+	}
+	float foam_break_start = mix(0.31, 0.53, clamp(motion_var.w * 0.5, 0.0, 1.0));
+	float breaks = smoothstep(foam_break_start, foam_break_start + 0.26,
+		mix(foam_noise, breakup, 0.44));
+	float bank_width = max(0.015, region_value(region, LOOK_WATER_FOAM_WIDTH, water_foam_width) * mix(0.14, 0.24, coast) * mix(0.49, 1.28, breaks));
+	float shore = smoothstep(0.003, 0.021, wet_depth)
+		* (1.0 - smoothstep(bank_width * max(0.0, 1.0 - 0.71 * motion_var.z), bank_width, wet_depth));
+	shore *= breaks * 0.66;
 	float object_edge = 0.0;
 	float depth_below = dot(raw_surface - raw_bottom, world_up_view);
 	if (screen_depth_raw > EPSILON && raw_travel < 1.35 && depth_below > 0.006) {
-		float object_band = water_foam_width * mix(0.085, 0.22, breaks);
-		object_edge = smoothstep(0.008, 0.025, depth_below)
-			* (1.0 - smoothstep(object_band * 0.56, max(object_band, 0.016), depth_below));
-		object_edge *= smoothstep(0.13, 0.36, wet_depth) * mix(0.25, 0.78, breaks);
+		float object_band = region_value(region, LOOK_WATER_FOAM_WIDTH, water_foam_width) * mix(0.055, 0.17, breaks);
+		object_edge = smoothstep(0.006, 0.026, depth_below)
+			* (1.0 - smoothstep(object_band * 0.35, max(object_band, 0.016), depth_below));
+		object_edge *= smoothstep(0.12, 0.45, wet_depth) * breaks * 0.60;
 	}
-	float moving_contacts = contact_foam(vertex_uv, foam_noise) * mix(0.47, 1.0, breaks);
-	float carried_foam = smoothstep(0.14, 0.63, ember_bubbles) * breaks * 0.56;
-	float foam = max(shore, max(carried_foam, max(object_edge, moving_contacts) * water_contact_foam));
+	float carried_foam = smoothstep(0.14, 0.63, ember_bubbles / max(motion_var.w, 0.01)) * breaks * 0.50;
+	float foam = max(shore, max(carried_foam, object_edge * region_value(region, LOOK_WATER_CONTACT_FOAM, water_contact_foam)));
 
-	ALBEDO.rgb = mix(water_color, border_color, clamp(foam * water_foam_strength, 0.0, 1.0));
+	if (ember_water_diagnostic == DIAGNOSTIC_CONSTANT) {
+		ALBEDO = vec3(0.65, 0.06, 0.84);
+	} else if (ember_water_diagnostic == DIAGNOSTIC_DEPTH_VISIBILITY) {
+		ALBEDO = vec3(transmission);
+	} else if (ember_water_diagnostic == DIAGNOSTIC_SCREEN_DEPTH) {
+		ALBEDO = vec3(clamp((raw_surface.z - raw_bottom.z) / 22.0, 0.0, 1.0));
+	} else {
+		ALBEDO = mix(water_color, region_color(region, LOOK_BORDER_COLOR, border_color), clamp(foam * region_value(region, LOOK_WATER_FOAM_STRENGTH, water_foam_strength), 0.0, 1.0));
+	}
 	METALLIC = metallic;
 	ROUGHNESS = roughness;
 	SPECULAR = 0.26 * shore_finish;
 	NORMAL = surface_normal;
 	// Keep the sky contribution in the shared reflection above.
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
-	glint_size = ember_drawn_sun_glints ? mix(0.0015, 0.013, coverage) : mix(0.045, 0.19, coverage);
-	glint_gain = mix(1.0, shore_finish, water_glint_shore_fade)
+	float glint_size = ember_drawn_sun_glints ? mix(0.0015, 0.013, coverage) : mix(0.045, 0.19, coverage);
+	float cutoff = (1.0 - glint_size) * (1.0 - glint_size);
+	float edge = glint_size * mix(0.07, 0.93, region_value(region, LOOK_WATER_GLINT_EDGE_SOFTNESS, water_glint_edge_softness));
+	glint_profile = vec2(cutoff, edge);
+	glint_gain = mix(1.0, shore_finish, region_value(region, LOOK_WATER_GLINT_SHORE_FADE, water_glint_shore_fade))
 		* (ember_drawn_sun_glints ? 1.0 : 0.16);
+	glint_gain *= water_sky_visibility;
+	if (water_cloud_active && region_value(region, LOOK_WATER_GLINT_STRENGTH, water_glint_strength) > 0.0
+		&& dot(sky_ray, cloud_sun_direction) > cutoff - edge) {
+		vec3 point = (vec3(vertex_uv.x, ember_water_y, vertex_uv.y) - cloud_origin) / cloud_unit;
+		glint_gain *= 1.0 - cloud_daylight * cloud_sun_occlusion(point);
+	}
 	if (ember_river_wave_probe == 6) glint_gain = 0.0;
 }
 
 void light() {
 	vec3 incoming = LIGHT_COLOR * ATTENUATION;
 	DIFFUSE_LIGHT += incoming * max(dot(NORMAL, LIGHT), 0.0) * (1.0 - METALLIC) / PI;
-	if (LIGHT_IS_DIRECTIONAL && water_glint_strength > 0.0 && glint_gain > 0.0) {
+	if (LIGHT_IS_DIRECTIONAL && regional_glint_strength > 0.0 && glint_gain > 0.0) {
 		// The same reflected ray serves objects, clouds and the directional light.
-		float cutoff = 1.0 - glint_size;
-		cutoff *= cutoff;
-		float edge = glint_size * mix(0.07, 0.93, water_glint_edge_softness);
+		float cutoff = glint_profile.x;
+		float edge = glint_profile.y;
 		float highlight = smoothstep(cutoff - edge, cutoff + edge, dot(reflected_view_ray, LIGHT));
-		DIFFUSE_LIGHT += incoming * water_glint_tint * cutoff * highlight * glint_gain * water_glint_strength;
+		DIFFUSE_LIGHT += incoming * regional_glint_tint * cutoff * highlight * glint_gain * regional_glint_strength;
 	}
 }

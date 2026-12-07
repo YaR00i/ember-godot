@@ -491,6 +491,40 @@ func exchange_items(costs: Dictionary, rewards: Dictionary, autosave := true, _h
 	return _commit_item_exchange(preview, _handover_flag, [], autosave)
 
 
+func ensure_fishing_starter(rod: String, bread: String, count: int) -> bool:
+	const FLAG := "fishing_starter_received"
+	if flags.get(FLAG, false): return int(inventory.get(rod, 0)) > 0
+	var rewards := {}
+	if int(inventory.get(rod, 0)) == 0: rewards[rod] = 1
+	var missing := count - int(inventory.get(bread, 0))
+	if missing > 0: rewards[bread] = missing
+	if rewards.is_empty():
+		set_flag(FLAG, true)
+		return true
+	return bool(exchange_items({}, rewards, true, FLAG).ok)
+
+
+func commit_fishing_catch(item: String, weight: float, length: float, bonus: String, fishing_flag: String) -> Dictionary:
+	if not is_finite(weight) or not is_finite(length) or weight <= 0.0 or length <= 0.0:
+		return {"ok": false, "reason": "invalid_fish"}
+	var rewards := {item: 1}
+	if not bonus.is_empty(): rewards[bonus] = 1
+	var preview := preview_exchange({}, rewards)
+	if not preview.ok and preview.reason == "stack_full" and not bonus.is_empty():
+		preview = preview_exchange({}, {item: 1})
+	if not preview.ok: return preview
+	var record_key := "fishing_record_" + item
+	var length_key := record_key + "_length_m"
+	var heaviest := float(flags.get(record_key, 0.0))
+	var longest := float(flags.get(length_key, 0.0))
+	var first := not flags.has(record_key)
+	var record := weight > heaviest or length > longest
+	if not fishing_flag.is_empty(): flags[fishing_flag] = true
+	flags[length_key] = maxf(length, longest)
+	_commit_item_exchange(preview, record_key, [], true, maxf(weight, heaviest))
+	return {"ok": true, "new": first, "record": record and not first}
+
+
 func install_socket_item(flag: String, item_id: String) -> bool:
 	if not flag.begins_with("mechanism_socket_") or flags.has(flag) or combat_party_locked:
 		return false

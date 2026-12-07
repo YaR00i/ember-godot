@@ -230,7 +230,20 @@ func _install_camera_test_label() -> void:
 		_update_camera_test_label()
 
 
+var _fishing_point := Vector3.INF
+var _fishing_weight := 0.0
+var _fishing_pose := Transform3D.IDENTITY
+var _fishing_needs_frame := false
+
+
+func set_fishing_view(point: Vector3) -> void:
+	if point.is_finite() and (not _fishing_point.is_finite() or point.distance_squared_to(_fishing_point) > 0.09):
+		_fishing_needs_frame = true
+	_fishing_point = point
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _fishing_point.is_finite(): return
 	if camera_test_keys and event is InputEventKey and event.pressed and not event.echo:
 		var focus_control := get_viewport().gui_get_focus_owner()
 		if focus_control is LineEdit:
@@ -478,7 +491,10 @@ func _can_use_camera_keys() -> bool:
 	var progress := target.progress_state as EmberExploreState
 	if progress != null and progress.combat_party_locked:
 		return false
-	for ui in [target.pause_ui, target.interaction_ui, target.inventory_ui, target.quest_journal_ui]:
+	var pause := target.pause_ui as EmberExplorePauseMenu
+	if is_instance_valid(pause) and pause.is_open():
+		return false
+	for ui in [target.interaction_ui, target.inventory_ui, target.quest_journal_ui]:
 		if is_instance_valid(ui) and ui.blocks_movement():
 			return false
 	return true
@@ -586,6 +602,14 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		lens = rad_to_deg(2.0 * atan(tan(deg_to_rad(lens) * 0.5) * zoom))
 	elif is_instance_valid(authored_camera) and _cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		_cam.size = _authored_size * zoom * (_preset_zoom if preset else 1.0)
+	_fishing_weight = move_toward(_fishing_weight, 1.0 if _fishing_point.is_finite() else 0.0, dt * 2.4)
+	if _fishing_weight > 0.0:
+		if _fishing_point.is_finite() and _fishing_needs_frame:
+			_fishing_pose = _frame_fishing(focus, desired)
+			_fishing_needs_frame = false
+		var blend := smoothstep(0.0, 1.0, _fishing_weight)
+		desired = desired.interpolate_with(_fishing_pose, blend)
+		lens = lerpf(lens, 53.0, blend)
 	# Presets and zones can replace the walk pose, so blend the pose we actually render.
 	_cam.global_transform = _blend_leader_change(desired, dt)
 	if is_instance_valid(authored_camera):
@@ -595,7 +619,71 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		_apply_lens(lens, minf(cam_near, near_limit) if level > 0.0 else cam_near)
 	if target is EmberPlayer:
 		var walking := view in [View.AUTO, View.ISO] and _pipe_weight < 0.001 and _interior_weight < 0.001
-		_occlusion.update(_cam, target, occlusion_map, dt, walking and _cam.is_current() and not target.is_defeated())
+		var may_fade: bool = (walking or _fishing_weight > 0.0) and _cam.is_current() and not target.is_defeated()
+		_occlusion.update(_cam, target, occlusion_map, dt, may_fade, _fishing_point)
+
+
+func _fishing_shoulder_pose(feet: Vector3, point: Vector3) -> Transform3D:
+	var direction := (point - feet).slide(Vector3.UP).normalized()
+	if direction.is_zero_approx(): return Transform3D.IDENTITY
+	var side := direction.cross(Vector3.UP)
+	var scale := _exploration_units_per_metre
+	var chest := feet + Vector3.UP * scale * 1.16
+	var float_focus := point + Vector3.UP * scale * 0.18
+	for height: float in [1.71, 1.90, 2.12, 2.38, 2.77]:
+		for offset: Vector2 in [
+				Vector2(1.43, 0.79), Vector2(1.18, 0.61), Vector2(1.43, 0.44),
+				Vector2(1.13, 0.31), Vector2(1.30, 0.23), Vector2(1.20, 0.16),
+				Vector2(0.96, 0.48), Vector2(1.66, 0.57)]:
+			var eye := feet + (side * offset.y - direction * offset.x + Vector3.UP * height) * scale
+			if _clear_camera_origin(chest, eye).distance_squared_to(eye) > 0.029 * scale * scale: continue
+			if not _fishing_sight_clear(eye, float_focus): continue
+			var look := eye.direction_to(chest) * 0.33 + eye.direction_to(float_focus) * 0.67
+			return Transform3D(Basis.looking_at(look), eye)
+	return Transform3D.IDENTITY
+
+
+func _fishing_sight_clear(eye: Vector3, focus: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(eye, focus, 1)
+	var excluded: Array[RID] = []
+	var space := get_world_3d().direct_space_state
+	var hit := space.intersect_ray(ray)
+	while not hit.is_empty():
+		var prop := hit.collider as Node3D
+		if not is_instance_valid(occlusion_map) or not is_instance_valid(prop) \
+				or not occlusion_map.is_ancestor_of(prop) or not prop.is_in_group(CameraOcclusion.GROUP):
+			return false
+		excluded.append(hit.rid)
+		ray.exclude = excluded
+		hit = space.intersect_ray(ray)
+	return true
+
+
+func _frame_fishing(feet: Vector3, walk: Transform3D) -> Transform3D:
+	var shoulder := _fishing_shoulder_pose(feet, _fishing_point)
+	if shoulder != Transform3D.IDENTITY: return shoulder
+	var cast := (_fishing_point - feet).slide(Vector3.UP)
+	if cast.is_zero_approx(): return walk
+	var direction := cast.normalized()
+	var side := direction.cross(Vector3.UP)
+	var scale := _exploration_units_per_metre
+	var span := cast.length()
+	var focus := feet.lerp(_fishing_point, 0.55) + (Vector3.UP * 0.69 + side * 0.16) * scale
+	var altitude := Vector3.UP * maxf(scale * 2.5, span * 0.46)
+	# Search from a low shoulder view upward so a bluff cannot push the
+	# camera onto the rod. Prefer a wider, slightly nearer shoulder on slopes.
+	for rise: float in [0.0, 0.78, 1.56, 2.4, 3.5, 4.8, 6.15]:
+		for offset: Vector2 in [Vector2(2.75, 1.78), Vector2(2.12, 2.65), Vector2(1.66, 3.58)]:
+			var rear := -direction * maxf(scale * offset.x, span * offset.x * 0.16)
+			var lateral := side * maxf(scale * offset.y, span * 0.29)
+			var candidate := feet + rear + lateral + altitude + Vector3.UP * scale * rise
+			var origin := _clear_camera_origin(focus, candidate)
+			if origin.distance_squared_to(candidate) < 0.30 * scale * scale:
+				return Transform3D(Basis.IDENTITY, origin).looking_at(focus)
+	var side_focus := feet.lerp(_fishing_point, 0.50) + Vector3.UP * scale * 0.95
+	var high_side := feet - direction * scale * 1.4 + side * maxf(scale * 4.2, span * 0.65) + Vector3.UP * scale * 4.2
+	var fallback := _clear_camera_origin(side_focus, high_side)
+	return Transform3D(Basis.IDENTITY, fallback).looking_at(side_focus)
 
 
 func _exit_tree() -> void:

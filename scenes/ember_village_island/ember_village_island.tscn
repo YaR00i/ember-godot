@@ -25,6 +25,7 @@
 [ext_resource type="Script" uid="uid://cprnedkk0xusm" path="res://scripts/ember_local_water_surface.gd" id="18_b8eba"]
 [ext_resource type="Texture2D" uid="uid://dpckrxbekkjg0" path="res://content/building_materials/paving_flagstones.svg" id="18_qabi4"]
 [ext_resource type="Script" uid="uid://7phogkdrlcs8" path="res://world_look/ember_connected_water.gd" id="19_6cus6"]
+[ext_resource type="PackedScene" path="res://prefabs/items/island_bait_shop.tscn" id="bait_shop"]
 [ext_resource type="Texture2D" uid="uid://bu3ahc6oqgl0p" path="res://content/building_materials/dressed_limestone.svg" id="21_rlmeq"]
 [ext_resource type="Shader" uid="uid://d3b2ass8byoq1" path="res://shaders/ember_tree_bark.gdshader" id="24_p8htq"]
 [ext_resource type="Texture2D" path="res://content/generated/textures/shared-e956d807f801e7c0172cef36ae3284865582207545d27b948f78b69552bf6897.res" id="25_oyp0k"]
@@ -51,14 +52,15 @@
 [ext_resource type="Script" uid="uid://x2v2wx4gp4at" path="res://scripts/ember_civilian_activity.gd" id="island_civilian"]
 [ext_resource type="Script" uid="uid://d377ykydfyne2" path="res://scripts/ember_quest_giver_interact.gd" id="island_civilian_talk"]
 [ext_resource type="PackedScene" path="res://prefabs/items/shore_keeper_visual.tscn" id="island_civilian_visual"]
-[ext_resource type="Terrain3DAssets" uid="uid://fxnefoa0xtq3" path="res://world_look/meadow/terrain_assets.tres" id="island_meadow_assets"]
+[ext_resource type="Terrain3DAssets" path="res://world_look/meadow/nature_terrain_assets.tres" id="island_meadow_assets"]
+[ext_resource type="PackedScene" path="res://prefabs/island/island_audio.tscn" id="island_audio"]
 [ext_resource type="Script" uid="uid://cavpc3obiibjn" path="res://world_look/meadow/bind_terrain_grass.gd" id="island_meadow_colors"]
 [ext_resource type="PackedScene" uid="uid://dnp7rknrxv2ic" path="res://prefabs/voxels/vox_painted_birch.tscn" id="island_scenery_birch"]
 [ext_resource type="PackedScene" uid="uid://bej1wpboqon1h" path="res://prefabs/voxels/vox_fan_ivy_rock.tscn" id="island_scenery_ivy_stone"]
 [ext_resource type="PackedScene" uid="uid://cac2nl8j6irud" path="res://prefabs/voxels/vox_painted_maple_autumn.tscn" id="island_scenery_maple"]
 [ext_resource type="PackedScene" uid="uid://dfi12k4wo8brh" path="res://prefabs/voxels/vox_painted_oak.tscn" id="island_scenery_oak"]
 [ext_resource type="PackedScene" uid="uid://b0ui1ocllqv42" path="res://prefabs/voxels/vox_painted_rock_group.tscn" id="island_scenery_rockgroup"]
-[ext_resource type="Shader" uid="uid://ds8olwamvqbb4" path="res://world_look/meadow/grass_zones.gdshader" id="meadow_zone_shader"]
+[ext_resource type="Shader" path="res://world_look/upstream/malido_grass/island_grass.gdshader" id="meadow_zone_shader"]
 
 [sub_resource type="Resource" id="Resource_qx8v1"]
 script = ExtResource("3_6i30m")
@@ -8859,23 +8861,6 @@ _surfaces = [{
 
 [sub_resource type="ConcavePolygonShape3D" id="ConcavePolygonShape3D_tu2wu"]
 data = PackedVector3Array(0, 0, 5, 0, 0, 0, 4, 0, 0, 4, -0.14999999, 0, 0, -0.14999999, 0, 0, -0.14999999, 5, 4, 0, 0, 4, 0, 3, 2.5, 0, 5, 2.5, -0.14999999, 5, 4, -0.14999999, 3, 4, -0.14999999, 0, 2.5, 0, 5, 0, 0, 5, 4, 0, 0, 4, -0.14999999, 0, 0, -0.14999999, 5, 2.5, -0.14999999, 5, 0, -0.14999999, 0, 4, -0.14999999, 0, 4, 0, 0, 0, -0.14999999, 0, 4, 0, 0, 0, 0, 0, 4, -0.14999999, 0, 4, -0.14999999, 3, 4, 0, 3, 4, -0.14999999, 0, 4, 0, 3, 4, 0, 0, 4, -0.14999999, 3, 2.5, -0.14999999, 5, 2.5, 0, 5, 4, -0.14999999, 3, 2.5, 0, 5, 4, 0, 3, 2.5, -0.14999999, 5, 0, -0.14999999, 5, 0, 0, 5, 2.5, -0.14999999, 5, 0, 0, 5, 2.5, 0, 5, 0, -0.14999999, 5, 0, -0.14999999, 0, 0, 0, 0, 0, -0.14999999, 5, 0, 0, 0, 0, 0, 5)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pfum1"]
-vertex_color_use_as_albedo = true
-vertex_color_is_srgb = true
-roughness = 0.85
-
-[sub_resource type="ArrayMesh" id="ArrayMesh_coi37"]
-_surfaces = [{
-"aabb": AABB(0, 0.001, 0, 3.9919968, 1e-05, 4.991997),
-"attribute_data": PackedByteArray("eX53/4DzfT8AAAAAeX53/4DzfT+A830/eX53/wAAAACA830/eX53/wAAAACA830/eX53/wAAAAAAAAAAeX53/4DzfT8AAAAAgYV//8D5/j8AAAAAgYV//8D5/j+A830/gYV//wAAgD+A830/gYV//wAAgD+A830/gYV//wAAgD8AAAAAgYV//8D5/j8AAAAAeX53/+B8P0AAAAAAeX53/+B8P0CA830/eX53/wAAAECA830/eX53/wAAAECA830/eX53/wAAAEAAAAAAeX53/+B8P0AAAAAAgYV//+B8f0AAAAAAgYV//+B8f0CA830/gYV//wAAQECA830/gYV//wAAQECA830/gYV//wAAQEAAAAAAgYV//+B8f0AAAAAAgYV//4DzfT8AAIA/gYV//4DzfT/A+f4/gYV//wAAAADA+f4/gYV//wAAAADA+f4/gYV//wAAAAAAAIA/gYV//4DzfT8AAIA/eX53/8D5/j8AAIA/eX53/8D5/j/A+f4/eX53/wAAgD/A+f4/eX53/wAAgD/A+f4/eX53/wAAgD8AAIA/eX53/8D5/j8AAIA/gYV//+B8P0AAAIA/gYV//+B8P0DA+f4/gYV//wAAAEDA+f4/gYV//wAAAEDA+f4/gYV//wAAAEAAAIA/gYV//+B8P0AAAIA/eX53/+B8f0AAAIA/eX53/+B8f0DA+f4/eX53/wAAQEDA+f4/eX53/wAAQEDA+f4/eX53/wAAQEAAAIA/eX53/+B8f0AAAIA/eX53/4DzfT8AAABAeX53/4DzfT/gfD9AeX53/wAAAADgfD9AeX53/wAAAADgfD9AeX53/wAAAAAAAABAeX53/4DzfT8AAABAgYV//8D5/j8AAABAgYV//8D5/j/gfD9AgYV//wAAgD/gfD9AgYV//wAAgD/gfD9AgYV//wAAgD8AAABAgYV//8D5/j8AAABAeX53/+B8P0AAAABAeX53/+B8P0DgfD9AeX53/wAAAEDgfD9AeX53/wAAAEDgfD9AeX53/wAAAEAAAABAeX53/+B8P0AAAABAgYV//+B8f0AAAABAgYV//+B8f0DgfD9AgYV//wAAQEDgfD9AgYV//wAAQEDgfD9AgYV//wAAQEAAAABAgYV//+B8f0AAAABAgYV//4DzfT8AAEBAgYV//4DzfT/gfH9AgYV//wAAAADgfH9AgYV//wAAAADgfH9AgYV//wAAAAAAAEBAgYV//4DzfT8AAEBAeX53/8D5/j8AAEBAeX53/8D5/j/gfH9AeX53/wAAgD/gfH9AeX53/wAAgD/gfH9AeX53/wAAgD8AAEBAeX53/8D5/j8AAEBAgYV//+B8P0AAAEBAgYV//+B8P0DgfH9AgYV//wAAAEDgfH9AgYV//wAAAEDgfH9AgYV//wAAAEAAAEBAgYV//+B8P0AAAEBAeX53/+B8f0AAAEBAeX53/+B8f0DArkBAeX53/2BiUEDgfH9AeX53/2BiUEDgfH9AeX53/wAAQEDgfH9AeX53/wAAQEAAAEBAeX53/wAAQEAAAEBAeX53/+B8f0AAAEBAeX53/2BiUEDgfH9AeX53/4DzfT8AAIBAeX53/4DzfT9wvp9AeX53/wAAAABwvp9AeX53/wAAAABwvp9AeX53/wAAAAAAAIBAeX53/4DzfT8AAIBAgYV//8D5/j8AAIBAgYV//8D5/j9wvp9AgYV//wAAgD9wvp9AgYV//wAAgD9wvp9AgYV//wAAgD8AAIBAgYV//8D5/j8AAIBAeX53/+B8P0AAAIBAeX53/+B8P0AQAotAeX53/2BiIEBwvp9AeX53/2BiIEBwvp9AeX53/wAAAEBwvp9AeX53/wAAAEAAAIBAeX53/wAAAEAAAIBAeX53/+B8P0AAAIBAeX53/2BiIEBwvp9AgYV//wAAUEAAAIBAgYV//wAAQECgqopAgYV//wAAQEAAAIBA"),
-"format": 34359738399,
-"material": SubResource("StandardMaterial3D_pfum1"),
-"primitive": 3,
-"uv_scale": Vector4(0, 0, 0, 0),
-"vertex_count": 123,
-"vertex_data": PackedByteArray("gPN9P28SgzoAAAAAgPN9P28SgzqA830/AAAAAG8SgzqA830/AAAAAG8SgzqA830/AAAAAG8SgzoAAAAAgPN9P28SgzoAAAAAwPn+P28SgzoAAAAAwPn+P28SgzqA830/AACAP28SgzqA830/AACAP28SgzqA830/AACAP28SgzoAAAAAwPn+P28SgzoAAAAA4Hw/QG8SgzoAAAAA4Hw/QG8SgzqA830/AAAAQG8SgzqA830/AAAAQG8SgzqA830/AAAAQG8SgzoAAAAA4Hw/QG8SgzoAAAAA4Hx/QG8SgzoAAAAA4Hx/QG8SgzqA830/AABAQG8SgzqA830/AABAQG8SgzqA830/AABAQG8SgzoAAAAA4Hx/QG8SgzoAAAAAgPN9P28SgzoAAIA/gPN9P28SgzrA+f4/AAAAAG8SgzrA+f4/AAAAAG8SgzrA+f4/AAAAAG8SgzoAAIA/gPN9P28SgzoAAIA/wPn+P28SgzoAAIA/wPn+P28SgzrA+f4/AACAP28SgzrA+f4/AACAP28SgzrA+f4/AACAP28SgzoAAIA/wPn+P28SgzoAAIA/4Hw/QG8SgzoAAIA/4Hw/QG8SgzrA+f4/AAAAQG8SgzrA+f4/AAAAQG8SgzrA+f4/AAAAQG8SgzoAAIA/4Hw/QG8SgzoAAIA/4Hx/QG8SgzoAAIA/4Hx/QG8SgzrA+f4/AABAQG8SgzrA+f4/AABAQG8SgzrA+f4/AABAQG8SgzoAAIA/4Hx/QG8SgzoAAIA/gPN9P28SgzoAAABAgPN9P28SgzrgfD9AAAAAAG8SgzrgfD9AAAAAAG8SgzrgfD9AAAAAAG8SgzoAAABAgPN9P28SgzoAAABAwPn+P28SgzoAAABAwPn+P28SgzrgfD9AAACAP28SgzrgfD9AAACAP28SgzrgfD9AAACAP28SgzoAAABAwPn+P28SgzoAAABA4Hw/QG8SgzoAAABA4Hw/QG8SgzrgfD9AAAAAQG8SgzrgfD9AAAAAQG8SgzrgfD9AAAAAQG8SgzoAAABA4Hw/QG8SgzoAAABA4Hx/QG8SgzoAAABA4Hx/QG8SgzrgfD9AAABAQG8SgzrgfD9AAABAQG8SgzrgfD9AAABAQG8SgzoAAABA4Hx/QG8SgzoAAABAgPN9P28SgzoAAEBAgPN9P28SgzrgfH9AAAAAAG8SgzrgfH9AAAAAAG8SgzrgfH9AAAAAAG8SgzoAAEBAgPN9P28SgzoAAEBAwPn+P28SgzoAAEBAwPn+P28SgzrgfH9AAACAP28SgzrgfH9AAACAP28SgzrgfH9AAACAP28SgzoAAEBAwPn+P28SgzoAAEBA4Hw/QG8SgzoAAEBA4Hw/QG8SgzrgfH9AAAAAQG8SgzrgfH9AAAAAQG8SgzrgfH9AAAAAQG8SgzoAAEBA4Hw/QG8SgzoAAEBA4Hx/QG8SgzoAAEBA4Hx/QG8SgzrArkBAYGJQQG8SgzrgfH9AYGJQQG8SgzrgfH9AAABAQG8SgzrgfH9AAABAQG8SgzoAAEBAAABAQG8SgzoAAEBA4Hx/QG8SgzoAAEBAYGJQQG8SgzrgfH9AgPN9P28SgzoAAIBAgPN9P28Sgzpwvp9AAAAAAG8Sgzpwvp9AAAAAAG8Sgzpwvp9AAAAAAG8SgzoAAIBAgPN9P28SgzoAAIBAwPn+P28SgzoAAIBAwPn+P28Sgzpwvp9AAACAP28Sgzpwvp9AAACAP28Sgzpwvp9AAACAP28SgzoAAIBAwPn+P28SgzoAAIBA4Hw/QG8SgzoAAIBA4Hw/QG8SgzoQAotAYGIgQG8Sgzpwvp9AYGIgQG8Sgzpwvp9AAAAAQG8Sgzpwvp9AAAAAQG8SgzoAAIBAAAAAQG8SgzoAAIBA4Hw/QG8SgzoAAIBAYGIgQG8Sgzpwvp9AAABQQG8SgzoAAIBAAABAQG8SgzqgqopAAABAQG8SgzoAAIBA/3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+/")
-}]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_um841"]
 albedo_color = Color(0.91764706, 0.8745098, 0.77254903, 1)
@@ -22337,6 +22322,11 @@ process_physics_priority = -100
 script = ExtResource("2_ckyqa")
 authored_terrain3d = NodePath("Terrain3D")
 fog_strength = 0.16
+volumetric_fog_density_m = 0.0035
+volumetric_fog_range_m = 95.0
+volumetric_anisotropy = 0.48
+sky_sunbeam_strength = 0.85
+canopy_light_sources = Array[NodePath]([NodePath("Props/Island_Oak_01/Mesh"), NodePath("Props/Island_Oak_07/Mesh"), NodePath("Props/Island_Oak_08/Mesh")])
 fog_light_color = Color(0.62807775, 0.7242243, 0.8196586, 1)
 sky_cloud_highlight = Color(1, 0.9885445, 0.9690509, 1)
 sky_cloud_shade = Color(0.72202736, 0.785777, 0.8488706, 1)
@@ -29736,7 +29726,7 @@ polygon = PackedVector2Array(4.92, 1.08, 4.92, 3.97333, 3.46, 5.92, 1.08, 5.92, 
 [node name="Комнаты" type="Node3D" parent="Map/Props/ДомПоКонтуру" unique_id=579996638]
 metadata/_ember_room_plan = [{
 "ceiling": 0,
-"floor": 1,
+"floor": 0,
 "height_m": 3.0,
 "items": [],
 "level": 0,
@@ -29746,7 +29736,7 @@ metadata/_ember_room_plan = [{
 [node name="Комната1" type="Node3D" parent="Map/Props/ДомПоКонтуру/Комнаты" unique_id=392278754]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1)
 
-[node name="Пол" type="StaticBody3D" parent="Map/Props/ДомПоКонтуру/Комнаты/Комната1" unique_id=128189522]
+[node name="Пол" type="StaticBody3D" parent="Map/Props/ДомПоКонтуру/Комнаты/Комната1" unique_id=128189522 groups=["island_wood_surface"]]
 
 [node name="Surface" type="MeshInstance3D" parent="Map/Props/ДомПоКонтуру/Комнаты/Комната1/Пол" unique_id=998788171]
 mesh = SubResource("ArrayMesh_8jmt1")
@@ -29755,7 +29745,7 @@ mesh = SubResource("ArrayMesh_8jmt1")
 shape = SubResource("ConcavePolygonShape3D_tu2wu")
 
 [node name="ПокрытиеПола" type="MeshInstance3D" parent="Map/Props/ДомПоКонтуру/Комнаты/Комната1" unique_id=1549064903]
-mesh = SubResource("ArrayMesh_coi37")
+mesh = SubResource("ArrayMesh_ib7cg")
 
 [node name="Потолок" type="MeshInstance3D" parent="Map/Props/ДомПоКонтуру/Комнаты/Комната1" unique_id=891822555]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.012, 0)
@@ -30860,7 +30850,7 @@ shape = SubResource("ConcavePolygonShape3D_71610")
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Map/Props/Улицасповоротом3/Улицасповоротом_col" unique_id=909971930]
 shape = SubResource("ConcavePolygonShape3D_a057u")
 
-[node name="Причал" type="StaticBody3D" parent="Map/Props" unique_id=1836949077]
+[node name="Причал" type="StaticBody3D" parent="Map/Props" unique_id=1836949077 groups=["island_wood_surface"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 205, 3.325, 115)
 metadata/_ember_bridge_style = "wood"
 metadata/_ember_bridge_deck = "wood"
@@ -30878,6 +30868,9 @@ metadata/_ember_construction_bridge_links = [{
 "level": "8055256418239451820",
 "quay_gate": "4724606776932393780"
 }, {}]
+
+[node name="BaitShop" parent="Map/Props/Причал" instance=ExtResource("bait_shop")]
+position = Vector3(2.2, 0.12, -0.83)
 
 [node name="DeckShape" type="CollisionShape3D" parent="Map/Props/Причал" unique_id=1644682479]
 shape = SubResource("ConcavePolygonShape3D_flrjx")
@@ -37298,6 +37291,8 @@ free_editor_textures = false
 top_level = true
 script = ExtResource("island_meadow_colors")
 grass_color_shader = ExtResource("meadow_zone_shader")
+nature_meadow_enabled = true
+legacy_meadow_assets_path = "res://world_look/meadow/terrain_assets.tres"
 metadata/_edit_lock_ = true
 
 [node name="Regions" type="Node3D" parent="Map" unique_id=972202072]
@@ -37312,6 +37307,7 @@ kind = "player_start"
 [node name="Lighting" parent="." unique_id=1034927612 instance=ExtResource("17_2apxj")]
 
 [node name="Sun" parent="Lighting" index="1" unique_id=793728858]
+light_volumetric_fog_energy = 2.0
 shadow_bias = 0.04
 shadow_normal_bias = 0.7
 shadow_contact_shadows_allow = false
@@ -37333,8 +37329,38 @@ offset_top = 14.0
 text = "Мира · HP 18/18
 WASD ход · Shift шаг · Ctrl ускорение · Tab герой · F действие · I сумка · Q задания · T строй отряда · Esc меню · RMB камера"
 
+[node name="IslandAudio" parent="." instance=ExtResource("island_audio")]
+
 [node name="ConnectedWater" type="Node" parent="." unique_id=281150868 node_paths=PackedStringArray("map")]
 script = ExtResource("19_6cus6")
+nature_water_enabled = true
+nature_water_values = {
+"border_color": Color(0.82, 0.93, 0.94, 1),
+"color_deep": Color(0.39988273, 0.5595509, 0.5677918, 1),
+"color_shallow": Color(0.61177623, 0.61177623, 0.61177623, 1),
+"ember_glint_coverage": 0.3,
+"ember_glint_crest_bias": 1.0,
+"max_visible_depth": 20.0,
+"refraction_intensity": 0.16,
+"ssr_mix_strength": 0.46,
+"transparency": 0.51,
+"water_caustic_gain": 1.0,
+"water_cloud_reflection": 1.0,
+"water_color_softness": 0.0,
+"water_color_start_m": 0.0,
+"water_density": 1.0,
+"water_foam_strength": 1.0,
+"water_fresnel": 0.7,
+"water_glint_edge_softness": 0.5,
+"water_glint_shore_fade": 0.15,
+"water_glint_strength": 1.0,
+"water_glint_tint": Color(1, 1, 1, 1),
+"water_reflection_softness": 0.0,
+"water_scatter_color": Color(0.28, 0.78, 0.62, 1),
+"water_scatter_range_m": 2.4,
+"water_scatter_strength": 0.4,
+"water_sky_reflection": 0.32
+}
 map = NodePath("../Map")
 water_mode = 2
 river_detail_range = Vector2(20, 48)

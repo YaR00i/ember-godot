@@ -40,6 +40,7 @@ Handoff → «Слои и зависимости», directions/world-map.md → 
 
 ### Облик и звук
 
+- [Звуковая проба на острове](EMBER_ISLAND_AUDIO.md) — маршрут, шаги, окружение и акустика дома.
 - Деревья: EMBER_TERRAIN_AUTHORING.md → «Пять пород в основном редакторе».
 
 - Вода, река, пена, отражение, свет:
@@ -65,6 +66,8 @@ Handoff → «Слои и зависимости», directions/world-map.md → 
   quest/dialogue/shop/action-chain или preview-раздел; не весь документ.
 
 ### Исследование мира
+
+- [Рыбалка на острове](EMBER_FISHING.md) → управление, баланс, предметы и проверки.
 
 - EMBER_TECHNICAL_HANDOFF.md → «Exploration, interactions и content»,
   «Party, save и переход в бой», при необходимости «Exploration и партия».

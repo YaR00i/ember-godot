@@ -7,13 +7,15 @@ const Watercourse := preload("res://addons/ember_import/ember_native_watercourse
 const LookControls := preload("res://tools/ember_nature_look_controls.gd")
 const CanopyLight := preload("res://tools/ember_nature_canopy.gd")
 const WaterFloat := preload("res://tools/ember_nature_float.gd")
+const UpstreamLook := preload("res://world_look/ember_upstream_water_look.gd")
+const SurfaceDiagnostics := preload("res://tools/ember_nature_water_diagnostics.gd")
 const FLOAT_LOG := "res://prefabs/voxels/vox_fan_log.tscn"
 const FLOAT_BARREL := "res://prefabs/voxels/vox_vil_barrel.tscn"
 const SSR := preload("res://world_look/upstream/godot_ssr_water/material.tres")
 const MALIDO := preload("res://world_look/upstream/malido_grass/material.tres")
 const ISLAND_SSR := preload("res://world_look/upstream/godot_ssr_water/island_water.gdshader")
 const ISLAND_MALIDO := preload("res://world_look/upstream/malido_grass/island_grass.gdshader")
-const STOCK_ISLAND_GRASS := preload("res://world_look/meadow/island_grass.gdshader")
+const MalidoMeadow := preload("res://world_look/meadow/ember_malido_meadow.gd")
 const RIVER_BEND := Vector2(144.0, 141.2)
 const SUN_VIEWS := {
 	"lake": [Vector2(79.0, 71.0), 9.0, "Озеро"],
@@ -80,12 +82,21 @@ func _run() -> void:
 		quit(3)
 		return
 	var look := str(_options.get("look", "final"))
+	if _options.has("act-rim-probe"):
+		RenderingServer.global_shader_parameter_set(&"ember_act_rim_probe", clampf(float(_options["act-rim-probe"]), 0.0, 1.0))
+
+	var diagnose_surface := _options.has("ablate") or _options.has("diagnose-coast")
 	_startup_phase("before_island_load")
 	var scene := load(ISLAND) as PackedScene
 	_startup_phase("island_resource_loaded")
 	_island = scene.instantiate()
 	_terrain = _island.get_node("Map/Terrain3D") as Terrain3D
-	if look == "final":
+	if not _options.has("runtime-nature"):
+		var preview_water := _island.get_node("ConnectedWater")
+		preview_water.nature_water_enabled = false
+		preview_water.nature_water_values = {}
+		_terrain.set("nature_meadow_enabled", false)
+	if look == "final" and not _options.has("runtime-nature"):
 		# Terrain3D only ever instantiates the chosen meshes in this trial.
 		_install_integrated_grass()
 	_startup_phase("island_instantiated")
@@ -109,12 +120,14 @@ func _run() -> void:
 	_startup_phase("water_ready")
 	var player := _island.get("_player") as Node3D
 	var followers: Node = _island.get("_party_followers")
-	while Time.get_ticks_msec() < deadline and (player.find_children("*", "Skeleton3D", true, false).is_empty()
+	var expect_rigs := not diagnose_surface or (ResourceLoader.exists(EmberPlayer.HoshiVisual.KAI_AVATAR_PATH)
+		and ResourceLoader.exists(EmberPlayer.HoshiVisual.MIRA_AVATAR_PATH))
+	while expect_rigs and Time.get_ticks_msec() < deadline and (player.find_children("*", "Skeleton3D", true, false).is_empty()
 		or followers.find_children("*", "Skeleton3D", true, false).is_empty()):
 		await process_frame
 	var player_skeletons := player.find_children("*", "Skeleton3D", true, false).size()
 	var follower_skeletons := followers.find_children("*", "Skeleton3D", true, false).size()
-	if player_skeletons == 0 or follower_skeletons == 0:
+	if expect_rigs and (player_skeletons == 0 or follower_skeletons == 0):
 		printerr("UPSTREAM_FAIL the full party models could not load")
 		quit(3)
 		return
@@ -128,7 +141,7 @@ func _run() -> void:
 	if look == "original":
 		_install_original_lake()
 		_install_original_meadow()
-	elif look in ["water-data", "water-caustics", "final"]:
+	elif look in ["water-data", "water-caustics", "final"] and not _options.has("runtime-nature"):
 		_install_integrated_water(look != "water-data")
 	for asset_id in _grass_asset_ids:
 		var asset := _terrain.assets.get_mesh_asset(asset_id)
@@ -139,6 +152,14 @@ func _run() -> void:
 		" player=", _island.get("_player"))
 	_startup_phase("preview_ready")
 	if _options.has("out"):
+		if diagnose_surface:
+			var passed := true
+			if _options.has("ablate"):
+				passed = await _run_visual_ablations()
+			if passed and _options.has("diagnose-coast"):
+				passed = await _record_coast_diagnostics()
+			quit(0 if passed else 5)
+			return
 		if _options.has("coast-color-review"):
 			var passed := await _record_coast_color_review()
 			quit(0 if passed else 5)
@@ -188,12 +209,8 @@ func _run() -> void:
 		await _record(look)
 		if _options.has("motion"):
 			await _record_motion()
-		if _options.has("ablate"):
-			await _run_visual_ablations()
 		if _options.has("compare-reflections"):
 			await _compare_bridge_reflections()
-		if _options.has("diagnose-coast"):
-			await _record_coast_diagnostics()
 		quit()
 	elif _options.has("view") and VIEWS.has(_options["view"]):
 		_set_view(_options["view"])
@@ -266,51 +283,8 @@ func _update_probe_player() -> void:
 
 
 func _install_integrated_water(with_caustics: bool) -> void:
-	var material := SSR.duplicate() as ShaderMaterial
-	material.shader = ISLAND_SSR
-	# The demo draws at -128. On the island that can place the surface before
-	# the seabed at the boundary between the runoff and the sea extension.
-	material.render_priority = int(_options.get("water-priority", 1)) if _options.has("out") else 1
-	for parameter in ["surface_normals_a", "surface_normals_b"]:
-		var normal_map := material.get_shader_parameter(parameter) as NoiseTexture2D
-		var filtered := normal_map.duplicate() as NoiseTexture2D
-		filtered.generate_mipmaps = true
-		material.set_shader_parameter(parameter, filtered)
-	material.set_shader_parameter("color_shallow", Color(0.032, 0.31, 0.39))
-	material.set_shader_parameter("color_deep", Color(0.12, 0.37, 0.49))
-	material.set_shader_parameter("transparency", 0.51)
-	material.set_shader_parameter("roughness", 0.37)
-	_set_native_sun_mode(material, _options.has("sun-glints"))
-	material.set_shader_parameter("ember_lake_refraction", _options.has("lake-style"))
-	var lake := _water.get_node_or_null(_water.get("runoff_source")) as MeshInstance3D
-	if lake != null and lake.mesh != null:
-		var footprint := lake.global_transform * lake.mesh.get_aabb()
-		material.set_shader_parameter("ember_lake_bounds",
-			Vector4(footprint.position.x, footprint.position.z, footprint.end.x, footprint.end.z))
-		material.set_shader_parameter("ember_lake_level", _runoff.source_level)
-	material.set_shader_parameter("ssr_resolution", 0.6)
-	material.set_shader_parameter("ssr_max_travel", 17.0)
-	material.set_shader_parameter("ssr_max_diff", 0.50)
-	material.set_shader_parameter("ssr_mix_strength", 0.46)
-	material.set_shader_parameter("ssr_screen_border_fadeout", 0.28)
-	material.set_shader_parameter("refraction_intensity", 0.16)
-	material.set_shader_parameter("surface_texture_roughness", 0.12)
-	material.set_shader_parameter("border_color", Color(0.82, 0.93, 0.94))
-	if _options.has("lake-style") or _options.has("river-unified-flow") or _options.has("flow-caustics") \
-			or _options.has("river-demo-optics") or _options.has("river-wave-filter") or _options.has("river-stable-flow") \
-			or _options.has("optics-review") or _options.has("river-wave-review") or _options.has("river-zigzag-review"):
-		var river_mask := _river_optics_mask()
-		if river_mask != null:
-			material.set_shader_parameter("ember_river_optics_mask", river_mask)
-			material.set_shader_parameter("ember_river_demo_optics", _options.has("river-demo-optics"))
-			material.set_shader_parameter("ember_river_wave_filter", _options.has("river-wave-filter"))
-			material.set_shader_parameter("ember_river_stable_flow", _options.has("river-stable-flow"))
-			material.set_shader_parameter("ember_river_continuous_flow", _options.has("river-unified-flow"))
-			material.set_shader_parameter("ember_caustic_flow", _options.has("flow-caustics"))
+	var material := UpstreamLook.install(_water, _options, with_caustics)
 	var map: EmberMapLoader = _water.map
-	material.set_shader_parameter("water_light_unit", maxf(map.imported_tile_size, 0.01))
-	map.bind_water_sky(material)
-	_runoff.use_upstream_surface(material, with_caustics)
 	if _options.has("water-review-controls"):
 		map.volumetric_fog_density_m = 0.0035
 		map.volumetric_fog_range_m = 95.0
@@ -318,120 +292,21 @@ func _install_integrated_water(with_caustics: bool) -> void:
 		map.sky_sunbeam_strength = 0.85
 		map.world_sun_node().light_volumetric_fog_energy = 2.0
 		map.apply_authored_atmosphere()
-		_canopy_light = CanopyLight.new()
-		_island.add_child(_canopy_light)
-		_canopy_light.setup(map)
+		if map.canopy_light_sources.is_empty():
+			_canopy_light = CanopyLight.new()
+			_island.add_child(_canopy_light)
+			_canopy_light.setup(map, CanopyLight.REVIEW_SOURCES)
 	for piece: MeshInstance3D in _runoff.get("_parts"):
 		assert(piece.material_override == material)
 	print("UPSTREAM_WATER visual parts=", _runoff.get("_parts").size(),
 		" caustics=", with_caustics, " source height=", _runoff.source_level,
 		" sea height=", _runoff.sea_level)
 
-
-func _river_optics_mask() -> ImageTexture:
-	# All inland watercourses share one field. The old river-only footprint
-	# remains available for the reference material and its optics.
-	var courses: Array[Dictionary] = []
-	var canal: Array[PackedVector2Array] = []
-	var props := _island.get_node("Map/Props")
-	var step: float = _runoff.cell
-	var last_bake := Time.get_ticks_msec()
-	for path: Path3D in props.find_children("*", "Path3D", true, false):
-		var polygon: PackedVector2Array = path.get_meta(Watercourse.FOOTPRINT, PackedVector2Array())
-		var is_canal := path.has_meta(Watercourse.LEGACY)
-		if polygon.size() < 3 or path.curve == null: continue
-		if not is_canal and str(path.get_meta(Watercourse.TAG, "")).is_empty(): continue
-		if is_canal:
-			canal.append_array(Geometry2D.offset_polygon(polygon, step * 2.0))
-		var axis := _river_flow_axis(path)
-		if axis.get_baked_length() > step:
-			courses.append({"axis": axis, "outline": polygon, "canal": is_canal})
-	if courses.is_empty():
-		printerr("NATURE_OPTICS authored watercourses unavailable")
-		return null
-	var size: Vector2i = _runoff.dimensions
-	var grid: Rect2 = _runoff.bounds
-	# R is the legacy river mask. G and BA hold the weighted station and
-	# direction of the same flow, with the vector length fading at joins.
-	var mask := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBAH)
-	mask.fill(Color(0.0, 0.0, 0.0, 0.0))
-	for course in courses:
-		var polygon: PackedVector2Array = course.outline
-		var axis: Curve2D = course.axis
-		var is_canal: bool = course.canal
-		var end := axis.get_baked_length()
-		var padded := Geometry2D.offset_polygon(polygon, step * 3.0)
-		var rect := Rect2(polygon[0], Vector2.ZERO)
-		for point in polygon: rect = rect.expand(point)
-		rect = rect.grow(step * 3.0)
-		var first := Vector2i(((rect.position - grid.position) / step).floor()).max(Vector2i.ZERO)
-		var last := Vector2i(((rect.end - grid.position) / step).ceil()).min(size - Vector2i.ONE)
-		for y in range(first.y, last.y + 1):
-			for x in range(first.x, last.x + 1):
-				var point := grid.position + Vector2(x, y) * step
-				var inside := Geometry2D.is_point_in_polygon(point, polygon)
-				if not inside and not _river_contains_any(point, padded): continue
-				if not is_canal and _river_contains_any(point, canal): continue
-				var previous := mask.get_pixel(x, y)
-				var station := axis.get_closest_offset(point)
-				var weight := smoothstep(0.0, step * 4.0, minf(station, end - station))
-				var sample := previous
-				if weight > Vector2(previous.b, previous.a).length():
-					var heading := axis.sample_baked(maxf(0.0, station - 1.0)).direction_to(
-						axis.sample_baked(minf(end, station + 1.0)))
-					sample = Color(previous.r, station * weight, heading.x * weight, heading.y * weight)
-				if inside and not is_canal: sample.r = 1.0
-				mask.set_pixel(x, y, sample)
-	print("NATURE_OPTICS courses=", courses.size(), " canal_outlines=", canal.size(),
-		" field_mib=", float(mask.get_data_size()) / 1048576.0, " bake_ms=", Time.get_ticks_msec() - last_bake)
-	return ImageTexture.create_from_image(mask)
-
-
-func _river_contains_any(point: Vector2, polygons: Array[PackedVector2Array]) -> bool:
-	for polygon in polygons:
-		if Geometry2D.is_point_in_polygon(point, polygon):
-			return true
-	return false
-
-
-func _river_flow_axis(path: Path3D) -> Curve2D:
-	var axis := Curve2D.new()
-	axis.bake_interval = 0.25
-	for local in path.curve.get_baked_points():
-		var world := path.to_global(local)
-		var flat := Vector2(world.x, world.z)
-		if axis.point_count > 0 and flat.distance_squared_to(axis.get_point_position(axis.point_count - 1)) < 0.000001:
-			continue
-		axis.add_point(flat)
-	return axis
-
-
 func _install_integrated_grass() -> void:
-	var meadow_shader := _terrain.get("grass_color_shader") as Shader
-	var blades := _island_meadow_mesh()
-	_terrain.set("grass_color_shader", ISLAND_MALIDO)
-	for asset: Terrain3DMeshAsset in _terrain.assets.get_mesh_list():
-		var palette := asset.material_override as ShaderMaterial
-		if palette == null or palette.shader not in [meadow_shader, STOCK_ISLAND_GRASS]: continue
-		var meadow_color: Color = palette.get_shader_parameter("grass_tint")
-		var height: float = palette.get_shader_parameter("tuft_height")
-		var spread: Vector2 = palette.get_shader_parameter("tuft_spread")
-		var material := MALIDO.duplicate() as ShaderMaterial
-		material.shader = ISLAND_MALIDO
-		material.set_shader_parameter("top_color", meadow_color.lerp(Color(0.64, 0.73, 0.34), 0.25))
-		material.set_shader_parameter("bottom_color", meadow_color.darkened(0.23))
-		material.set_shader_parameter("blade_height_scale", height / 0.31)
-		material.set_shader_parameter("blade_width_scale", clampf(spread.length() * 0.59, 0.78, 1.38))
-		asset.scene_file = blades
-		asset.material_override = material
-		asset.cast_shadows = RenderingServer.SHADOW_CASTING_SETTING_OFF
-		# Terrain3D culls a whole cell. Distant reduction happens per authored
-		# placement in Malido, finishing before any cell reaches its cull range.
-		asset.last_lod = 0
-		asset.lod0_range = 138.0
-		asset.fade_margin = 0.0
-		_grass_materials.append(material)
-		_grass_asset_ids.append(asset.id)
+	var meadow := MalidoMeadow.install(_terrain)
+	for id: int in meadow:
+		_grass_materials.append(meadow[id])
+		_grass_asset_ids.append(id)
 	process_frame.connect(_update_integrated_player)
 
 
@@ -440,38 +315,6 @@ func _update_integrated_player() -> void:
 	if is_instance_valid(player):
 		for material in _grass_materials:
 			material.set_shader_parameter("player_position", player.global_position)
-
-func _island_meadow_mesh() -> PackedScene:
-	# Five separate tapered blades share a small footprint. The two faces
-	# meet at the widest point and the point root cannot show a square edge.
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for blade in 5:
-		var azimuth: float = [0.20, 1.57, 2.83, 4.12, 5.37][blade]
-		var heading := Vector3.RIGHT.rotated(Vector3.UP, azimuth)
-		var width_axis := Vector3.UP.cross(heading)
-		var root: Vector3 = heading * [0.018, 0.049, 0.040, 0.032, 0.055][blade] + Vector3.DOWN * 0.038
-		var height: float = [0.42, 0.35, 0.39, 0.31, 0.34][blade]
-		var half_width: float = [0.042, 0.034, 0.041, 0.034, 0.038][blade]
-		var center := root + Vector3.UP * (height * 0.45) + heading * height * 0.18
-		var tip := root + Vector3.UP * height + heading * height * 0.63
-		var left := center - width_axis * half_width
-		var right := center + width_axis * half_width
-		var vertices := [root, left, right, left, tip, right]
-		var uvs := [Vector2(0.5, 1), Vector2(0, 0.55), Vector2(1, 0.55),
-			Vector2(0, 0.55), Vector2(0.5, 0), Vector2(1, 0.55)]
-		for index in vertices.size():
-			surface.set_normal(Vector3.UP)
-			surface.set_uv(uvs[index])
-			surface.add_vertex(vertices[index])
-	var instance := MeshInstance3D.new()
-	instance.name = "LOD0"
-	instance.mesh = surface.commit()
-	var packed := PackedScene.new()
-	packed.pack(instance)
-	instance.free()
-	return packed
-
 
 func _set_view(view: String, pan := 0.0) -> void:
 	if view.begins_with("game-"):
@@ -584,6 +427,12 @@ func _install_water_review_controls() -> void:
 	actions.add_theme_constant_override("separation", 6)
 	content.add_child(actions)
 	actions.add_child(look_button)
+	look_button.visible = not _options.has("runtime-nature")
+	var rim_button := CheckButton.new()
+	rim_button.text = "Кромка ACT"
+	rim_button.toggled.connect(func(enabled: bool):
+		RenderingServer.global_shader_parameter_set(&"ember_act_rim_probe", 0.72 if enabled else 0.0))
+	actions.add_child(rim_button)
 	var canopy_button := Button.new()
 	canopy_button.name = "CanopyView"
 	canopy_button.text = "Под дубом"
@@ -600,14 +449,15 @@ func _install_water_review_controls() -> void:
 	_push_float_button.disabled = true
 	_push_float_button.pressed.connect(_push_floating_props)
 	actions.add_child(_push_float_button)
-	_look_controls = LookControls.new()
-	layer.add_child(_look_controls)
-	_look_controls.water_applied.connect(func() -> void:
-		for key: String in ["ember_glint_coverage", "ember_glint_crest_bias"]:
-			var slider := _sun_controls.get_node(key) as HSlider
-			slider.value = material.get_shader_parameter(key))
-	_look_controls.setup(_water.map, material)
-	look_button.toggled.connect(func(open: bool) -> void: _look_controls.visible = open)
+	if not _options.has("runtime-nature"):
+		_look_controls = LookControls.new()
+		layer.add_child(_look_controls)
+		_look_controls.water_applied.connect(func() -> void:
+			for key: String in ["ember_glint_coverage", "ember_glint_crest_bias"]:
+				var slider := _sun_controls.get_node(key) as HSlider
+				slider.value = material.get_shader_parameter(key))
+		_look_controls.setup(_water.map, material)
+		look_button.toggled.connect(func(open: bool) -> void: _look_controls.visible = open)
 	_update_water_review_labels(material)
 
 
@@ -620,7 +470,8 @@ func _add_glint_slider(material: ShaderMaterial, parameter: StringName, caption:
 	slider.min_value = 0.0
 	slider.max_value = 1.0
 	slider.step = 0.01
-	slider.value = default_value
+	var initial: Variant = material.get_shader_parameter(parameter)
+	slider.value = default_value if initial == null else float(initial)
 	slider.focus_mode = Control.FOCUS_NONE
 	slider.tooltip_text = description
 	slider.custom_minimum_size.x = 102
@@ -668,8 +519,8 @@ func _toggle_floating_props() -> void:
 	if not first.is_finite() or not second.is_finite():
 		_float_button.text = "Уровень воды пока низкий · повторить"
 		return
-	_spawn_float("Бревно", load(FLOAT_LOG), first, 1.36, 5.0)
-	_spawn_float("Бочка", load(FLOAT_BARREL), second, 0.95, 7.0)
+	_spawn_float("Бревно", load(FLOAT_LOG), first, 1.36, false)
+	_spawn_float("Бочка", load(FLOAT_BARREL), second, 0.95, true)
 	_float_button.text = "Убрать поплавки"
 	_push_float_button.disabled = false
 	var center := (first + second) * 0.5
@@ -703,10 +554,10 @@ func _float_spawn_point(center: Vector2, excluded := Vector3.INF) -> Vector3:
 
 
 func _spawn_float(label: String, mesh_scene: PackedScene, position: Vector3,
-		size_scale: float, body_mass: float) -> void:
+		size_scale: float, upright: bool) -> void:
 	var body := WaterFloat.new()
 	body.name = label
-	body.setup(_runoff, mesh_scene, size_scale, body_mass)
+	body.setup(_runoff, mesh_scene, size_scale, upright)
 	body.position = position
 	_island.add_child(body)
 	_floating_props.append(body)
@@ -828,10 +679,12 @@ func _stage_party(view: String) -> void:
 		_place_party(point)
 	if view.begins_with("game-"):
 		var player := _island.get("_player") as EmberPlayer
-		var state := player.camera_rig.exploration_view_snapshot()
-		state.view = EmberFollowCamera.View.REAR
-		state.rearYaw = 0.56
-		player.camera_rig.restore_exploration_view(state)
+		var rig := player.camera_rig
+		if rig.has_method(&"exploration_view_snapshot") and rig.has_method(&"restore_exploration_view"):
+			var state: Dictionary = rig.call(&"exploration_view_snapshot")
+			state.view = EmberFollowCamera.View.REAR
+			state.rearYaw = 0.56
+			rig.call(&"restore_exploration_view", state)
 
 
 func _verify_contacts(expect_contact := true) -> bool:
@@ -1672,106 +1525,11 @@ func _sea_review_mesh() -> ArrayMesh:
 	return mesh
 
 
-func _run_visual_ablations() -> void:
-	var material: ShaderMaterial = _runoff.get("_upstream_material")
-	var folder := str(_options["out"]).path_join("ablations")
-	DirAccess.make_dir_recursive_absolute(folder)
-	var stock := material.shader
-	var old_active: bool = _runoff.active
-	_runoff.active = false
-	var source: String = RegEx.create_from_string("\\bTIME\\b").sub(stock.code, "24.0", true)
-	var variants := {
-		"base": source,
-		"no-displacement": source.replace("wave_pattern(world_xz, wave_time) * wave_amplitude(level.w, level.z) * sea_mesh_fade", "0.0"),
-		"no-wave-normal": source.replace("normalize(vec3(-slope.x, 1.0, -slope.y))", "vec3(0.0, 1.0, 0.0)"),
-		"no-texture-normal": source.replace("if (ember_river_wave_probe == 2) ripple_weight = 0.0;", "ripple_weight = 0.0;"),
-		"no-ssr": source.replace("get_ssr_color(raw_surface, surface_normal, ray, PROJECTION_MATRIX, INV_PROJECTION_MATRIX)", "vec4(-1.0)"),
-		"no-refraction": source.replace("refraction_intensity > 0.0 &&", "false &&"),
-		"no-glint": source.replace("if (ember_river_wave_probe == 6) {", "if (true) {"),
-		"no-foam": source.replace("mix(water_color, border_color, foam)", "water_color"),
-	}
-	var shaders := {}
-	for key in variants:
-		var variant := Shader.new()
-		variant.code = variants[key]
-		shaders[key] = variant
-	for view in ["lake-edge", "bridge", "coast", "mouth"]:
-		_set_view(view)
-		_stage_party(view)
-		await create_timer(0.15).timeout
-		for effect in shaders:
-			material.shader = shaders[effect]
-			await _debug_snapshot(folder, "%s_%s" % [view, effect])
-	var flat := Shader.new()
-	flat.code = source.replace("render_mode depth_draw_always", "render_mode depth_draw_always, unshaded, fog_disabled") \
-		.replace("ALBEDO.rgb = mix(water_color, border_color, foam);", "ALBEDO.rgb = vec3(0.11, 0.62, 0.48);")
-	material.shader = flat
-	_set_view("coast")
-	await _debug_snapshot(folder, "sea_scene")
-	var priority := material.render_priority
-	material.render_priority = SSR.render_priority
-	await _debug_snapshot(folder, "sea_upstream_priority")
-	material.render_priority = priority
-	_runoff.set_shore_wetness_visible(false)
-	await _debug_snapshot(folder, "sea_without_wet_sand")
-	_runoff.set_shore_wetness_visible(true)
-	var explicit_alpha := Shader.new()
-	explicit_alpha.code = flat.code.replace("NORMAL = surface_normal;", "NORMAL = surface_normal; ALPHA = 1.0;")
-	material.shader = explicit_alpha
-	await _debug_snapshot(folder, "sea_explicit_alpha")
-	var lifted := Shader.new()
-	lifted.code = flat.code.replace("VERTEX.y = height;", "VERTEX.y = height + 0.6 * level.w;")
-	material.shader = lifted
-	await _debug_snapshot(folder, "sea_lifted_diagnostic")
-	var no_depth_write := Shader.new()
-	no_depth_write.code = flat.code.replace("depth_draw_always", "depth_draw_never")
-	material.shader = no_depth_write
-	await _debug_snapshot(folder, "sea_no_depth_write")
-	material.shader = flat
-	for y in [150.0, 260.0, 320.0, 420.0, 500.0, 580.0]:
-		var pixel := Vector2(1020.0, y)
-		var ray := _guide.project_ray_normal(pixel)
-		var ray_origin := _guide.project_ray_origin(pixel)
-		var point := ray_origin + ray * (-ray_origin.y / minf(ray.y, -0.001))
-		print("NATURE_SEA_RAY pixel=", pixel, " sea_point=", point, " terrain=", _terrain.data.get_height(point))
-	var props := _island.get_node("Map/Props") as Node3D
-	_terrain.hide()
-	await _debug_snapshot(folder, "sea_without_terrain")
-	_terrain.show()
-	props.hide()
-	await _debug_snapshot(folder, "sea_without_props")
-	props.show()
-	var atmospheres: Array[Node3D] = []
-	for volume in _island.find_children("*", "FogVolume", true, false):
-		if volume.visible:
-			volume.hide()
-			atmospheres.append(volume)
-	await _debug_snapshot(folder, "sea_without_fog_volumes")
-	for volume in atmospheres: volume.show()
-	var world_environment := root.world_3d.environment
-	if world_environment != null:
-		var fog_was: bool = world_environment.volumetric_fog_enabled
-		world_environment.volumetric_fog_enabled = false
-		await _debug_snapshot(folder, "sea_without_volumetric_fog")
-		world_environment.volumetric_fog_enabled = fog_was
-	var surfaces: Array = _runoff.get("_parts")
-	if not surfaces.is_empty():
-		# The final piece is the native sea extension which adjoins the shallow-water grid.
-		surfaces.back().hide()
-		await _debug_snapshot(folder, "sea_without_extension")
-		surfaces.back().show()
-		for piece in surfaces.slice(0, -1): piece.hide()
-		await _debug_snapshot(folder, "sea_extension_only")
-		for piece in surfaces.slice(0, -1): piece.show()
-	print("NATURE_ABLATION scene ocean_enabled=", _terrain.ocean_enabled, " fog_volumes=", atmospheres.size(),
-		" near/far=", _guide.near, "/", _guide.far, " grid=", _runoff.cell, " water parts=", surfaces.size())
-	_check_capture_projection(Camera3D.PROJECTION_PERSPECTIVE)
-	_check_capture_projection(Camera3D.PROJECTION_ORTHOGONAL)
-	material.shader = stock
-	_runoff.active = old_active
+func _run_visual_ablations() -> bool:
+	return await SurfaceDiagnostics.new().capture(self, "ablations", ["lake-edge", "bridge", "coast", "mouth"])
 
 
-func _check_capture_projection(projection_mode: Camera3D.ProjectionType) -> void:
+func _check_capture_projection(projection_mode: Camera3D.ProjectionType) -> bool:
 	_guide.projection = projection_mode
 	var projection := _guide.get_camera_projection()
 	var inverse := projection.inverse()
@@ -1789,7 +1547,7 @@ func _check_capture_projection(projection_mode: Camera3D.ProjectionType) -> void
 		var legacy := 150.0 / (0.5 + raw_reverse * 299.5)
 		print("NATURE_DEPTH projection=", projection_mode, " distance=", distance, " raw=", raw_reverse,
 			" legacy=", legacy, " matrix=", -reconstructed.z)
-	assert(worst < 0.001)
+	return worst < 0.001
 
 
 func _compare_bridge_reflections() -> void:
@@ -1874,44 +1632,15 @@ func _bridge_reflection_level() -> float:
 	return level
 
 
-func _record_coast_diagnostics() -> void:
-	var material: ShaderMaterial = _runoff.get("_upstream_material")
-	var folder := str(_options["out"]).path_join("coast-diagnostics")
-	DirAccess.make_dir_recursive_absolute(folder)
-	_set_view("coast")
-	var cases := {"ssr_max_travel": 0.0, "refraction_intensity": 0.0, "wave_height_scale": 0.0,
-		"max_visible_depth": 0.1, "surface_texture_roughness": 0.0}
-	for parameter in cases:
-		var old: Variant = material.get_shader_parameter(parameter)
-		material.set_shader_parameter(parameter, cases[parameter])
-		await create_timer(0.5).timeout
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
-		image.save_png(folder.path_join(str(parameter) + ".png"))
-		material.set_shader_parameter(parameter, old)
-	var source := material.shader
-	for mode in ["shadows_disabled", "fog_disabled", "unshaded"]:
-		var diagnostic := Shader.new()
-		diagnostic.code = source.code.replace("render_mode depth_draw_always;", "render_mode depth_draw_always, %s;" % mode)
-		material.shader = diagnostic
-		await create_timer(0.7).timeout
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
-		image.save_png(folder.path_join(mode + ".png"))
-		material.shader = source
-	var outputs := {"constant": "vec3(0.11, 0.62, 0.48)",
-		"depth_visibility": "vec3(depth_visibility)",
-		"screen_depth": "vec3(clamp((raw_surface.z - raw_bottom.z) / 22.0, 0.0, 1.0))"}
-	for name in outputs:
-		var diagnostic := Shader.new()
-		diagnostic.code = source.code.replace("render_mode depth_draw_always;", "render_mode depth_draw_always, unshaded, fog_disabled;") \
-			.replace("ALBEDO.rgb = final_color;", "ALBEDO.rgb = " + outputs[name] + ";")
-		material.shader = diagnostic
-		await create_timer(0.65).timeout
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
-		image.save_png(folder.path_join(name + ".png"))
-		material.shader = source
+func _record_coast_diagnostics() -> bool:
+	var previous := _guide.projection
+	var perspective := _check_capture_projection(Camera3D.PROJECTION_PERSPECTIVE)
+	var orthographic := _check_capture_projection(Camera3D.PROJECTION_ORTHOGONAL)
+	_guide.projection = previous
+	if not perspective or not orthographic:
+		push_error("NATURE_DIAG depth projection failed")
+		return false
+	return await SurfaceDiagnostics.new().capture(self, "coast-diagnostics", ["coast", "coast-waves", "bridge"])
 
 
 func _record(look: String) -> void:

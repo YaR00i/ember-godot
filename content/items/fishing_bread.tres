@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "fishing_bread"
+definition = {
+"id": "fishing_bread",
+"nameRu": "Хлебная наживка",
+"iconId": "bun",
+"descriptionRu": "Мягкий хлеб для береговой рыбки, линя и голавля.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 99,
+"useIn": "explore",
+"sellPrice": 1,
+"fishing_wait": 1
+}

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+icon_id = "fishing_tench"
+definition = {
+"id": "fishing_tench",
+"nameRu": "Золотистый линь",
+"size": 16,
+"palette": {".": "", "F": "#c7bd5c", "H": "#f5eb85", "L": "#797939", "E": "#392d40"},
+"rows": ["................","................","................","................","................",".LL...HHHHHH....",".LLLLFFFFFFFFF..",".LLLFFFFFFFFEF..",".LLFFFFFFFFFFFF.",".LLLFFFFFFFFFF..",".LLLLLLLLLLLLL..",".LL...LLLLLL....","................","................","................","................"]
+}
