@@ -41,6 +41,18 @@ func tick(actor: CharacterBody3D, dt: float, unit: float, running: bool) -> void
 	_emit(actor, ground.position, forward, side, density, unit)
 
 
+func contact(actor: Node3D, point: Vector3, direction: Vector3, speed: float, unit: float) -> bool:
+	if speed < MIN_SPEED_M or direction.is_zero_approx(): return false
+	var scene := actor.get_tree().current_scene
+	var map := scene.get_node_or_null("Map") as EmberMapLoader if scene != null else null
+	if map == null: return false
+	var density := LeafCover.painted_density_at(map, map.imported_tile_size, point)
+	if density <= 0.0: return false
+	var forward := direction.normalized()
+	_emit(actor, point, forward, Vector3.UP.cross(forward), density, unit)
+	return true
+
+
 func _emit(actor: Node3D, point: Vector3, forward: Vector3, side: Vector3, density: float, unit: float) -> void:
 	if not is_instance_valid(_particles):
 		_particles = _make_emitter(unit)

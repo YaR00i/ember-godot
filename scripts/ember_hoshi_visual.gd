@@ -161,6 +161,7 @@ var _gait_support := 0
 var _gait_ankles: Array[Marker3D] = []
 var _gait_leg_ik: Array[TwoBoneIK3D] = []
 var _gait_foot_bones: Array[int] = []
+var _readback_foot_bones: Array[int] = []
 var _gait_rendered_feet: Array[Transform3D] = []
 var _gait_rendered_frame := -1
 var _gait_rendered_origin := Vector3.ZERO
@@ -527,6 +528,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	motion.add_animation_library("",selected_library)
 	if motion.has_animation(&"idle_stowed") or actor.has_method("carried_crate"):
 		_install_stop_ik()
+	_install_rendered_foot_readback()
 	if is_instance_valid(_back_weapon) or actor.has_method("cable_hand_targets"):
 		_install_wall_hand()
 	set_process_unhandled_key_input(trial_clips != null)
@@ -1553,16 +1555,33 @@ func _install_stop_ik() -> void:
 		_stance_toe_bones.append(toe_bone)
 		_stance_rotations.append(_install_bone_rotation(side + "StanceFoot", foot, ankle))
 		_stance_rotations.append(_install_bone_rotation(side + "StanceToe", toe_bone, toe))
+func _install_rendered_foot_readback() -> void:
+	var bones: Dictionary = avatar.get_meta("hoshi_bones", {})
+	if _gait_foot_bones.size() == 2:
+		_readback_foot_bones.assign(_gait_foot_bones)
+	elif bones.has("leftFoot") and bones.has("rightFoot"):
+		_readback_foot_bones.assign([int(bones.leftFoot), int(bones.rightFoot)])
+	else:
+		return
 	_gait_rendered_feet.resize(2)
 	skeleton.skeleton_updated.connect(_record_rendered_feet)
+
+
+func _audio_gait() -> String:
+	var gait := _gait_band(current_motion)
+	if gait in ["walk", "jog", "run"] or animation_profile.is_empty(): return gait
+	for context: String in ["walk", "jog", "run"]:
+		if str(animation_profile.contexts.get(context, "")) == current_motion: return context
+	return ""
+
 
 func _record_rendered_feet() -> void:
 	if not is_inside_tree() or not is_instance_valid(actor) or not actor.is_inside_tree():
 		return
 	if not is_instance_valid(skeleton) or not skeleton.is_inside_tree():
 		return
-	var review_pose := _mixamo_start_enabled and (current_motion.begins_with("idle") or current_motion == MIXAMO_START)
-	if not review_pose and _gait_stop_elapsed < 0.0 and _gait_band(current_motion) not in ["walk", "jog", "run"]:
+	var review_pose := _stance_toe_bones.size() == 2 and _mixamo_start_enabled and (current_motion.begins_with("idle") or current_motion == MIXAMO_START)
+	if not review_pose and _gait_stop_elapsed < 0.0 and _audio_gait() not in ["walk", "jog", "run"]:
 		return
 	var frame := Engine.get_process_frames()
 	if frame == _gait_pose_frame: return
@@ -1571,7 +1590,7 @@ func _record_rendered_feet() -> void:
 		and actor.global_position.distance_to(_gait_rendered_origin) <= unit * 0.16)
 	var step := get_process_delta_time()
 	for side in 2:
-		var pose := skeleton.global_transform * skeleton.get_bone_global_pose(_gait_foot_bones[side])
+		var pose := skeleton.global_transform * skeleton.get_bone_global_pose(_readback_foot_bones[side])
 		_gait_rendered_velocity[side] = (pose.origin - _gait_rendered_feet[side].origin) / step if fresh and step > 0.0 else Vector3.ZERO
 		_gait_rendered_feet[side] = pose
 	_gait_pose_frame = frame
@@ -1580,6 +1599,30 @@ func _record_rendered_feet() -> void:
 		for side in 2:
 			_mixamo_rendered_toes[side] = skeleton.to_global(skeleton.get_bone_global_pose(_stance_toe_bones[side]).origin)
 	_gait_rendered_frame = Engine.get_physics_frames()
+
+func audio_contact_pose() -> Dictionary:
+	if _gait_rendered_frame < 0 or _gait_rendered_feet.size() < 2 or motion == null or not motion.has_animation(current_motion):
+		return {}
+	var length := motion.current_animation_length
+	var gait := _audio_gait()
+	if length <= 0.0 or gait not in ["walk", "jog", "run"]: return {}
+	var animation := motion.get_animation(current_motion)
+	var contacts := [-1.0, -1.0]
+	var releases := [0.0, 0.0]
+	var markers := [false, false]
+	var feet: Array[Vector3] = []
+	for side in 2:
+		var marker := &"left_contact" if side == 0 else &"right_contact"
+		markers[side] = animation.has_marker(marker)
+		if markers[side] or _gait_band(current_motion) in ["walk", "jog", "run"]:
+			contacts[side] = _gait_contact_phase(current_motion, side)
+		if contacts[side] >= 0.0:
+			releases[side] = fposmod(float(contacts[side]) + _gait_stance_length(current_motion, side), 1.0)
+		feet.append(_gait_rendered_feet[side].origin)
+	return {"clip": current_motion, "phase": fposmod(motion.current_animation_position / length, 1.0),
+		"gait": gait, "feet": feet, "velocities": _gait_rendered_velocity, "contacts": contacts, "markers": markers,
+		"releases": releases, "frame": _gait_pose_frame, "physics": _gait_rendered_frame}
+
 
 func _update_animation_importance()->void:
 	var full_rate:=important_character or AnimationDistanceLod.is_party_visual(actor)

@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+// Wind directions are shared with the visible sea approach.
+// Use the same directional wave groups at the simulation boundary and in the distant sea.
 #include "res://world_look/ember_runoff_wind.gdshaderinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;

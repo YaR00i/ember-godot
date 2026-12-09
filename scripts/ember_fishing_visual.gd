@@ -12,9 +12,6 @@ var _tail: MeshInstance3D
 var _fish_look: StandardMaterial3D
 var _mesh_profile := ""
 var _icon_cache: Dictionary = {}
-var _sound_cache: Dictionary = {}
-var _sounds: AudioStreamPlayer3D
-var _interface_sound: AudioStreamPlayer
 
 signal cue_started(id: String)
 
@@ -31,12 +28,6 @@ func _ready() -> void:
 		mesh.material_override = item[1]
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mesh)
-	_sounds = AudioStreamPlayer3D.new()
-	_sounds.unit_size = 5.5
-	_sounds.max_distance = 19.0
-	add_child(_sounds)
-	_interface_sound = AudioStreamPlayer.new()
-	add_child(_interface_sound)
 
 
 func clear_rod() -> void:
@@ -134,11 +125,13 @@ func show_fish(profile: Dictionary, length: float, at: Vector3, velocity: Vector
 	length = length if landed else maxf(0.28, length)
 	_fish.global_position = at
 	var direction := velocity.normalized()
-	if absf(direction.dot(Vector3.UP)) < 0.96 and not direction.is_zero_approx():
-		_fish.global_basis = Basis.looking_at(direction).scaled(Vector3.ONE * length)
+	if not direction.is_zero_approx():
+		var up := Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.94 else Vector3.UP
+		_fish.global_basis = Basis.looking_at(direction, up).scaled(Vector3.ONE * length)
 	else:
 		_fish.scale = Vector3.ONE * length
-	_tail.rotation.y = sin(age * (24.0 if landed else 14.0)) * (0.32 if landed else 0.49)
+	var kick := clampf(velocity.length() / 2.0, 0.0, 1.0)
+	_tail.rotation.y = sin(age * (24.0 if landed else lerpf(13.0, 23.0, kick))) * (0.32 if landed else lerpf(0.35, 0.58, kick))
 
 
 func _fish_mesh(profile: Dictionary) -> ArrayMesh:
@@ -210,18 +203,8 @@ func hold_fish_at(at: Vector3, heading: Vector3) -> void:
 
 
 func cue(id: String, at: Vector3) -> void:
-	if not _sound_cache.has(id):
-		var path := "res://assets/audio/fishing/%s.wav" % id
-		var sound := load(path) as AudioStream if ResourceLoader.exists(path) else AudioStreamWAV.load_from_file(path)
-		if sound == null: return
-		_sound_cache[id] = sound
-	var stream: AudioStream = _sound_cache[id]
-	if id in ["catch", "select"]:
-		_interface_sound.stream = stream
-		_interface_sound.play()
+	var service := get_tree().get_first_node_in_group(&"ember_audio_runtime")
+	if service == null: return
+	var event: String = service.bank.payload.bindings.get("fishing_" + id, "fishing." + id)
+	if service.emit_event(event, {"position": at, "emitter": "fishing", "priority": 2}):
 		cue_started.emit(id)
-		return
-	_sounds.global_position = at
-	_sounds.stream = stream
-	_sounds.play()
-	cue_started.emit(id)

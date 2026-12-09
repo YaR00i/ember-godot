@@ -2,6 +2,8 @@ extends RefCounted
 ## CPU query of the Nature vertex wave, using its live parameters and wave maps.
 ## The runoff solver still owns water volume, flow, shore conditions and contacts.
 
+const SEA_REGION := 1
+
 var _material: ShaderMaterial
 var _images: Array[Image] = []
 
@@ -16,15 +18,26 @@ func displacement(point: Vector2, marine: float, depth: float, region: int, came
 	if _material.get_shader_parameter("ember_water_diagnostic") == 1: return 0.0
 	var motion_rows: PackedVector4Array = _material.get_shader_parameter("ember_region_motion")
 	if region * 4 >= motion_rows.size(): return 0.0
-	var motion := motion_rows[region * 4]
 	var pinned: Variant = _material.get_shader_parameter("ember_river_probe_time")
 	var seconds := float(pinned) if pinned is float and pinned >= 0.0 else model_time
-	var ua := _wave_uv(point, &"a", motion, seconds)
-	var ub := _wave_uv(point, &"b", motion, seconds)
-	var pattern := (_repeat_linear(_images[0], ua) + _repeat_linear(_images[1], ub)) * 0.5 - 0.5
+	# Match surface_height() in island_water.gdshader.
+	var sea_blend := smoothstep(0.55, 0.98, marine)
+	var pattern: float
+	if region == SEA_REGION or sea_blend >= 1.0:
+		pattern = _wave_pattern(point, motion_rows[SEA_REGION * 4], seconds)
+	else:
+		pattern = _wave_pattern(point, motion_rows[region * 4], seconds)
+		if sea_blend > 0.0:
+			pattern = lerpf(pattern, _wave_pattern(point, motion_rows[SEA_REGION * 4], seconds), sea_blend)
 	var amplitude := float(_material.get_shader_parameter("wave_height_scale")) * lerpf(0.14, 0.87, marine)
 	var fade := 1.0 - smoothstep(23.0, 53.0, camera.distance_to(point)) * marine
-	return pattern * motion.x * amplitude * smoothstep(0.11, 0.95, depth) * fade
+	return pattern * amplitude * smoothstep(0.11, 0.95, depth) * fade
+
+
+func _wave_pattern(point: Vector2, motion: Vector4, seconds: float) -> float:
+	var ua := _wave_uv(point, &"a", motion, seconds)
+	var ub := _wave_uv(point, &"b", motion, seconds)
+	return ((_repeat_linear(_images[0], ua) + _repeat_linear(_images[1], ub)) * 0.5 - 0.5) * motion.x
 
 
 func _read_images() -> bool:

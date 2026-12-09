@@ -11,6 +11,7 @@ var desired := 0.0
 var fatigue := 0.0
 var integrity := 1.0
 var tension := 0.0
+var surge := 0.0
 var error_time := 0.0
 var _heading := 0.0
 var _next_heading := 0.0
@@ -83,8 +84,8 @@ func fish_motion(dt: float, profile: Dictionary, tuning: Resource) -> Vector2:
 		var interval: Vector2 = profile.burst_interval
 		_next_burst = _rng.randf_range(interval.x, interval.y) * lerpf(1.0, 1.55, fatigue) / tuning.burst_rate
 	_burst_left = maxf(0.0, _burst_left - dt)
-	var burst := smoothstep(0.0, minf(float(profile.burst_duration), 0.4), _burst_left)
-	var force: float = (1.0 + burst * tuning.burst_force * 0.52) * lerpf(1.0, 0.57, fatigue)
+	surge = smoothstep(0.0, minf(float(profile.burst_duration), 0.4), _burst_left)
+	var force: float = (1.0 + surge * tuning.burst_force * 0.52) * lerpf(1.0, 0.57, fatigue)
 	return Vector2(sin(_heading), cos(_heading)) * force
 
 

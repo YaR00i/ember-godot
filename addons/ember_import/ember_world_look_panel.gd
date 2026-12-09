@@ -189,6 +189,7 @@ var _rim_switch: CheckBox
 var _gray_switch: CheckBox
 var _contact_switch: CheckBox
 var _material_light_buttons: Array[Button]=[]
+var _map_audio_button: Button
 
 
 func _ready() -> void:
@@ -206,6 +207,7 @@ func _ready() -> void:
 	_light_rows.name = "Свет и цвет"
 	_tabs.add_child(_light_rows)
 	_add_atmosphere_tab()
+	if Engine.is_editor_hint(): _add_map_audio_tab()
 	var preset_title:=Label.new();preset_title.text="Проверка материалов · свет";_light_rows.add_child(preset_title)
 	var presets:=HBoxContainer.new();_light_rows.add_child(presets)
 	for i: int in EmberLights.WORLD_LIGHT_ORDER:
@@ -335,6 +337,24 @@ func _ready() -> void:
 		_add_slider(key, groups[group])
 	_add_world_presets()
 	refresh()
+
+
+func _add_map_audio_tab() -> void:
+	var rows := VBoxContainer.new()
+	rows.name = "Звук"
+	_tabs.add_child(rows)
+	var guide := Label.new()
+	guide.text = "Источники и зоны хранятся в ресурсе острова. Чтобы подобрать место и послушать игру, запусти карту и открой звуковую мастерскую через F8."
+	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(guide)
+	_map_audio_button = Button.new()
+	_map_audio_button.text = "Открыть источники и зоны карты"
+	_map_audio_button.pressed.connect(func():
+		var audio := _scene.get_node_or_null("IslandAudio") if is_instance_valid(_scene) else null
+		if audio != null and audio.get("soundscape") != null:
+			var editor := Engine.get_singleton("EditorInterface")
+			if editor != null: editor.call("edit_resource", audio.get("soundscape")))
+	rows.add_child(_map_audio_button)
 
 
 func _has_nature_water() -> bool:
@@ -555,7 +575,7 @@ func _save_nature_preset(duplicate := false) -> void:
 	else:
 		for group: Dictionary in UpstreamLook.fields().values():
 			for key: String in group:
-				if key.begins_with("sea_wind_") and _region not in ["all", "sea"]: continue
+				if UpstreamLook.is_sea_field(key) and _region not in ["all", "sea"]: continue
 				config.set_value(section, key, _value(_connected_water, NATURE_WATER_PREFIX + key))
 	if UpstreamLook.save_presets(config) == OK:
 		_refresh_nature_presets()
@@ -575,7 +595,7 @@ func _apply_nature_preset() -> void:
 		var before := _water_region_state(_connected_water)
 		var after := before
 		for key: String in values:
-			if key.begins_with("sea_wind_") and _region not in ["all", "sea"]: continue
+			if UpstreamLook.is_sea_field(key) and _region not in ["all", "sea"]: continue
 			if not _nature_water_field(key).is_empty() and _valid_nature_value(values[key], _value(_connected_water, NATURE_WATER_PREFIX + key)):
 				after = _with_water_value(after, key, values[key])
 		_commit_nature_properties(_connected_water, after, before, _nature_picker.get_item_text(_nature_picker.selected))
@@ -1197,6 +1217,9 @@ func refresh() -> void:
 	_refresh_world_light_choice()
 	if not is_node_ready(): return
 	_syncing = true
+	if _map_audio_button != null:
+		var audio := _scene.get_node_or_null("IslandAudio") if is_instance_valid(_scene) else null
+		_map_audio_button.disabled = audio == null or audio.get("soundscape") == null
 	_nature_water_rows.visible = _has_nature_water()
 	_old_water_rows.visible = not _nature_water_rows.visible
 	var available := is_instance_valid(_scene) and is_instance_valid(_sun) and _environment != null
@@ -1246,9 +1269,14 @@ func refresh() -> void:
 		var slider := _sliders[key] as HSlider
 		var target := _target(key)
 		slider.editable = is_instance_valid(_scene) and target != null
-		if key.begins_with(NATURE_WATER_PREFIX + "sea_wind_"):
-			slider.editable = slider.editable and _region in ["all", "sea"]
-			slider.tooltip_text = "Задаёт граничную волну физического решателя на открытой кромке моря."
+		if key.begins_with(NATURE_WATER_PREFIX):
+			var field: String = key.trim_prefix(NATURE_WATER_PREFIX)
+			if UpstreamLook.is_sea_field(field):
+				slider.editable = slider.editable and _region in ["all", "sea"]
+				if field.begins_with("sea_wind_"):
+					slider.tooltip_text = "Задаёт граничную волну физического решателя на открытой кромке моря."
+				else:
+					slider.tooltip_text = "Действует на морском мелководье. Выбери «Море» для отдельной настройки."
 		if key == NATIVE_WATER_REFLECTION or WATER_VALUES.has(key):
 			slider.get_parent().get_parent().visible = target != null
 		if key in ["reaction_spread_speed", "reaction_opening", "reaction_birth_seconds"]:

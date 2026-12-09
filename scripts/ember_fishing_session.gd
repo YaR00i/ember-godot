@@ -9,7 +9,8 @@ const FloatingBody := preload("res://scripts/ember_water_floating_body.gd")
 const FLOAT_SCENE_PATH := "res://prefabs/items/fishing_float.tscn"
 const TUNING_PATH := "res://content/game_start/fishing_tuning.tres"
 const CAST_TIME := 0.74
-const LAND_TIME := 1.40
+const LAND_TIME := 1.05
+const BREACH_TIME := 0.24
 const NONE := Vector3.INF
 
 signal result_ready(report: Dictionary)
@@ -54,12 +55,14 @@ var _cast_from := Vector3.ZERO
 var _fish_home := Vector3.ZERO
 var _last_hook_force := 0.0
 var _next_tug := 0.0
+var _surge_splashed := false
 var _length := 0.0
 var _weight := 0.0
 var _survey_time := 0.0
 var _bait_paid := false
 var _bite_armed := false
 var _land_from := Vector3.ZERO
+var _land_exit := Vector3.ZERO
 var _lift_played := false
 var _catch_grip := Vector3.ZERO
 var _rod_direction := Vector3.FORWARD
@@ -68,6 +71,8 @@ var _zone: Area3D
 
 
 func _ready() -> void:
+	# Publish the current tackle pose before the follow camera frames it.
+	process_priority = -1
 	InputPolicy.install()
 	tuning = (load(TUNING_PATH) as Resource).duplicate()
 	_float_scene = load(FLOAT_SCENE_PATH) as PackedScene
@@ -272,7 +277,7 @@ func _physics_process(dt: float) -> void:
 			if not Input.is_action_pressed(InputPolicy.CAST): _bite_armed = true
 			if age >= hook_seconds: _fail("missed", "Рыба ушла")
 		"fight": _update_fight(dt)
-		"landing": _update_landing()
+		"landing": _update_landing(dt)
 		"broken":
 			if age >= 1.1: _ready_again(status)
 		"missed":
@@ -288,6 +293,7 @@ func _process(dt: float) -> void:
 		_visual.hold_fish_at(_held_fish_position(), _heading)
 	var pull := (touch - _grip).normalized() if touch.is_finite() else Vector3.ZERO
 	var load_value: float = fight.tension if fight != null else (0.47 if phase == "bite" else 0.0)
+	if phase == "landing": load_value = lerpf(0.86, 0.26, smoothstep(0.45, LAND_TIME, age))
 	var slack: float = tuning.line_slack * pow(1.0 - load_value, 2.35)
 	if phase == "cast": slack *= 0.25
 	var joint := touch
@@ -297,8 +303,11 @@ func _process(dt: float) -> void:
 		_preview_float.global_position = touch
 	var terminal := fish_position if phase in ["bite", "fight", "landing"] else joint - Vector3.UP * 0.42
 	var snap := clampf(age * 1.9, 0.01, 1.0) if phase == "broken" else 0.0
-	_visual.draw_tackle(_grip, _rod_direction, tuning.rod_length, tuning.rod_flex * load_value,
-		pull, joint, terminal, slack, snap, load_value)
+	var flex: float = tuning.rod_flex * load_value
+	var lift_frame := smoothstep(0.0, 0.09, age) * (1.0 - smoothstep(0.47, 0.9, age)) if phase == "landing" else 0.0
+	var rod_tip := _visual.rod_tip(_grip, _rod_direction, tuning.rod_length, flex, pull)
+	player.camera_rig.set_fishing_lift_framing(lift_frame, rod_tip)
+	_visual.draw_tackle(_grip, _rod_direction, tuning.rod_length, flex, pull, joint, terminal, slack, snap, load_value)
 
 
 func _pose(dt: float) -> void:
@@ -307,7 +316,7 @@ func _pose(dt: float) -> void:
 	if camera != null: across = camera.global_basis.x.slide(Vector3.UP).normalized()
 	var force := fight.effort if fight != null else 0.0
 	var fish_lean := pull_screen * fight.tension * float(tuning.rod_fish_pull) if phase == "fight" else 0.0
-	var handoff := 1.0 if phase == "result" else smoothstep(0.56, 0.93, age / LAND_TIME) if phase == "landing" else 0.0
+	var handoff := 1.0 if phase == "result" else smoothstep(0.52, 0.90, age / LAND_TIME) if phase == "landing" else 0.0
 	var pitch := 0.46
 	match phase:
 		"cast":
@@ -316,7 +325,9 @@ func _pose(dt: float) -> void:
 		"wait": pitch = 0.37 + sin(age * 2.2) * 0.036
 		"bite": pitch = 0.08 - sin(age * 21.0) * 0.075
 		"fight": pitch = 0.37 + 0.66 * exp(-age * 9.0) + absf(force) * 0.10
-		"landing": pitch = lerpf(0.58, 0.48, smoothstep(0.0, LAND_TIME, age))
+		"landing":
+			pitch = lerpf(0.43, 1.18, smoothstep(0.045, 0.205, age))
+			pitch = lerpf(pitch, 0.48, smoothstep(0.39, 0.95, age))
 		"result": pitch = 0.48
 	var right := _heading.cross(Vector3.UP)
 	var swing := _heading + across * (force * 1.38 + fish_lean) + right * 0.84 * handoff
@@ -324,13 +335,13 @@ func _pose(dt: float) -> void:
 	if forward < 0.22: swing += _heading * (0.22 - forward)
 	var horizontal := swing.normalized()
 	var goal := horizontal * cos(pitch) + Vector3.UP * sin(pitch)
-	_rod_direction = _rod_direction.lerp(goal, 1.0 - exp(-dt * 17.0)).normalized()
+	_rod_direction = _rod_direction.lerp(goal, 1.0 - exp(-dt * (31.0 if phase == "landing" else 17.0))).normalized()
 	var grip_base := player.global_position + Vector3.UP * (0.98 if player.controlled_hero_id == "mira" else 1.09)
 	var grip_goal := grip_base + _heading * (0.37 + cos(pitch) * 0.11) + right * 0.16 + across * (force * 0.30 + fish_lean * 0.14)
 	if phase in ["cast", "landing", "result"]: grip_goal.y += clampf(sin(pitch), 0, 1) * 0.18
 	grip_goal += (right * 0.21 - Vector3.UP * 0.18) * handoff
 	var left_goal := grip_goal + _rod_direction * 0.20 - right * 0.06
-	var hold := grip_base + _heading * 0.46 + right * 0.20 + Vector3.UP * 0.26
+	var hold := grip_base + _heading * 0.50 + right * 0.20 + Vector3.UP * 0.36
 	left_goal = left_goal.lerp(hold, handoff)
 	var left_forward := _rod_direction.lerp(_heading, handoff).normalized()
 	var poses := player.set_fishing_pose({"position": grip_goal, "forward": _rod_direction},
@@ -402,54 +413,65 @@ func _update_fight(dt: float) -> void:
 	var sway := fight.fish_motion(dt, profile, tuning)
 	var across := _heading.cross(Vector3.UP)
 	var pace: float = tuning.fish_speed * float(profile.speed)
-	var outward := (across * sway.x - _heading * sway.y * 0.34) * pace
+	var sweep: float = tuning.fish_run_gain
+	var outward := (across * sway.x * sweep - _heading * sway.y * 0.34) * pace
 	var correction := (_fish_home.lerp(cast_point, 0.65) - fish_position).slide(Vector3.UP) * 0.53
 	var camera := player.camera_rig.view_camera()
 	var screen_right := camera.global_basis.x if camera != null else across
 	var grip_force := screen_right.slide(Vector3.UP) * (fight.effort * fight.tension * 0.28)
 	var movement := outward + correction + grip_force
 	_swim_to(fish_position + movement, dt, maxf(0.22, movement.length()))
-	var pull_speed := fish_velocity.dot(screen_right)
-	pull_screen = clampf(pull_speed * 1.32, -1.0, 1.0)
+	var world_pull := fish_velocity.dot(screen_right)
+	var pull_speed := world_pull / sweep
+	pull_screen = clampf(world_pull * 1.32, -1.0, 1.0)
 	var stretch := (fish_position - touch).slide(Vector3.UP).length()
 	var fish_load := smoothstep(0.18, 1.02, absf(pull_speed) + minf(stretch, 0.40) * 0.48)
-	fight.advance(dt, Input.get_axis(InputPolicy.LEFT, InputPolicy.RIGHT), pull_screen, fish_load, profile, tuning)
+	fight.advance(dt, Input.get_axis(InputPolicy.LEFT, InputPolicy.RIGHT),
+		clampf(pull_speed * 1.32, -1.0, 1.0), fish_load, profile, tuning)
 	_update_float(fish_position, dt, true)
-	if fight.tension >= 0.65 and _last_hook_force < 0.65 and absf(pull_speed) > 0.44:
-		_splash(clampf(absf(pull_speed) * 1.9, 1.3, 3.8), 0.57)
-		if age >= _next_tug:
-			_visual.cue("tug", touch)
-			_next_tug = age + 0.82
+	var surge := fight.surge * float(tuning.burst_force) > 0.20
+	if not surge: _surge_splashed = false
+	var fresh_tug := _last_hook_force < 0.65 or (surge and not _surge_splashed)
+	if fight.tension >= 0.65 and fresh_tug and absf(world_pull) > 0.68 and age >= _next_tug:
+		_solver.emit_surface_burst(touch, fish_velocity, 0.25, 0.47)
+		_surge_splashed = surge
+		_visual.cue("tug", touch)
+		_next_tug = age + 0.64
 	_last_hook_force = fight.tension
 	if fight.integrity <= 0.0:
 		_visual.cue("snap", touch)
 		_fail("broken", "Леска оборвалась")
 	elif fight.fatigue >= 1.0:
 		_land_from = fish_position
+		var level: Vector4 = _solver.sample_visible_flotation(Vector2(_land_from.x, _land_from.z))
+		var surface_y := level.x if is_finite(level.x) else maxf(_land_from.y, touch.y)
+		_land_exit = Vector3(_land_from.x, surface_y + 0.37, _land_from.z)
 		_lift_played = false
 		_set_phase("landing")
 
 
-func _update_landing() -> void:
-	var time := clampf(age / LAND_TIME, 0.0, 1.0)
-	var near := _origin + _heading * 1.25
-	var bank := _wet_fish(near, cast_point, 0.11)
+func _update_landing(dt: float) -> void:
 	var previous := fish_position
-	var pull := smoothstep(0.0, 0.75, time)
-	fish_position = _land_from.lerp(bank, pull)
-	if time > 0.46:
-		var lift := smoothstep(0.46, 1.0, time)
-		fish_position = fish_position.lerp(_held_fish_position(), lift)
-		fish_position.y += sin(PI * lift) * 0.70
-		fish_velocity = previous.direction_to(fish_position)
-		if not _lift_played: _play_lift_at_waterline(previous)
+	if age <= BREACH_TIME:
+		# Lift from the fish's current position before moving towards the hands.
+		var lift := smoothstep(0.015, BREACH_TIME, age)
+		fish_position = _land_from.lerp(_land_exit, lift)
+	else:
+		var swing := smoothstep(BREACH_TIME, LAND_TIME - 0.09, age)
+		fish_position = _land_exit.lerp(_held_fish_position(), swing)
+		fish_position.y += sin(PI * swing) * 0.88
+	fish_velocity = (fish_position - previous) / maxf(dt, 0.001)
+	if not _lift_played: _play_lift_at_waterline()
 	if is_instance_valid(bobber):
-		if time > 0.55:
+		if _lift_played:
 			bobber.freeze = true
-			bobber.global_position = fish_position + Vector3.UP * 0.36
+			var beside_fish := fish_position + Vector3.UP * 0.31
+			var jump := smoothstep(0.0, 0.17, maxf(0.0, age - 0.10))
+			bobber.global_position = bobber.global_position.lerp(beside_fish, jump)
+			touch = bobber.global_position
 		else:
-			_update_float(fish_position, 0.016, true)
-	if time < 1.0: return
+			_update_float(fish_position, dt, true)
+	if age < LAND_TIME: return
 	var saved_fish := profile.duplicate()
 	saved_fish["kg"] = _weight
 	saved_fish["m"] = _length
@@ -462,13 +484,12 @@ func _update_landing() -> void:
 	result_ready.emit(saved_fish.merged(commit))
 
 
-func _play_lift_at_waterline(previous: Vector3) -> void:
-	var visible: Vector4 = _solver.sample_visible_flotation(Vector2(fish_position.x, fish_position.z))
-	if is_finite(visible.x) and fish_position.y < visible.x + 0.02: return
-	var contact: Dictionary = _solver.water_surface_sample(fish_position)
-	if not contact.wet: contact = _solver.water_surface_sample(previous)
-	var at: Vector3 = contact.position if contact.wet else previous
-	if contact.wet: _solver.disturb(at, 1.8, 0.48, 1.0)
+func _play_lift_at_waterline() -> void:
+	var visible: Vector4 = _solver.sample_visible_flotation(Vector2(_land_from.x, _land_from.z))
+	var surface_y := visible.x if is_finite(visible.x) else _land_exit.y - 0.37
+	if fish_position.y < surface_y + 0.035 and age < BREACH_TIME: return
+	var at := Vector3(_land_from.x, surface_y, _land_from.z)
+	_solver.emit_surface_burst(at, Vector3.UP * maxf(3.0, fish_velocity.y), clampf(_length * 1.65, 0.40, 0.69), 1.0)
 	_lift_played = true
 	_visual.cue("lift", at)
 
@@ -479,15 +500,15 @@ func _update_float(target: Vector3, dt: float, hooked: bool) -> void:
 	var flat := (target - touch).slide(Vector3.UP)
 	var from_cast := (touch - cast_point).slide(Vector3.UP)
 	var velocity := bobber.linear_velocity
-	var fight_reach: float = tuning.drift_limit * (2.12 if fight != null else 1.0)
+	var fight_reach: float = tuning.drift_limit * (2.35 if fight != null else 1.0)
 	var force := flat.limit_length(2.2) * (9.5 if hooked else 0.10)
 	var upright := Vector3.UP
 	if phase == "fight":
 		# The float follows the wet end of the line with a velocity lead and a bounded spring correction.
 		var run := fish_velocity.slide(Vector3.UP)
-		var line_speed := (run * 1.44 + flat * 2.7).limit_length(4.5)
-		force = ((line_speed - velocity.slide(Vector3.UP)) * float(tuning.float_pull_response)).limit_length(26.0)
-		upright = (Vector3.UP + run.limit_length(2.0) * 0.18).normalized()
+		var line_speed := (run * 1.55 + flat * 2.9).limit_length(5.2)
+		force = ((line_speed - velocity.slide(Vector3.UP)) * float(tuning.float_pull_response)).limit_length(32.0)
+		upright = (Vector3.UP + run.limit_length(2.3) * 0.30).normalized()
 	if from_cast.length() > fight_reach:
 		force -= from_cast.normalized() * (from_cast.length() - fight_reach) * 10.0
 	var point := Vector2(touch.x, touch.z)
@@ -559,6 +580,7 @@ func _clear_attempt(hide_fish := true) -> void:
 	_lift_played = false
 	_last_hook_force = 0.0
 	_next_tug = 0.0
+	_surge_splashed = false
 	status = ""
 
 

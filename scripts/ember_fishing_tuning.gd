@@ -8,6 +8,7 @@ extends Resource
 
 @export_group("Вываживание")
 @export_range(0.2, 3.0, 0.05) var fish_speed := 1.0
+@export_range(1.0, 2.4, 0.05) var fish_run_gain := 1.65
 @export_range(0.0, 3.0, 0.05) var burst_force := 1.0
 @export_range(0.2, 3.0, 0.05) var burst_rate := 1.0
 @export_range(0.2, 8.0, 0.05) var effort_speed := 1.86

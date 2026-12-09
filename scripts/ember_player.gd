@@ -39,6 +39,7 @@ var _prompt_executable := false
 var _hud_interaction_requested := false
 var exploration_diagnostics := true
 var _ground_leaf_steps := GroundLeafSteps.new()
+var shared_ground_contacts := false
 var _magic_push_body: WeakRef
 var _reaching_door: EmberInteract
 var _inserting_socket: Node3D
@@ -906,7 +907,8 @@ func _physics_process(dt: float) -> void:
 				report_crate_action(held.get_ref().request_throw(self))
 	if _step_active:
 		_finish_step_if_supported()
-	_ground_leaf_steps.tick(self, dt, tile_size, not input_axis.is_zero_approx() and not _trial_swimming and not _sliding_on_ice and not rolling)
+	if not shared_ground_contacts:
+		_ground_leaf_steps.tick(self, dt, tile_size, not input_axis.is_zero_approx() and not _trial_swimming and not _sliding_on_ice and not rolling)
 	if is_instance_valid(_hoshi_visual) and _hoshi_visual.uses_gait_transitions():
 		_hoshi_visual.update_traversal_pose(is_on_floor() or _step_active, _trial_swimming, descent, dt, swim_surface + _trial_swim_swell, previous_y, not input_axis.is_zero_approx())
 		if not was_grounded and is_on_floor() and (preserve_momentum or _hoshi_visual.moving_landing_speed() < 1.0):
@@ -2262,6 +2264,10 @@ func ask_mira_direction() -> bool:
 	if not can_ask_mira_direction():
 		return false
 	return interaction_ui.show_companion_direction("Мира", quest_tracker_ui.current_direction())
+
+
+func emit_ground_leaf_contact(point: Vector3, speed: float, unit: float) -> bool:
+	return _ground_leaf_steps.contact(self, point, get_real_velocity().slide(Vector3.UP), speed, unit)
 
 
 func can_begin_fishing() -> bool:

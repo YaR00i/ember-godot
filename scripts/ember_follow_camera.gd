@@ -234,12 +234,20 @@ var _fishing_point := Vector3.INF
 var _fishing_weight := 0.0
 var _fishing_pose := Transform3D.IDENTITY
 var _fishing_needs_frame := false
+var _fishing_lift_framing := 0.0
+var _fishing_lift_tip := Vector3.INF
 
 
 func set_fishing_view(point: Vector3) -> void:
 	if point.is_finite() and (not _fishing_point.is_finite() or point.distance_squared_to(_fishing_point) > 0.09):
 		_fishing_needs_frame = true
 	_fishing_point = point
+	if not point.is_finite(): _fishing_lift_framing = 0.0
+
+
+func set_fishing_lift_framing(weight: float, rod_tip: Vector3) -> void:
+	_fishing_lift_framing = clampf(weight, 0.0, 1.0)
+	_fishing_lift_tip = rod_tip
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -608,8 +616,9 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 			_fishing_pose = _frame_fishing(focus, desired)
 			_fishing_needs_frame = false
 		var blend := smoothstep(0.0, 1.0, _fishing_weight)
-		desired = desired.interpolate_with(_fishing_pose, blend)
-		lens = lerpf(lens, 53.0, blend)
+		var fishing_lens := 53.0 + 10.0 * _fishing_lift_framing
+		desired = desired.interpolate_with(_frame_fishing_lift(fishing_lens), blend)
+		lens = lerpf(lens, fishing_lens, blend)
 	# Presets and zones can replace the walk pose, so blend the pose we actually render.
 	_cam.global_transform = _blend_leader_change(desired, dt)
 	if is_instance_valid(authored_camera):
@@ -621,6 +630,19 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		var walking := view in [View.AUTO, View.ISO] and _pipe_weight < 0.001 and _interior_weight < 0.001
 		var may_fade: bool = (walking or _fishing_weight > 0.0) and _cam.is_current() and not target.is_defeated()
 		_occlusion.update(_cam, target, occlusion_map, dt, may_fade, _fishing_point)
+
+
+func _frame_fishing_lift(lens: float) -> Transform3D:
+	var frame := _fishing_pose
+	var weight := _fishing_lift_framing
+	if weight <= 0.0 or not _fishing_lift_tip.is_finite(): return frame
+	var rear := frame.basis.z.slide(Vector3.UP).normalized()
+	var shifted := frame.origin + (rear * 0.27 + Vector3.UP * 0.16) * _exploration_units_per_metre * weight
+	frame.origin = _clear_camera_origin(frame.origin, shifted)
+	var tip := frame.affine_inverse() * _fishing_lift_tip
+	var tilt := atan2(tip.y, maxf(-tip.z, 0.05)) - deg_to_rad(lens * 0.5 - 11.0)
+	frame.basis = frame.basis.rotated(frame.basis.x, clampf(tilt, 0.0, deg_to_rad(26.0)) * weight)
+	return frame
 
 
 func _fishing_shoulder_pose(feet: Vector3, point: Vector3) -> Transform3D:

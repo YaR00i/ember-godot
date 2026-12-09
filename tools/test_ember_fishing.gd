@@ -79,14 +79,19 @@ func _run() -> void:
 		quit(1)
 		return
 	var lake: Dictionary = sites.lake
-	var sea_options := ["--film", "--benchmark", "--float-wave", "--view-check", "--fish-pull"]
+	var sea_options := ["--film", "--benchmark", "--float-wave", "--view-check", "--fish-pull", "--fish-breach"]
 	await _move_to(sites.sea if sea_options.any(func(flag: String) -> bool: return options.has(flag)) else lake)
 	if options.has("--fish-pull"):
 		await _fish_pull()
 		quit(1 if failed else 0)
 		return
+	if options.has("--fish-breach"):
+		await _fish_breach()
+		quit(1 if failed else 0)
+		return
 	if options.has("--float-wave"):
 		await _float_wave_test()
+		_outlet_wave_test()
 		quit(1 if failed else 0)
 		return
 	if options.has("--routes"):
@@ -212,7 +217,7 @@ func _fish_pull() -> void:
 	await key(KEY_B)
 	_capture = not frames.is_empty()
 	if _capture:
-		await create_timer(2.2).timeout
+		await create_timer(4.5).timeout
 		_start_recording()
 	for side: float in [-1.0, 1.0]:
 		await key(KEY_F)
@@ -245,7 +250,7 @@ func _fish_pull() -> void:
 		print("FISHING_PULL side=", side, " fish_m=", fish_distance, " float_m=", distance,
 			" screen_ratio=", screen_ratio, " tip_px=", tip, " tension_peak=", tension, " effort=", fight.effort)
 		check(is_zero_approx(fight.effort), "no player effort contributes to the measured pull")
-		check(fish_distance > 0.24 and distance > 0.48 and screen_ratio > 0.038,
+		check(fish_distance > 0.62 and distance > 0.70 and screen_ratio > 0.066,
 			"fish visibly pulls the bobber in its direction")
 		check(tip > 23.0 and tension > 0.67, "fish tensions the line and pulls the rod tip with neutral controls")
 		check(fight.desired * side < -0.20, "HUD asks for the opposite effort")
@@ -256,6 +261,77 @@ func _fish_pull() -> void:
 		if _capture: await _capture_for(0.45)
 	if _capture: _stop_recording()
 	_capture = false
+
+
+func _fish_breach() -> void:
+	session.tuning.wait_min = 20.0
+	session.tuning.wait_max = 20.0
+	session.forced_species = "chapter1_raw_fish"
+	session._rng.seed = 3181
+	await key(KEY_B)
+	if not frames.is_empty(): await create_timer(5.5).timeout
+	await key(KEY_F)
+	if not check(await _until("wait", 4.0), "cast reaches the water for the lift check"): return
+	session.fish_position = session._wet_fish(session.touch, session.cast_point, 0.29)
+	session.force_bite()
+	await key(KEY_F)
+	if not check(session.phase == "fight", "fresh F hooks for the lift check"): return
+	_capture = not frames.is_empty()
+	if _capture:
+		_start_recording()
+		await _capture_for(0.65)
+	session.fight.fatigue = 1.0
+	if not check(await _until("landing", 1.2), "landing begins on the ordinary island"): return
+	var from := session.fish_position
+	var emergence := INF
+	var lead_distance := 0.0
+	var rod_at_lift := 0.0
+	var tip_margin := INF
+	var tightest_at := 0.0
+	var view_camera := player.camera_rig.view_camera()
+	var peak_y := from.y
+	var seen_effect := false
+	var bursts := []
+	runoff.surface_burst_emitted.connect(func(at: Vector3, strength: float):
+		if strength > 0.9 and session.phase == "landing": bursts.append([at, runoff._burst_contact.z]))
+	var frame_saved := false
+	while session.phase == "landing":
+		await _tick()
+		if session.phase != "landing": break
+		var point := session.fish_position
+		var forcing: Vector4 = runoff.sample_visible_flotation(Vector2(point.x, point.z))
+		peak_y = maxf(peak_y, point.y)
+		if session.age <= 0.29: rod_at_lift = maxf(rod_at_lift, session._rod_direction.y)
+		if session.age >= 0.15 and session.age <= 0.37:
+			var tip: Vector3 = player.camera_rig._fishing_lift_tip
+			var margin := view_camera.unproject_position(tip).y
+			if margin < tip_margin:
+				tip_margin = margin
+				tightest_at = session.age
+		if is_inf(emergence):
+			lead_distance = maxf(lead_distance, (point - from).slide(Vector3.UP).length())
+			if is_finite(forcing.x) and point.y > forcing.x + 0.07:
+				emergence = session.age
+		var spray := runoff.get_node_or_null("WaterBurst") as MeshInstance3D
+		seen_effect = seen_effect or (spray != null and spray.mesh.get_surface_count() > 0 and not bursts.is_empty())
+		if _capture and seen_effect and not frame_saved and session.age > emergence + 0.12:
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png(frames.path_join("breach.png"))
+			frame_saved = true
+	print("FISHING_BREACH time=", emergence, " horizontal_before_exit=", lead_distance,
+		" rod_up=", rod_at_lift, " top_margin_px=", tip_margin, " at=", tightest_at, " height_gain=", peak_y - from.y, " spray=", seen_effect)
+	check(emergence < 0.29 and lead_distance < 0.24, "fish leaves its current water point quickly and nearly vertically")
+	check(rod_at_lift > 0.87 and peak_y - from.y > 0.83, "the rod lifts sharply and the fish travels above water before the handoff")
+	check(tip_margin > 5.0, "the camera keeps the lifted rod tip in frame")
+	check(seen_effect, "water produces a visible breach splash")
+	check(bursts.size() == 1 and (bursts[0][0] as Vector3).distance_to(Vector3(from.x, bursts[0][0].y, from.z)) < 0.08
+		and float(bursts[0][1]) > 0.0, "the breach raises one physical water impulse at the fish")
+	_check_landing_cues()
+	check(session.phase == "result", "the jump ends with the normal catch result")
+	if _capture:
+		await _capture_for(1.0)
+		_stop_recording()
+		_capture = false
 
 
 func _single_round(species: String) -> void:
@@ -562,6 +638,42 @@ func _float_wave_test() -> void:
 	material.set_shader_parameter("ember_river_probe_time", -1.0)
 	print("FISHING_WAVE render_signal=", delta, " float_y_relative_to_solver=", y, " rise=", y[1] - y[0])
 	check(y[1] - y[0] > 0.045, "the physical bobber rises with the rendered crest")
+
+
+func _outlet_wave_test() -> void:
+	var wave: RefCounted = runoff.get("_surface_wave")
+	var sea: int = water.nature_region_labels["sea"].id
+	var river: int = water.nature_region_labels["course:Река_2"].id
+	var material: ShaderMaterial = runoff.get("_upstream_material")
+	var saved: PackedVector4Array = material.get_shader_parameter("ember_region_motion")
+	var fixture := saved.duplicate()
+	# A live author profile can set both regions to the same motion.
+	fixture[sea * 4] = Vector4(0.65, 1.0, 0.0, 0.6)
+	fixture[river * 4] = Vector4(1.0, 1.0, 0.0, 1.0)
+	material.set_shader_parameter("ember_region_motion", fixture)
+	var outlet := Vector2(201.25, 169.15)
+	var open_sea_gap := 0.0
+	var inland_gap := 0.0
+	var transition_error := 0.0
+	for i in 12:
+		var time := 6.0 + i * 1.33
+		var sea_height: float = wave.displacement(outlet, 1.0, 1.0, sea, outlet, time)
+		var outlet_height: float = wave.displacement(outlet, 1.0, 1.0, river, outlet, time)
+		open_sea_gap = maxf(open_sea_gap, absf(outlet_height - sea_height))
+		var inland_sea_height: float = wave.displacement(outlet, 0.0, 1.0, sea, outlet, time)
+		var river_height: float = wave.displacement(outlet, 0.0, 1.0, river, outlet, time)
+		inland_gap = maxf(inland_gap, absf(river_height - inland_sea_height))
+		var halfway := 0.765
+		var mixed_height: float = wave.displacement(outlet, halfway, 1.0, river, outlet, time)
+		var relative_amplitude := lerpf(0.14, 0.87, halfway)
+		var expected := lerpf(river_height / 0.14, sea_height / 0.87, 0.5) * relative_amplitude
+		transition_error = maxf(transition_error, absf(mixed_height - expected))
+	material.set_shader_parameter("ember_region_motion", saved)
+	print("FISHING_OUTLET full_sea_gap=", open_sea_gap, " inland_gap=", inland_gap,
+		" transition_error=", transition_error, " meters")
+	check(open_sea_gap < 0.00001, "the authored river footprint uses ocean waves in the open sea")
+	check(inland_gap > 0.001, "river wave motion remains distinct away from the sea")
+	check(transition_error < 0.00001, "the bobber follows the blended wave heights at the outlet")
 
 
 func _texel(image: Image, uv: Vector2) -> float:

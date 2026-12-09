@@ -1,0 +1,813 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/ember_audio_bank.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+payload = {
+  "version": 1,
+  "events": {
+    "step.sand": {
+      "name": "Шаг · Песок",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -12,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/step_sand_1.ogg",
+          "gain": 3.3,
+          "weight": 1,
+          "source": "Fantozzi · Grass/Sand & Stone",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_sand_2.ogg",
+          "gain": 5.6,
+          "weight": 1,
+          "source": "Fantozzi · Grass/Sand & Stone",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_sand_3.ogg",
+          "gain": 6.2,
+          "weight": 1,
+          "source": "Fantozzi · Grass/Sand & Stone",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_sand_4.ogg",
+          "gain": 5.4,
+          "weight": 1,
+          "source": "Fantozzi · Grass/Sand & Stone",
+          "license": "CC0"
+        }
+      ],
+      "unit_size": 2.8,
+      "distance": 17,
+      "force_gain": 7.5,
+      "speed_gain": 2.7,
+      "interval": 0.08
+    },
+    "step.grass": {
+      "name": "Шаг · Трава",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/step_grass_1.ogg",
+          "gain": -2,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_grass_2.ogg",
+          "gain": 0.4,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_grass_3.ogg",
+          "gain": -0.5,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_grass_4.ogg",
+          "gain": -3.4,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        }
+      ],
+      "unit_size": 2.8,
+      "distance": 17,
+      "force_gain": 7.5,
+      "speed_gain": 2.7,
+      "interval": 0.08
+    },
+    "step.stone": {
+      "name": "Шаг · Камень",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/step_stone_1.ogg",
+          "gain": -3.1,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_stone_2.ogg",
+          "gain": -1.9,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_stone_3.ogg",
+          "gain": -2.5,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_stone_4.ogg",
+          "gain": -4.7,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        }
+      ],
+      "unit_size": 2.8,
+      "distance": 17,
+      "force_gain": 7.5,
+      "speed_gain": 2.7,
+      "interval": 0.08
+    },
+    "step.wood": {
+      "name": "Шаг · Доски",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/step_wood_1.ogg",
+          "gain": -3.2,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_wood_2.ogg",
+          "gain": -3.5,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_wood_3.ogg",
+          "gain": -3.8,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/step_wood_4.ogg",
+          "gain": -2.8,
+          "weight": 1,
+          "source": "Kenney · Impact Sounds",
+          "license": "CC0"
+        }
+      ],
+      "unit_size": 2.8,
+      "distance": 17,
+      "force_gain": 7.5,
+      "speed_gain": 2.7,
+      "interval": 0.08
+    },
+    "step.dirt": {
+      "name": "Шаг · Грунт",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.sand"
+    },
+    "step.mud": {
+      "name": "Шаг · Грязь",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.sand"
+    },
+    "step.gravel": {
+      "name": "Шаг · Гравий",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.stone"
+    },
+    "step.leaf": {
+      "name": "Шаг · Сухая листва",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.grass"
+    },
+    "step.snow": {
+      "name": "Шаг · Снег",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.sand"
+    },
+    "step.ice": {
+      "name": "Шаг · Лёд",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -14,
+      "variants": [],
+      "fallback": "step.stone"
+    },
+    "plant.brush": {
+      "name": "Листва · первое касание",
+      "category": "Vegetation",
+      "bus": "Vegetation",
+      "gain": -13,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/leaves_1.ogg",
+          "gain": 0.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_2.ogg",
+          "gain": -2.1,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_3.ogg",
+          "gain": 3.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_4.ogg",
+          "gain": -0.3,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        }
+      ],
+      "distance": 12,
+      "unit_size": 2.3,
+      "interval": 0.16,
+      "force_gain": 7,
+      "reverb": false
+    },
+    "plant.strike": {
+      "name": "Листва · резкое касание",
+      "category": "Vegetation",
+      "bus": "Vegetation",
+      "gain": -11,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/leaves_1.ogg",
+          "gain": 0.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_2.ogg",
+          "gain": -2.1,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_3.ogg",
+          "gain": 3.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_4.ogg",
+          "gain": -0.3,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        }
+      ],
+      "interval": 0.23,
+      "force_gain": 4,
+      "reverb": false
+    },
+    "plant.motion": {
+      "name": "Листва · движение ветвей",
+      "category": "Vegetation",
+      "bus": "Vegetation",
+      "gain": -21,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/leaves_1.ogg",
+          "gain": 0.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_2.ogg",
+          "gain": -2.1,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_3.ogg",
+          "gain": 3.4,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/leaves_4.ogg",
+          "gain": -0.3,
+          "weight": 1,
+          "source": "qubodup · 20 Rustles of dry leaves",
+          "license": "CC0"
+        }
+      ],
+      "interval": 0.27,
+      "force_gain": 5,
+      "reverb": false
+    },
+    "motion.cloth": {
+      "name": "Ткань · движение",
+      "category": "Cloth",
+      "bus": "Cloth",
+      "gain": -23,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/cloth_1.ogg",
+          "gain": -5.8,
+          "weight": 1,
+          "source": "Iochi Glaucus · Fabric Rustling",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/cloth_2.ogg",
+          "gain": 0.1,
+          "weight": 1,
+          "source": "Iochi Glaucus · Fabric Rustling",
+          "license": "CC0"
+        },
+        {
+          "path": "res://assets/audio/island/cloth_3.ogg",
+          "gain": 3.7,
+          "weight": 1,
+          "source": "Iochi Glaucus · Fabric Rustling",
+          "license": "CC0"
+        }
+      ],
+      "unit_size": 2.3,
+      "distance": 9,
+      "interval": 0.23,
+      "force_gain": 7.5
+    },
+    "motion.gear": {
+      "name": "Снаряжение · движение",
+      "category": "Equipment",
+      "bus": "Equipment",
+      "gain": -24,
+      "variants": [],
+      "interval": 0.38
+    },
+    "foot.release": {
+      "name": "Стопа · отрыв",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -24,
+      "variants": [],
+      "interval": 0.09
+    },
+    "foot.land": {
+      "name": "Стопа · приземление",
+      "category": "Footsteps",
+      "bus": "Footsteps",
+      "gain": -12,
+      "variants": [],
+      "interval": 0.16
+    },
+    "object.door": {
+      "name": "Дверь · движение",
+      "category": "World Objects",
+      "bus": "World Objects",
+      "gain": -19,
+      "variants": [],
+      "interval": 0.28
+    },
+    "object.impact": {
+      "name": "Предмет · столкновение",
+      "category": "World Objects",
+      "bus": "World Objects",
+      "gain": -16,
+      "variants": []
+    },
+    "water.shore": {
+      "name": "Вода · берег",
+      "category": "Water",
+      "bus": "Water",
+      "gain": -13,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/shore_loop.ogg",
+          "gain": 0,
+          "weight": 1,
+          "source": "jasinski · Alki Beach",
+          "license": "CC0"
+        }
+      ],
+      "distance": 37,
+      "unit_size": 9,
+      "loop": true,
+      "polyphony": 3,
+      "reverb": false,
+      "force_gain": 5
+    },
+    "water.lake": {
+      "name": "Вода · озеро",
+      "category": "Water",
+      "bus": "Water",
+      "gain": -20,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/shore_loop.ogg",
+          "gain": -2,
+          "weight": 1,
+          "source": "jasinski · Alki Beach",
+          "license": "CC0"
+        }
+      ],
+      "distance": 24,
+      "unit_size": 7,
+      "loop": true,
+      "polyphony": 2,
+      "pitch": 0.79,
+      "lowpass": 3000,
+      "reverb": false,
+      "force_gain": 4
+    },
+    "water.river": {
+      "name": "Вода · течение",
+      "category": "Water",
+      "bus": "Water",
+      "gain": -18,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/shore_loop.ogg",
+          "gain": -2,
+          "weight": 1,
+          "source": "jasinski · Alki Beach",
+          "license": "CC0"
+        }
+      ],
+      "distance": 26,
+      "unit_size": 6,
+      "loop": true,
+      "polyphony": 2,
+      "pitch": 1.14,
+      "lowpass": 5100,
+      "reverb": false,
+      "force_gain": 5
+    },
+    "ambience.canopy": {
+      "name": "Кроны деревьев",
+      "category": "Ambience",
+      "bus": "Ambience",
+      "gain": -20,
+      "variants": [
+        {
+          "path": "res://assets/audio/island/canopy_loop.ogg",
+          "gain": 0,
+          "weight": 1,
+          "source": "TinyWorlds · Forest Ambience",
+          "license": "CC0"
+        }
+      ],
+      "distance": 29,
+      "unit_size": 8,
+      "loop": true,
+      "reverb": false,
+      "force_gain": 4
+    },
+    "water.enter": {
+      "name": "Вода · вход",
+      "category": "Water",
+      "bus": "Water",
+      "gain": -16,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/splash.wav",
+          "gain": -1,
+          "weight": 1,
+          "source": "angeloyazar и Peludo · записи воды",
+          "license": "CC0"
+        }
+      ],
+      "interval": 0.3
+    },
+    "water.step": {
+      "name": "Вода · шаг на мелководье",
+      "category": "Water",
+      "bus": "Water",
+      "gain": -21,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/tug.wav",
+          "gain": 1,
+          "weight": 1,
+          "source": "angeloyazar и Peludo · записи воды",
+          "license": "CC0"
+        }
+      ],
+      "pitch": 1.15,
+      "interval": 0.14,
+      "force_gain": 8
+    },
+    "fishing.cast": {
+      "name": "Рыбалка · Заброс",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/cast.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.splash": {
+      "name": "Рыбалка · Поплавок падает в воду",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/splash.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.bite": {
+      "name": "Рыбалка · Поклёвка",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/bite.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.hook": {
+      "name": "Рыбалка · Подсечка",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/hook.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.tug": {
+      "name": "Рыбалка · Рывок рыбы",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/tug.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.snap": {
+      "name": "Рыбалка · Обрыв",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/snap.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.lift": {
+      "name": "Рыбалка · Рыба выходит из воды",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/lift.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": true,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.catch": {
+      "name": "Рыбалка · Улов",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/catch.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · авторский сигнал",
+          "license": "В составе Ember"
+        }
+      ],
+      "spatial": false,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    },
+    "fishing.select": {
+      "name": "Рыбалка · Выбор наживки",
+      "category": "Fishing",
+      "bus": "Fishing",
+      "gain": 0,
+      "variants": [
+        {
+          "path": "res://assets/audio/fishing/select.wav",
+          "gain": 0,
+          "weight": 1,
+          "source": "Ember · см. источники рыбалки",
+          "license": "CC0"
+        }
+      ],
+      "spatial": false,
+      "distance": 19,
+      "unit_size": 5.5,
+      "force_gain": 0,
+      "force_pitch": 0,
+      "speed_gain": 0,
+      "speed_pitch": 0,
+      "gain_random": 0,
+      "pitch_random": 0
+    }
+  },
+  "surfaces": {
+    "sand": "step.sand",
+    "grass": "step.grass",
+    "stone": "step.stone",
+    "wood": "step.wood",
+    "dirt": "step.dirt",
+    "mud": "step.mud",
+    "gravel": "step.gravel",
+    "leaf": "step.leaf",
+    "snow": "step.snow",
+    "ice": "step.ice"
+  },
+  "profiles": {
+    "protagonist": {
+      "gain": 0,
+      "pitch": 0.94,
+      "weight": 1.13,
+      "shoe": "leather",
+      "cloth": "motion.cloth",
+      "equipment": "motion.gear",
+      "companion_gain": -8,
+      "curve": 1.45
+    },
+    "mira": {
+      "gain": -0.5,
+      "pitch": 1.05,
+      "weight": 0.78,
+      "shoe": "soft",
+      "cloth": "motion.cloth",
+      "equipment": "",
+      "companion_gain": -8,
+      "curve": 1.55
+    }
+  },
+  "maps": {},
+  "mix": {},
+  "bindings": {
+    "foot_release": "foot.release",
+    "landing": "foot.land",
+    "brush": "plant.brush",
+    "brush_hit": "plant.strike",
+    "brush_move": "plant.motion",
+    "cloth": "motion.cloth",
+    "door": "object.door",
+    "water_enter": "water.enter",
+    "water_step": "water.step",
+    "fishing_cast": "fishing.cast",
+    "fishing_splash": "fishing.splash",
+    "fishing_bite": "fishing.bite",
+    "fishing_hook": "fishing.hook",
+    "fishing_tug": "fishing.tug",
+    "fishing_snap": "fishing.snap",
+    "fishing_lift": "fishing.lift",
+    "fishing_catch": "fishing.catch",
+    "fishing_select": "fishing.select"
+  },
+  "listener": {
+    "mode": "hybrid",
+    "offset": 0.2,
+    "max_offset": 1.8,
+    "height": 1.28
+  }
+}

@@ -10,6 +10,8 @@ const DEFAULT_OPTIONS := {
 	"flow-caustics": true,
 }
 const USER_PRESETS := "user://ember_nature_looks.cfg"
+const STYLIZED_STUDY := "--stylized-water-study"
+const PREVIOUS_FOAM_DEFAULT := Color(0.82, 0.93, 0.94)
 
 const WATER := {
 	"Солнечный блик": {
@@ -42,12 +44,66 @@ const WATER := {
 		"ssr_mix_strength": ["Отражение объектов", 0.0, 1.0, 0.01],
 		"water_fresnel": ["Усиление отражения под углом", 0.0, 1.0, 0.01],
 		"water_reflection_softness": ["Мягкость отражения", 0.0, 1.0, 0.01],
-		"border_color": ["Цвет пены"],
-		"water_foam_strength": ["Сила пены", 0.0, 2.0, 0.01],
-		"water_foam_width": ["Ширина пенной кромки", 0.25, 2.0, 0.01],
-		"water_contact_foam": ["Пена вокруг предметов", 0.0, 2.0, 0.01],
 	},
 }
+# Keep these after WATER in the shader's optical layout.
+const FOAM_APPEARANCE := {
+	"border_color": ["Цвет пены"],
+	"water_foam_strength": ["Общая сила пены", 0.0, 2.0, 0.01],
+	"water_foam_width": ["Ширина контакта и масштаб пенных разводов, ×", 0.25, 2.0, 0.01],
+	"water_contact_foam": ["Пена вокруг предметов", 0.0, 2.0, 0.01],
+}
+const SEA_FOAM_FIELDS := [
+	"foam_break_threshold", "foam_break_variation", "foam_break_duration",
+	"foam_return_speed", "foam_return_reach_m", "foam_return_variation", "foam_return_stretch",
+	"foam_return_thinning", "foam_return_lifetime",
+]
+const FOAM_PROFILE_ROWS := 8
+const FOAM := {
+	"Пена — кромка воды": {
+		"foam_edge_strength": ["Яркость полоски", 0, 1.5, 0.01, 0.58],
+		"foam_edge_depth_m": ["Толщина полоски по глубине, м", 0.012, 0.26, 0.002, 0.058],
+		"foam_edge_softness": ["Мягкость полоски", 0.18, 1, 0.01, 0.66],
+		"foam_edge_irregularity": ["Неровность полоски", 0, 0.85, 0.01, 0.24],
+		"foam_edge_activity": ["Насколько полоска зависит от волны", 0, 1, 0.01, 0.68],
+		"foam_edge_attach": ["Переход полоски в разводы", 0, 2, 0.01, 0.9],
+	},
+	"Пена — гребень и разводы": {
+		"foam_crest_strength": ["Количество пены в разводах", 0, 2, 0.01, 1],
+		"foam_crest_rate": ["Скорость появления пены, 1/с", 0, 28, 0.25, 11.5],
+		"foam_break_threshold": ["Порог обрушения, ×", 0.25, 2, 0.01, 1],
+		"foam_break_variation": ["Разница между участками гребня, ×", 0, 2, 0.01, 1],
+		"foam_break_duration": ["Длительность обрушения, ×", 0.25, 2.6, 0.01, 1],
+		"foam_pattern_reach_m": ["Глубина раскрытия разводов, м", 0.05, 0.9, 0.01, 0.24],
+		"foam_cell_size_m": ["Размер ячеек, м", 0.2, 1.7, 0.01, 0.62],
+		"foam_thread_width": ["Толщина прожилок, ×", 0.35, 1.8, 0.01, 1],
+		"foam_cell_warp": ["Неровность ячеек, ×", 0, 2.5, 0.01, 1],
+		"foam_pattern_flow": ["Как сильно волна меняет рисунок, ×", 0, 2.5, 0.01, 1],
+	},
+	"Пена — откат и распад": {
+		"foam_return_speed": ["Скорость выноса от берега, ×", 0, 2.5, 0.01, 1],
+		"foam_return_reach_m": ["Глубина выноса, м", 0.25, 2.2, 0.01, 1.02],
+		"foam_return_variation": ["Разница скорости между прожилками, ×", 0, 2, 0.01, 1],
+		"foam_return_stretch": ["Вытягивание прожилок, ×", 0, 2.5, 0.01, 1],
+		"foam_return_thinning": ["Истончение прожилок, ×", 0, 2.5, 0.01, 1],
+		"foam_return_lifetime": ["Время жизни на откате, ×", 0.25, 3, 0.01, 1],
+		"foam_lifetime": ["Общее время жизни, ×", 0.2, 3, 0.01, 1],
+		"foam_dissolution": ["Скорость распада, ×", 0, 3, 0.01, 1],
+	},
+	"Пена — видимость и тень": {
+		"foam_contrast": ["Контраст рисунка", 0.45, 3, 0.01, 1.65],
+		"foam_visibility_floor": ["Порог видимости тонких остатков", 0, 0.29, 0.005, 0.05],
+		"foam_shadow_strength": ["Сила тени под пеной", 0, 0.7, 0.01, 0.26],
+		"foam_shadow_range_m": ["Глубина тени, м", 0.15, 2, 0.01, 0.78],
+	},
+	"Пена — отдельные источники": {
+		"foam_ocean_crest_amount": ["Пена на гребнях вне берега, ×", 0, 2, 0.01, 1],
+		"foam_native_air_amount": ["Пена от пузырьков воды, ×", 0, 2, 0.01, 1],
+		"foam_foot_amount": ["Следы шагов в воде, ×", 0, 2, 0.01, 1],
+		"foam_channel_amount": ["Пена в основном русле", 0, 1, 0.01, 0],
+	},
+}
+
 const MOTION := {
 	"Фоновые волны": {
 		"wave_height": ["Высота волн, ×", 0.0, 2.0, 0.01, 1.0],
@@ -63,10 +119,15 @@ const MOTION := {
 		"flow_direction": ["Поворот видимого течения, °", -180.0, 180.0, 1.0, 0.0],
 		"wind_strength": ["Влияние ветра на поверхность, ×", 0.0, 2.0, 0.01, 1.0],
 	},
-	"Движение пены": {
-		"foam_softness": ["Мягкость краёв пены, ×", 0.1, 2.0, 0.01, 1.0],
-		"foam_decay": ["Распад рисунка пены, ×", 0.0, 2.0, 0.01, 1.0],
-		"foam_speed": ["Скорость движения пены, ×", 0.0, 2.0, 0.01, 1.0],
+	"Кромка воды": {
+		"foam_softness": ["Сглаживание линии, ×", 0.1, 2.0, 0.01, 1.0],
+	},
+	"Прибой": {
+		"surf_wobble": ["Неровность белой линии", 0.0, 0.65, 0.01, 0.23],
+		"surf_opacity": ["Яркость рисунка", 0.0, 1.0, 0.01, 0.66],
+		"surf_reach": ["Граница рисунка по глубине, м", 0.08, 1.8, 0.01, 0.46],
+		"surf_cell_size": ["Размер ячеек, м", 0.16, 2.0, 0.01, 0.53],
+		"surf_motion": ["Скорость рисунка, ×", 0.0, 3.0, 0.05, 0.8],
 	},
 	"Контакт с водой": {
 		"contact_strength": ["Сила давления объектов, ×", 0.0, 5.0, 0.01, 2.8],
@@ -87,12 +148,14 @@ const REGION_LIMIT := 16
 const MOTION_KEYS := [
 	"wave_height", "wave_length", "wave_direction", "wave_speed",
 	"ripple_strength", "ripple_speed", "normal_speed", "flow_speed",
-	"flow_direction", "wind_strength", "foam_softness", "foam_decay",
-	"foam_speed",
+	"flow_direction", "wind_strength", "foam_softness", "surf_wobble",
+	"surf_opacity", "surf_reach", "surf_cell_size", "surf_motion",
 ]
 const REGION_DEFAULTS := {
 	"sea": {"wave_height": 0.68, "wave_speed": 0.68},
-	"lakes": {"wave_height": 0.55, "wave_speed": 0.46, "ripple_speed": 0.36, "normal_speed": 0.55},
+	"lakes": {"wave_height": 0.55, "wave_speed": 0.46, "ripple_speed": 0.36, "normal_speed": 0.55,
+		"foam_edge_strength": 0.22, "foam_edge_activity": 0.87},
+	"rivers": {"foam_edge_strength": 0.17, "foam_edge_activity": 0.91},
 }
 const COMMON_REGION := "all"
 const REGION_LIST := {
@@ -139,6 +202,8 @@ static func install(water: Node, options: Dictionary, with_caustics: bool) -> Sh
 	var runoff: Node = water.runoff
 	var material := SSR.duplicate() as ShaderMaterial
 	material.shader = ISLAND_SSR
+	if STYLIZED_STUDY in OS.get_cmdline_user_args():
+		material.set_shader_parameter("ember_stylized_water_study", true)
 	# The demo draws at -128. On the island that can place the surface before
 	# the seabed at the boundary between the runoff and the sea extension.
 	material.render_priority = int(options.get("water-priority", 1)) if options.has("out") else 1
@@ -166,7 +231,7 @@ static func install(water: Node, options: Dictionary, with_caustics: bool) -> Sh
 	material.set_shader_parameter("ssr_screen_border_fadeout", 0.28)
 	material.set_shader_parameter("refraction_intensity", 0.16)
 	material.set_shader_parameter("surface_texture_roughness", 0.12)
-	material.set_shader_parameter("border_color", Color(0.82, 0.93, 0.94))
+	material.set_shader_parameter("border_color", Color.WHITE)
 	if options.has("lake-style") or options.has("river-unified-flow") or options.has("flow-caustics") \
 			or options.has("river-demo-optics") or options.has("river-wave-filter") or options.has("river-stable-flow") \
 			or options.has("optics-review") or options.has("river-wave-review") or options.has("river-zigzag-review"):
@@ -295,10 +360,15 @@ static func material_defaults(material: ShaderMaterial) -> Dictionary:
 
 
 static func apply_values(material: ShaderMaterial, values: Dictionary) -> void:
-	for fields: Dictionary in WATER.values():
-		for key: String in fields:
-			if values.has(key):
-				material.set_shader_parameter(key, values[key])
+	for key: String in optical_keys():
+		if values.has(key): material.set_shader_parameter(key, _surface_value(key, values[key]))
+
+
+static func _surface_value(key: String, value: Variant) -> Variant:
+	# Saved looks with the former preset tint inherit the white line.
+	if key == "border_color" and value is Color and value.is_equal_approx(PREVIOUS_FOAM_DEFAULT):
+		return Color.WHITE
+	return value
 
 
 static func save_presets(config: ConfigFile, path := USER_PRESETS) -> Error:
@@ -311,8 +381,11 @@ static func save_presets(config: ConfigFile, path := USER_PRESETS) -> Error:
 
 
 static func fields() -> Dictionary:
-	var groups := WATER.duplicate()
+	var groups := {"Пена — общий вид": FOAM_APPEARANCE}
+	groups.merge(FOAM)
+	groups.merge(WATER)
 	groups.merge(MOTION)
+	if STYLIZED_STUDY not in OS.get_cmdline_user_args(): groups.erase("Прибой")
 	return groups
 
 
@@ -320,7 +393,12 @@ static func optical_keys() -> Array[String]:
 	var keys: Array[String] = []
 	for group: Dictionary in WATER.values():
 		keys.append_array(group.keys())
+	keys.append_array(FOAM_APPEARANCE.keys())
 	return keys
+
+
+static func is_sea_field(key: String) -> bool:
+	return key.begins_with("sea_wind_") or SEA_FOAM_FIELDS.has(key)
 
 
 static func resolve_field(region: String, key: String, base: Variant, overrides: Dictionary, regions: Dictionary) -> Variant:
@@ -328,10 +406,11 @@ static func resolve_field(region: String, key: String, base: Variant, overrides:
 	var value: Variant = REGION_DEFAULTS.get(parent, {}).get(key, base)
 	value = overrides.get(COMMON_REGION, {}).get(key, value)
 	value = overrides.get(parent, {}).get(key, value)
-	return overrides.get(region, {}).get(key, value)
+	return _surface_value(key, overrides.get(region, {}).get(key, value))
 
 
-static func apply_regions(material: ShaderMaterial, base: Dictionary, overrides: Dictionary, regions: Dictionary) -> void:
+static func apply_regions(material: ShaderMaterial, base: Dictionary, overrides: Dictionary,
+		regions: Dictionary) -> PackedVector4Array:
 	apply_values(material, base)
 	var motion := PackedVector4Array()
 	motion.resize(REGION_LIMIT * 4)
@@ -357,7 +436,7 @@ static func apply_regions(material: ShaderMaterial, base: Dictionary, overrides:
 		var local: Dictionary = overrides.get(parent, {}).merged(overrides.get(region, {}), true)
 		for i in keys.size():
 			if not local.has(keys[i]): continue
-			var value: Variant = local[keys[i]]
+			var value: Variant = _surface_value(keys[i], local[keys[i]])
 			if value is Color:
 				var color: Color = value.srgb_to_linear()
 				optics[id * keys.size() + i] = Vector4(color.r, color.g, color.b, 1.0)
@@ -369,6 +448,36 @@ static func apply_regions(material: ShaderMaterial, base: Dictionary, overrides:
 	material.set_shader_parameter("ember_region_motion", motion)
 	material.set_shader_parameter("ember_region_optics", optics)
 	material.set_shader_parameter("ember_region_optics_enabled", enabled)
+	var foam := foam_profiles(base, overrides, regions)
+	material.set_shader_parameter("ember_foam_profiles", foam)
+	return foam
+
+
+static func foam_profiles(base: Dictionary, overrides: Dictionary, regions: Dictionary) -> PackedVector4Array:
+	var result := PackedVector4Array()
+	result.resize(REGION_LIMIT * FOAM_PROFILE_ROWS)
+	var region_keys: Array[String] = []
+	region_keys.resize(REGION_LIMIT)
+	region_keys.fill(COMMON_REGION)
+	for key: String in regions:
+		var id: int = regions[key].id
+		if id >= 0 and id < region_keys.size(): region_keys[id] = key
+	var fields := {}
+	for group: Dictionary in FOAM.values():
+		fields.merge(group)
+	for id in region_keys.size():
+		var index := 0
+		for parameter: String in fields:
+			var field: Array = fields[parameter]
+			var raw: Variant = resolve_field(region_keys[id], parameter, base.get(parameter, field[4]),
+				overrides, regions)
+			var value := float(raw) if (raw is float or raw is int) and is_finite(float(raw)) else float(field[4])
+			var row := id * FOAM_PROFILE_ROWS + (index >> 2)
+			var values := result[row]
+			values[index % 4] = clampf(value, float(field[1]), float(field[2]))
+			result[row] = values
+			index += 1
+	return result
 
 
 static func apply_physics(runoff: Node, overrides: Dictionary, regions: Dictionary) -> void:

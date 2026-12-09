@@ -316,7 +316,9 @@ func _hide_replaced_water() -> void:
 func refresh_nature_regions() -> void:
 	if not is_instance_valid(runoff) or not runoff.uses_upstream_surface(): return
 	var values := nature_material_defaults.merged(nature_water_values, true)
-	UpstreamLook.apply_regions(runoff.get("_upstream_material"), values, nature_region_overrides, nature_region_labels)
+	var foam := UpstreamLook.apply_regions(runoff.get("_upstream_material"), values,
+		nature_region_overrides, nature_region_labels)
+	runoff.set_shore_foam_profiles(foam)
 	UpstreamLook.apply_physics(runoff, nature_region_overrides, nature_region_labels)
 	var height := float(UpstreamLook.resolve_field("sea", "sea_wind_height", runoff_wave_height,
 		nature_region_overrides, nature_region_labels))
@@ -718,6 +720,10 @@ func _feed_upstream_runoff_contacts() -> void:
 		var depth := (surface - feet.y) / unit
 		if not is_finite(surface) or depth < -0.035 or depth > contact.max_submerge_blocks: continue
 		var id := contact.get_instance_id()
+		# Grounded steps publish their own foot contacts. Body pressure serves swimming and other movers.
+		if depth < 0.65 and _uses_wading_steps(mover):
+			_wet_pressure_positions.erase(id)
+			continue
 		var sample: Vector4 = runoff.sample_at(Vector2(feet.x, feet.z))
 		var speed := (velocity - Vector2(sample.y, sample.z)).length()
 		if not _wet_pressure_positions.has(id):
@@ -744,6 +750,12 @@ func _feed_upstream_runoff_contacts() -> void:
 		if runoff.disturb(at, entry.w, strength, decay):
 			_pressure_turn += i + 1
 			break
+
+
+func _uses_wading_steps(mover: Node3D) -> bool:
+	if mover is EmberPlayer:
+		return not mover._trial_swimming and (mover.is_on_floor() or mover._step_active)
+	return mover.get_parent() is EmberPartyFollowers
 
 
 func inject_inlet_waves() -> void:

@@ -12,6 +12,8 @@ const InteractionFocus := preload("res://scripts/ember_interaction_focus.gd")
 const FishingSession := preload("res://scripts/ember_fishing_session.gd")
 const FishingHud := preload("res://scripts/ember_fishing_hud.gd")
 const FishingTools := preload("res://scripts/ember_fishing_tools.gd")
+const AudioRuntime := preload("res://scripts/audio/ember_audio_runtime.gd")
+const AudioWorkshop := preload("res://scripts/audio/ember_audio_workshop.gd")
 
 static var _storybook_enabled := false
 static var _last_hud_map := ""
@@ -28,6 +30,7 @@ static var _last_hud_map := ""
 @onready var _map: EmberMapLoader = $Map
 
 var _player: EmberPlayer
+var _audio_service: Node3D
 var _fishing: FishingSession
 var _interaction_ui: EmberInteractionUi
 var _inventory_ui: EmberInventoryUi
@@ -88,6 +91,8 @@ func _prepare_world() -> void:
 		progress.progress_changed.connect(_refresh_world_items)
 		_refresh_world_items()
 	_add_party_followers(ts)
+	_audio_service = AudioRuntime.install(self)
+	if not has_node("IslandAudio"): _audio_service.track(_player, _player.camera_rig.view_camera())
 	_install_fishing()
 	if "--legacy-menu" not in OS.get_cmdline_user_args():
 		_add_journey_menu()
@@ -142,6 +147,8 @@ func _install_mira_trial_visual() -> void:
 func _physics_process(dt: float) -> void:
 	if _player == null:
 		return
+	if is_instance_valid(_audio_service) and not has_node("IslandAudio"):
+		_audio_service.track(_player, _player.camera_rig.view_camera())
 	_shadow_acc += dt
 	if _shadow_acc < 0.35:
 		return
@@ -497,6 +504,7 @@ func _mount_exploration_tools(parent: VBoxContainer) -> void:
 	diagnostics.toggled.connect(_set_exploration_diagnostics)
 	parent.add_child(diagnostics)
 	if OS.is_debug_build() and is_instance_valid(_fishing): FishingTools.mount(parent, _fishing)
+	if OS.is_debug_build(): AudioWorkshop.mount(parent, self)
 	if has_method("mount_journey_run_options"):
 		call("mount_journey_run_options", parent)
 
