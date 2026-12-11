@@ -6,6 +6,7 @@ const Model = preload("res://addons/ember_import/ember_voxel_sculpt_model.gd")
 const Shapes = preload("res://addons/ember_import/ember_voxel_shapes.gd")
 const Geometry = preload("res://addons/ember_import/ember_voxel_generator_geometry.gd")
 const Surface = preload("res://addons/ember_import/ember_voxel_rock_surface.gd")
+const SolidSurface := preload("res://scripts/ember_voxel_solid_surface.gd")
 
 const MIN_DIMENSION := 3
 const MAX_DIMENSION := 32
@@ -72,6 +73,8 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 		),
 	}
 	result.merge(Surface.normalized(parameters))
+	if parameters.get("low_outcrop", false) == true:
+		result.low_outcrop = true
 	return result
 
 
@@ -221,7 +224,34 @@ static func _build_object(settings: Dictionary, seed: int, material: Dictionary,
 	Geometry.keep_largest_component(source)
 	if source.voxels.count(0) == source.voxels.size(): return {"error": "Параметры создали пустой камень."}
 	Surface.apply(source, settings, origin)
+	if settings.get("low_outcrop", false):
+		_apply_outcrop_surface(source, dimensions, facets)
 	return {"geometry": source, "parameters": settings}
+
+
+static func _apply_outcrop_surface(source: EmberVoxelModelResource, dimensions: Vector3i, facets: Array) -> void:
+	var guides := PackedVector3Array([Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK])
+	for facet: Dictionary in facets:
+		var axis: Vector3 = (Vector3(facet.normal) / Vector3(dimensions)).normalized()
+		guides.append(axis)
+	for axis: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		guides.append((axis + Vector3.UP * 1.65).normalized())
+	source.tags.append("native_floor_cover")
+	source.merge_parts.append("Пласт породы")
+	source.voxel_part_ids.resize(source.voxels.size())
+	for i in source.voxels.size():
+		if source.voxels[i] > 0: source.voxel_part_ids[i] = 1
+	var roles := PackedStringArray()
+	var materials := PackedStringArray()
+	roles.resize(source.palette.size())
+	materials.resize(source.palette.size())
+	for slot in range(1, source.palette.size()):
+		roles[slot] = "stone"
+		materials[slot] = "island_bedrock"
+	source.solid_surface = {
+		"version": 1, "parts": [guides], "occupancy": SolidSurface.occupancy_hash(source.voxels),
+		"roles": roles, "material_ids": materials,
+	}
 
 
 ## Same seeded facet construction for rocks and groundable landform silhouettes.

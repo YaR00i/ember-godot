@@ -1,0 +1,246 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/core/cosmo_tree_gen.gd" id="1_h7edy"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/branch_level.gd" id="2_qsqxj"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/trunk_params.gd" id="3_qtxdb"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/foliage_params.gd" id="4_mth6w"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/oak_wood.tres" id="5_75mad"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/oak_leaves.tres" id="6_ybl7d"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/birch_wood.tres" id="7_ync7n"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/birch_leaves.tres" id="8_fvtij"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gibhl"]
+albedo_color = Color(0.5176471, 0.5686275, 0.41568628, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_qp424"]
+material = SubResource("StandardMaterial3D_gibhl")
+size = Vector2(140, 140)
+
+[sub_resource type="Environment" id="Environment_1oa2d"]
+background_mode = 1
+background_color = Color(0.7607843, 0.81960785, 0.8235294, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.7019608, 0.77254903, 0.8039216, 1)
+ambient_light_energy = 0.65
+tonemap_mode = 2
+
+[sub_resource type="Resource" id="Resource_g40sg"]
+script = ExtResource("2_qsqxj")
+count = 5
+start = 0.0
+end = 0.03
+angle = 90.0
+length = 0.19
+segments = 5
+gnarl = 1.2
+up_force = -1.2
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_4rd2v"]
+script = ExtResource("3_qtxdb")
+quality = 2
+height = 4.95
+radius_bottom = 0.4
+radius_top = 0.05
+lean = 0.57
+wobble = 0.22
+flare = 0.68
+flare_height = 0.24
+flare_lobes = 1.0
+sink_depth = 0.15
+roots = SubResource("Resource_g40sg")
+metadata/_custom_type_script = "uid://c0ggn4wsaa746"
+
+[sub_resource type="Curve" id="Curve_0cekq"]
+_data = [Vector2(0, 0.5), 0.0, 0.4102565, 1, 1, Vector2(0.39, 0.66), 0.4102565, 2.266666, 1, 1, Vector2(0.54, 1), 2.266666, -0.78260887, 1, 1, Vector2(0.77, 0.82), -0.78260887, -1.9130433, 1, 1, Vector2(1, 0.38), -1.9130433, 0.0, 1, 1]
+point_count = 5
+
+[sub_resource type="Resource" id="Resource_an5r8"]
+resource_name = "Крупные ветви"
+script = ExtResource("2_qsqxj")
+count = 7
+terminal = true
+start = 0.31
+end = 0.96
+angle = 60.0
+length = 0.74
+length_curve = SubResource("Curve_0cekq")
+radius = 0.73
+segments = 5
+gnarl = 0.35
+up_force = 0.38
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_5nfcn"]
+resource_name = "Ответвления"
+script = ExtResource("2_qsqxj")
+count = 4
+terminal = true
+start = 0.06
+end = 1.0
+length = 0.53
+gnarl = 0.4
+up_force = 0.18
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_b7fwg"]
+resource_name = "Облиственные побеги"
+script = ExtResource("2_qsqxj")
+count = 3
+terminal = true
+start = 0.14
+end = 0.94
+angle = 56.0
+length = 0.48
+segments = 2
+up_force = 0.24
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_xd5p2"]
+script = ExtResource("4_mth6w")
+type = 2
+leaf_count = 4
+leaf_tip = true
+leaf_size = 0.72
+leaf_aspect = 0.72
+leaf_length_influence = 0.2
+leaf_size_variance = 0.25
+leaf_start = 0.18
+leaf_angle = 48.0
+leaf_gravity = 0.09
+leaf_canopy_normals = 0.72
+metadata/_custom_type_script = "uid://1tt4by0vsl04"
+
+[sub_resource type="Resource" id="Resource_u13we"]
+script = ExtResource("2_qsqxj")
+count = 4
+start = 0.0
+end = 0.03
+angle = 90.0
+length = 0.1
+segments = 5
+gnarl = 1.2
+up_force = -1.35
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_e867q"]
+script = ExtResource("3_qtxdb")
+quality = 2
+height = 7.15
+radius_bottom = 0.17
+radius_top = 0.025
+lean = 0.24
+wobble = 0.14
+flare = 0.37
+flare_height = 0.16
+flare_lobes = 1.0
+sink_depth = 0.1
+roots = SubResource("Resource_u13we")
+metadata/_custom_type_script = "uid://c0ggn4wsaa746"
+
+[sub_resource type="Curve" id="Curve_uq18s"]
+_data = [Vector2(0, 0.5), 0.0, 0.4102565, 1, 1, Vector2(0.39, 0.66), 0.4102565, 2.266666, 1, 1, Vector2(0.54, 1), 2.266666, -0.78260887, 1, 1, Vector2(0.77, 0.82), -0.78260887, -1.9130433, 1, 1, Vector2(1, 0.38), -1.9130433, 0.0, 1, 1]
+point_count = 5
+
+[sub_resource type="Resource" id="Resource_ghmke"]
+resource_name = "Крупные ветви"
+script = ExtResource("2_qsqxj")
+count = 9
+terminal = true
+start = 0.39
+end = 0.98
+angle = 39.0
+length = 0.45
+length_curve = SubResource("Curve_uq18s")
+radius = 0.51
+segments = 5
+gnarl = 0.16
+up_force = 0.06
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_wqaao"]
+resource_name = "Ответвления"
+script = ExtResource("2_qsqxj")
+count = 4
+terminal = true
+start = 0.15
+end = 1.0
+angle = 51.0
+length = 0.48
+gnarl = 0.4
+up_force = -0.25
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_gs0qt"]
+resource_name = "Облиственные побеги"
+script = ExtResource("2_qsqxj")
+count = 2
+terminal = true
+start = 0.09
+end = 0.94
+angle = 49.0
+length = 0.37
+segments = 2
+up_force = -0.51
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_r4k8i"]
+script = ExtResource("4_mth6w")
+type = 2
+leaf_count = 4
+leaf_tip = true
+leaf_size = 0.62
+leaf_aspect = 0.54
+leaf_length_influence = 0.15
+leaf_size_variance = 0.25
+leaf_start = 0.12
+leaf_angle = 37.0
+leaf_gravity = 0.26
+leaf_canopy_normals = 0.55
+metadata/_custom_type_script = "uid://1tt4by0vsl04"
+
+[node name="Мастерская деревьев" type="Node3D" unique_id=1241536247]
+
+[node name="Земля" type="MeshInstance3D" parent="." unique_id=1416014420]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.015, 0)
+mesh = SubResource("PlaneMesh_qp424")
+
+[node name="Окружение" type="WorldEnvironment" parent="." unique_id=1415938658]
+environment = SubResource("Environment_1oa2d")
+
+[node name="Солнце" type="DirectionalLight3D" parent="." unique_id=1104076988]
+transform = Transform3D(0.8480481, 0.3545852, -0.39380676, 0, 0.7431448, 0.6691306, 0.52991927, -0.56745493, 0.63022256, 0, 0, 0)
+light_color = Color(1, 0.91764706, 0.8, 1)
+light_energy = 1.4
+shadow_enabled = true
+
+[node name="Игровой ракурс" type="Camera3D" parent="." unique_id=1463074788]
+transform = Transform3D(0.99889976, -0.0019776097, 0.046854988, 0, 0.99911046, 0.04216948, -0.046896704, -0.042123083, 0.9980112, 1, 4.7, 21.3)
+current = true
+fov = 38.0
+
+[node name="Дуб" type="Node3D" parent="." unique_id=1243046075]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.3, 0, 0)
+script = ExtResource("1_h7edy")
+noise_seed = 197
+trunk_params = SubResource("Resource_4rd2v")
+branch_levels = Array[ExtResource("2_qsqxj")]([SubResource("Resource_an5r8"), SubResource("Resource_5nfcn"), SubResource("Resource_b7fwg")])
+foliage_params = SubResource("Resource_xd5p2")
+generate_lod = true
+collision_type = 1
+trunk_material = ExtResource("5_75mad")
+foliage_material = ExtResource("6_ybl7d")
+texel_density = 570.0
+
+[node name="Берёза" type="Node3D" parent="." unique_id=1204738742]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.5, 0, -0.6)
+script = ExtResource("1_h7edy")
+noise_seed = 38
+trunk_params = SubResource("Resource_e867q")
+branch_levels = Array[ExtResource("2_qsqxj")]([SubResource("Resource_ghmke"), SubResource("Resource_wqaao"), SubResource("Resource_gs0qt")])
+foliage_params = SubResource("Resource_r4k8i")
+generate_lod = true
+collision_type = 1
+trunk_material = ExtResource("7_ync7n")
+foliage_material = ExtResource("8_fvtij")
+texel_density = 646.3917525773196

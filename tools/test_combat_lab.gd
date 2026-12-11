@@ -183,7 +183,7 @@ func _run_and_quit() -> void:
 		if lab.find_child("CombatRadial_douse", true, false) != null:
 			errors.append("a selected category still creates a second command ring")
 		hud.call("_show_radial_entry_help", {"id": "douse"})
-		if "Wet" not in ability_info.text or "MP: 4" not in ability_info.text:
+		if "Мокрый" not in ability_info.text or "Wet" in ability_info.text or "Burning" in ability_info.text or "MP: 4" not in ability_info.text:
 			errors.append("hovered spell does not expose its effect, cost and conditions")
 		hud.call("_open_radial_page", "skill")
 		await process_frame
@@ -489,19 +489,21 @@ func _run_and_quit() -> void:
 		if radial.visible:
 			errors.append("radial menu did not hide while choosing a movement cell")
 		world.emit_signal("cell_chosen", Vector2i(3, 1), "")
-		await _wait_actor_xz(lab, "mira", Vector2(4.2, 1.8))
+		await process_frame
 		if not radial.visible:
 			errors.append("radial menu did not return after choosing a movement cell")
 		var staged_state: Dictionary = hud.call("state_snapshot")
 		var staged_mira: Dictionary = (staged_state.get("units", {}) as Dictionary).get("mira", {})
 		var staged_unit := lab.find_child("CombatUnit_mira", true, false) as Node3D
-		if staged_unit == null or not is_equal_approx(staged_unit.position.x, 4.2):
-			errors.append("staged destination does not visibly project the active hero (position=%s; pending=%s)" % [staged_unit.position if staged_unit != null else Vector3.INF, hud.get("_pending_cell")])
+		var projection := lab.find_child("CombatActionGhost", true, false) as Node3D
+		if staged_unit == null or not is_equal_approx(staged_unit.position.x, 1.8) \
+				or projection == null or not is_equal_approx(projection.position.x, 4.2):
+			errors.append("the projection should mark the destination while the hero stays at the origin")
 		if (
-			str(world.call("projected_occupant_at", Vector2i(3, 1))) != "mira"
-			or not str(world.call("projected_occupant_at", Vector2i(1, 2))).is_empty()
+			not str(world.call("projected_occupant_at", Vector2i(3, 1))).is_empty()
+			or str(world.call("projected_occupant_at", Vector2i(1, 2))) != "mira"
 		):
-			errors.append("3D hit projection disagrees with the staged hero position")
+			errors.append("3D hit projection must still follow the real hero")
 		if staged_mira.get("cell") != Vector2i(1, 2):
 			errors.append("visual staged movement mutated state before confirmation")
 		var douse := lab.find_child("CombatAction_douse", true, false) as Button
@@ -523,7 +525,7 @@ func _run_and_quit() -> void:
 			preview = lab.find_child("CombatPreview", true, false) as RichTextLabel
 			var hover_state := hud.call("state_snapshot") as Dictionary
 			var hover_mira := (hover_state.get("units", {}) as Dictionary).get("mira", {}) as Dictionary
-			if preview == null or not preview.text.contains("Перемещение") or not preview.text.contains("Wet"):
+			if preview == null or not preview.text.contains("Перемещение") or (not preview.text.contains("Мокрый") and not preview.text.contains("Вода")):
 				errors.append("hovering a valid target did not expose the compound action preview (%s, target=%s)" % [
 				preview.text if preview != null else "<missing>", str(hud.get("_selected_target")),
 			])
@@ -576,7 +578,7 @@ func _run_and_quit() -> void:
 			preview = lab.find_child("CombatPreview", true, false) as RichTextLabel
 			var preview_field := hud.call("state_snapshot") as Dictionary
 			var preview_d2 := (((preview_field.get("grid", {}) as Dictionary).get("cells", {}) as Dictionary).get("3:2", {})) as Dictionary
-			if preview == null or not preview.text.contains("Frozen"):
+			if preview == null or (not preview.text.contains("Лёд") and not preview.text.contains("Заморозка")):
 				errors.append("E3 hover did not explain the linked Frozen change before click")
 			if "frozen" in preview_d2.get("tags", []):
 				errors.append("E3 hover preview mutated canonical field state")
@@ -701,10 +703,7 @@ func _run_and_quit() -> void:
 	hud.call("_select_target", "wisp")
 	await process_frame
 	await process_frame
-	if radial.visible:
-		errors.append("lift completion radial appeared before the pickup animation finished")
 	var approach_preview := hud.get("_current_preview") as Dictionary
-	var approach_positions := world.get("_unit_target_positions") as Dictionary
 	var wisp_origin: Vector3 = world.call("_world_position", Vector2i(4, 2), 0.42)
 	if (
 		not bool(approach_preview.get("approachWillExecute", false))
@@ -712,16 +711,17 @@ func _run_and_quit() -> void:
 		or approach_preview.get("approachPath", []).size() != 4
 	):
 		errors.append("lift target selection did not expose the carrier approach route")
-	var moving_roots := world.get("_unit_roots") as Dictionary
-	if (moving_roots["wisp"] as Node3D).position.distance_to(wisp_origin) > 0.01:
-		errors.append("lift target moved before approach completed")
-	await create_timer(1.5).timeout
+	var projected_roots := world.get("_unit_roots") as Dictionary
+	var carrier_root := projected_roots["mira"] as Node3D
+	var held_root := projected_roots["wisp"] as Node3D
+	var carrier_ghost := world.get("_action_ghost") as Node3D
+	await create_timer(0.20).timeout
 	if hash(hud.get("_state")) != hash(lift_approach_state):
-		errors.append("lift presentation mutated battle state")
-	var carrier_root := moving_roots["mira"] as Node3D
-	var held_root := moving_roots["wisp"] as Node3D
-	if carrier_root.position.distance_to(world.call("_world_position", Vector2i(3, 2), 0.42)) > 0.01 or held_root.position.y <= carrier_root.position.y:
-		errors.append("lift presentation did not finish approach before pickup")
+		errors.append("lift planning mutated battle state")
+	if carrier_root.position.distance_to(world.call("_world_position", Vector2i(0, 2), 0.42)) > 0.01 \
+			or held_root.position.distance_to(wisp_origin) > 0.01 or carrier_ghost == null \
+			or carrier_ghost.position.distance_to(world.call("_world_position", Vector2i(3, 2), 0.42)) > 0.01:
+		errors.append("lift planning must leave both actors at their cells and show the projected approach")
 	if (
 		not radial.visible
 		or lab.find_child("CombatRadial_lift_finish_throw", true, false) == null
@@ -729,12 +729,12 @@ func _run_and_quit() -> void:
 		or lab.find_child("CombatRadial_lift_finish_hold", true, false) == null
 		or lift_choice.visible
 	):
-		errors.append("finished pickup did not replace the bottom row with the three radial choices")
+		errors.append("lift planning did not open the three completion choices")
 	var expected_lift_radial_center: Vector2 = world.call("screen_position_for_cell", Vector2i(3, 2))
 	var actual_lift_radial_center := radial.position + radial.size * 0.5
 	if actual_lift_radial_center.distance_to(expected_lift_radial_center) > 3.0:
 		errors.append("lift completion radial was not centred on the carrier's approach destination")
-	await hud._cancel_radial_targeting()
+	hud._cancel_radial_targeting()
 	if hash(hud.get("_state")) != hash(lift_approach_state):
 		errors.append("lift cancellation mutated battle state")
 
@@ -810,8 +810,9 @@ func _run_and_quit() -> void:
 		or lift_choice.visible
 	):
 		errors.append("selecting a lift target did not expose only the three character-centred radial choices")
-	if preview_carrier == null or preview_held == null or preview_held.position.y <= preview_carrier.position.y:
-		errors.append("lift choice preview did not project the target above its carrier")
+	if preview_carrier == null or preview_held == null \
+			or preview_held.position.distance_to(world.call("_world_position", Vector2i(3, 2), 0.42)) > 0.01:
+		errors.append("the unconfirmed lift must leave the target on its own cell")
 	if radial_throw != null:
 		if not bool(hud.call("_activate_radial_number", 1)):
 			errors.append("lift completion radial did not accept its numeric shortcut")

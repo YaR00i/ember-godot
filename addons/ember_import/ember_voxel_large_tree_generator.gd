@@ -151,6 +151,8 @@ static func normalize(parameters: Dictionary) -> Dictionary:
 	result.merge(BarkPattern.normalized(parameters))
 	if version == 21:
 		result["oak_branch_form"] = clampi(int(parameters.get("oak_branch_form", 0)), 0, FORKED_OAK_FORM)
+		result["oak_root_collar"] = result.oak_branch_form == FORKED_OAK_FORM and bool(parameters.get("oak_root_collar", false))
+		result["oak_crown_growth"] = result.oak_branch_form == FORKED_OAK_FORM and parameters.get("oak_crown_growth") == true
 	if version in [21,22,23,24,25]:
 		var tier_limit:=12 if version==25 and int(result.crown_shape)==1 else 10
 		result["main_branch_count"] = clampi(int(parameters.get("main_branch_count",4+roundi(float(result.branchiness)*0.05))),3,tier_limit)
@@ -1571,6 +1573,8 @@ static func build_on_structure(parameters: Dictionary, structure: Dictionary, se
 		changed = changed or BranchLayout.topology_edits(settings, seed) != BranchLayout.topology_edits(base, int(structure.branch_seed))
 		if int(base.generation_version) == 21:
 			changed = changed or settings.oak_branch_form != base.oak_branch_form
+			changed = changed or settings.oak_root_collar != base.oak_root_collar
+			changed = changed or settings.get("oak_crown_growth", false) != base.get("oak_crown_growth", false)
 			if settings.oak_branch_form > 0:
 				for key in ["branch_start", "branch_taper", "root_flare"]:
 					changed = changed or settings[key] != base[key]

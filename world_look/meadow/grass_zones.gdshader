@@ -2,6 +2,11 @@ shader_type spatial;
 render_mode cull_disabled, specular_disabled;
 
 #include "res://world_look/plant_motion.gdshaderinc"
+#include "res://world_look/ember_nature_wind.gdshaderinc"
+
+#ifdef EMBER_GRASS_CARD_COMPARISON
+uniform sampler2D ember_grass_card : filter_linear_mipmap, repeat_disable;
+#endif
 
 uniform vec4 grass_tint : source_color = vec4(0.3898, 0.5515, 0.251, 1.0);
 uniform float tuft_width : hint_range(0.25, 2.0, 0.01) = 1.0;
@@ -27,14 +32,7 @@ uniform vec2 meadow_tuft_transition = vec2(0.0);
 // Keep this edge length in sync with the meadow's far-only index buffer.
 const float MEADOW_FAR_EDGE = 0.078;
 
-float meadow_pigment_noise(vec2 point) {
-	vec2 tile = floor(point);
-	vec2 f = fract(point);
-	f = f * f * (3.0 - 2.0 * f);
-	vec4 dots = vec4(dot(tile, vec2(127.1,311.7))) + vec4(0.0,127.1,311.7,438.8);
-	vec4 values = fract(sin(dots) * 43758.54);
-	return mix(mix(values.x, values.y, f.x), mix(values.z, values.w, f.x), f.y);
-}
+#include "res://world_look/meadow/ember_meadow_pigment.gdshaderinc"
 
 varying flat vec3 root_view;
 varying flat vec3 root_tint;
@@ -59,10 +57,7 @@ vec3 sample_root_tint(vec2 root, vec3 fallback) {
 	return textureLod(_terrain_colors, vec3(fract(region_uv), float(layer)), 0.0).rgb;
 }
 
-float sample_meadow_pigment(vec2 root) {
-	return 0.77 * meadow_pigment_noise(root * 0.46)
-		+ 0.23 * meadow_pigment_noise(root * 0.91 + vec2(18.2,29.3));
-}
+
 
 void vertex() {
 	vec2 root = MODEL_MATRIX[3].xz;
@@ -93,7 +88,18 @@ void vertex() {
 		vec3 tuft_normal = normalize(vec3(from_center.x * 1.25, 1.0, from_center.y * 1.25));
 		tuft_normal_view = mat3(VIEW_MATRIX) * tuft_normal;
 	}
-	VERTEX.xz += local_wind * (0.016 + 0.107 * gust * gust + 0.024 * wave) * tip * tip;
+	if (!ember_nature_preview) VERTEX.xz += local_wind * (0.016 + 0.107 * gust * gust + 0.024 * wave) * tip * tip;
+	if (ember_nature_preview) {
+		float time = ember_nature_phase(TIME);
+		vec2 breeze = ember_nature_breeze(root, time);
+		vec2 local_breeze = vec2(dot(normalize(MODEL_MATRIX[0].xyz).xz, breeze),
+			dot(normalize(MODEL_MATRIX[2].xyz).xz, breeze));
+		float seed = fract(sin(dot(root, vec2(12.137, 21.319))) * 43758.55);
+		float flutter = sin(time * 4.1 + seed * TAU + tip * 1.4) * 0.012;
+		VERTEX.xz += (local_breeze * (0.10 + 0.045 * seed) + vec2(-local_breeze.y, local_breeze.x) * flutter) * tip * tip;
+		VERTEX.y *= mix(0.92, 1.08, seed);
+		wind_sweep = mix(0.99, 1.03, ember_nature_gust(root, time));
+	}
 	VERTEX = ember_plant_bend(VERTEX, MODEL_MATRIX, tip);
 	if (meadow_thinning_range.y > 0.0 || meadow_tuft_transition.y > 0.0) {
 		float seed = fract(sin(dot(root, vec2(127.1, 311.7))) * 43758.5453);
@@ -127,6 +133,10 @@ void vertex() {
 }
 
 void fragment() {
+	#ifdef EMBER_GRASS_CARD_COMPARISON
+	ALPHA = texture(ember_grass_card, vec2(UV.x, 1.0 - UV.y)).r;
+	ALPHA_SCISSOR_THRESHOLD = 0.47;
+	#endif
 	vec3 pigment = root_tint;
 	float pigment_variation = meadow_pigment;
 	if (sample_paint_in_fragment > 0.0) {
@@ -139,9 +149,12 @@ void fragment() {
 	} else if (grass_style == 2 && !meadow_shared_lod_light) {
 		NORMAL = normalize(mix(NORMAL, tuft_normal_view, 0.55));
 	}
+	if (ember_nature_preview) {
+		NORMAL = normalize(mix(mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0), NORMAL, 0.56));
+	}
 	float lift = smoothstep(0.08, 0.92, blade_height);
 	vec3 depth = mix(vec3(0.82, 0.87, 0.85), vec3(1.06, 1.08, 1.025), lift);
-	vec3 field_tone = mix(vec3(0.81,0.94,1.22), vec3(1.17,1.06,0.73), smoothstep(0.10,0.88,pigment_variation));
+	vec3 field_tone = meadow_field_tone(pigment_variation);
 	ALBEDO = grass_tint.rgb * pigment * depth * (1.19 * wind_sweep) * mix(vec3(1.0), field_tone, meadow_pigment_variation);
 	if (meadow_blade_detail > 0.0) {
 		float texel_width = fwidth(UV.x);

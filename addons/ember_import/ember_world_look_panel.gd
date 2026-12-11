@@ -17,6 +17,10 @@ const VALUES := {
 	"saturation": ["Насыщенность", "adjustment_saturation", 0.0, 2.0, 0.01],
 }
 const ATMOSPHERE_VALUES := {
+	"fog_sky_affect": ["Затухание неба за дымкой", "fog_sky_affect", 0.0, 1.0, 0.01],
+	"fog_aerial": ["Цвет неба в дымке", "fog_aerial", 0.0, 1.0, 0.01],
+	"fog_sun_scatter": ["Свет солнца в дымке", "fog_sun_scatter", 0.0, 1.0, 0.01],
+	"volumetric_anisotropy": ["Объёмный свет навстречу камере", "volumetric_anisotropy", -0.9, 0.9, 0.01],
 	"sky_cloud_cover": ["Облачность", "sky_cloud_cover", 0.1, 0.95, 0.01],
 	"sky_cloud_speed_m": ["Скорость облаков, м/с", "sky_cloud_speed_m", 0.0, 16.0, 0.25],
 	"sky_cloud_shadow_strength": ["Сила тени от облаков", "sky_cloud_shadow_strength", 0.0, 0.65, 0.01],
@@ -45,6 +49,24 @@ const ATMOSPHERE_COLORS := ["fog_light_color", "volumetric_fog_albedo", "sky_clo
 const INTERIOR_VIEW_FIELDS := ["exterior_blur_percent", "exterior_darkness_percent", "exterior_view_distance_m",
 	"interior_door_fill_percent", "interior_bounce_strength", "interior_bounce_color", "interior_bounce_shadows"]
 const WEATHER_FIELDS := ["fog_enabled", "fog_strength", "fog_depth_begin", "fog_depth_end", "fog_light_color"]
+const UpstreamLook := preload("res://world_look/ember_upstream_water_look.gd")
+const NATURE_WATER_PREFIX := "nature_water/"
+const CLOCK_FIELDS := {
+	"day_cycle_hour": ["Час начала", "day_cycle_hour", 0.0, 23.99, 0.01],
+	"day_cycle_minutes": ["Длительность суток, мин", "day_cycle_minutes", 0.5, 120.0, 0.1],
+	"day_cycle_elevation": ["Высота солнца в полдень, °", "day_cycle_elevation", 5.0, 85.0, 1.0],
+	"day_cycle_heading": ["Направление пути солнца, °", "day_cycle_heading", -180.0, 180.0, 1.0],
+}
+const MEADOW_WIND_FIELDS := {
+	"meadow_patch_strength": ["Трава · выраженность пятен", "meadow_patch_strength", 0.0, 1.0, 0.01],
+	"meadow_color_warmth": ["Трава · теплота цвета", "meadow_color_warmth", -1.0, 1.0, 0.01],
+	"meadow_ground_blend": ["Трава · согласовать цвет с грунтом", "meadow_ground_blend", 0.0, 1.0, 0.01],
+	"tree_foliage_detail": ["Деревья · сила текстуры листвы", "tree_foliage_detail", 0.0, 1.0, 0.01],
+	"meadow_pigment_strength": ["Трава · различие оттенков", "meadow_pigment_strength", 0.0, 2.0, 0.01],
+	"meadow_wind_heading": ["Трава · направление ветра, °", "meadow_wind_heading", -180.0, 180.0, 0.1],
+	"meadow_wind_strength": ["Трава · сила ветра", "meadow_wind_strength", 0.0, 1.0, 0.01],
+	"meadow_wind_speed": ["Трава · скорость порывов", "meadow_wind_speed", 0.0, 0.8, 0.01],
+}
 const NATIVE_WATER_REFLECTION := "shadow_reflection_percent"
 
 # UI metadata only: Sun owns its shadow values; Map owns the existing atlas quality.
@@ -140,6 +162,7 @@ var _before: Variant
 var _enabled_before := false
 var _sky_before := 1.0
 var _syncing := false
+var _restoring_runtime_look := false
 var _shadow_switch: CheckBox
 var _taa_switch: CheckBox
 var _editor_quality_before: Array[Dictionary] = []
@@ -154,6 +177,16 @@ var _water: Node
 var _light_rows: VBoxContainer
 var _atmosphere_switches: Dictionary[String, CheckBox] = {}
 var _connected_water: Node
+var _nature_water_rows: VBoxContainer
+var _surf_button: Button
+var _surf_rows: VBoxContainer
+var _old_water_rows: VBoxContainer
+var _nature_picker: OptionButton
+var _nature_preset_name: LineEdit
+var _nature_status: Label
+var _water_values_before := {}
+var _region_picker: OptionButton
+var _region := UpstreamLook.COMMON_REGION
 var _water_rows: VBoxContainer
 var _tabs: TabContainer
 var _world_preset_choices: Dictionary = {}
@@ -162,6 +195,7 @@ var _rim_switch: CheckBox
 var _gray_switch: CheckBox
 var _contact_switch: CheckBox
 var _material_light_buttons: Array[Button]=[]
+var _map_audio_button: Button
 
 
 func _ready() -> void:
@@ -179,6 +213,7 @@ func _ready() -> void:
 	_light_rows.name = "Свет и цвет"
 	_tabs.add_child(_light_rows)
 	_add_atmosphere_tab()
+	if Engine.is_editor_hint(): _add_map_audio_tab()
 	var preset_title:=Label.new();preset_title.text="Проверка материалов · свет";_light_rows.add_child(preset_title)
 	var presets:=HBoxContainer.new();_light_rows.add_child(presets)
 	for i: int in EmberLights.WORLD_LIGHT_ORDER:
@@ -217,6 +252,7 @@ func _ready() -> void:
 	_grass_choice = OptionButton.new();material_rows.add_child(_grass_choice)
 	_grass_choice.item_selected.connect(func(_index): refresh())
 	for key in GRASS_VALUES: _add_slider(key, material_rows)
+	for key in MEADOW_WIND_FIELDS: _add_slider(key, material_rows)
 	_rim_switch = CheckBox.new()
 	_rim_switch.text = "Световая кромка · вся карта"
 	_rim_switch.toggled.connect(func(value: bool):
@@ -275,14 +311,17 @@ func _ready() -> void:
 	_water_hint = Label.new()
 	_water_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_water_rows.add_child(_water_hint)
-	_add_slider(NATIVE_WATER_REFLECTION, _water_rows)
+	_add_nature_water_controls()
+	_old_water_rows = VBoxContainer.new()
+	_water_rows.add_child(_old_water_rows)
+	_add_slider(NATIVE_WATER_REFLECTION, _old_water_rows)
 	_publish_water = Button.new()
 	_publish_water.text = "Сохранить как общий пресет воды"
 	_publish_water.pressed.connect(func(): publish_common_water())
-	_water_rows.add_child(_publish_water)
+	_old_water_rows.add_child(_publish_water)
 	_water_publish_status = Label.new()
 	_water_publish_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_water_rows.add_child(_water_publish_status)
+	_old_water_rows.add_child(_water_publish_status)
 	var groups: Dictionary = {}
 	for key in WATER_VALUES:
 		var group: String = WATER_VALUES[key][4]
@@ -293,10 +332,10 @@ func _ready() -> void:
 			toggle.toggle_mode = true
 			toggle.button_pressed = group in ["Цвет и прозрачность", "Поверхность и течение", "Пена и кромка"]
 			toggle.text = group + (" ▾" if toggle.button_pressed else " ▸")
-			_water_rows.add_child(toggle)
+			_old_water_rows.add_child(toggle)
 			var rows := VBoxContainer.new()
 			rows.visible = toggle.button_pressed
-			_water_rows.add_child(rows)
+			_old_water_rows.add_child(rows)
 			toggle.toggled.connect(func(open: bool): rows.visible = open; toggle.text = group + (" ▾" if open else " ▸"))
 			groups[group] = rows
 			if group == "Цвет и прозрачность":
@@ -306,14 +345,362 @@ func _ready() -> void:
 	refresh()
 
 
+func _add_map_audio_tab() -> void:
+	var rows := VBoxContainer.new()
+	rows.name = "Звук"
+	_tabs.add_child(rows)
+	var guide := Label.new()
+	guide.text = "Источники и зоны хранятся в ресурсе острова. Чтобы подобрать место и послушать игру, запусти карту и открой звуковую мастерскую через F8."
+	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(guide)
+	_map_audio_button = Button.new()
+	_map_audio_button.text = "Открыть источники и зоны карты"
+	_map_audio_button.pressed.connect(func():
+		var audio := _scene.get_node_or_null("IslandAudio") if is_instance_valid(_scene) else null
+		if audio != null and audio.get("soundscape") != null:
+			var editor := Engine.get_singleton("EditorInterface")
+			if editor != null: editor.call("edit_resource", audio.get("soundscape")))
+	rows.add_child(_map_audio_button)
+
+
+func _has_nature_water() -> bool:
+	return is_instance_valid(_connected_water) and _connected_water.get("nature_water_enabled") == true
+
+
+func _nature_water_fields() -> Dictionary:
+	return UpstreamLook.fields(true)
+
+
+func _nature_water_field(key: String) -> Array:
+	for group: Dictionary in _nature_water_fields().values():
+		if group.has(key): return group[key]
+	return []
+
+
+func _water_default(key: String) -> Variant:
+	var field := _nature_water_field(key)
+	if _has_nature_water():
+		if key == "sea_wind_height": return _connected_water.get("runoff_wave_height")
+		if key == "sea_wind_period": return _connected_water.get("runoff_wave_period")
+	if field.size() > 4: return field[4]
+	if _has_nature_water():
+		var defaults: Dictionary = _connected_water.get("nature_material_defaults")
+		if defaults.has(key): return defaults[key]
+	var shader := UpstreamLook.ISLAND_SSR
+	var value: Variant = RenderingServer.shader_get_parameter_default(shader.get_rid(), key)
+	if _nature_water_field(key).size() == 1:
+		if value is Vector3: return Color(value.x, value.y, value.z)
+		return value if value is Color else Color.WHITE
+	return 1.0 if value == null else value
+
+
+func _add_nature_water_controls() -> void:
+	_nature_water_rows = VBoxContainer.new()
+	_water_rows.add_child(_nature_water_rows)
+	_region_picker = OptionButton.new()
+	_region_picker.name = "NatureWaterRegion"
+	_region_picker.fit_to_longest_item = false
+	_region_picker.tooltip_text = "Настройки типа наследуют регионы этой воды. Можно переопределить их для одного места."
+	_region_picker.item_selected.connect(_select_water_region)
+	_nature_water_rows.add_child(_region_picker)
+	var inherit := Button.new()
+	inherit.text = "Сбросить локальные настройки"
+	inherit.pressed.connect(_clear_water_region)
+	_nature_water_rows.add_child(inherit)
+	_nature_picker = OptionButton.new()
+	_nature_water_rows.add_child(_nature_picker)
+	var buttons := HBoxContainer.new()
+	_nature_water_rows.add_child(buttons)
+	var apply := Button.new()
+	apply.text = "Применить к выбранной воде"
+	apply.pressed.connect(_apply_nature_preset)
+	buttons.add_child(apply)
+	var import := Button.new()
+	import.text = "Импорт наборов…"
+	import.pressed.connect(_choose_nature_preset_file)
+	buttons.add_child(import)
+	var names := HBoxContainer.new()
+	_nature_water_rows.add_child(names)
+	_nature_preset_name = LineEdit.new()
+	_nature_preset_name.placeholder_text = "Имя набора воды"
+	_nature_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.add_child(_nature_preset_name)
+	var save := Button.new()
+	save.text = "Сохранить набор"
+	save.pressed.connect(_save_nature_preset)
+	names.add_child(save)
+	var duplicate := Button.new()
+	duplicate.text = "Дублировать набор"
+	duplicate.tooltip_text = "Скопировать выделенный набор под введённым именем."
+	duplicate.pressed.connect(_save_nature_preset.bind(true))
+	names.add_child(duplicate)
+	_nature_status = Label.new()
+	_nature_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_nature_water_rows.add_child(_nature_status)
+	var fields := _nature_water_fields()
+	for group: String in fields:
+		var toggle := Button.new()
+		toggle.text = group
+		toggle.toggle_mode = true
+		_nature_water_rows.add_child(toggle)
+		var rows := VBoxContainer.new()
+		rows.hide()
+		_nature_water_rows.add_child(rows)
+		toggle.toggled.connect(func(open: bool): rows.visible = open)
+		if group == "Прибой":
+			_surf_button = toggle
+			_surf_rows = rows
+		for key: String in fields[group]:
+			if _nature_water_field(key).size() == 1: _add_color(NATURE_WATER_PREFIX + key, rows)
+			else: _add_slider(NATURE_WATER_PREFIX + key, rows)
+	_refresh_nature_presets()
+
+
+func _refresh_water_regions() -> void:
+	if not _has_nature_water(): return
+	var labels: Dictionary = _connected_water.get("nature_region_labels")
+	if _region_picker.item_count == labels.size() and _region_picker.get_item_metadata(0) == UpstreamLook.COMMON_REGION: return
+	_region_picker.clear()
+	for key: String in labels:
+		_region_picker.add_item(labels[key].label)
+		_region_picker.set_item_metadata(_region_picker.item_count - 1, key)
+		if _region == key: _region_picker.select(_region_picker.item_count - 1)
+
+
+func _select_water_region(index: int) -> void:
+	_region = str(_region_picker.get_item_metadata(index))
+	refresh()
+
+
+func _water_region_state(target: Object) -> Dictionary:
+	return {
+		"nature_water_values": target.get("nature_water_values").duplicate(),
+		"nature_region_overrides": target.get("nature_region_overrides").duplicate(true),
+	}
+
+
+func _with_water_value(state: Dictionary, key: String, value: Variant) -> Dictionary:
+	var updated := state.duplicate(true)
+	if _region == UpstreamLook.COMMON_REGION and _nature_water_field(key).size() < 5:
+		updated.nature_water_values[key] = value
+	else:
+		var regions: Dictionary = updated.nature_region_overrides
+		var local: Dictionary = regions.get(_region, {})
+		local[key] = value
+		regions[_region] = local
+	return updated
+
+
+func _clear_water_region() -> void:
+	if not _has_nature_water() or _region == UpstreamLook.COMMON_REGION: return
+	var before := _water_region_state(_connected_water)
+	var after := before.duplicate(true)
+	after.nature_region_overrides.erase(_region)
+	_commit_nature_properties(_connected_water, after, before, "Наследовать настройки воды")
+
+
+func _refresh_nature_presets() -> void:
+	_nature_picker.clear()
+	_add_nature_preset_entries("res://tools/fixtures/ember_nature_author_look.cfg", " · авторский")
+	_add_nature_preset_entries(UpstreamLook.USER_PRESETS, "")
+
+
+func _add_nature_preset_entries(path: String, suffix: String) -> void:
+	var config := ConfigFile.new()
+	if config.load(path) != OK: return
+	for section: String in config.get_sections():
+		if not section.begins_with("water/") and not section.begins_with("atmosphere/") and not section.begins_with("cycle"): continue
+		var text := ("Вода · " + section.trim_prefix("water/") if section.begins_with("water/")
+			else "Атмосфера · " + section.trim_prefix("atmosphere/") if section.begins_with("atmosphere/") else "Ход суток " + section.trim_prefix("cycle"))
+		_nature_picker.add_item(text + suffix)
+		_nature_picker.set_item_metadata(_nature_picker.item_count - 1, [path, section])
+
+
+func _choose_nature_preset_file() -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "Импорт наборов воды, атмосферы и суток"
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.filters = PackedStringArray(["*.cfg ; Наборы Ember Nature"])
+	dialog.file_selected.connect(_import_nature_presets)
+	dialog.close_requested.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.file_selected.connect(func(_path: String): dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _import_nature_presets(path: String) -> void:
+	var source := ConfigFile.new()
+	if source.load(path) != OK:
+		_nature_status.text = "Не удалось открыть выбранный файл."
+		return
+	var bank := ConfigFile.new()
+	if not _load_nature_bank(bank): return
+	for section: String in source.get_sections():
+		if not section.begins_with("water/") and not section.begins_with("atmosphere/") and not section.begins_with("cycle"): continue
+		var name := section
+		var suffix := 2
+		while bank.has_section(name):
+			if _config_values(bank, name) == _config_values(source, section): break
+			name = "%s (%d)" % [section, suffix]
+			suffix += 1
+		for field: String in source.get_section_keys(section):
+			bank.set_value(name, field, source.get_value(section, field))
+	if UpstreamLook.save_presets(bank) == OK:
+		_refresh_nature_presets()
+		_nature_status.text = "Наборы добавлены. Выбери нужный и примени к карте."
+	else:
+		_nature_status.text = "Не удалось записать библиотеку наборов."
+
+
+func _load_nature_bank(config: ConfigFile) -> bool:
+	var status := config.load(UpstreamLook.USER_PRESETS)
+	if status == OK or status == ERR_FILE_NOT_FOUND: return true
+	_nature_status.text = "Файл библиотеки не читается. Его сохранённые значения оставлены на месте."
+	return false
+
+
+func _config_values(config: ConfigFile, section: String) -> Dictionary:
+	var values := {}
+	for key: String in config.get_section_keys(section): values[key] = config.get_value(section, key)
+	return values
+
+
+func _save_nature_preset(duplicate := false) -> void:
+	if not _has_nature_water(): return
+	var name := _nature_preset_name.text.strip_edges()
+	if name.is_empty() or "/" in name or "[" in name or "]" in name:
+		_nature_status.text = "Введи имя без слеша и квадратных скобок."
+		return
+	var config := ConfigFile.new()
+	if not _load_nature_bank(config): return
+	var section := "water/" + name
+	if name == "123" or config.has_section(section):
+		_nature_status.text = "Имя уже занято. Введи новое имя для набора."
+		return
+	if duplicate:
+		if _nature_picker.selected < 0: return
+		var entry: Array = _nature_picker.get_item_metadata(_nature_picker.selected)
+		var source := ConfigFile.new()
+		if not str(entry[1]).begins_with("water/") or source.load(entry[0]) != OK: return
+		for key: String in source.get_section_keys(entry[1]):
+			config.set_value(section, key, source.get_value(entry[1], key))
+	else:
+		for group: Dictionary in _nature_water_fields().values():
+			for key: String in group:
+				if UpstreamLook.is_sea_field(key) and _region not in ["all", "sea"]: continue
+				config.set_value(section, key, _value(_connected_water, NATURE_WATER_PREFIX + key))
+	if UpstreamLook.save_presets(config) == OK:
+		_refresh_nature_presets()
+		_nature_status.text = "Набор воды сохранён."
+	else:
+		_nature_status.text = "Не удалось записать библиотеку наборов."
+
+
+func _apply_nature_preset() -> void:
+	if _nature_picker.selected < 0: return
+	var entry: Array = _nature_picker.get_item_metadata(_nature_picker.selected)
+	var config := ConfigFile.new()
+	if config.load(entry[0]) != OK: return
+	var section: String = entry[1]
+	var values := _config_values(config, section)
+	if section.begins_with("water/") and _has_nature_water():
+		var before := _water_region_state(_connected_water)
+		var after := before
+		for key: String in values:
+			if UpstreamLook.is_sea_field(key) and _region not in ["all", "sea"]: continue
+			if not _nature_water_field(key).is_empty() and _valid_nature_value(values[key], _value(_connected_water, NATURE_WATER_PREFIX + key)):
+				after = _with_water_value(after, key, values[key])
+		_commit_nature_properties(_connected_water, after, before, _nature_picker.get_item_text(_nature_picker.selected))
+	elif is_instance_valid(_map) and section.begins_with("cycle"):
+		_apply_map_nature_preset(_map, values, {
+			"hour": "day_cycle_hour", "minutes": "day_cycle_minutes", "rotation": "day_cycle_heading",
+			"height": "day_cycle_elevation", "active": "day_cycle_enabled",
+		})
+	elif is_instance_valid(_map) and section.begins_with("atmosphere/"):
+		var keys := {}
+		for group: Dictionary in UpstreamLook.ATMOSPHERE.values():
+			for key: String in group:
+				if key != "light_volumetric_fog_energy": keys[key] = key
+		if is_instance_valid(_sun):
+			keys["light_volumetric_fog_energy"] = "sun:light_volumetric_fog_energy"
+		_apply_map_nature_preset(_map, values, keys)
+	_nature_status.text = "Набор применён. Для следующего запуска запиши вид мира."
+
+
+func _apply_map_nature_preset(target: Object, values: Dictionary, keys: Dictionary) -> void:
+	var before := {}
+	var after := {}
+	for key: String in values:
+		if not keys.has(key): continue
+		var property: String = keys[key]
+		var current: Variant = _sun.get(property.trim_prefix("sun:")) if property.begins_with("sun:") else target.get(property)
+		if not _valid_nature_value(values[key], current): continue
+		before[property] = current
+		after[property] = values[key]
+	_commit_nature_properties(target, after, before, _nature_picker.get_item_text(_nature_picker.selected))
+
+
+func _valid_nature_value(value: Variant, expected: Variant) -> bool:
+	if value is float or value is int:
+		return (expected is float or expected is int) and is_finite(float(value))
+	return typeof(value) == typeof(expected)
+
+
+func _commit_nature_properties(target: Object, after: Dictionary, before: Dictionary, caption: String) -> void:
+	if after == before: return
+	var action := "Вид мира: " + caption
+	if _history is EditorUndoRedoManager:
+		_history.create_action(action, UndoRedo.MERGE_DISABLE, _scene)
+		_history.add_do_method(self, "_apply_nature_properties", target, after)
+		_history.add_undo_method(self, "_apply_nature_properties", target, before)
+		_history.commit_action()
+	elif _history is UndoRedo:
+		_history.create_action(action)
+		_history.add_do_method(_apply_nature_properties.bind(target, after))
+		_history.add_undo_method(_apply_nature_properties.bind(target, before))
+		_history.commit_action()
+	else:
+		_apply_nature_properties(target, after)
+
+
+func _apply_nature_properties(target: Object, values: Dictionary) -> void:
+	if not is_instance_valid(target): return
+	for field: String in values:
+		if field.begins_with("sun:") and target is EmberMapLoader:
+			var sun: DirectionalLight3D = target.world_sun_node()
+			if is_instance_valid(sun): sun.set(field.trim_prefix("sun:"), values[field])
+		else:
+			target.set(field, values[field])
+	if target is EmberMapLoader and target.is_inside_tree():
+		if values.has("world_light_profile"):
+			if is_instance_valid(target._world_clock):
+				target._world_clock.stop()
+			target.apply_world_light()
+		target.apply_authored_atmosphere()
+		target.apply_world_clock()
+		_sync_world_environment()
+	refresh()
+
 func _add_atmosphere_tab() -> void:
 	var rows := VBoxContainer.new()
 	rows.name = "Атмосфера"
 	_tabs.add_child(rows)
-	_add_atmosphere_controls(rows, ["fog_enabled", "fog_light_color", "fog_strength", "fog_depth_begin", "fog_depth_end"])
+	var clock := CheckBox.new()
+	clock.text = "Ход суток на этой карте"
+	clock.tooltip_text = "В редакторе виден выбранный час. В игре от него начинается движение солнца."
+	clock.toggled.connect(func(enabled: bool):
+		if not _syncing and is_instance_valid(_map):
+			_commit("day_cycle_enabled", _map.day_cycle_enabled, enabled, false))
+	_atmosphere_switches["day_cycle_enabled"] = clock
+	rows.add_child(clock)
+	for key in CLOCK_FIELDS: _add_slider(key, rows)
+	rows.add_child(HSeparator.new())
+	_add_atmosphere_controls(rows, ["fog_enabled", "fog_light_color", "fog_strength", "fog_depth_begin", "fog_depth_end", "fog_sky_affect", "fog_aerial", "fog_sun_scatter"])
 	rows.add_child(HSeparator.new())
 	_add_atmosphere_controls(rows, ["volumetric_fog_enabled", "volumetric_fog_albedo", "volumetric_fog_density_m",
-		"volumetric_fog_range_m", "sun_volume_energy", "volumetric_sky_affect", "sky_sunbeam_strength"])
+		"volumetric_fog_range_m", "sun_volume_energy", "volumetric_sky_affect", "volumetric_anisotropy", "sky_sunbeam_strength"])
 	rows.add_child(HSeparator.new())
 	_add_atmosphere_controls(rows, ["sky_clouds_enabled", "sky_cloud_highlight", "sky_cloud_shade",
 		"sky_cloud_cover", "sky_cloud_speed_m", "sky_cloud_shadow_strength"])
@@ -347,7 +734,7 @@ func _add_world_presets() -> void:
 	page.name = "Пресеты"
 	_tabs.add_child(page)
 	var light_label := Label.new()
-	light_label.text = "Освещение Terrain3D · проверка в игре (F6)"
+	light_label.text = "Освещение мира"
 	page.add_child(light_label)
 	_world_light_choice = OptionButton.new()
 	_world_light_choice.add_item("Свет карты")
@@ -384,19 +771,11 @@ func _add_world_presets() -> void:
 
 
 func _select_world_light(index: int) -> void:
-	if not is_instance_valid(_map) or not _map.supports_world_light() or not is_instance_valid(_history):
-		return
+	if not is_instance_valid(_map) or not _map.supports_world_light(): return
 	var preset: int = _world_light_choice.get_item_metadata(index)
-	if _map.world_light_profile == preset:
-		return
-	if _history is EditorUndoRedoManager:
-		_history.create_action("Выбрать освещение карты", UndoRedo.MERGE_DISABLE, _scene)
-	else:
-		_history.create_action("Выбрать освещение карты")
-	_history.add_do_property(_map, "world_light_profile", preset)
-	_history.add_undo_property(_map, "world_light_profile", _map.world_light_profile)
-	_history.commit_action()
-	_refresh_world_light_choice()
+	_commit_nature_properties(_map, {"world_light_profile": preset, "day_cycle_enabled": false},
+		{"world_light_profile": _map.world_light_profile, "day_cycle_enabled": _map.day_cycle_enabled},
+		"Освещение карты")
 
 
 func _refresh_world_light_choice() -> void:
@@ -456,13 +835,16 @@ func set_target(scene: Node, map: EmberMapLoader, history: Object) -> void:
 	_map = map
 	if is_instance_valid(_map):
 		if not _map.quality_changed.is_connected(_map_quality_changed): _map.quality_changed.connect(_map_quality_changed)
+		if not _map.world_light_changed.is_connected(_sync_world_environment):
+			_map.world_light_changed.connect(_sync_world_environment)
 		_map.apply_quality()
 		_apply_editor_quality()
 	_refresh_grass_choices()
+	_region = UpstreamLook.COMMON_REGION
+	if _region_picker != null: _region_picker.clear()
 	if is_instance_valid(_map): _map.refresh_compact_material_light()
 	_sun = map.world_sun_node() if is_instance_valid(map) else null
-	var world := map.world_environment_node() if is_instance_valid(map) else null
-	_environment = world.environment if world != null else null
+	_sync_world_environment()
 	_history = history
 	if is_instance_valid(_history) and _history.has_signal("version_changed"):
 		_history.connect("version_changed", refresh)
@@ -481,8 +863,16 @@ func set_target(scene: Node, map: EmberMapLoader, history: Object) -> void:
 
 
 func _disconnect_quality() -> void:
-	if is_instance_valid(_map) and _map.quality_changed.is_connected(_map_quality_changed):
+	if not is_instance_valid(_map): return
+	if _map.quality_changed.is_connected(_map_quality_changed):
 		_map.quality_changed.disconnect(_map_quality_changed)
+	if _map.world_light_changed.is_connected(_sync_world_environment):
+		_map.world_light_changed.disconnect(_sync_world_environment)
+
+
+func _sync_world_environment() -> void:
+	var world := _map.world_environment_node() if is_instance_valid(_map) else null
+	_environment = world.environment if world != null else null
 
 
 func _map_quality_changed() -> void:
@@ -676,6 +1066,13 @@ func _common_water_status(message: String, ok: bool) -> bool:
 
 func _target(key: String) -> Object:
 	if not is_instance_valid(_scene): return null
+	if key.begins_with(NATURE_WATER_PREFIX):
+		return _connected_water if _has_nature_water() else null
+	if key == "day_cycle_enabled" or CLOCK_FIELDS.has(key): return _map if is_instance_valid(_map) else null
+	if key == "world_light_profile": return _map
+	if MEADOW_WIND_FIELDS.has(key) and is_instance_valid(_map):
+		var terrain := _map.native_terrain_node()
+		return terrain if terrain != null and terrain.get("nature_meadow_enabled") == true else null
 	if key == NATIVE_WATER_REFLECTION:
 		return _connected_water if is_instance_valid(_connected_water) else null
 	if key == "sun_volume_energy":
@@ -699,6 +1096,8 @@ func _target(key: String) -> Object:
 
 
 func _property(key: String) -> String:
+	if key.begins_with(NATURE_WATER_PREFIX) or key in ["day_cycle_enabled", "world_light_profile"] or CLOCK_FIELDS.has(key) or MEADOW_WIND_FIELDS.has(key):
+		return key
 	if ATMOSPHERE_VALUES.has(key): return ATMOSPHERE_VALUES[key][1]
 	if ATMOSPHERE_SWITCHES.has(key) or key == NATIVE_WATER_REFLECTION: return key
 	if SHADOW_VALUES.has(key): return SHADOW_VALUES[key][1]
@@ -721,6 +1120,11 @@ func _shadow_world_unit(target: Object) -> float:
 
 
 func _value(target: Object, property: String) -> Variant:
+	if property.begins_with(NATURE_WATER_PREFIX):
+		var key := property.trim_prefix(NATURE_WATER_PREFIX)
+		var values: Dictionary = target.get("nature_water_values")
+		return UpstreamLook.resolve_field(_region, key, values.get(key, _water_default(key)),
+			target.get("nature_region_overrides"), target.get("nature_region_labels"))
 	if property in ["directional_shadow_max_distance", "directional_shadow_pancake_size"]:
 		return float(target.get(property)) / _shadow_world_unit(target)
 	if property == "directional_shadow_fade_start": return float(target.get(property)) * 100.0
@@ -737,6 +1141,11 @@ func _value(target: Object, property: String) -> Variant:
 
 
 func _slider_spec(key: String) -> Array:
+	if key.begins_with(NATURE_WATER_PREFIX):
+		var field := _nature_water_field(key.trim_prefix(NATURE_WATER_PREFIX))
+		return [field[0], key, field[1], field[2], field[3]]
+	if CLOCK_FIELDS.has(key): return CLOCK_FIELDS[key]
+	if MEADOW_WIND_FIELDS.has(key): return MEADOW_WIND_FIELDS[key]
 	if ATMOSPHERE_VALUES.has(key): return ATMOSPHERE_VALUES[key]
 	if key == NATIVE_WATER_REFLECTION: return ["Блеск воды в тени, %", key, 0.0, 100.0, 1.0]
 	if SHADOW_VALUES.has(key): return SHADOW_VALUES[key]
@@ -763,6 +1172,7 @@ func _add_slider(key: String, parent: VBoxContainer) -> void:
 	if key == "water_density": row.tooltip_text = "Как быстро с глубиной скрывается дно. 0 — без поглощения; 1 — прежняя вода. Пена и отражения сохраняются."
 	if key == "water_transparency": row.tooltip_text = "Общая видимость дна: 0 — только цвет воды; 1 — прежняя прозрачность с учётом плотности и глубины."
 	if key == "water_color_softness": row.tooltip_text = "0 — резкая граница оттенков, 1 — плавное смешивание между заданными глубинами."
+	if key == "tree_foliage_detail": row.tooltip_text = "0 — ровный цвет листа, 1 — полный рисунок атласа. Силуэт и светотень сохраняются."
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(label)
 	if (SHADOW_VALUES.has(key) and spec.size() > 5) or (ANOMALY_VALUES.has(key) and spec.size() > 5) or MATERIAL_VALUES.has(key) or (WATER_VALUES.has(key) and WATER_VALUES[key].size() > 5):
@@ -799,7 +1209,10 @@ func _add_color(key: String, parent: VBoxContainer = null) -> void:
 	var row := HBoxContainer.new()
 	(parent if parent != null else _light_rows).add_child(row)
 	var label := Label.new()
-	label.text = str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
+	if key.begins_with(NATURE_WATER_PREFIX):
+		label.text = _nature_water_field(key.trim_prefix(NATURE_WATER_PREFIX))[0]
+	else:
+		label.text = str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	var picker := ColorPickerButton.new()
@@ -813,15 +1226,34 @@ func _add_color(key: String, parent: VBoxContainer = null) -> void:
 
 
 func refresh() -> void:
+	if _restoring_runtime_look: return
+	_refresh_water_regions()
 	_refresh_world_preset_choices()
 	_refresh_world_light_choice()
 	if not is_node_ready(): return
 	_syncing = true
+	if _map_audio_button != null:
+		var audio := _scene.get_node_or_null("IslandAudio") if is_instance_valid(_scene) else null
+		_map_audio_button.disabled = audio == null or audio.get("soundscape") == null
+	_nature_water_rows.visible = _has_nature_water()
+	_old_water_rows.visible = not _nature_water_rows.visible
+	var surf_region := _region in [UpstreamLook.COMMON_REGION, "sea", "lakes"] or _region.begins_with("lake:")
+	var coastal: bool = _has_nature_water() and _connected_water.get("nature_scatter_island_look") == true
+	_surf_button.visible = (coastal and surf_region) or UpstreamLook.STYLIZED_STUDY in OS.get_cmdline_user_args()
+	_surf_rows.visible = _surf_button.visible and _surf_button.button_pressed
 	var available := is_instance_valid(_scene) and is_instance_valid(_sun) and _environment != null
 	_terrain_materials_button.disabled = not is_instance_valid(_map) or _map.compact_terrain == null
 	for button in _material_light_buttons:button.disabled=not available
-	_hint.text = "Настройки сохраняются в сцене карты." if available else "На карте нужны Look/Sun и Look/WorldEnvironment."
-	_water_hint.text = "Вода карты · результат проверяется в F6." if is_instance_valid(_water) or is_instance_valid(_connected_water) else "На карте не найден контроллер воды."
+	if not available:
+		_hint.text = "На карте нужны Look/Sun и Look/WorldEnvironment."
+	else:
+		_hint.text = "Настройки сохраняются в сцене карты." if Engine.is_editor_hint() else "Изменения видны сразу. «Записать» сохранит их для следующего запуска."
+	if _has_nature_water():
+		_water_hint.text = "Выбери общие параметры, тип воды или конкретный участок."
+	elif is_instance_valid(_water):
+		_water_hint.text = "Вода этой карты."
+	else:
+		_water_hint.text = "На карте не найден контроллер воды."
 	for key: String in _atmosphere_switches:
 		var toggle := _atmosphere_switches[key]
 		toggle.disabled = _target(key) == null
@@ -856,6 +1288,14 @@ func refresh() -> void:
 		var slider := _sliders[key] as HSlider
 		var target := _target(key)
 		slider.editable = is_instance_valid(_scene) and target != null
+		if key.begins_with(NATURE_WATER_PREFIX):
+			var field: String = key.trim_prefix(NATURE_WATER_PREFIX)
+			if UpstreamLook.is_sea_field(field):
+				slider.editable = slider.editable and _region in ["all", "sea"]
+				if field.begins_with("sea_wind_"):
+					slider.tooltip_text = "Задаёт граничную волну физического решателя на открытой кромке моря."
+				else:
+					slider.tooltip_text = "Действует на морском мелководье. Выбери «Море» для отдельной настройки."
 		if key == NATIVE_WATER_REFLECTION or WATER_VALUES.has(key):
 			slider.get_parent().get_parent().visible = target != null
 		if key in ["reaction_spread_speed", "reaction_opening", "reaction_birth_seconds"]:
@@ -863,7 +1303,11 @@ func refresh() -> void:
 			slider.editable = slider.editable and analytic
 			slider.tooltip_text = "Параметр отдельных дуг. В живом взаимодействии след распространяется общим полем волн." if not analytic else ""
 		if target != null and key != _dragging:
-			slider.set_value_no_signal(float(_value(target, _property(key))))
+			var current: Variant = _value(target, _property(key))
+			if current is int or current is float:
+				slider.set_value_no_signal(float(current))
+			else:
+				slider.editable = false
 		(_readouts[key] as Label).text = _readout_text(key, slider.value)
 	_taa_switch.disabled = not is_instance_valid(_map)
 	if is_instance_valid(_map): _taa_switch.set_pressed_no_signal(_map.use_taa)
@@ -878,7 +1322,7 @@ func refresh() -> void:
 		var target := _target(key)
 		picker.disabled = target == null if WATER_COLORS.has(key) or key in ATMOSPHERE_COLORS else not available
 		if target != null and key != _color_editing:
-			picker.color = target.get(_property(key))
+			picker.color = _value(target, _property(key))
 		if key == "fog_light_color":
 			var preset_is_active := is_instance_valid(_map) and _map.weather_preset != null
 			picker.tooltip_text = "Выберите «Пресеты → Погода → Настройка карты», чтобы задать свой цвет." if preset_is_active else ""
@@ -913,6 +1357,7 @@ func _drag_started(key: String) -> void:
 	if target == null: return
 	_dragging = key
 	_before = _value(target, _property(key))
+	if key.begins_with(NATURE_WATER_PREFIX): _water_values_before = _water_region_state(target)
 	_enabled_before = _environment.adjustment_enabled if _environment != null else false
 	_sky_before = _environment.ambient_light_sky_contribution if _environment != null else 1.0
 
@@ -951,7 +1396,8 @@ func _color_started(key: String) -> void:
 	var target := _target(key)
 	if target == null: return
 	_color_editing = key
-	_before = target.get(_property(key))
+	_before = _value(target, _property(key))
+	if key.begins_with(NATURE_WATER_PREFIX): _water_values_before = _water_region_state(target)
 	_enabled_before = _environment.adjustment_enabled if _environment != null else false
 	_sky_before = _environment.ambient_light_sky_contribution if _environment != null else 1.0
 
@@ -963,7 +1409,7 @@ func _color_changed(value: Color, key: String) -> void:
 	if _color_editing == key:
 		_apply_value(target, _property(key), value, true, _active_sky_share(key, _sky_before))
 	else:
-		_commit(key, target.get(_property(key)), value, _environment.adjustment_enabled if _environment != null else false)
+		_commit(key, _value(target, _property(key)), value, _environment.adjustment_enabled if _environment != null else false)
 
 
 func _color_closed(key: String) -> void:
@@ -981,6 +1427,10 @@ func _active_sky_share(key: String, before: float) -> float:
 func _apply_value(target: Object, property: String, value: Variant,
 		adjustments_enabled: bool, sky_share := -1.0) -> void:
 	if not is_instance_valid(target): return
+	if property.begins_with(NATURE_WATER_PREFIX):
+		var changes := _with_water_value(_water_region_state(target), property.trim_prefix(NATURE_WATER_PREFIX), value)
+		_apply_nature_properties(target, changes)
+		return
 	if property in ["directional_shadow_max_distance", "directional_shadow_pancake_size"]:
 		target.set(property, float(value)*_shadow_world_unit(target))
 	elif property == "directional_shadow_fade_start": target.set(property, float(value)/100.0)
@@ -1003,6 +1453,10 @@ func _apply_value(target: Object, property: String, value: Variant,
 	elif property.begins_with("_sun_"):
 		EmberLights.apply_sun_look_value(target as DirectionalLight3D, property, float(value))
 	else: target.set(property, value)
+	if target is EmberMapLoader and property == "world_light_profile":
+		target.apply_world_light()
+	if target is EmberMapLoader and (property == "day_cycle_enabled" or CLOCK_FIELDS.has(property)):
+		target.apply_world_clock()
 	if target is EmberMapLoader and (ATMOSPHERE_VALUES.has(property) or ATMOSPHERE_SWITCHES.has(property) or property in ATMOSPHERE_COLORS):
 		if property not in INTERIOR_VIEW_FIELDS:
 			target.apply_authored_atmosphere()
@@ -1071,6 +1525,13 @@ func _commit(key: String, previous: Variant, next: Variant, enabled_before: bool
 		sky_before := -1.0) -> void:
 	var target := _target(key)
 	if target == null or not is_instance_valid(_scene): return
+	if key.begins_with(NATURE_WATER_PREFIX):
+		var before := _water_values_before if not _water_values_before.is_empty() else _water_region_state(target)
+		_water_values_before = {}
+		var field := key.trim_prefix(NATURE_WATER_PREFIX)
+		var after := _with_water_value(before, field, next) if previous != next else before
+		_commit_nature_properties(target, after, before, _nature_water_field(field)[0])
+		return
 	if sky_before < 0.0 and _environment != null:
 		sky_before = _environment.ambient_light_sky_contribution
 	var sky_after := _active_sky_share(key, sky_before)
@@ -1079,7 +1540,7 @@ func _commit(key: String, previous: Variant, next: Variant, enabled_before: bool
 	var enabled_after := true if property.begins_with("adjustment_") else enabled_before
 	_apply_value(target, property, previous, enabled_before, restore_sky)
 	if previous == next: return
-	var caption := str(ATMOSPHERE_SWITCHES[key]) if ATMOSPHERE_SWITCHES.has(key) else "Световая кромка" if key == "compact_style_rim_enabled" else "Сглаживание зерна теней" if key == "use_taa" else "Тени от солнца" if key == "shadows" else "Сравнить материалы в сером" if key == "compact_material_gray_preview" else "Мягкое затемнение в стыках" if key == "ssao_enabled" else str(_slider_spec(key)[0]) if _sliders.has(key) or _choices.has(key) else str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
+	var caption := "Ход суток" if key == "day_cycle_enabled" else str(ATMOSPHERE_SWITCHES[key]) if ATMOSPHERE_SWITCHES.has(key) else "Световая кромка" if key == "compact_style_rim_enabled" else "Сглаживание зерна теней" if key == "use_taa" else "Тени от солнца" if key == "shadows" else "Сравнить материалы в сером" if key == "compact_material_gray_preview" else "Мягкое затемнение в стыках" if key == "ssao_enabled" else str(_slider_spec(key)[0]) if _sliders.has(key) or _choices.has(key) else str(WATER_COLORS[key]) if WATER_COLORS.has(key) else str(COLORS[key][0])
 	var action := "Вид мира: %s" % caption
 	if _history is EditorUndoRedoManager:
 		(_history as EditorUndoRedoManager).create_action(action, UndoRedo.MERGE_DISABLE, _scene)
@@ -1093,3 +1554,65 @@ func _commit(key: String, previous: Variant, next: Variant, enabled_before: bool
 		(_history as UndoRedo).commit_action()
 	else:
 		_apply_value(target, property, next, enabled_after, sky_after)
+
+
+func finish_runtime_edit() -> void:
+	if not _dragging.is_empty(): _drag_ended(true, _dragging)
+	if not _color_editing.is_empty(): _color_closed(_color_editing)
+
+
+func save_runtime_look() -> Error:
+	finish_runtime_edit()
+	var config := ConfigFile.new()
+	var path := UpstreamLook.LOCAL_WORLDS
+	var error := config.load(path)
+	if error != OK and error != ERR_FILE_NOT_FOUND: return error
+	var section := _scene.scene_file_path
+	if section.is_empty(): return ERR_INVALID_PARAMETER
+	for key: String in _runtime_keys():
+		var target := _target(key)
+		if is_instance_valid(target):
+			var value: Variant = _value(target, _property(key))
+			if value != null: config.set_value(section, key, value)
+	if _has_nature_water():
+		config.set_value(section, "water", _water_region_state(_connected_water))
+	return UpstreamLook.save_presets(config, path)
+
+
+func restore_runtime_look() -> void:
+	var config := ConfigFile.new()
+	if config.load(UpstreamLook.LOCAL_WORLDS) != OK: return
+	var section := _scene.scene_file_path
+	if not config.has_section(section): return
+	_restoring_runtime_look = true
+	if config.has_section_key(section, "world_light_profile") and is_instance_valid(_map):
+		var profile: Variant = config.get_value(section, "world_light_profile")
+		if profile is int and profile >= -1 and profile < EmberLights.MATERIAL_LIGHT_PRESETS.size():
+			_map.world_light_profile = profile
+			_map.apply_world_light()
+			_sync_world_environment()
+	for key: String in _runtime_keys():
+		if key == "world_light_profile" or not config.has_section_key(section, key): continue
+		var target := _target(key)
+		if not is_instance_valid(target): continue
+		var property := _property(key)
+		var value: Variant = config.get_value(section, key)
+		if _valid_nature_value(value, _value(target, property)):
+			_apply_value(target, property, value, _environment.adjustment_enabled if _environment != null else false)
+	var water: Variant = config.get_value(section, "water", {})
+	if _has_nature_water() and water is Dictionary:
+		for key: String in ["nature_water_values", "nature_region_overrides"]:
+			if water.get(key) is Dictionary:
+				_connected_water.set(key, water[key])
+	_restoring_runtime_look = false
+	refresh()
+
+
+func _runtime_keys() -> Array[String]:
+	var keys: Array[String] = [
+		"day_cycle_enabled", "shadows", "use_taa", "compact_style_rim_enabled", "ssao_enabled", "world_light_profile",
+	]
+	for group: Dictionary in [VALUES, ATMOSPHERE_VALUES, ATMOSPHERE_SWITCHES, CLOCK_FIELDS,
+			MEADOW_WIND_FIELDS, SHADOW_VALUES, COLORS]:
+		keys.append_array(group.keys())
+	return keys

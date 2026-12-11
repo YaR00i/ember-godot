@@ -5,6 +5,6 @@
 [resource]
 resource_name = "Клевер · цвет листьев"
 shader = ExtResource("1_plant")
-shader_parameter/plant_tint = Color(0.401, 0.645, 0.256, 1)
+shader_parameter/plant_tint = Color(0.45, 0.59, 0.27, 1)
 shader_parameter/leaf_palette = true
 shader_parameter/plant_height = 0.18

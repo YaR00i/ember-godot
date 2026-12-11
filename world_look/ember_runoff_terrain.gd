@@ -3,9 +3,15 @@ extends Node3D
 ## Derived water owned by ConnectedWater. The terrain and authored lake define its inputs.
 
 signal seed_captured(water: PackedByteArray, flux: PackedByteArray, shore_ground: PackedByteArray)
+signal surface_burst_emitted(at: Vector3, intensity: float)
+signal wading_footprint_emitted(at: Vector3, foot: String, strength: float)
+
+const WaterBurst := preload("res://scripts/ember_water_burst.gd")
+const ShoreFoamTransport := preload("res://world_look/ember_shore_foam_transport.gd")
+const SurfaceContacts := preload("res://scripts/ember_water_surface_contacts.gd")
 
 const KERNEL_PATH := "res://world_look/ember_runoff_compute.glsl"
-const GRID_SHADER := preload("res://world_look/ember_runoff_grid.gdshader")
+const LEGACY_GRID_SHADER := "res://world_look/ember_runoff_grid.gdshader"
 const SHORE_UNIFORMS := """
 uniform sampler2D ember_runoff_moisture : filter_linear, repeat_disable;
 uniform vec4 ember_runoff_moisture_frame;
@@ -13,6 +19,13 @@ uniform sampler2D ember_runoff_detail_moisture : filter_linear, repeat_disable;
 uniform bool ember_runoff_detail_enabled = false;
 uniform bool ember_runoff_show_moisture = false;
 uniform bool ember_runoff_caustic_debug = false;
+uniform vec4 ember_lake_blend_bounds;
+uniform bool ember_beach_foam_enabled = false;
+uniform sampler2D ember_beach_foam_history : filter_linear, repeat_disable, hint_default_black;
+uniform vec4 ember_beach_foam_frame = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec2 ember_beach_foam_focus;
+uniform vec3 ember_beach_foam_tint : source_color = vec3(0.91, 0.97, 0.98);
+uniform float ember_beach_foam_strength = 1.0;
 #include "res://world_look/ember_runoff_shore.gdshaderinc"
 #include "res://world_look/ember_runoff_caustics.gdshaderinc"
 """
@@ -57,8 +70,31 @@ const SHORE_FRAGMENT := """
 			float surface_support = max(smoothstep(-0.14, 0.015, water.y), smoothstep(1.70, 2.0, water.w));
 			float submerged = smoothstep(0.0, 0.08, water.x - v_vertex.y) * surface_support;
 			float wet_sand = mix(smoothstep(0.16, 0.52, moisture), 1.0, submerged);
-			ALBEDO *= mix(vec3(1.0), vec3(0.55, 0.46, 0.35), wet_sand);
+			vec3 wet_tint = vec3(0.55, 0.46, 0.35);
+			if (ember_beach_foam_enabled && water.w > 1.50) {
+				float salt = smoothstep(1.50, 2.0, water.w);
+				float shift = 0.020 * sin(dot(v_vertex.xz, vec2(2.27, 0.84)))
+					+ 0.012 * sin(dot(v_vertex.xz, vec2(-0.94, 3.18)));
+				float damp = smoothstep(0.13, 0.72, moisture);
+				float undersea = smoothstep(-0.055, 0.12, water.x - v_vertex.y + shift) * surface_support;
+				wet_sand = mix(wet_sand, mix(damp, 1.0, undersea), salt);
+				wet_tint = mix(wet_tint, vec3(0.73, 0.65, 0.51), salt);
+			}
+			ALBEDO *= mix(vec3(1.0), wet_tint, wet_sand);
 			ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.38), wet_sand);
+		}
+	}
+	if (ember_beach_foam_enabled && !ember_runoff_caustic_debug && ember_beach_foam_strength > 0.0) {
+		vec2 frame = (v_vertex.xz - ember_beach_foam_frame.xy) / ember_beach_foam_frame.zw;
+		float from_focus = length(v_vertex.xz - ember_beach_foam_focus) / ember_beach_foam_frame.z;
+		if (from_focus < 0.43 && all(greaterThan(frame, vec2(0.0))) && all(lessThan(frame, vec2(1.0)))) {
+			vec4 shore = textureLod(ember_beach_foam_history, frame, 0.0);
+			float exposed = (1.0 - smoothstep(-0.013, 0.011, shore.b)) * smoothstep(-0.104, -0.021, shore.b);
+			float coverage = smoothstep(0.066, 0.49, shore.r) * exposed
+				* (1.0 - smoothstep(0.30, 0.43, from_focus));
+			coverage = min(0.76, coverage * ember_beach_foam_strength);
+			ALBEDO = mix(ALBEDO, ember_beach_foam_tint, coverage);
+			ROUGHNESS = mix(ROUGHNESS, 0.7, coverage);
 		}
 	}
 """
@@ -66,7 +102,7 @@ const Watercourse = preload("res://addons/ember_import/ember_native_watercourse.
 const Site = preload("res://addons/ember_import/ember_native_construction_site.gd")
 const NativeBake = preload("res://world_look/ember_native_water_bake.gd")
 const RippleField = preload("res://scripts/prototypes/ember_compact_ripple_field.gd")
-const RIPPLE_SLOPE_IMAGE: Image = preload("res://art/water/runoff_ripple_slopes.res")
+const LEGACY_RIPPLE_SLOPES := "res://art/water/runoff_ripple_slopes.res"
 const CHUNK := 24
 const TIME_STEP := 1.0 / 64.0
 const MAX_CELLS := 385
@@ -105,6 +141,14 @@ var query_enabled := true
 var waves_enabled := true
 
 var _material: ShaderMaterial
+var _legacy_presentation := true
+const SurfaceWave := preload("res://world_look/ember_water_surface_wave.gd")
+var _upstream_material: ShaderMaterial
+var _surface_contacts := SurfaceContacts.new()
+var _has_surface_footprints := false
+var _surface_wave: SurfaceWave
+var _surface_time := 0.0
+var _upstream_caustics := false
 var _ripple_slope_texture: ImageTexture
 var _screen_shader: Shader
 var _caustic_controller: Node
@@ -121,10 +165,12 @@ var _caustic_debug := false
 var _levels := Texture2DRD.new()
 var _floor := Texture2DRD.new()
 var _surface_state := Texture2DRD.new()
+var _shore_foam: Node
 var _moisture := Texture2DRD.new()
 var _shore_detail_ground := Texture2DRD.new()
 var _shore_detail_moisture := Texture2DRD.new()
 var _shore_detail_lookup := Texture2DRD.new()
+var _wall_contacts := Texture2DRD.new()
 var _shore_detail_grid := Vector2i.ONE
 var _shore_lookup_size := Vector2i(1, 2)
 var _shore_page_table := PackedFloat32Array()
@@ -138,6 +184,7 @@ var _shore_detail_enabled := true
 var _shore_bake_key := ""
 var shore_bake_loaded := false
 var _shore_terrain: Terrain3D
+var _source_lake_area := Rect2()
 var _dry_ground: Terrain3DMaterial
 var _wet_ground: Terrain3DMaterial
 var _wave_energy := PackedFloat32Array()
@@ -151,6 +198,10 @@ var _state0: RID
 var _discharge: RID
 var _barrier_texture: RID
 var _profile_texture: RID
+var _water_region_texture: RID
+var _water_region_physics: RID
+var _regional_physics_active := false
+var _regional_settings := PackedFloat32Array()
 var _profile_visual := PackedFloat32Array()
 var _wall_contact_bounds := Rect2i()
 var _banks := PackedFloat32Array()
@@ -158,11 +209,17 @@ var _barriers: Array[MeshInstance3D] = []
 var _barrier_states: Array = []
 var _obstacle_poll := 0.0
 var _contact := Vector3.ZERO
+var _contact_release := 0.7
+var _surface_bursts: WaterBurst
+var _burst_contact := Vector3.ZERO
 var _bed_data: PackedFloat32Array
 var _query: PackedFloat32Array
 var _accumulator := 0.0
 var _query_at := 0
 var _query_in_flight := false
+var _float_query_users := 0
+var flotation_sample_time := 0.0
+var _contact_unit := 1.0
 var _closed := false
 var _parts: Array[MeshInstance3D] = []
 var _start_at := 0
@@ -258,7 +315,11 @@ static func build(controller: Node, map: EmberMapLoader, parent: Node,
 			shore_roads.append(road)
 	var solver: Node3D = load("res://world_look/ember_runoff_terrain.gd").new()
 	solver.name = "TerrainRunoff"
+	solver._contact_unit = maxf(map.imported_tile_size, 0.001)
+	solver.add_to_group(&"ember_water_surface_projection")
 	solver.set("_caustic_controller", controller)
+	if controller.has_method("uses_nature_presentation"):
+		solver._legacy_presentation = not controller.uses_nature_presentation()
 	parent.add_child(solver)
 	solver.set("_caustic_sun", site.terrain.light_target if site.terrain.light_target is DirectionalLight3D else map.world_sun_node())
 	solver.set("_reflection_environment", map.world_environment_node())
@@ -267,6 +328,7 @@ static func build(controller: Node, map: EmberMapLoader, parent: Node,
 	if solver.configure(site.terrain, lake, area, controller.get("runoff_spacing"), sea,
 			controller.get("runoff_discharge"), banks, barriers, profiles_for(site, controller, plan),
 			prepared_path, shore_roads):
+		map.world_light_changed.connect(solver._sync_upstream_sky)
 		return solver
 	push_warning(solver.failure)
 	solver.queue_free()
@@ -308,11 +370,85 @@ func section_uv(world: Vector2) -> Vector2:
 	var at := ((world - bounds.position) / cell).round()
 	return (at + Vector2(0.5, 0.5)) / Vector2(dimensions)
 
+func use_upstream_surface(material: ShaderMaterial, with_caustics: bool) -> void:
+	# Presentation reads the same water state as the stock renderer. The solver,
+	# wall and contact data, gameplay queries and editor settings stay here.
+	_upstream_material = material
+	_has_surface_footprints = false
+	_surface_wave = SurfaceWave.new(material, bounds.position, cell)
+	var old_view := get_node_or_null("StylizedWaterView")
+	if old_view != null:
+		remove_child(old_view)
+		old_view.queue_free()
+	if material.get_shader_parameter("ember_stylized_water_study"):
+		var water_view := preload("res://world_look/ember_stylized_water_view.gd").new(material)
+		water_view.name = "StylizedWaterView"
+		add_child(water_view)
+	_surface_time = 0.0
+	material.set_shader_parameter("ember_surface_time", _surface_time)
+	_upstream_caustics = with_caustics
+	material.set_shader_parameter("ember_levels", _levels)
+	material.set_shader_parameter("ember_floor", _floor)
+	material.set_shader_parameter("ember_flow", _surface_state)
+	material.set_shader_parameter("ember_cell", cell)
+	material.set_shader_parameter("ember_sea", sea_level)
+	material.set_shader_parameter("ember_wall_contacts", _wall_contacts)
+	var wall_origin := bounds.position + (Vector2(_wall_contact_bounds.position) - Vector2.ONE * 0.5) * cell
+	var wall_scale := Vector2.ONE / (Vector2(_wall_contact_bounds.size) * cell)
+	material.set_shader_parameter("ember_wall_frame", Vector4(wall_origin.x, wall_origin.y, wall_scale.x, wall_scale.y))
+	material.set_shader_parameter("shore_detail_enabled", _shore_page_count > 0)
+	material.set_shader_parameter("shore_detail_ground", _shore_detail_ground)
+	apply_shore_layout(material)
+	var origin := bounds.position - Vector2.ONE * cell * 0.5
+	var scale := Vector2.ONE / (Vector2(dimensions) * cell)
+	material.set_shader_parameter("runoff_caustic_field", _levels)
+	material.set_shader_parameter("runoff_caustic_frame", Vector4(origin.x, origin.y, scale.x, scale.y))
+	material.set_shader_parameter("runoff_caustic_cell", cell)
+	if not Engine.is_editor_hint():
+		if _shore_foam == null:
+			_shore_foam = ShoreFoamTransport.new()
+			_shore_foam.name = "ShoreFoamTransport"
+			add_child(_shore_foam)
+		_shore_foam.bind_water(material, bounds)
+		if _wet_ground != null: _shore_foam.bind_ground(_wet_ground)
+	for piece: MeshInstance3D in _parts:
+		piece.material_override = material
+	_sync_upstream_sky()
+	_update_upstream_caustics()
+	set_draw_enabled(draw_enabled)
+
+
+func _update_upstream_caustics() -> void:
+	var enabled := _upstream_caustics and caustics_visible
+	_upstream_material.set_shader_parameter("runoff_caustics", enabled)
+	if enabled and is_instance_valid(_caustic_controller):
+		_upstream_material.set_shader_parameter("runoff_optics_visibility", _caustic_controller.runoff_optics_visibility)
+		for parameter: StringName in CAUSTIC_PARAMETERS:
+			_upstream_material.set_shader_parameter(parameter, _caustic_controller.get(parameter))
+	var has_sun := is_instance_valid(_caustic_sun) and _caustic_sun.is_visible_in_tree()
+	var direction := _caustic_sun.global_basis.z.normalized() if has_sun else Vector3(-0.4, 0.67, 0.63)
+	_upstream_material.set_shader_parameter("runoff_sun_direction", direction)
+	_upstream_material.set_shader_parameter("runoff_sun", _caustic_sun.light_color if has_sun else Color.WHITE)
+	var energy := minf(_caustic_sun.light_energy, 1.6) if has_sun else 0.0
+	_upstream_material.set_shader_parameter("runoff_sun_strength", smoothstep(0.04, 0.26, direction.y) * energy)
+	var env := get_world_3d().environment
+	if env != null:
+		var depth_fog := env.fog_density if env.fog_enabled else 0.0
+		var horizon_fog := clampf(depth_fog * env.fog_sky_affect, 0.0, 1.0)
+		var volume_fog := 0.0
+		if env.volumetric_fog_enabled:
+			volume_fog = (1.0 - exp(-env.volumetric_fog_density * env.volumetric_fog_length)) * env.volumetric_fog_sky_affect
+		var sky_visibility := (1.0 - horizon_fog) * (1.0 - volume_fog)
+		_upstream_material.set_shader_parameter("water_sky_visibility", sky_visibility)
+		_upstream_material.set_shader_parameter("water_sky_fog_color", env.fog_light_color)
+
+
+
 func set_crests_visible(value: bool) -> void:
-	_material.set_shader_parameter("show_crests", value)
+	if _material != null: _material.set_shader_parameter("show_crests", value)
 
 func set_normal_view(value: int) -> void:
-	_material.set_shader_parameter("normal_view", value)
+	if _material != null: _material.set_shader_parameter("normal_view", value)
 
 func update_surface_normals(direction: Vector3) -> void:
 	var settings := Vector3.ONE
@@ -321,7 +457,7 @@ func update_surface_normals(direction: Vector3) -> void:
 			_caustic_controller.runoff_normal_ripples, _caustic_controller.runoff_normal_ripple_size)
 		var pattern: int = _caustic_controller.runoff_normal_ripple_pattern
 		if pattern == 4 and _ripple_slope_texture == null:
-			_ripple_slope_texture = RippleField.install(RIPPLE_SLOPE_IMAGE)
+			_ripple_slope_texture = RippleField.install(load(LEGACY_RIPPLE_SLOPES) as Image)
 			_material.set_shader_parameter("runoff_ripple_slope_field", _ripple_slope_texture)
 		_material.set_shader_parameter("runoff_ripple_pattern", pattern)
 		_material.set_shader_parameter("runoff_ripple_mix_sign", Vector2(_caustic_controller.runoff_normal_ripple_cell_blend,
@@ -359,6 +495,7 @@ func configure(terrain: Terrain3D, lake: MeshInstance3D, area: Rect2, spacing: f
 	source_rate = maxf(0.0, discharge)
 	var footprint := lake.global_transform * lake.mesh.get_aabb()
 	var lake_area := Rect2(Vector2(footprint.position.x, footprint.position.z), Vector2(footprint.size.x, footprint.size.z)).abs()
+	_source_lake_area = lake_area
 	if not lake_area.has_area():
 		failure = "The source lake needs a horizontal surface."
 		return false
@@ -372,17 +509,18 @@ func configure(terrain: Terrain3D, lake: MeshInstance3D, area: Rect2, spacing: f
 	starts_from_profile = not profiles.is_empty()
 	active = not starts_from_profile
 	_query = initial.duplicate()
-	_material = ShaderMaterial.new()
-	_material.shader = GRID_SHADER
-	_material.set_shader_parameter("levels", _levels)
-	_material.set_shader_parameter("runoff_floor_field", _floor)
-	_material.set_shader_parameter("runoff_surface_state", _surface_state)
-	_material.set_shader_parameter("sea_level", sea_level)
-	_material.set_shader_parameter("lattice_spacing", cell)
-	_material.set_shader_parameter("sea_blend_distance", SEA_BLEND_M)
-	_material.set_shader_parameter("runoff_sea_approach", SEA_APPROACH_M)
-	_material.set_shader_parameter("runoff_wave_period", _wave_period)
-	_material.set_shader_parameter("runoff_wave_amplitudes", _wave_energy)
+	if _legacy_presentation:
+		_material = ShaderMaterial.new()
+		_material.shader = load(LEGACY_GRID_SHADER)
+		_material.set_shader_parameter("levels", _levels)
+		_material.set_shader_parameter("runoff_floor_field", _floor)
+		_material.set_shader_parameter("runoff_surface_state", _surface_state)
+		_material.set_shader_parameter("sea_level", sea_level)
+		_material.set_shader_parameter("lattice_spacing", cell)
+		_material.set_shader_parameter("sea_blend_distance", SEA_BLEND_M)
+		_material.set_shader_parameter("runoff_sea_approach", SEA_APPROACH_M)
+		_material.set_shader_parameter("runoff_wave_period", _wave_period)
+		_material.set_shader_parameter("runoff_wave_amplitudes", _wave_energy)
 	_banks.resize(initial.size())
 	_banks.fill(OPEN_EDGE)
 	for bank in banks: raster_barrier(bank, _banks)
@@ -461,6 +599,7 @@ func preview_profiles(profiles: Array[Dictionary]) -> void:
 	simulated_seconds = 0.0
 	_accumulator = 0.0
 	_contact = Vector3.ZERO
+	_burst_contact = Vector3.ZERO
 	_sample_generation += 1
 	_query = initial_with_profiles(profiles)
 	RenderingServer.call_on_render_thread(_reset_water.bind(_query.to_byte_array(), _profile_visual.to_byte_array()))
@@ -712,7 +851,10 @@ func apply_shore_layout(material: Resource) -> void:
 func set_shore_detail_visible(enabled: bool) -> void:
 	_shore_detail_enabled = enabled
 	var visible_detail := enabled and _shore_detail_size != Vector2i.ONE
-	_material.set_shader_parameter("shore_detail_enabled", visible_detail)
+	if _material != null:
+		_material.set_shader_parameter("shore_detail_enabled", visible_detail)
+	if _upstream_material != null:
+		_upstream_material.set_shader_parameter("shore_detail_enabled", visible_detail)
 	if _wet_ground != null:
 		_wet_ground.set_shader_param(&"ember_runoff_detail_enabled", visible_detail)
 
@@ -728,30 +870,35 @@ func set_optics_visible(enabled: bool) -> void:
 
 func set_thickness_view(enabled: bool) -> void:
 	_thickness_view = enabled
-	_material.set_shader_parameter("runoff_thickness_view", enabled)
+	if _material != null: _material.set_shader_parameter("runoff_thickness_view", enabled)
 
 func set_reflection_visible(enabled: bool) -> void:
 	reflection_visible = enabled
+	if _material == null: return
 	_material.set_shader_parameter("runoff_reflection_enabled", enabled)
 	if enabled: update_reflection_light()
 
 func set_fresnel_debug(enabled: bool) -> void:
-	_material.set_shader_parameter("runoff_show_fresnel", enabled)
+	if _material != null: _material.set_shader_parameter("runoff_show_fresnel", enabled)
 
 func set_aeration_visible(enabled: bool) -> void:
 	aeration_visible = enabled
-	_material.set_shader_parameter("runoff_aeration_enabled", enabled)
+	if _material != null: _material.set_shader_parameter("runoff_aeration_enabled", enabled)
 
 func set_aeration_debug(enabled: bool) -> void:
-	_material.set_shader_parameter("runoff_show_aeration", enabled)
+	if _material != null: _material.set_shader_parameter("runoff_show_aeration", enabled)
 
 func refresh_screen_shader() -> void:
+	if _material == null:
+		if _upstream_material != null: _update_upstream_caustics()
+		return
+	var grid_shader := load(LEGACY_GRID_SHADER) as Shader
 	var needs_screen := caustics_visible or optics_visible
 	if needs_screen and _screen_shader == null:
 		_screen_shader = Shader.new()
-		var insertion := GRID_SHADER.code.find("\n") + 1
-		_screen_shader.code = GRID_SHADER.code.insert(insertion, "#define RUNOFF_SCREEN\n")
-	var shader := _screen_shader if needs_screen else GRID_SHADER
+		var insertion := grid_shader.code.find("\n") + 1
+		_screen_shader.code = grid_shader.code.insert(insertion, "#define RUNOFF_SCREEN\n")
+	var shader := _screen_shader if needs_screen else grid_shader
 	if _material.shader != shader:
 		var saved := {}
 		for name in ["levels", "sea_level", "lattice_spacing", "sea_blend_distance", "show_crests", "show_grid",
@@ -786,6 +933,9 @@ func set_caustic_debug(enabled: bool) -> void:
 	if enabled: update_caustic_light()
 
 func update_caustic_light() -> void:
+	if _material == null:
+		if _upstream_material != null: _update_upstream_caustics()
+		return
 	var has_sun := is_instance_valid(_caustic_sun)
 	var direction := _caustic_sun.global_basis.z.normalized() if has_sun else Vector3(-0.4, 0.67, 0.63)
 	update_surface_normals(direction)
@@ -822,6 +972,15 @@ func update_reflection_light() -> void:
 		sun_energy = _caustic_sun.light_energy * smoothstep(0.0, 0.10, sun_y)
 		_material.set_shader_parameter("runoff_reflection_sun", _caustic_sun.light_color)
 	_material.set_shader_parameter("runoff_reflection_sun_energy", sun_energy)
+	_apply_water_sky_colors(_material)
+
+
+func _sync_upstream_sky() -> void:
+	if _upstream_material != null:
+		_apply_water_sky_colors(_upstream_material)
+
+
+func _apply_water_sky_colors(water_material: ShaderMaterial) -> void:
 	if not is_instance_valid(_reflection_environment) or _reflection_environment.environment == null: return
 	var environment := _reflection_environment.environment
 	var horizon := environment.background_color
@@ -833,8 +992,8 @@ func update_reflection_light() -> void:
 	elif material is ShaderMaterial and material.shader == EmberLights.SKY_SHADER:
 		horizon = material.get_shader_parameter("horizon_color")
 		zenith = material.get_shader_parameter("zenith_color")
-	_material.set_shader_parameter("runoff_sky_horizon", horizon)
-	_material.set_shader_parameter("runoff_sky_zenith", zenith)
+	water_material.set_shader_parameter("runoff_sky_horizon", horizon)
+	water_material.set_shader_parameter("runoff_sky_zenith", zenith)
 
 func raster_road_top(road: MeshInstance3D, heights: PackedFloat32Array,
 		grid_origin: Vector2, grid_step: float, grid_size: Vector2i) -> void:
@@ -1009,7 +1168,9 @@ func add_sea_extension() -> void:
 	for side_x in [-1, 1]:
 		for side_z in [-1, 1]:
 			var corner := Vector2(extent.x if side_x > 0 else 0.0, extent.y if side_z > 0 else 0.0)
-			append_sea_patch(corner, Vector2(side_x, 0.0), Vector2(0.0, side_z), outside, outside,
+			var radial_x := approach if _wave_edge == (0 if side_x < 0 else 1) else outside
+			var radial_z := approach if _wave_edge == (2 if side_z < 0 else 3) else outside
+			append_sea_patch(corner, Vector2(side_x, 0.0), Vector2(0.0, side_z), radial_x, radial_z,
 				vertices, uvs, indices)
 	var start := bounds.position - Vector2.ONE * SEA_REACH_M
 	var size := bounds.size + Vector2.ONE * (SEA_REACH_M * 2.0)
@@ -1023,6 +1184,7 @@ func append_sea_patch(start: Vector2, axis_x: Vector2, axis_z: Vector2,
 		vertices: PackedVector3Array, uvs: PackedVector2Array, indices: PackedInt32Array) -> void:
 	var first := vertices.size()
 	var width := distances_x.size()
+	var reverse := axis_x.cross(axis_z) < 0.0
 	for z in distances_z.size():
 		for x in width:
 			var grid := start + axis_x * distances_x[x] + axis_z * distances_z[z]
@@ -1031,8 +1193,12 @@ func append_sea_patch(start: Vector2, axis_x: Vector2, axis_z: Vector2,
 			uvs.append((grid + Vector2(0.5, 0.5)) / Vector2(dimensions))
 			if x < width - 1 and z < distances_z.size() - 1:
 				var vertex := first + z * width + x
-				indices.append_array(PackedInt32Array([vertex, vertex + 1, vertex + width,
-					vertex + 1, vertex + width + 1, vertex + width]))
+				var right := vertex + 1
+				var down := vertex + width
+				var diagonal := down + 1
+				var b := down if reverse else right
+				var c := right if reverse else down
+				indices.append_array(PackedInt32Array([vertex, b, c, b, diagonal, c]))
 
 func add_surface_piece(vertices: PackedVector3Array, uvs: PackedVector2Array,
 		indices: PackedInt32Array, box: AABB) -> void:
@@ -1088,6 +1254,7 @@ func _initialize_gpu(bed_bytes: PackedByteArray, initial: PackedByteArray,
 	_barrier_texture = make_texture(barrier_bytes)
 	_profile_texture = make_texture(visual)
 	var wall_contact_texture := make_texture(wall_contact, _wall_contact_bounds.size)
+	_wall_contacts.texture_rd_rid = wall_contact_texture
 	var damp_bytes := PackedByteArray()
 	damp_bytes.resize(dimensions.x * dimensions.y * 4)
 	var shore := make_texture(damp_bytes, Vector2i.ZERO, RenderingDevice.DATA_FORMAT_R32_SFLOAT)
@@ -1099,11 +1266,19 @@ func _initialize_gpu(bed_bytes: PackedByteArray, initial: PackedByteArray,
 	_shore_detail_ground.texture_rd_rid = precise_bed
 	_shore_detail_moisture.texture_rd_rid = precise_trace
 	_shore_detail_lookup.texture_rd_rid = shore_lookup
+	var region_bytes := PackedByteArray()
+	region_bytes.resize(dimensions.x * dimensions.y)
+	_water_region_texture = make_texture(region_bytes, Vector2i.ZERO, RenderingDevice.DATA_FORMAT_R8_UINT)
+	var response := PackedFloat32Array()
+	response.resize(32)
+	response.fill(1.0)
+	_water_region_physics = make_texture(response.to_byte_array(), Vector2i(16, 1), RenderingDevice.DATA_FORMAT_R32G32_SFLOAT)
 	var state := [_state0, _second_state]
 	for i in 2:
 		var bindings: Array[RDUniform] = []
 		var ids := [floor_texture, state[i], state[1 - i], _discharge, surface_id,
-			_barrier_texture, _profile_texture, wall_contact_texture, shore, precise_bed, precise_trace, shore_lookup]
+			_barrier_texture, _profile_texture, wall_contact_texture, shore, precise_bed, precise_trace, shore_lookup,
+			_water_region_texture, _water_region_physics]
 		for binding in ids.size():
 			var uniform := RDUniform.new()
 			uniform.binding = binding
@@ -1122,8 +1297,9 @@ func _initialize_gpu(bed_bytes: PackedByteArray, initial: PackedByteArray,
 
 func _gpu_ready() -> void:
 	if _closed: return
-	_material.set_shader_parameter("shore_detail_ground", _shore_detail_ground)
-	apply_shore_layout(_material)
+	if _material != null:
+		_material.set_shader_parameter("shore_detail_ground", _shore_detail_ground)
+		apply_shore_layout(_material)
 	if not Engine.is_editor_hint(): install_wet_ground()
 	set_shore_detail_visible(_shore_detail_enabled)
 	build_ms = (Time.get_ticks_usec() - _start_at) / 1000.0
@@ -1142,6 +1318,20 @@ func install_wet_ground() -> void:
 	var ground := _shore_terrain.material
 	var source := ground.shader_override.code if ground.shader_override_enabled and ground.shader_override != null \
 		else RenderingServer.shader_get_code(ground.get_shader_rid())
+	var shore_blend := false
+	if _caustic_controller != null and _caustic_controller.get("nature_water_enabled") == true:
+		const NATIVE_SHARPNESS := "float sharpness = fma(60., blend_sharpness, 4.);"
+		shore_blend = source.count(NATIVE_SHARPNESS) == 1
+		if shore_blend:
+			source = source.replace(NATIVE_SHARPNESS, """
+				// Soften the Terrain3D height blend around the authored lake.
+				vec2 lake_outside = max(ember_lake_blend_bounds.xy - v_vertex.xz,
+					v_vertex.xz - ember_lake_blend_bounds.zw);
+				float outside_weight = smoothstep(0.0, 3.0, max(lake_outside.x, lake_outside.y));
+				float sharpness = fma(60., blend_sharpness * outside_weight, 4.);
+			""")
+		else:
+			push_warning("Runoff lake blend requires Terrain3D height blending.")
 	var fragment := source.find("void fragment()")
 	var finish := source.find("\n}", fragment)
 	var header := source.find("\n")
@@ -1155,6 +1345,7 @@ func install_wet_ground() -> void:
 	_wet_ground.shader_override = shader
 	_wet_ground.shader_override_enabled = true
 	_shore_terrain.material = _wet_ground
+	if _shore_foam != null: _shore_foam.bind_ground(_wet_ground)
 	var origin := bounds.position - Vector2.ONE * cell * 0.5
 	var scale := Vector2.ONE / (Vector2(dimensions) * cell)
 	_wet_ground.set_shader_param(&"ember_runoff_moisture", _moisture)
@@ -1163,6 +1354,10 @@ func install_wet_ground() -> void:
 	_wet_ground.set_shader_param(&"runoff_caustic_field", _levels)
 	_wet_ground.set_shader_param(&"runoff_caustic_frame", Vector4(origin.x, origin.y, scale.x, scale.y))
 	_wet_ground.set_shader_param(&"runoff_caustic_cell", cell)
+	if shore_blend:
+		var extents := _source_lake_area.grow(2.0)
+		_wet_ground.set_shader_param(&"ember_lake_blend_bounds",
+			Vector4(extents.position.x, extents.position.y, extents.end.x, extents.end.y))
 	apply_shore_layout(_wet_ground)
 	set_shore_wetness_visible(true)
 
@@ -1184,6 +1379,158 @@ func make_texture(bytes: PackedByteArray, extent := Vector2i.ZERO,
 
 func _process(delta: float) -> void:
 	if not initialized: return
+	if _upstream_material == null:
+		if _material != null: _update_legacy_surface(delta)
+	else:
+		_surface_time += delta
+		_upstream_material.set_shader_parameter("ember_surface_time", _surface_time)
+		if _upstream_caustics:
+			_upstream_material.set_shader_parameter("runoff_caustic_time", simulated_seconds)
+		_caustic_light_poll -= delta
+		if _caustic_light_poll <= 0.0:
+			_update_upstream_caustics()
+			_caustic_light_poll = 0.15
+	_obstacle_poll -= delta
+	if _obstacle_poll <= 0.0 and not _barriers.is_empty():
+		_obstacle_poll = 0.1
+		for i in _barriers.size():
+			if _barrier_states[i] == barrier_state(_barriers[i]): continue
+			RenderingServer.call_on_render_thread(_refresh_barriers.bind(build_barriers().to_byte_array()))
+			active = true
+			break
+	if not active: return
+	_accumulator = minf(_accumulator + delta * warmup_speed, 0.5)
+	var pairs := mini(16, floori(_accumulator / (TIME_STEP * 2.0)))
+	if pairs > 0:
+		var advanced := TIME_STEP * 2.0 * pairs
+		_accumulator -= advanced
+		simulated_seconds += advanced
+		var contact := _burst_contact if _burst_contact.z > 0.0 else _contact
+		_burst_contact = Vector3.ZERO
+		RenderingServer.call_on_render_thread(_advance.bind(pairs, contact, false,
+			simulated_seconds - advanced, waves_enabled, _wet_ground != null, _regional_physics_active))
+		if _shore_foam != null and draw_enabled:
+			_shore_foam.advance(get_viewport().get_camera_3d(), simulated_seconds, surface_at)
+	_contact.z = move_toward(_contact.z, 0.0, delta * _contact_release)
+	var now := Time.get_ticks_msec()
+	if query_enabled and now >= _query_at and not _query_in_flight:
+		_query_at = now + (75 if _float_query_users > 0 else 350)
+		sample_now()
+
+func uses_upstream_surface() -> bool:
+	return _upstream_material != null
+
+
+func uses_integrated_water_contacts() -> bool:
+	return uses_upstream_surface()
+
+
+func water_surface_sample(point: Vector3) -> Dictionary:
+	if not uses_upstream_surface(): return {"wet": false}
+	var level := surface_at(point)
+	return {"wet": is_finite(level), "position": Vector3(point.x, level, point.z),
+		"block_world_size": _contact_unit}
+
+
+func set_surface_footprints(footprints: Array[Dictionary]) -> void:
+	if _upstream_material == null or footprints.is_empty() and not _has_surface_footprints:
+		return
+	_has_surface_footprints = not footprints.is_empty()
+	_surface_contacts.update_footprints(footprints, 1.0, _set_surface_footprint_parameter, 1.5)
+
+
+func _set_surface_footprint_parameter(key: String, value: Variant) -> void:
+	if _upstream_material.get_shader_parameter(key) != value:
+		_upstream_material.set_shader_parameter(key, value)
+
+
+func set_shore_foam_profiles(profiles: PackedVector4Array) -> void:
+	if is_instance_valid(_shore_foam): _shore_foam.set_profiles(profiles)
+
+
+func emit_wading_footprint(support: Vector3, heading: Vector3, effort: float, unit: float, foot: String) -> void:
+	if not initialized or not is_instance_valid(_shore_foam): return
+	var level := surface_at(support)
+	var depth := (level - support.y) / unit
+	if not is_finite(level) or depth <= 0.035 or depth >= 0.65: return
+	var direction := Vector2(heading.x, heading.z).normalized()
+	if direction.is_zero_approx(): return
+	var at := Vector3(support.x, level, support.z)
+	var radius := lerpf(0.17, 0.28, effort) * unit
+	var strength := lerpf(0.42, 0.72, effort) * (1.0 - 0.36 * smoothstep(0.27, 0.63, depth))
+	var sample := sample_flotation(Vector2(at.x, at.z))
+	var current := Vector2(sample.y, sample.z).limit_length(1.2)
+	if _shore_foam.deposit_foot(at, direction, radius, strength, level - support.y, current):
+		wading_footprint_emitted.emit(at, foot, strength)
+
+
+func emit_moving_wake(at: Vector3, heading: Vector2, radius: float, speed: float, current: Vector2) -> bool:
+	if not is_instance_valid(_shore_foam):
+		return false
+	return _shore_foam.deposit_mover(at, heading, radius, speed, current.limit_length(1.7))
+
+
+func emit_surface_burst(point: Vector3, motion: Vector3, radius: float, intensity: float) -> bool:
+	if not initialized or Engine.is_editor_hint() or radius <= 0.0 or intensity <= 0.0: return false
+	var surface := water_surface_sample(point)
+	if not surface.wet: return false
+	var at: Vector3 = surface.position
+	var level := sample_visible_flotation(Vector2(at.x, at.z))
+	if not is_finite(level.x): return false
+	var strength := clampf(intensity, 0.0, 1.0)
+	if not disturb(at, maxf(0.9, motion.length()), lerpf(0.45, 1.25, strength), 1.10): return false
+	if _contact.z >= _burst_contact.z: _burst_contact = _contact
+	if not is_instance_valid(_surface_bursts):
+		_surface_bursts = WaterBurst.new()
+		_surface_bursts.name = "WaterBurst"
+		add_child(_surface_bursts)
+	at.y = level.x
+	_surface_bursts.burst(at, motion, clampf(radius, 0.07, 0.90), strength, Vector2(level.y, level.z))
+	surface_burst_emitted.emit(at, strength)
+	return true
+
+
+func disturb(world: Vector3, speed: float, strength := 1.0, decay := 1.0) -> bool:
+	if speed < 0.15 or strength <= 0.0: return false
+	var level := surface_at(world)
+	if not is_finite(level) or world.y > level + 0.08 or world.y < level - 1.2: return false
+	var point := (Vector2(world.x, world.z) - bounds.position) / cell
+	var pressure := minf(speed * 0.025, 0.09) * strength
+	_contact = Vector3(point.x, point.y, pressure)
+	_contact_release = 0.7 * decay
+	active = true
+	return true
+
+
+func set_water_region_ids(bytes: PackedByteArray) -> void:
+	for i in bytes.size():
+		if bytes[i] != 0: continue
+		var index := i * 4
+		if _bed_data[index + 2] > 0.0:
+			bytes[i] = 4
+		elif _bed_data[index + 1] > 0.0:
+			bytes[i] = 1
+		else:
+			bytes[i] = 2
+	RenderingServer.call_on_render_thread(_update_region_texture.bind(_water_region_texture, bytes))
+
+
+func set_water_region_physics(settings: PackedFloat32Array, enabled: bool) -> void:
+	_regional_physics_active = enabled
+	if not enabled or settings == _regional_settings: return
+	_regional_settings = settings
+	RenderingServer.call_on_render_thread(_update_region_texture.bind(_water_region_physics, settings.to_byte_array()))
+
+
+func _update_region_texture(texture: RID, bytes: PackedByteArray) -> void:
+	if not _closed and texture.is_valid():
+		_rd.texture_update(texture, 0, bytes)
+
+
+func _refresh_barriers(bytes: PackedByteArray) -> void:
+	_rd.texture_update(_barrier_texture, 0, bytes)
+
+func _update_legacy_surface(delta: float) -> void:
 	const WIND_DIRECTIONS := [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
 	_material.set_shader_parameter("runoff_surface_time", simulated_seconds)
 	var ripple_seconds := simulated_seconds
@@ -1224,42 +1571,9 @@ func _process(delta: float) -> void:
 			set_caustics_visible(enabled)
 		update_caustic_light()
 		_caustic_light_poll = 0.15
-	_obstacle_poll -= delta
-	if _obstacle_poll <= 0.0 and not _barriers.is_empty():
-		_obstacle_poll = 0.1
-		for i in _barriers.size():
-			if _barrier_states[i] == barrier_state(_barriers[i]): continue
-			RenderingServer.call_on_render_thread(_refresh_barriers.bind(build_barriers().to_byte_array()))
-			active = true
-			break
-	if not active: return
-	_accumulator = minf(_accumulator + delta * warmup_speed, 0.5)
-	var pairs := mini(16, floori(_accumulator / (TIME_STEP * 2.0)))
-	if pairs > 0:
-		var advanced := TIME_STEP * 2.0 * pairs
-		_accumulator -= advanced
-		simulated_seconds += advanced
-		RenderingServer.call_on_render_thread(_advance.bind(pairs, _contact, false,
-			simulated_seconds - advanced, waves_enabled, _wet_ground != null))
-	_contact.z = move_toward(_contact.z, 0.0, delta * 0.7)
-	var now := Time.get_ticks_msec()
-	if query_enabled and now >= _query_at and not _query_in_flight:
-		_query_at = now + 350
-		sample_now()
-
-func disturb(world: Vector3, speed: float) -> void:
-	if speed < 0.15: return
-	var level := surface_at(world)
-	if not is_finite(level) or world.y > level + 0.08 or world.y < level - 1.2: return
-	var point := (Vector2(world.x, world.z) - bounds.position) / cell
-	_contact = Vector3(point.x, point.y, minf(speed * 0.025, 0.09))
-	active = true
-
-func _refresh_barriers(bytes: PackedByteArray) -> void:
-	_rd.texture_update(_barrier_texture, 0, bytes)
 
 func _advance(pairs: int, contact := Vector3.ZERO, show_profile := false,
-		start_time := 0.0, apply_wind := false, track_moisture := false) -> void:
+		start_time := 0.0, apply_wind := false, track_moisture := false, regional_physics := false) -> void:
 	var commands := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(commands, _pipeline)
 	var params := PackedFloat32Array([0.0, TIME_STEP, cell, source_rate, source_level,
@@ -1277,6 +1591,7 @@ func _advance(pairs: int, contact := Vector3.ZERO, show_profile := false,
 	params.append(_shore_page_extent)
 	params.append(_shore_atlas_columns)
 	params.append(1.0 if terrain_aligned else 0.0)
+	params.append(1.0 if regional_physics else 0.0)
 	var constants := params.to_byte_array()
 	for step in pairs * 2:
 		constants.encode_float(32, start_time + (step + 1) * TIME_STEP)
@@ -1301,18 +1616,92 @@ func _advance(pairs: int, contact := Vector3.ZERO, show_profile := false,
 func sample_now() -> void:
 	if not initialized or _query_in_flight: return
 	_query_in_flight = true
-	RenderingServer.call_on_render_thread(_sample.bind(_sample_generation))
+	RenderingServer.call_on_render_thread(_sample.bind(_sample_generation, simulated_seconds))
 
-func _sample(generation: int) -> void:
-	var error := _rd.texture_get_data_async(_state0, 0, _got_sample.bind(generation))
+func _sample(generation: int, state_time: float) -> void:
+	var error := _rd.texture_get_data_async(_state0, 0, _got_sample.bind(generation, state_time))
 	if error != OK: _query_in_flight = false
 
-func _got_sample(bytes: PackedByteArray, generation: int) -> void:
-	_receive_state.call_deferred(bytes.to_float32_array(), generation)
+func _got_sample(bytes: PackedByteArray, generation: int, state_time: float) -> void:
+	_receive_state.call_deferred(bytes.to_float32_array(), generation, state_time)
 
-func _receive_state(values: PackedFloat32Array, generation: int) -> void:
+func _receive_state(values: PackedFloat32Array, generation: int, state_time: float) -> void:
 	_query_in_flight = false
-	if not _closed and generation == _sample_generation and values.size() == _bed_data.size(): _query = values
+	if not _closed and generation == _sample_generation and values.size() == _bed_data.size():
+		_query = values
+		flotation_sample_time = state_time
+
+func add_flotation_query() -> void:
+	_float_query_users += 1
+	_query_at = 0
+
+
+func remove_flotation_query() -> void:
+	_float_query_users = maxi(0, _float_query_users - 1)
+
+
+func sample_flotation(point: Vector2) -> Vector4:
+	# Return surface height, horizontal current and depth. Normalise only
+	# usable wet corners so a dry bank never pulls the surface below the hull.
+	var grid := (point - bounds.position) / cell
+	var base := Vector2i(grid.floor())
+	if _query.is_empty() or not Rect2i(Vector2i.ZERO, dimensions - Vector2i.ONE).has_point(base):
+		return Vector4(-INF, 0, 0, 0)
+	var ratio := grid - Vector2(base)
+	var result := Vector4.ZERO
+	var coverage := 0.0
+	for z in 2:
+		for x in 2:
+			var index := ((base.y + z) * dimensions.x + base.x + x) * 4
+			var depth := _query[index]
+			if _bed_data[index + 3] == 1.0 or depth < MIN_DRAW_DEPTH: continue
+			var weight := (ratio.x if x == 1 else 1.0 - ratio.x) * (ratio.y if z == 1 else 1.0 - ratio.y)
+			result += Vector4(_bed_data[index] + depth, _query[index + 1], _query[index + 2], depth) * weight
+			coverage += weight
+	return result / coverage if coverage >= 0.5 else Vector4(-INF, 0, 0, 0)
+
+
+func sample_visible_flotation(point: Vector2) -> Vector4:
+	var water := sample_flotation(point)
+	if not is_finite(water.x) or _surface_wave == null or not is_instance_valid(_caustic_controller): return water
+	var grid := (point - bounds.position) / cell
+	var corner := Vector2i(grid.floor())
+	var mix_at := grid - Vector2(corner)
+	var index := (corner.y * dimensions.x + corner.x) * 4
+	# The GPU stores this weight per cell in ember_levels and samples it linearly.
+	var top := lerpf(_marine_weight(index), _marine_weight(index + 4), mix_at.x)
+	var bottom := index + dimensions.x * 4
+	var marine := lerpf(top, lerpf(_marine_weight(bottom), _marine_weight(bottom + 4), mix_at.x), mix_at.y)
+	var region: String = _caustic_controller.nature_region_at(Vector3(point.x, water.x, point.y), water.x)
+	var region_data: Dictionary = _caustic_controller.nature_region_labels.get(region, {})
+	var region_id := int(region_data.get("id", 1 if marine > 0.5 else 2))
+	var view := get_viewport().get_camera_3d()
+	var eye := point if view == null else Vector2(view.global_position.x, view.global_position.z)
+	var wave := _surface_wave.displacement(point, marine, water.w, region_id, eye, _surface_time)
+	var datum: float = _upstream_material.get_shader_parameter("ember_lake_level") if region_id == 4 else sea_level
+	if region_id in [1, 4] and water.w < 1.05 and absf(water.x - datum) < 0.44:
+		var step_x := Vector2(cell, 0.0)
+		var step_z := Vector2(0.0, cell)
+		var grade := Vector2(_coarse_bed_at(point + step_x) - _coarse_bed_at(point - step_x),
+			_coarse_bed_at(point + step_z) - _coarse_bed_at(point - step_z))
+		wave += _surface_wave.shore_lift(point, datum - _coarse_bed_at(point), grade, water.w, region_id, _surface_time, cell)
+	return water + Vector4(wave, 0.0, 0.0, wave)
+
+
+func _coarse_bed_at(point: Vector2) -> float:
+	var grid := (point - bounds.position) / cell
+	grid = grid.clamp(Vector2.ZERO, Vector2(dimensions - Vector2i.ONE))
+	var corner := Vector2i(grid.floor()).min(dimensions - Vector2i(2, 2))
+	var fraction := grid - Vector2(corner)
+	var index := (corner.y * dimensions.x + corner.x) * 4
+	var lower := lerpf(_bed_data[index], _bed_data[index + 4], fraction.x)
+	var upper := index + dimensions.x * 4
+	return lerpf(lower, lerpf(_bed_data[upper], _bed_data[upper + 4], fraction.x), fraction.y)
+
+
+func _marine_weight(index: int) -> float:
+	return smoothstep(0.1, 0.9, _bed_data[index + 1]) if _bed_data[index + 2] == 0.0 else 0.0
+
 
 func sample_at(point: Vector2) -> Vector4:
 	var pos := Vector2i(((point - bounds.position) / cell).round())
@@ -1394,7 +1783,10 @@ func _deliver_seed(data: PackedByteArray, flux: PackedByteArray, shore_ground: P
 
 func set_draw_enabled(value: bool) -> void:
 	draw_enabled = value
-	for part in _parts: part.visible = initialized and value
+	if not value and _wet_ground != null:
+		_wet_ground.set_shader_param(&"ember_beach_foam_enabled", false)
+	var has_material := _material != null or _upstream_material != null
+	for part in _parts: part.visible = initialized and value and has_material
 
 func set_grid_visible(value: bool) -> void:
 	if _material != null: _material.set_shader_parameter("show_grid", value)
@@ -1404,7 +1796,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_shore_terrain) and _wet_ground != null:
 		restore_ground.call_deferred(weakref(_shore_terrain), _wet_ground, _dry_ground)
 	RenderingServer.call_on_render_thread(_release.bind(_handles,
-		[_levels, _floor, _surface_state, _moisture, _shore_detail_ground, _shore_detail_moisture, _shore_detail_lookup]))
+		[_levels, _floor, _surface_state, _moisture, _shore_detail_ground, _shore_detail_moisture, _shore_detail_lookup, _wall_contacts]))
 
 static func restore_ground(reference: WeakRef, wet: Terrain3DMaterial, dry: Terrain3DMaterial) -> void:
 	var land := reference.get_ref() as Terrain3D

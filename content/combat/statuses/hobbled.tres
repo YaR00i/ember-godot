@@ -6,7 +6,7 @@
 script = ExtResource("1")
 status_id = "hobbled"
 display_name = "Скованность"
-description = "Снижает MOVE на 2 на два действия цели."
+description = "Снижает MOVE на 4 на два действия цели."
 kind = 1
 stat_modifiers = Dictionary[String, int]({"moveRange": -2})
 glyph = "↘"

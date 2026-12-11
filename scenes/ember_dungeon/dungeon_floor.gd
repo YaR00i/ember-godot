@@ -172,6 +172,43 @@ static func _corridor(start: Vector2i, finish: Vector2i, direction: Vector2i) ->
 	return cells
 
 
+static func secret_entry(plan: Dictionary, passage: Dictionary) -> Vector2i:
+	var approach: Dictionary = plan.rooms[passage.edge.x]
+	var axis: Vector2i = passage.axis
+	var cell := _door(approach, axis)
+	while (approach.bounds as Rect2i).has_point(cell):
+		cell += axis
+	return cell
+
+
+static func secret_corridor(plan: Dictionary, passage: Dictionary) -> Array[Vector2i]:
+	var edge: Vector2i = passage.edge
+	var axis: Vector2i = passage.axis
+	var approach: Dictionary = plan.rooms[edge.x]
+	var result: Array[Vector2i] = []
+	for cell: Vector2i in _corridor(_door(approach, axis), _door(plan.rooms[edge.y], -axis), axis):
+		if not (approach.bounds as Rect2i).has_point(cell):
+			result.append(cell)
+	return result
+
+
+static func secret_footprint(plan: Dictionary) -> Dictionary[Vector2i, String]:
+	var result: Dictionary[Vector2i, String] = {}
+	for passage: Dictionary in plan.get("passages", []):
+		var room: Dictionary = plan.rooms[passage.edge.y]
+		if room.role != "secret":
+			continue
+		for cell: Vector2i in secret_corridor(plan, passage):
+			result[cell] = room.id
+		var bounds: Rect2i = room.bounds
+		for y in range(bounds.position.y, bounds.end.y):
+			for x in range(bounds.position.x, bounds.end.x):
+				var cell := Vector2i(x, y)
+				if plan.floor.has(cell):
+					result[cell] = room.id
+	return result
+
+
 static func valid(plan: Dictionary, floor_number: int) -> bool:
 	var rooms: Variant = plan.get("rooms")
 	var edges: Variant = plan.get("edges")

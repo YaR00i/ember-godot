@@ -6,8 +6,10 @@ const Exploration := preload("res://scripts/ember_explore_scene.gd")
 const Region := preload("res://scripts/ember_region.gd")
 const ConnectedWater := preload("res://world_look/ember_connected_water.gd")
 const GrassBinding := preload("res://world_look/terrain3d_grass_colors.gd")
-const Meadow := preload("res://world_look/meadow/terrain_assets.tres")
-const MeadowShader := preload("res://world_look/meadow/grass_zones.gdshader")
+const MEADOW_LIBRARY := "res://world_look/meadow/nature_terrain_assets.tres"
+const MeadowShader := preload("res://world_look/upstream/malido_grass/island_grass.gdshader")
+const MeadowCollider := preload("res://prefabs/nature/scatter_collision.tscn")
+const MEADOW_PRESET := "res://world_look/meadow/scatter_profiles/meadow.tres"
 const Daylight := preload("res://world_look/daylight.tscn")
 const WaterShader := preload("res://world_look/water.gdshader")
 const REGION_SIZE := 256
@@ -27,9 +29,10 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 	terrain.top_level = true
 	terrain.material = Terrain3DMaterial.new()
 	terrain.material.world_background = 0
-	terrain.assets = Meadow.duplicate(true) as Terrain3DAssets
+	terrain.assets = load(MEADOW_LIBRARY) as Terrain3DAssets
 	terrain.set_script(GrassBinding)
 	terrain.set("grass_color_shader", MeadowShader)
+	terrain.set("nature_meadow_enabled", true)
 	tree.root.add_child(terrain)
 	var water_height := 0
 	for level: int in source.water_levels: water_height = maxi(water_height, level)
@@ -55,7 +58,7 @@ static func create(source: EmberTerrainPilotResource, id: String, path: String, 
 
 	var center_sample := floori(source.width * 0.5) + floori(source.depth * 0.5) * source.width
 	var height_at_start := float(source.heights[center_sample]) / CELLS_PER_METRE
-	var root := _scene(id, terrain, size, height_at_start)
+	var root := _scene(id, terrain, size, height_at_start, float(water_height) / CELLS_PER_METRE)
 	var packed := PackedScene.new()
 	var result := packed.pack(root)
 	root.free()
@@ -96,7 +99,7 @@ static func _fill_regions(terrain: Terrain3D, source: EmberTerrainPilotResource,
 	return regions.x * regions.y
 
 
-static func _scene(id: String, terrain: Terrain3D, size: Vector2i, height_at_start: float) -> Node3D:
+static func _scene(id: String, terrain: Terrain3D, size: Vector2i, height_at_start: float, sea_level: float) -> Node3D:
 	var root := Node3D.new()
 	root.name = "EmberLocation"
 	root.set_script(Exploration)
@@ -114,6 +117,7 @@ static func _scene(id: String, terrain: Terrain3D, size: Vector2i, height_at_sta
 	_owned(map, props, root)
 	_owned(map, terrain, root)
 	map.authored_terrain3d = terrain
+	_add_meadow(map, root, size, height_at_start, sea_level)
 	var regions := Node3D.new()
 	regions.name = "Regions"
 	_owned(map, regions, root)
@@ -143,6 +147,34 @@ static func _scene(id: String, terrain: Terrain3D, size: Vector2i, height_at_sta
 	hud.position = Vector2(14, 14)
 	_owned(canvas, hud, root)
 	return root
+
+
+static func _add_meadow(map: Node3D, root: Node3D, size: Vector2i, height: float, sea_level: float) -> void:
+	var scatter := TerrainScatter.new()
+	scatter.name = "TerrainScatter"
+	scatter.terrain_path = NodePath("../Terrain3D")
+	scatter.auto_update = false
+	scatter.scatter_on_ready = false
+	_owned(map, scatter, root)
+	var area := TerrainArea.new()
+	area.name = "Луг, рощи и камни"
+	area.edge_falloff = 1.25
+	var minimum := sea_level + 0.18 if sea_level > 0.0 else -100.0
+	area.set_meta(&"ember_scatter_min_height", minimum)
+	var profile := (load(MEADOW_PRESET) as ScatterProfile).duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as ScatterProfile
+	for layer: ScatterLayer in profile.layers:
+		layer.height_min = minimum
+	area.profile = profile
+	var outline := Curve3D.new()
+	outline.add_point(Vector3(0, height, 0))
+	outline.add_point(Vector3(size.x, height, 0))
+	outline.add_point(Vector3(size.x, height, size.y))
+	outline.add_point(Vector3(0, height, size.y))
+	outline.closed = true
+	area.curve = outline
+	_owned(scatter, area, root)
+	var collision := MeadowCollider.instantiate()
+	_owned(scatter, collision, root)
 
 
 static func _owned(parent: Node, child: Node, root: Node) -> void:

@@ -247,6 +247,7 @@ func _on_tool_changed(p_tool: Terrain3DEditor.Tool, p_operation: Terrain3DEditor
 
 		Terrain3DEditor.INSTANCER:
 			to_show.push_back("erase_meshes")
+			to_show.push_back("meadow_mix")
 			if plugin.supports_planting_mask(): to_show.push_back("avoid_construction")
 			to_show.push_back("plant_texture_ids")
 			to_show.push_back("size")

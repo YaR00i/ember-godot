@@ -4,6 +4,7 @@ extends VBoxContainer
 const Art := preload("res://scripts/ember_storybook_ui.gd")
 const Abilities := preload("res://scripts/ember_ability_rules.gd")
 const Timing := preload("res://scripts/prototypes/ember_combat_time.gd")
+const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
 const Techniques := preload("res://scripts/prototypes/ember_combat_technique_rules.gd")
 
 var progress: EmberExploreState
@@ -14,6 +15,7 @@ var _selected_id := ""
 var _list_signature: Array
 var _tabs := {}
 var _budget: Label
+var _budget_bar: ProgressBar
 var _prepared_summary: Label
 var _heading: Label
 var _description: Label
@@ -28,7 +30,7 @@ func _ready() -> void:
 	modes.add_theme_constant_override("separation", 10)
 	add_child(modes)
 	for id in ["active", "passive"]:
-		var tab := _button(modes, "Техники" if id == "active" else "Мастерство", &"JourneyTab")
+		var tab := _button(modes, "Техники" if id == "active" else "Мастерство", &"JourneySection")
 		tab.name = "JourneyAbility_" + id
 		tab.toggle_mode = true
 		tab.add_theme_color_override("font_pressed_color", Art.JOURNEY_INK)
@@ -38,6 +40,12 @@ func _ready() -> void:
 	_budget = _text(modes, 18)
 	_budget.size_flags_horizontal = SIZE_EXPAND_FILL
 	_budget.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_budget_bar = ProgressBar.new()
+	_budget_bar.show_percentage = false
+	_budget_bar.custom_minimum_size = Vector2(92, 8)
+	_budget_bar.size_flags_vertical = SIZE_SHRINK_CENTER
+	_budget_bar.add_theme_stylebox_override("fill", Art.surface(Color("629087"), Color.TRANSPARENT, 4))
+	modes.add_child(_budget_bar)
 	_prepared_summary = _text(self, 16)
 	var columns := HBoxContainer.new()
 	columns.size_flags_vertical = SIZE_EXPAND_FILL
@@ -48,7 +56,8 @@ func _ready() -> void:
 	entries.custom_minimum_size.x = 330
 	entries.size_flags_horizontal = SIZE_EXPAND_FILL
 	entries.add_theme_font_size_override("font_size", 17)
-	entries.add_theme_constant_override("v_separation", 12)
+	entries.fixed_icon_size = Vector2i(23, 23)
+	entries.add_theme_constant_override("v_separation", 7)
 	entries.add_theme_stylebox_override("panel", Art.surface(Color("f3e4c9e8"), Color("a88553"), 16, 13))
 	entries.item_selected.connect(_select_entry)
 	columns.add_child(entries)
@@ -120,6 +129,8 @@ func refresh(member: Dictionary) -> void:
 	_budget.text = "%s · ур. %d    %s %d / %d" % [member.nameRu, member.level,
 		"Слоты" if _kind == "active" else "Мастерство", used,
 		Abilities.ACTIVE_SLOTS if _kind == "active" else Abilities.MASTERY_BUDGET]
+	_budget_bar.max_value = Abilities.ACTIVE_SLOTS if _kind == "active" else Abilities.MASTERY_BUDGET
+	_budget_bar.value = used
 	var titles := PackedStringArray()
 	for id in prepared:
 		titles.append(_ability_name(id))
@@ -132,7 +143,12 @@ func refresh(member: Dictionary) -> void:
 			var ready := id in prepared
 			var title := _ability_name(id)
 			var price := "  ·  %d очк." % Abilities.passive(id).cost if _kind == "passive" and not Abilities.passive(id).is_empty() else ""
-			var index := entries.add_item(("✓  " if ready else "     ") + title + price)
+			var card := Abilities.Actions.definition(id) if _kind == "active" else {}
+			var icon: Texture2D = card.get("icon") as Texture2D
+			if icon == null:
+				icon = Art.journey_tab_icon(1)
+			var index := entries.add_item(("✓  " if ready else "") + title + price, icon)
+			entries.set_item_custom_fg_color(index, Art.JOURNEY_GOOD if ready else Art.JOURNEY_INK)
 			entries.set_item_metadata(index, id)
 			entries.set_item_tooltip(index, "Подготовлено" if ready else "Изучено")
 		if _selected_id not in known:
@@ -220,7 +236,7 @@ func _stats(member: Dictionary) -> PackedStringArray:
 	return PackedStringArray(["HP %d/%d · MP %d/%d · Сила %d · Магия %d · Сопр. %d" % [
 		member.hp, member.maxHp, member.mp, member.maxMp, member.str, member.mag, member.res],
 		"SPEED %.0f · DEF %d · MOVE %d · Уст. к толчку %d" % [
-			Timing.speed(member), member.def, member.moveRange, member.pushResistance]])
+			Timing.speed(member), member.def, Status.movement_points(member.moveRange), member.pushResistance]])
 
 
 func _sources(rows: Array) -> String:
@@ -253,7 +269,8 @@ func _passive_comparison(loadout: Dictionary, prepared: bool) -> String:
 	for key in {"def": "DEF", "moveRange": "MOVE", "pushResistance": "Устойчивость к толчку"}:
 		if _member[key] != after[key]:
 			var caption: String = {"def": "DEF", "moveRange": "MOVE", "pushResistance": "Устойчивость к толчку"}[key]
-			lines.append("%s · %d → %d" % [caption, _member[key], after[key]])
+			var scale := Status.MOVE_POINTS_PER_STEP if key == "moveRange" else 1
+			lines.append("%s · %d → %d" % [caption, int(_member[key]) * scale, int(after[key]) * scale])
 	if Timing.speed(_member) != Timing.speed(after):
 		lines.append("SPEED · %.0f → %.0f" % [Timing.speed(_member), Timing.speed(after)])
 	for key in loadout.get("known_active", []):

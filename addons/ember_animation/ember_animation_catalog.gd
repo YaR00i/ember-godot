@@ -41,6 +41,9 @@ signal native_blender_requested(scene: String, clip: StringName, returning: bool
 
 const ActorItemRuntime = preload("res://addons/animation_workshop/runtime.gd")
 var _actor_item_runtime: ActorItemRuntime
+const FishingPreview = preload("res://scripts/ember_fishing_visual.gd")
+const PreviewHerring = preload("res://content/items/fishing_herring.tres")
+var _preview_catch: FishingPreview
 var _actor_item_source := ""
 var _actor_item_revision := ""
 var _preview_starting_item := false
@@ -1545,7 +1548,8 @@ func _preview_actor_clip(entity: Dictionary, reference: Dictionary) -> void:
 	var action := Action.settings(source.get_animation(id))
 	var definition := _actor_desk.selected_definition()
 	if not str(definition.get("weapon", action.get("weapon", ""))).is_empty():
-		item_source = reference.library if not Profile.read(source).is_empty() else ActorAnimations.EQUIPMENT_LIBRARY
+		var own_profile := Profile.read(source)
+		item_source = reference.library if own_profile.get("items", {}).has(definition.get("weapon", action.get("weapon", ""))) else ActorAnimations.EQUIPMENT_LIBRARY
 	var show_carry: bool = entity.family == "vroid" and item_source.is_empty() and _actor_desk.slot in ActorAnimations.HUMAN_SLOTS
 	if show_carry: item_source = ActorAnimations.EQUIPMENT_LIBRARY
 	if not item_source.is_empty(): view.reference_pose = &"equipment_reference_pose"
@@ -2608,7 +2612,9 @@ func _install_review_stage(next: Dictionary, model_id: String) -> void:
 			var initial: StringName = _actor_desk.draft.starting_action_for(_actor_desk.entity.id) if _preview_starting_item else &""
 			var error := _actor_item_runtime.configure(library_view, model, initial)
 			if not error.is_empty(): _feedback(error)
-			elif not _preview_starting_item: _review_motion.mixer_applied.connect(_sync_actor_item)
+			elif not _preview_starting_item:
+				_review_motion.mixer_applied.connect(_sync_actor_item)
+				_review_skeleton.skeleton_updated.connect(_sync_preview_catch)
 	_sync_held_fit()
 
 func _sync_actor_item() -> void:
@@ -2619,10 +2625,28 @@ func _sync_actor_item() -> void:
 	_actor_item_runtime.preview_attachment(clip, _review_motion.current_animation_position)
 
 
+func _sync_preview_catch() -> void:
+	if not is_instance_valid(_actor_item_runtime): return
+	if _actor_desk.slot != "fishing_result" or _actor_item_runtime.active_id != ActorAnimations.FISHING_TOOL:
+		if is_instance_valid(_preview_catch): _preview_catch.hide()
+		return
+	var palm := _actor_item_runtime.grip_world("fishing_left")
+	var model := _actor_item_runtime.actor_root
+	if not is_instance_valid(_preview_catch):
+		_preview_catch = FishingPreview.new()
+		model.add_child(_preview_catch)
+		var fish: Dictionary = PreviewHerring.get("definition").fishing.duplicate()
+		fish.id = PreviewHerring.get("item_id")
+		_preview_catch.show_fish(fish, 0.30, palm.origin, Vector3.ZERO, 0.0, true)
+	_preview_catch.show()
+	_preview_catch.hold_fish_at(palm.origin, model.global_basis.z.normalized())
+
+
 func _clear_native_stage() -> void:
 	if not _pose_preview.is_empty(): _finish_pose_preview(false)
 	if is_instance_valid(_return_picker): _return_picker.decision.emit(false)
 	_actor_item_runtime = null
+	_preview_catch = null
 	if is_instance_valid(_fit_motion) and _fit_motion == _review_motion:
 		_clear_arm_fit()
 	if is_instance_valid(_review_motion) and sequence.playing == _review_motion: sequence.stop_playback()

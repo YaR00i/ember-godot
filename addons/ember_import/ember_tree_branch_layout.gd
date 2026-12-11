@@ -4,6 +4,7 @@ extends RefCounted
 
 const FORKED_OAK_FORM := 5
 const MAX_ADDED_SHOOTS := 16
+const DIVERGENCE_ANGLE := TAU * 0.38196601125
 const BRANCH_TRANSFORM_FIELDS := {
 	"yaw": Vector2i(-60, 60),
 	"pitch": Vector2i(-30, 30),
@@ -31,6 +32,8 @@ static func revision(parameters: Dictionary, seed: int) -> String:
 	var form := int(parameters.get("oak_branch_form", 0))
 	if form > 0:
 		values.append("spreading_oak" if form == 1 else form)
+	if form == FORKED_OAK_FORM and parameters.get("oak_crown_growth", false):
+		values.append("oak_crown_growth")
 	return JSON.stringify(values).sha256_text()
 
 static func normalize_branch_edits(raw: Variant) -> Dictionary:
@@ -95,6 +98,11 @@ static func sample(path: Array, t: float) -> Vector3:
 	return (path[index] as Vector3).lerp(path[index + 1], at - index)
 
 static func radius(branch: Dictionary, t: float) -> float:
+	if branch.has("radius_profile"):
+		var profile: Array = branch.radius_profile
+		var location := clampf(t, 0.0, 1.0) * (profile.size() - 1)
+		var lower := mini(floori(location), profile.size() - 2)
+		return lerpf(profile[lower], profile[lower + 1], location - lower)
 	return lerpf(float(branch.radius), float(branch.tip_radius), pow(clampf(t, 0, 1), float(branch.get("radius_power", 0.85))))
 
 static func _append(branches: Array, parent: int, attachment: float, order: int,
@@ -746,6 +754,12 @@ static func _forked_oak_plan(settings: Dictionary, seed: int) -> Array:
 	_append(branches, -1, 0.0, 0, Vector3.ZERO, fork,
 		-sideways * height * 0.024 * curve, width, fork_radius, 4)
 
+	var root_flare := float(settings.root_flare) / 100.0
+	var root_collar := bool(settings.get("oak_root_collar", false))
+	if root_collar:
+		_shape_forked_oak_foot(branches[0], width, fork_height, root_flare)
+
+	var crown_growth := bool(settings.get("oak_crown_growth", false))
 	# Both leaders start at the trunk endpoint and carry their own side branches.
 	for i in 2:
 		var sign_side := 1.0 if i == 0 else -1.0
@@ -753,13 +767,17 @@ static func _forked_oak_plan(settings: Dictionary, seed: int) -> Array:
 		var rise := height * (0.97 if i == 0 else 0.93) - fork_height
 		var outward := sideways * sign_side
 		var depth := height * (0.12 if i == 0 else 0.085)
+		if crown_growth:
+			reach = height * (0.13 if i == 0 else 0.22) * spread
+			rise = height * (0.99 if i == 0 else 0.86) - fork_height
+			depth *= 0.68
 		var end := fork + outward * reach + across * sign_side * depth + Vector3.UP * rise
 		var shoulder_reach := 0.18 if i == 0 else 0.35
 		var shoulder := fork + outward * reach * shoulder_reach + Vector3.UP * rise * 0.29
 		var elbow_reach := 0.52 + curve * 0.18 if i == 0 else 0.75 + curve * 0.17
 		var elbow := fork + outward * reach * elbow_reach + Vector3.UP * rise * 0.69
 		elbow += across * sign_side * depth * curve * 0.72
-		var radius := fork_radius * (0.80 if i == 0 else 0.73)
+		var radius := fork_radius * (0.80 if i == 0 else (0.66 if crown_growth else 0.73))
 		_append(branches, 0, 1.0, 1, fork, end, Vector3.ZERO, radius, radius * 0.022, 5)
 		branches[-1].path = _curved_path([fork, shoulder, elbow, end], 5)
 		branches[-1].radius_power = lerpf(1.50, 1.02, taper)
@@ -770,24 +788,133 @@ static func _forked_oak_plan(settings: Dictionary, seed: int) -> Array:
 		var on_side := ceili(count / 2.0) if leader == 1 else floori(count / 2.0)
 		var index := floori(i / 2.0)
 		var rank := float(index) / maxi(1, on_side - 1)
-		var at := lerpf(0.25, 0.77, rank) + rng.randf_range(-0.039, 0.039) * variation
-		var direction_sign := 1.0 if index % 2 == 0 else -1.0
-		var sweep := 1.77 if index % 3 == 1 else lerpf(1.08, 0.65, rank)
-		var yaw := direction_sign * sweep + rng.randf_range(-0.19, 0.19) * variation
+		var spacing := rng.randf_range(-0.039, 0.039) * variation
+		var azimuth_variation := rng.randf_range(-0.19, 0.19) * variation
+		var length_variation := rng.randf_range(0.89, 1.07)
+		var limb_seed := rng.randi()
 		var outward := sideways if leader == 1 else -sideways
-		var direction := (outward.rotated(Vector3.UP, yaw) + Vector3.UP * lerpf(0.25, 0.61, rank)).normalized()
-		var length := height * spread * lerpf(0.26, 0.145, rank) * rng.randf_range(0.89, 1.07)
-		var start := sample(branches[leader].path, at)
-		var limb_radius := radius(branches[leader], at) * float(settings.branch_thickness) / 100.0 * 0.80
-		_grow_recursive(branches, settings, leader, at, 2, start, direction, length, limb_radius, rng.randi())
+		if crown_growth:
+			# Stagger the shoots around each leader. Weber–Penn's spherical
+			# ShapeRatio sets their reach from the normalized crown height.
+			var stagger := -0.035 if leader == 1 else 0.035
+			var at := lerpf(0.27, 0.87, rank) + spacing + stagger
+			var turn := float(index) * DIVERGENCE_ANGLE + float(leader - 1) * 0.84 + azimuth_variation
+			var outward_bias := lerpf(0.24, -0.48, smoothstep(0.60, 1.0, rank))
+			var heading_at_limb := (outward.rotated(Vector3.UP, turn) + outward * outward_bias).normalized()
+			var rise := lerpf(0.48, 0.34, rank)
+			var direction := (heading_at_limb + Vector3.UP * rise).normalized()
+			var crown_position := clampf(inverse_lerp(0.13, 0.93, at), 0.0, 1.0)
+			var envelope := 0.2 + 0.8 * sin(PI * (1.0 - crown_position))
+			var length := height * spread * 0.27 * envelope * length_variation
+			_grow_oak_limb(branches, settings, leader, at, direction, length, limb_seed)
+		else:
+			var at := lerpf(0.25, 0.77, rank) + spacing
+			var direction_sign := 1.0 if index % 2 == 0 else -1.0
+			var sweep := 1.77 if index % 3 == 1 else lerpf(1.08, 0.65, rank)
+			var yaw := direction_sign * sweep + azimuth_variation
+			var direction := (outward.rotated(Vector3.UP, yaw) + Vector3.UP * lerpf(0.25, 0.61, rank)).normalized()
+			var length := height * spread * lerpf(0.26, 0.145, rank) * length_variation
+			var start := sample(branches[leader].path, at)
+			var limb_radius := radius(branches[leader], at) * float(settings.branch_thickness) / 100.0 * 0.80
+			_grow_recursive(branches, settings, leader, at, 2, start, direction, length, limb_radius, limb_seed)
 
-	var flare := float(settings.root_flare) / 100.0
-	for i in 3:
-		var root_direction := sideways.rotated(Vector3.UP, i * TAU / 3.0 + rng.randf_range(-0.18, 0.18))
-		var root_tip := root_direction * width * lerpf(1.05, 1.65, flare)
-		_append(branches, 0, 0.05, -1, sample(branches[0].path, 0.05),
-			root_tip, Vector3.ZERO, width * 0.54, width * 0.045, 1)
+	if root_collar:
+		_grow_forked_oak_roots(branches, rng, sideways, width, root_flare)
+	else:
+		for i in 3:
+			var root_direction := sideways.rotated(Vector3.UP, i * TAU / 3.0 + rng.randf_range(-0.18, 0.18))
+			var root_tip := root_direction * width * lerpf(1.05, 1.65, root_flare)
+			_append(branches, 0, 0.05, -1, sample(branches[0].path, 0.05),
+				root_tip, Vector3.ZERO, width * 0.54, width * 0.045, 1)
 	return branches
+
+
+static func _grow_oak_limb(branches: Array, settings: Dictionary, parent: int, attachment: float,
+	direction: Vector3, reach: float, seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var parent_branch: Dictionary = branches[parent]
+	var order := int(parent_branch.order) + 1
+	var terminal := order >= int(settings.branch_levels)
+	var variation := float(settings.branch_count_variation) / 100.0
+	var curve := float(settings.branch_curve) / 100.0
+	var start := sample(parent_branch.path, attachment)
+	var sideways := direction.cross(Vector3.UP).normalized()
+	var tip_heading := (direction + Vector3.UP * (0.27 * curve)
+		+ sideways * rng.randf_range(-0.15, 0.15) * curve).normalized()
+	var bend := start + direction * reach * 0.46
+	var finish := bend + tip_heading * reach * 0.54
+	var width := radius(parent_branch, attachment)
+	width *= float(settings.branch_thickness) * 0.0078 if order == 2 else rng.randf_range(0.52, 0.64)
+	var id := branches.size()
+	var segments := 4 if order == 2 else 2
+	_append(branches, parent, attachment, order, start, finish, Vector3.ZERO,
+		width, width * (0.045 if terminal else 0.35), segments)
+	branches[id].path = _curved_path([start, bend, finish], segments)
+	branches[id].radius_power = lerpf(1.20, 0.75, float(settings.branch_taper) / 100.0)
+	if terminal:
+		return
+
+	var children := int(settings.branch_splits)
+	if rng.randf() < variation * 0.68:
+		children = clampi(children + (-1 if rng.randf() < 0.5 else 1), 1, 3)
+	var spin := rng.randf_range(-0.52, 0.52)
+	for i in children:
+		# Lateral buds leave different internodes. The terminal shoot carries
+		# the axis on, with smaller divergence than either of the lateral ones.
+		var continuation := i == children - 1
+		var bud := 1.0 if continuation else 0.47 + float(i) * 0.26 + rng.randf_range(-0.05, 0.05) * variation
+		var path: Array = branches[id].path
+		var tangent := (sample(path, bud + 0.06) - sample(path, bud - 0.06)).normalized()
+		var lateral := Vector3.UP.cross(tangent).normalized()
+		if lateral.length_squared() < 0.01:
+			lateral = Vector3.RIGHT
+		var yaw := spin + float(i) * DIVERGENCE_ANGLE
+		var pitch := deg_to_rad(rng.randf_range(14.0, 27.0) if continuation else rng.randf_range(35.0, 57.0))
+		var growth := tangent.rotated(lateral, pitch).rotated(tangent, yaw)
+		# Open lower shoots upward and let upper branches spread beneath the crown top.
+		var height_ratio := sample(path, bud).y / float(settings.height)
+		growth = (growth + Vector3.UP * lerpf(0.16, -0.22, smoothstep(0.62, 1.01, height_ratio))).normalized()
+		# Weber–Penn §4.3: length_child = relative_length * (length_parent - 0.6 * offset).
+		var relative_length := 1.04 if continuation else 0.64
+		var child_reach := reach * (1.0 - 0.6 * bud) * relative_length
+		child_reach *= 1.0 + rng.randf_range(-0.18, 0.18) * variation
+		_grow_oak_limb(branches, settings, id, bud, growth, child_reach, rng.randi())
+
+
+static func _shape_forked_oak_foot(trunk: Dictionary, width: float, fork_height: float, flare: float) -> void:
+	var shoulder := clampf(width * 2.15 / fork_height, 0.055, 0.225)
+	var locations := [0.0, shoulder * 0.23, shoulder * 0.52, shoulder, 0.25, 0.5, 0.75, 1.0]
+	var path: Array[Vector3] = []
+	var profile: Array[float] = []
+	for fraction: float in locations:
+		var knot := sample(trunk.path, fraction)
+		var basal := 1.0 - smoothstep(0.0, shoulder, fraction)
+		knot.y -= width * 0.28 * basal
+		path.append(knot)
+		profile.append(radius(trunk, fraction) + width * lerpf(0.12, 0.58, flare) * basal)
+	trunk.path = path
+	trunk.radius_profile = profile
+
+
+static func _grow_forked_oak_roots(branches: Array, rng: RandomNumberGenerator, sideways: Vector3,
+		width: float, flare: float) -> void:
+	var trunk: Dictionary = branches[0]
+	var progress := 2.0 / float(trunk.path.size() - 1)
+	var start := sample(trunk.path, progress)
+	for i in 4:
+		var direction := sideways.rotated(Vector3.UP, i * TAU / 4.0 + rng.randf_range(-0.29, 0.29))
+		var reach := width * lerpf(1.1, 2.28, flare) * rng.randf_range(0.79, 1.14)
+		var side := direction.cross(Vector3.UP)
+		var sweep := rng.randf_range(-0.24, 0.24) * reach
+		var middle := start * Vector3(1.0, 0.0, 1.0) + direction * reach * 0.57 + side * sweep * 0.64
+		middle.y = maxf(0.07 * width, start.y * 0.28)
+		var tip := start * Vector3(1.0, 0.0, 1.0) + direction * reach + side * sweep
+		tip.y = -width * 0.20
+		_append(branches, 0, progress, -1, start, tip, Vector3.ZERO,
+			width * lerpf(0.40, 0.62, flare), width * 0.065, 4)
+		branches[-1].path = _curved_path([start, middle, tip], 4)
+		branches[-1].radius_power = 1.14
 
 
 ## Birch keeps a narrow continuous leader and ascending main limbs whose fine

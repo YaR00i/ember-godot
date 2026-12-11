@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "fishing_rod"
+definition = {
+"id": "fishing_rod",
+"nameRu": "Удочка отряда",
+"descriptionRu": "Лёгкая удочка. Её может взять Кай или Мира.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 1,
+"useIn": "explore"
+}

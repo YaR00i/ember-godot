@@ -79,6 +79,7 @@ func _run() -> void:
 	if not _check(paused and _menu.current_page == &"party", "U opens the party and pauses the world"):
 		_finish()
 		return
+	_check(root.disable_3d, "opaque Airy Journey suspends world drawing")
 	_check(_menu._cards.size() == 4, "four live heroes")
 	_fit([_menu._party_row, _menu._tab_row, _menu._back_button])
 	await _capture("01-party")
@@ -98,14 +99,43 @@ func _run() -> void:
 	_check(_menu.hero_id == MIRA and _state.exploration_leader_id == KAI and _menu.current_page == &"hero", "click opens Mira while Kai remains leader")
 	await _capture("02-hero")
 	await _joy(JOY_BUTTON_RIGHT_SHOULDER)
-	_check(_menu.current_page == &"bag" and _menu.hero_id == MIRA, "RB switches to the bag for the viewed hero")
+	_check(_menu.current_page == &"hero" and _menu.hero_id == "orik", "RB switches heroes before top-level tabs")
+	await _key(KEY_A)
+	_check(_menu.current_page == &"hero" and _menu.hero_id == MIRA, "A switches back inside the personal page")
+	await _click(_control("JourneyTab_equipment"))
+	await _capture("04a-equipment-before")
+	await _click(_control("JourneySlot_weapon"))
+	_check(_menu._equipment_list.is_visible_in_tree() and _menu._compatible_buttons.has(STAFF)
+		and not _menu._compatible_buttons.has("river_guard_sword"), "weapon slot only lists compatible gear for Mira")
+	await _click(_menu._compatible_buttons[STAFF])
+	var before_armory := _state.capture_save()
+	var swap_started := Time.get_ticks_usec()
+	await _joy(JOY_BUTTON_LEFT_SHOULDER)
+	_report["gear_switch_hero_ms"] = (Time.get_ticks_usec() - swap_started) / 1000.0
+	_check(_menu.hero_id == KAI and _menu.slot_id == "weapon" and _menu._equipment_list.is_visible_in_tree()
+		and _menu._compatible_buttons.has("river_guard_sword"), "LB keeps the open weapon slot on Kai")
+	await _capture("04b-kai-in-weapon-list")
+	await _key(KEY_D)
+	_check(_menu.hero_id == MIRA and _menu._equipment_list.is_visible_in_tree()
+		and _state.exploration_leader_id == KAI and _state.capture_save().party == before_armory.party,
+		"D restores Mira's weapon comparison without changing gameplay data")
+	await _capture("04c-mira-in-weapon-list")
+	await _joy(JOY_BUTTON_B)
+	_check(not _menu._equipment_list.is_visible_in_tree() and root.gui_get_focus_owner() == _control("JourneySlot_weapon"),
+		"B closes candidates and restores the slot focus")
+	await _click(_control("JourneyTab_bag"))
 	await _click_item(STAFF)
 	await _capture("03-inventory")
 	await _click(_menu._bag_action, "equipment_preview")
 	_check(_menu.candidate_id == STAFF and not _menu._equip_button.disabled, "staff preview is valid on Mira")
 	_check(_menu._comparison.text.contains("→"), "preview renders a calculated change")
-	_fit([_menu._comparison, _menu._equip_button, _menu._remove_button])
+	var comparison := str(_menu._comparison.text)
+	for draw in 3:
+		_menu._refresh_page()
+	_check(_menu._comparison.text == comparison, "refresh keeps one copy of the item's description")
+	_fit([_menu._comparison, _menu._equip_button, _menu._remove_button, _menu._equipment_list, _menu._tab_row])
 	await _capture("04-equipment")
+	await _key(KEY_BACKSPACE)
 	await _key(KEY_BACKSPACE)
 	_check(_menu.current_page == &"bag" and _menu.item_id == STAFF and _state.inventory.get(STAFF, 0) == 1, "cancel restores the item and makes no equipment change")
 	await _click(_menu._bag_action)
@@ -117,6 +147,7 @@ func _run() -> void:
 	await _click_item("river_guard_sword")
 	await _click(_menu._bag_action)
 	_check(_menu._equip_button.disabled and _menu._comparison.text.contains("не подходит"), "incompatible sword shows the reason for Mira")
+	await _key(KEY_BACKSPACE)
 	await _key(KEY_BACKSPACE)
 	_state.apply_damage_to_member(MIRA, 6)
 	var hp := int(_state.party_member_view(MIRA).hp)
@@ -132,20 +163,25 @@ func _run() -> void:
 	await _settle()
 	_check(int(_state.party_member_view(MIRA).hp) > hp and _state.inventory.get("herb", 0) == 1, "selected recipient is healed and one herb is consumed")
 	await _test_bag_filters()
+	await _test_equipment_transfer_and_lessons()
 	await _key(KEY_Q)
 	_check(_menu.current_page == &"journal" and _menu.journal.is_open(), "Q mounts the real journal")
+	_check(_journal_text_readable(), "selected quest and objective text reach 4.5:1 on paper")
 	await _capture("06-journal")
 	await _key(KEY_BACKSPACE)
 	_check(_menu.current_page == &"bag" and not _menu.journal.is_open(), "Back pops the journal and restores the bag")
 	await _key(KEY_ESCAPE)
-	_check(not paused and not _menu.is_open(), "Esc closes the full nested menu")
+	_check(not paused and not _menu.is_open() and not root.disable_3d, "Esc closes the full nested menu and resumes world drawing")
 	await _settle()
 	await _key(KEY_ESCAPE, "reopen")
 	_check(_menu.current_page == &"system" and paused, "Esc opens integrated pause")
+	_check_build_label("JourneyBuildVersion")
 	await _capture("07-pause")
 	for id in ["settings", "controls", "help"]:
 		await _click(_control("JourneyGo_" + id))
 		_check(_menu.current_page == StringName(id), "pause links to " + id)
+		if id == "settings":
+			_check_battle_camera_picker()
 		await _capture("08-" + id)
 		await _key(KEY_BACKSPACE)
 	await _click(_control("JourneyGo_save"))
@@ -194,33 +230,32 @@ func _test_bag_filters() -> void:
 	var saved := _state.inventory.duplicate(true)
 	_state.inventory.clear()
 	_menu._refresh_page()
-	_check(_menu._bag_list.item_count == 0 and _menu._bag_action.disabled, "empty bag is safe")
+	_check(_menu._bag_buttons.keys().all(func(id: String) -> bool: return _menu._bag_items[id].count == 0),
+		"empty bag still shows only items carried by heroes")
 	for id in _state.menu_item_catalog():
 		_state.inventory[id] = 1 + str(id).length() % 3
 	_menu._refresh_page()
 	await _settle()
-	_check(_menu._bag_list.item_count >= 20, "large bag populates from actual item definitions")
+	_check(_menu._bag_buttons.size() >= 20, "large bag populates from actual item definitions")
 	await _capture("03b-large-bag")
 	var start := Time.get_ticks_usec()
-	var bar: VScrollBar = _menu._bag_list.get_v_scroll_bar()
+	var bar: VScrollBar = _menu._bag_scroll.get_v_scroll_bar()
 	for offset in [100, 400, 900, 0]:
 		bar.value = offset
 		await process_frame
 	_report["scroll_four_frames_ms"] = (Time.get_ticks_usec() - start) / 1000.0
-	for index in _menu._category.item_count:
-		_menu._category.select(index)
-		_menu._category.item_selected.emit(index)
+	for index in _menu._category_tabs.size():
+		_menu._select_category(index)
 		var matches := true
-		for visible_index in _menu._bag_list.item_count:
-			var id := str(_menu._bag_list.get_item_metadata(visible_index))
-			var row: Dictionary = _menu._rows.filter(func(entry: Dictionary) -> bool: return entry.itemId == id)[0]
+		for id: String in _menu._bag_buttons:
+			var row: Dictionary = _menu._bag_items[id]
 			matches = matches and (index == 0 or _menu._category_of(row) == index)
 		_check(matches, "category %d contains only matching items" % index)
-	_menu._category.select(0)
+	_menu._select_category(0)
 	for index in _menu._sort.item_count:
 		_menu._sort.select(index)
 		_menu._sort.item_selected.emit(index)
-		_check(_menu._bag_list.item_count > 20, "sort %d preserves inventory" % index)
+		_check(_menu._bag_buttons.size() > 20, "sort %d preserves inventory" % index)
 	_state.inventory.assign(saved)
 	_menu._refresh_page()
 
@@ -302,10 +337,35 @@ func _choose_dungeon() -> void:
 	await _settle(4)
 
 
+func _check_battle_camera_picker() -> void:
+	var picker := _control("JourneyBattleCamera") as OptionButton
+	var preference := OrbitCamera.TACTICAL_VIEW_PREFERENCE
+	if picker == null or picker.item_count != OrbitCamera.TACTICAL_VIEW_NAMES.size():
+		_check(false, "battle camera selector has all three modes")
+		return
+	var previous: int = _state.ui_preference(preference, 0)
+	picker.select(OrbitCamera.TacticalView.HIGH_PERSPECTIVE)
+	picker.item_selected.emit(picker.selected)
+	_check(_state.ui_preference(preference, 0) == OrbitCamera.TacticalView.HIGH_PERSPECTIVE,
+		"selecting perspective saves the camera for the next battle")
+	picker.select(previous)
+	picker.item_selected.emit(previous)
+
+
+func _check_build_label(node_name: String) -> void:
+	var label := _control(node_name) as Label
+	var available := FileAccess.file_exists("res://.git") or DirAccess.dir_exists_absolute("res://.git")
+	_check(label != null and label.is_visible_in_tree() and label.text == _state.build_description,
+		"pause identifies the snapshot captured at launch")
+	if available:
+		_check(_state.build_description.split(" · ").size() == 3, "Git checkout reports branch, SHA and local changes")
+
+
 func _legacy_probe() -> void:
 	await _key(KEY_ESCAPE, "legacy_open")
 	var pause := _control("ExplorePauseUI") as EmberExplorePauseMenu
 	_check(pause.is_open() and _control("AiryJourney") == null, "legacy launch retains the previous pause")
+	_check_build_label("ExploreBuildVersion")
 	await _capture("00-legacy-pause")
 	await _frame_sample("legacy_pause")
 	await _key(KEY_ESCAPE, "legacy_return")
@@ -350,15 +410,10 @@ func _fit(controls: Array) -> void:
 
 
 func _click_item(id: String) -> void:
-	var list := _menu._bag_list as ItemList
-	for i in list.item_count:
-		if list.get_item_metadata(i) == id:
-			var at := list.get_global_rect().position + list.get_item_rect(i).get_center()
-			at.y -= list.get_v_scroll_bar().value
-			await _click_at(at)
-			_check(_menu.item_id == id, "mouse selects " + id)
-			return
-	_check(false, "item is available: " + id)
+	if not _check(_menu._bag_buttons.has(id), "item is available: " + id):
+		return
+	await _click(_menu._bag_buttons[id])
+	_check(_menu.item_id == id, "mouse selects " + id)
 
 
 func _click(control: Control, tag := "") -> void:
@@ -426,6 +481,87 @@ func _frame_sample(tag: String) -> void:
 		_frozen_frame_ms = maxf(_frozen_frame_ms, (now - _sample_at) / 1000.0)
 		_sample_at = now
 	_report[tag] = {"fps_120_frames": 120000000.0 / float(Time.get_ticks_usec() - start), "max_gap_ms": _frozen_frame_ms}
+
+
+func _test_equipment_transfer_and_lessons() -> void:
+	for id in ["sentry_seal", "time_defender_charm", "scout_laces", "cold_current_manual", "frost_line_manual",
+			"overflow_ward_manual", "second_wave_manual"]:
+		_state.grant_item(id, 1, false)
+	_check(_state.equip_item_for_member(KAI, "sentry_seal", "accessory2").ok, "test accessory is equipped on Kai")
+	_check(_state.equip_item_for_member("orik", "time_defender_charm", "accessory1").ok, "test artifact is equipped on Orik")
+	_menu._refresh_page()
+	await _click(_control("JourneyCategory_6"))
+	await _click_item("sentry_seal")
+	_check("Экипировано" in _menu._bag_detail.text and _menu._bag_items.sentry_seal.count == 0, "inventory shows the equipped owner with zero free copies")
+	await _click(_control("JourneyTab_equipment"))
+	_menu._select_hero("orik")
+	await _click(_control("JourneySlot_accessory1"))
+	var source := "sentry_seal/protagonist/accessory2"
+	_check(_menu._compatible_buttons.has(source), "equipped items offer an explicit holder")
+	if not _menu._compatible_buttons.has(source):
+		return
+	var before := _state.capture_save()
+	var stamp := Time.get_ticks_usec()
+	await _click(_menu._compatible_buttons[source], "accessory_compare")
+	_report["equipment_comparison_visible_ms"] = (Time.get_ticks_usec() - stamp) / 1000.0
+	_check("Потеряешь" in _menu._comparison.text and "Получишь" in _menu._comparison.text
+		and _state.capture_save().party == before.party, "both effects preview without changing either owner")
+	await _capture("04d-sigil-comparison")
+	await _click(_menu._equip_button)
+	_check(_menu._dialog.visible and _state.capture_save().party == before.party, "transfer asks before moving either accessory")
+	_menu._dialog.hide()
+	_menu._run_confirmation()
+	await _settle()
+	_check(_state.party_member_view(KAI).equipment.accessory2 == null and _state.party_member_view("orik").equipment.accessory1 == "sentry_seal"
+		and _state.inventory.get("time_defender_charm", 0) == 1, "transfer updates both owners and returns the displaced item in one command")
+	await _click(_control("JourneySlot_shoes"))
+	var forecast: Dictionary = _menu._equipment_preview()
+	_check(forecast.ok and forecast.after.moveRange != _state.party_member_view("orik").moveRange, "boots preview actual MOV")
+	await _click(_control("JourneyTab_bag"))
+	await _click(_control("JourneyCategory_2"))
+	for id in ["cold_current_manual", "frost_line_manual", "overflow_ward_manual", "second_wave_manual"]:
+		_check(_menu._bag_buttons.has(id), "training category includes " + id)
+	await _click_item("overflow_ward_manual")
+	_check(_menu._bag_action.text == "Изучить" and "Мастерство" in _menu._bag_detail.text, "lesson shows the real passive and learning action")
+	await _capture("05b-lessons")
+	var bag_before := int(_state.inventory.get("overflow_ward_manual", 0))
+	await _click(_menu._bag_action)
+	var lesson_menu := _menu._recipient as PopupMenu
+	var student := -1
+	for index in lesson_menu.item_count:
+		if not lesson_menu.is_item_disabled(index):
+			student = index
+			break
+	if _check(lesson_menu.visible and student >= 0, "the lesson offers a compatible recipient"):
+		var recipient: String = lesson_menu.get_item_metadata(student).hero
+		lesson_menu.hide()
+		lesson_menu.id_pressed.emit(student)
+		await _settle()
+		_check(_state.inventory.get("overflow_ward_manual", 0) == bag_before - 1
+			and "overflow_ward" in _state.party_member_view(recipient).abilities.known_passive,
+			"learning updates the canonical build and consumes exactly one manual")
+	await _click(_control("JourneyTab_abilities"))
+	await _capture("05c-techniques")
+	await _click(_control("JourneyAbility_passive"))
+	await _capture("05d-mastery")
+	await _click(_control("JourneyTab_bag"))
+	_menu._select_category(0)
+
+
+func _journal_text_readable() -> bool:
+	var checked := 0
+	for panel in _menu.journal._journey_detail.get_children():
+		if not panel is PanelContainer or not panel.visible:
+			continue
+		var surface_bg := panel.get_theme_stylebox(&"panel") as StyleBoxFlat
+		var bg := Color.WHITE.lerp(surface_bg.bg_color, surface_bg.bg_color.a).srgb_to_linear().get_luminance()
+		for node in panel.get_child(0).get_children():
+			if node is Label and node.visible:
+				var fg: float = (node.get_theme_color(&"font_color") * node.modulate).srgb_to_linear().get_luminance()
+				if (maxf(fg, bg) + 0.05) / (minf(fg, bg) + 0.05) < 4.5:
+					return false
+				checked += 1
+	return checked >= 3
 
 
 func _settle(frames := 5) -> void:

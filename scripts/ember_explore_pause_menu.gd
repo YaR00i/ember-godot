@@ -12,8 +12,11 @@ var blockers: Array[Control] = []
 var reset_mechanisms: Callable
 signal storybook_toggled(enabled: bool)
 
+const WorldLookPanel := preload("res://addons/ember_import/ember_world_look_panel.gd")
 const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 
+var _world_look: PanelContainer
+var _world_look_controls: EmberWorldLookPanel
 var _overlay: ColorRect
 var _resume_button: Button
 var _quit_button: Button
@@ -55,7 +58,7 @@ var _dungeon_replace_confirmation: ConfirmationDialog
 var _dungeon_discard_confirmation: ConfirmationDialog
 var _dungeon_start_seed := 0
 var _dungeon_start_expedition := false
-var _dungeon_expedition: Button
+var _dungeon_short: Button
 var _storybook := false
 var _storybook_toggle: CheckButton
 var _shortcut: Button
@@ -89,6 +92,14 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_shortcut_button()
 	_build_overlay()
+	if OS.is_debug_build() and FileAccess.file_exists(WorldLookPanel.UpstreamLook.LOCAL_WORLDS):
+		_restore_world_look.call_deferred()
+
+
+func _restore_world_look() -> void:
+	if not is_instance_valid(map_loader): return
+	_build_world_look()
+	_world_look_controls.restore_runtime_look()
 
 
 func _exit_tree() -> void:
@@ -102,7 +113,7 @@ func is_open() -> bool:
 
 
 func blocks_movement() -> bool:
-	return is_open()
+	return is_open() or (_world_look != null and _world_look.visible)
 
 
 func attach_journey(open_system: Callable) -> void:
@@ -132,6 +143,13 @@ func journey_popup() -> Window:
 
 
 func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBoxContainer) -> Control:
+	if OS.is_debug_build() and is_instance_valid(map_loader):
+		var look := Button.new()
+		look.name = "ExploreWorldLook"
+		look.text = "Вид мира"
+		look.tooltip_text = "Настройки этого мира в движении. F9 открывает панель прямо из игры."
+		look.pressed.connect(open_world_look)
+		options.add_child(look)
 	_test_panel.reparent(maps, false)
 	_party_row.reparent(party, false)
 	_feedback.reparent(party, false)
@@ -154,6 +172,96 @@ func mount_journey_tools(maps: VBoxContainer, options: VBoxContainer, party: VBo
 		reset.pressed.connect(_reset_scene_mechanisms)
 		options.add_child(reset)
 	return _test_destinations
+
+
+func open_world_look() -> void:
+	if not OS.is_debug_build() or not is_instance_valid(map_loader):
+		return
+	if is_open():
+		close_menu()
+	_build_world_look()
+	_world_look.show()
+
+
+func _build_world_look() -> void:
+	if _world_look != null: return
+	_world_look = PanelContainer.new()
+	_world_look.name = "ExploreWorldLookHost"
+	add_child(_world_look)
+	_world_look.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_world_look.offset_left = -540
+	_world_look.offset_top = 16
+	_world_look.offset_right = -16
+	_world_look.offset_bottom = -16
+	var column := VBoxContainer.new()
+	_world_look.add_child(column)
+	var bar := HBoxContainer.new()
+	column.add_child(bar)
+	var close := Button.new()
+	close.text = "Вернуться в игру (Esc)"
+	close.pressed.connect(close_world_look)
+	bar.add_child(close)
+	var camera_tuning := Button.new()
+	camera_tuning.text = "Камера (9)"
+	camera_tuning.pressed.connect(func():
+		if is_instance_valid(player) and is_instance_valid(player.camera_rig):
+			player.camera_rig.toggle_tuning())
+	bar.add_child(camera_tuning)
+	var undo := Button.new()
+	undo.text = "Отменить"
+	bar.add_child(undo)
+	var redo := Button.new()
+	redo.text = "Повторить"
+	bar.add_child(redo)
+	var history := UndoRedo.new()
+	undo.pressed.connect(func(): history.undo())
+	redo.pressed.connect(func(): history.redo())
+	var update_history := func():
+		undo.disabled = not history.has_undo()
+		redo.disabled = not history.has_redo()
+	history.version_changed.connect(update_history)
+	update_history.call()
+	var camera_help := Label.new()
+	camera_help.text = "Вне панели ПКМ вращает камеру, колесо приближает. Ходить можно с открытой панелью."
+	camera_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(camera_help)
+	var island_audio := map_loader.get_parent().get_node_or_null("IslandAudio")
+	if is_instance_valid(island_audio):
+		var contacts := CheckButton.new()
+		contacts.text = "Показать контакты шагов"
+		contacts.button_pressed = island_audio.get("show_audio_map")
+		contacts.toggled.connect(func(value: bool): island_audio.set("show_audio_map", value))
+		column.add_child(contacts)
+	var status := Label.new()
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(status)
+	var save := Button.new()
+	save.text = "Записать"
+	save.tooltip_text = "Сохранить настройки этого мира для следующего запуска игры."
+	save.pressed.connect(func():
+		status.text = "Вид мира записан." if _world_look_controls.save_runtime_look() == OK else "Ошибка записи вида мира.")
+	bar.add_child(save)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	_world_look_controls = WorldLookPanel.new()
+	_world_look_controls.name = "WorldLook"
+	_world_look_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_world_look_controls)
+	_world_look_controls.set_target(map_loader.get_parent(), map_loader, history)
+	_world_look.hide()
+
+
+func world_look_open() -> bool:
+	return is_instance_valid(_world_look) and _world_look.visible
+
+
+func close_world_look() -> void:
+	if world_look_open():
+		_world_look_controls.finish_runtime_edit()
+		_world_look.hide()
 
 
 func refresh_journey_tools() -> void:
@@ -455,9 +563,16 @@ func _build_overlay() -> void:
 	location.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	location.add_theme_color_override("font_color", Color("91a0b8"))
 	content.add_child(location)
+	var build := Label.new()
+	build.name = "ExploreBuildVersion"
+	var state := _progress()
+	build.text = state.build_description if state != null else "Версия сборки неизвестна"
+	build.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	build.add_theme_font_size_override("font_size", 14)
+	content.add_child(build)
 	var controls := Label.new()
 	_shortcuts = controls
-	controls.text = "WASD — движение   ·   Tab — герой   ·   F — действие\nI — сумка (Q/E герой)   ·   Q — задания   ·   T — строй   ·   RMB — камера"
+	controls.text = "WASD — движение   ·   Shift — шаг   ·   Ctrl — ускорение   ·   Tab — герой   ·   F — действие\nI — сумка (Q/E герой)   ·   Q — задания   ·   T — строй   ·   RMB — камера"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_color_override("font_color", Color("a9b8d0"))
 	content.add_child(controls)
@@ -776,7 +891,7 @@ func _refresh_location_test_note() -> void:
 	var selected := _test_destinations.selected
 	var dungeon_selected: bool = selected > 0 and _test_destinations.get_item_metadata(selected) == EmberMapTransition.DUNGEON_MAP_ID
 	var island_selected: bool = selected > 0 and _test_destinations.get_item_metadata(selected) == EmberMapTransition.DEFAULT_MAP_ID
-	_visit_button.text = ("Перезапустить забег" if in_dungeon else "Новый забег") if dungeon_selected else "Перейти"
+	_visit_button.text = ("Перезапустить забег" if in_dungeon else "Новый этажный забег") if dungeon_selected else "Перейти"
 	_test_note.text = ""
 	if island_selected:
 		_visit_button.text = "В игру на остров"
@@ -794,7 +909,7 @@ func _refresh_location_test_note() -> void:
 	_dungeon_continue.visible = not in_dungeon
 	_dungeon_continue.disabled = not slot.present
 	_dungeon_save.visible = in_dungeon
-	_dungeon_expedition.visible = not in_dungeon
+	_dungeon_short.text = "Перезапустить по сиду" if in_dungeon else "Короткий тест"
 	_dungeon_restart.visible = in_dungeon
 	_dungeon_discard.disabled = not slot.present
 	var state := "В слоте нет забега."
@@ -823,18 +938,13 @@ func _build_dungeon_actions() -> void:
 	_dungeon_seed.max_length = 10
 	_dungeon_seed.placeholder_text = "Сид"
 	_dungeon_seed.custom_minimum_size.x = 135
-	_dungeon_seed.text_submitted.connect(func(_value: String) -> void: _start_dungeon_seed())
+	_dungeon_seed.text_submitted.connect(func(_value: String) -> void: _start_dungeon_seed(true))
 	seed_row.add_child(_dungeon_seed)
-	var seed_button := Button.new()
-	seed_button.name = "ExploreDungeonStartSeed"
-	seed_button.text = "Запустить по сиду"
-	seed_button.pressed.connect(_start_dungeon_seed)
-	seed_row.add_child(seed_button)
-	_dungeon_expedition = Button.new()
-	_dungeon_expedition.name = "ExploreDungeonStartExpedition"
-	_dungeon_expedition.text = "Этажный забег"
-	_dungeon_expedition.pressed.connect(_start_expedition)
-	seed_row.add_child(_dungeon_expedition)
+	_dungeon_short = Button.new()
+	_dungeon_short.name = "ExploreDungeonStartSeed"
+	_dungeon_short.text = "Короткий тест"
+	_dungeon_short.pressed.connect(_start_dungeon_seed.bind(false))
+	seed_row.add_child(_dungeon_short)
 	_dungeon_save = _dungeon_button("ExploreDungeonSave", "Сохранить забег", _save_dungeon)
 	_dungeon_restart = _dungeon_button("ExploreDungeonRestart", "Перезапустить текущий забег", _restart_dungeon)
 	_dungeon_discard_confirmation = _dungeon_confirm("ExploreDungeonDiscardConfirm", "Отказаться от забега?",
@@ -866,20 +976,12 @@ func _dungeon_confirm(id: String, title: String, description: String, caption: S
 	return dialog
 
 
-func _start_dungeon_seed() -> void:
-	var value := _dungeon_seed.text.strip_edges()
-	if not value.is_valid_int() or int(value) < 1 or int(value) > 2147483647:
-		_feedback.text = "Сид должен быть числом от 1 до 2147483647."
-		return
-	_request_dungeon_start(int(value))
-
-
-func _start_expedition() -> void:
+func _start_dungeon_seed(expedition: bool) -> void:
 	var value := _dungeon_seed.text.strip_edges()
 	if not value.is_empty() and (not value.is_valid_int() or int(value) < 1 or int(value) > 2147483647):
 		_feedback.text = "Сид должен быть от 1 до 2147483647."
 		return
-	_request_dungeon_start(int(value), true)
+	_request_dungeon_start(int(value), expedition)
 
 
 func _request_dungeon_start(seed: int, expedition := false) -> void:
@@ -957,7 +1059,7 @@ func _visit_test_location() -> void:
 	var tree := get_tree()
 	var map_id := str(_test_destinations.get_item_metadata(index))
 	if map_id == EmberMapTransition.DUNGEON_MAP_ID:
-		_request_dungeon_start(0)
+		_start_dungeon_seed(true)
 		return
 	if EmberMapTransition.has_dungeon_return(tree):
 		_confirm_dungeon_leave(map_id)

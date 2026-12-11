@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[sub_resource type="ScatterCollisionEntry" id="ScatterCollisionEntry_cw6pq"]
+mesh_ids = PackedInt32Array(24, 25, 26, 28, 43)
+shape_type = 5
+
+[sub_resource type="ScatterCollisionEntry" id="ScatterCollisionEntry_2ty3p"]
+mesh_ids = PackedInt32Array(27, 29, 30, 38, 39)
+
+[node name="Коллизии луга" type="TerrainCollider" unique_id=398538925]
+follow_target = NodePath("../../../Player")
+shapes = [SubResource("ScatterCollisionEntry_cw6pq"), SubResource("ScatterCollisionEntry_2ty3p")]
+stream_radius = 40.0

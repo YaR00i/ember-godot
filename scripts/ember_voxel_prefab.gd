@@ -319,6 +319,9 @@ static func prepare_resource(resource: EmberVoxelModelResource, projection_cache
 	var instance := _make_tree(
 		resource.model_id, model, size, vw, 16.0, visual, body, _collision_mesh(model, vw)
 	)
+	if resource.tags.has("native_floor_cover"):
+		instance.set_meta(&"ember_native_floor_cover", true)
+		instance.get_node("Mesh").material_override = load("res://pieces/materials/island_bedrock.tres")
 	_set_pack_owner(instance, instance)
 	var packed := PackedScene.new()
 	var result := packed.pack(instance)

@@ -12,6 +12,9 @@ const RoomType := preload("res://scenes/ember_dungeon/dungeon_room_type.gd")
 const PressureCache := preload("res://scenes/ember_dungeon/dungeon_pressure_cache.gd")
 const CombatResult := preload("res://scripts/prototypes/ember_combat_result.gd")
 const RunSlot := preload("res://scenes/ember_dungeon/dungeon_run_slot.gd")
+const Cartography := preload("res://scenes/ember_dungeon/dungeon_cartography.gd")
+const AtlasView := preload("res://scenes/ember_dungeon/dungeon_atlas_view.gd")
+const StoryArt := preload("res://scripts/ember_storybook_ui.gd")
 
 class RunExitRegion extends EmberRegion:
 	var show_summary: Callable
@@ -52,7 +55,7 @@ const BRANCH_COLORS := {Layout.STANDARD_SLOT: Color("#62bab1"), Layout.HARD_SLOT
 
 static var next_seed := 0
 static var next_gallery_mode: int = GalleryMode.SEEDED
-static var next_expedition := false
+static var next_expedition := true
 
 var run_seed := 1
 var plan: Dictionary
@@ -67,13 +70,20 @@ var _floor_geometry := ""
 var _descent_confirmation: ConfirmationDialog
 var _rest_confirmation: ConfirmationDialog
 var _rest_point: RunExitRegion
+var _rest_beacon: Label3D
 var floor_timing := {}
 var _defeated_rooms := {}
 var _discovered_rooms := {}
 var _current_room := -1
 var _location_sample_time := 0.0
+var _atlas := Cartography.new()
+var _saved_survey: Array = []
+var _minimap: PanelContainer
 var _exit_gate: StaticBody3D
 var _opened_secrets := {}
+var _secret_cells: Dictionary[Vector2i, String] = {}
+var _secret_meshes: Dictionary[String, Array] = {}
+var _room_markers: Array[Label3D] = []
 var _room_labels := ROOM_LABELS.duplicate()
 var _room_types: Array[RoomType] = []
 var _encounters: Array[EmberEncounterResource] = []
@@ -84,6 +94,7 @@ var cleared_count := 0
 var chosen_branch_slot := -1
 var completed := false
 var _victories: Array[Dictionary] = []
+var _completion_build := ""
 var _chest_loot: Array[Dictionary] = []
 var _run_exit: RunExitRegion
 var _exit_label: Label3D
@@ -119,6 +130,7 @@ var _dressing: Dressing
 var _gate_material: StandardMaterial3D
 var _mark_material: StandardMaterial3D
 var _restarting := false
+var _descent_view := {}
 
 func _enter_tree() -> void:
 	var progress := _progress()
@@ -169,7 +181,13 @@ func _ready() -> void:
 		_restore_run_poses(_resume_run.heroPoses)
 		_progress().restore_enabled = false
 		_resume_run.clear()
+	_player.camera_rig.restore_exploration_view(_descent_view)
+	_descent_view.clear()
+	_atlas.bind_plan(plan, _discovered_rooms, _opened_secrets, _saved_survey)
+	_saved_survey = []
+	_install_cartography()
 	_install_controls()
+	_sample_expedition_room(true)
 	_install_summary()
 	if is_instance_valid(_journey):
 		$CanvasLayer.move_child(_journey, -1)
@@ -197,7 +215,7 @@ func prepare_dungeon(
 	gallery_mode = int(saved.galleryMode) if not saved.is_empty() else (requested_gallery if requested_gallery >= 0 else next_gallery_mode)
 	next_gallery_mode = GalleryMode.SEEDED
 	expedition = saved.get("version") == RunSlot.EXPEDITION_VERSION if not saved.is_empty() else requested_expedition
-	next_expedition = false
+	next_expedition = true
 	if expedition:
 		floor_number = int(saved.get("floor", requested_floor))
 		floor_count = int(saved.get("floorCount", requested_count if requested_count > 0 else expedition_floors))
@@ -222,12 +240,18 @@ func prepare_dungeon(
 	if not expedition and not saved.is_empty() and reason.is_empty():
 		if not RunSlot.cards_match(saved.cards, _run_cards) or _run_structure != saved.structure:
 			reason = "Карточки встреч или планировка изменились. Старую карту нельзя восстановить точно."
+		elif not RunSlot.valid_cartography(saved.get("cartography", {}), plan):
+			reason = "Не удалось восстановить карту забега."
 		else:
 			for victory: Dictionary in saved.victories:
 				var index := _fight_slots.find(int(victory.slot))
 				if index < 0 or victory.encounterId != hosts[index].encounter_id:
 					reason = "Состав сохранённых встреч не соответствует карте."
 					break
+			var cartography: Dictionary = saved.get("cartography", {})
+			_saved_survey = cartography.get("survey", [])
+			for slot in cartography.get("discovered", []):
+				_discovered_rooms[int(slot)] = true
 	if not reason.is_empty() and not is_inside_tree():
 		for host in hosts:
 			host.free()
@@ -263,6 +287,7 @@ func _selected_cards() -> Dictionary:
 
 func _restore_run_route() -> void:
 	_victories.assign(_resume_run.victories)
+	_completion_build = str(_resume_run.get("completionBuild", ""))
 	_chest_loot.assign(_resume_run.chestLoot)
 	completed = _resume_run.completed
 	if expedition:
@@ -305,6 +330,13 @@ func _restore_run_poses(poses: Dictionary) -> void:
 		var point: Array = poses[id].position
 		var at := Vector3(point[0], point[1], point[2])
 		var cell := Vector2i(floori(at.x), floori(at.z))
+		var secret := _secret_cells.get(cell, "") as String
+		if not secret.is_empty() and not _opened_secrets.has(secret):
+			for passage: Dictionary in plan.passages:
+				if plan.rooms[passage.edge.y].id == secret:
+					cell = Floor.secret_entry(plan, passage) - Vector2i(passage.axis)
+					at = _point(cell, at.y)
+					break
 		if plan.floor.has(cell):
 			actor.global_position = _map.safe_spawn_world(at)
 			actor.global_rotation.y = float(poses[id].yaw)
@@ -344,13 +376,16 @@ func save_run_checkpoint() -> bool:
 		"leader": progress.exploration_leader_id, "followMode": progress.party_follow_mode,
 		"heroPoses": _capture_run_poses(), "victories": _victories, "chestLoot": _chest_loot, "completed": completed,
 	}
+	if completed and not _completion_build.is_empty():
+		data["completionBuild"] = _completion_build
+	_sample_expedition_room()
 	if expedition:
-		_sample_expedition_room()
 		data.merge({"version": RunSlot.EXPEDITION_VERSION, "layoutRevision": Floor.REVISION,
 			"floor": floor_number, "floorCount": floor_count, "floors": _capture_floor_records()})
 	else:
 		data.merge({"version": RunSlot.VERSION, "layoutRevision": Layout.REVISION,
-			"cards": _run_cards, "structure": _run_structure})
+			"cards": _run_cards, "structure": _run_structure,
+			"cartography": {"discovered": _discovered_rooms.keys(), "survey": _atlas.records()}})
 	var ok := progress.write_dungeon_run(RunSlot.seal(data), RunSlot.error_for.bind(progress))
 	_checkpoint_warning = "" if ok else "Не удалось записать забег. Предыдущая запись сохранена."
 	_update_status()
@@ -375,7 +410,7 @@ func _capture_floor_records() -> Array[Dictionary]:
 	records.resize(floor_number)
 	records[floor_number - 1] = {
 		"geometry": _floor_geometry, "cards": _run_cards, "room": _current_room,
-		"discovered": _discovered_rooms.keys(), "secrets": _opened_secrets.keys(),
+		"discovered": _discovered_rooms.keys(), "secrets": _opened_secrets.keys(), "survey": _atlas.records(),
 	}
 	return records
 
@@ -539,6 +574,7 @@ func _restore_expedition_floor(record: Dictionary) -> void:
 	for id: String in record.secrets:
 		_opened_secrets[id] = true
 	_current_room = int(record.room)
+	_saved_survey = record.get("survey", [])
 
 
 func _role_title(role: String) -> String:
@@ -636,6 +672,10 @@ func _point(cell: Vector2i, height := 0.0) -> Vector3:
 func _build_floor_and_walls() -> void:
 	var floor_cells: Dictionary = plan.floor
 	var boundary := {}
+	if expedition:
+		_secret_cells = Floor.secret_footprint(plan)
+	else:
+		_secret_cells.clear()
 	var geometry := get_node("Map/Geometry") as Node3D
 	for cell: Vector2i in floor_cells:
 		for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
@@ -648,12 +688,22 @@ func _build_floor_and_walls() -> void:
 	var wall_body := StaticBody3D.new()
 	wall_body.name = "Walls"
 	geometry.add_child(wall_body)
-	_build_horizontal_runs(floor_body, floor_cells, 0.0, 0.36, 0.36, _floor_material)
+	_build_horizontal_runs(floor_body, floor_cells, 0.0, 0.36, 0.36, _floor_material, _secret_cells)
 	if not expedition:
 		_build_horizontal_runs(wall_body, boundary, 1.08, 1.08, 3.2, _wall_material)
 		return
 	var by_height := {}
+	var secret_boundary: Dictionary[Vector2i, String] = {}
 	for cell: Vector2i in boundary:
+		var secret := ""
+		for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			if not floor_cells.has(cell + side):
+				continue
+			secret = _secret_cells.get(cell + side, "")
+			if secret.is_empty():
+				break
+		if not secret.is_empty():
+			secret_boundary[cell] = secret
 		var height := 1.08
 		for room: Dictionary in plan.rooms:
 			if (room.bounds as Rect2i).grow(1).has_point(cell):
@@ -662,23 +712,30 @@ func _build_floor_and_walls() -> void:
 		var band: Dictionary = by_height.get_or_add(height, {})
 		band[cell] = true
 	for height: float in by_height:
-		_build_horizontal_runs(wall_body, by_height[height], height, height, 3.2, _wall_material)
+		_build_horizontal_runs(wall_body, by_height[height], height, height, 3.2, _wall_material, secret_boundary)
 
 func _build_horizontal_runs(
 	body: StaticBody3D, cells: Dictionary, top: float, visible_height: float,
-	collision_height: float, material: StandardMaterial3D
+	collision_height: float, material: StandardMaterial3D, secret_map: Dictionary = {}
 ) -> void:
 	for start: Vector2i in cells:
-		if cells.has(start + Vector2i.LEFT):
+		var secret := secret_map.get(start, "") as String
+		if cells.has(start + Vector2i.LEFT) and secret_map.get(start + Vector2i.LEFT, "") == secret:
 			continue
 		var length := 1
-		while cells.has(start + Vector2i(length, 0)):
+		while cells.has(start + Vector2i(length, 0)) and secret_map.get(start + Vector2i(length, 0), "") == secret:
 			length += 1
 		var midpoint := _point(start) + Vector3.RIGHT * (length - 1) * 0.5
 		var mesh := _add_box_mesh(body, midpoint + Vector3.UP * (top - visible_height / 2.0),
 			Vector3(length, visible_height, 1.0), material)
 		if top == 0.0:
 			mesh.add_to_group(SurfaceGrid.SURFACE_MESH_GROUP)
+		if not secret.is_empty() and not _opened_secrets.has(secret):
+			mesh.hide()
+			if top == 0.0 or _dressing == null:
+				if not _secret_meshes.has(secret):
+					_secret_meshes[secret] = []
+				_secret_meshes[secret].append(mesh)
 		var hit_top := top if visible_height == collision_height else collision_height
 		_add_shape(body, midpoint + Vector3.UP * (hit_top - collision_height / 2.0),
 			Vector3(length, collision_height, 1.0))
@@ -695,6 +752,7 @@ func _install_rooms() -> void:
 	entry.map_id = map_id
 	entry.position = _point(rooms[0].center)
 	regions.add_child(entry)
+	_atlas.add_landmark(rooms[0].center, &"entry", entry)
 
 	var units := {}
 	for unit in EmberCombatUnitCatalog.resources("enemy"):
@@ -753,10 +811,12 @@ func _install_rooms() -> void:
 		cache.position = _point(cache_cell)
 		cache.rotation.y = 0.0 if storage.cache_facing > 0 else PI
 		props.add_child(cache)
+		_atlas.add_landmark(cache_cell, &"mechanism", cache)
 	elif side_recipe != null:
 		var chest := PressureCache.make_chest(map_id, storage_reward)
 		chest.position = _point(storage.center + storage.cache)
 		regions.add_child(chest)
+		_atlas.add_landmark(storage.center + storage.cache, &"chest", chest)
 	_install_room_markers(props, rooms)
 	_install_run_exit(props, rooms[Layout.EXIT_SLOT].center)
 
@@ -779,6 +839,8 @@ func _install_room_markers(props: Node3D, rooms: Array[Dictionary]) -> void:
 			_add_box_mesh(props, _point(label_at, 0.018), Vector3(1.6, 0.035, 0.85), accent)
 		var room_label := _add_label(props, _point(label_at, 1.32), title, color.lightened(0.65))
 		room_label.add_to_group("ember_battle_redundant_labels")
+		room_label.visible = _exploration_diagnostics
+		_room_markers.append(room_label)
 		if _dressing == null:
 			var light := OmniLight3D.new()
 			light.position = _point(center + Vector2i(1, -3), 2.4)
@@ -800,6 +862,7 @@ func _install_run_exit(props: Node3D, exit_cell: Vector2i) -> void:
 		_run_exit.caption = "Открыть итоги забега"
 	_run_exit.show_summary = _open_run_summary
 	props.add_child(_run_exit)
+	_atlas.add_landmark(exit_cell, &"descent" if expedition and floor_number < floor_count else &"exit", _run_exit)
 	_exit_marker = _add_box_mesh(props, _point(exit_cell, 0.025), Vector3(3.2, 0.05, 3.2), _mark_material)
 	if _dressing != null:
 		_dressing.ring(_exit_marker, 1.48)
@@ -818,6 +881,7 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 			var cache := PressureCache.build(map_id, loot, room.id)
 			cache.position = _point(room.center)
 			props.add_child(cache)
+			_atlas.add_landmark(room.center, &"mechanism", cache)
 		else:
 			var chest := PressureCache.make_chest(map_id, loot)
 			chest.region_id = room.id + "_chest"
@@ -825,6 +889,7 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 			chest.position = _point(room.center)
 			chest.visible = room.role != "secret" or _opened_secrets.has(room.id)
 			regions.add_child(chest)
+			_atlas.add_landmark(room.center, &"chest", chest)
 	_install_room_markers(props, rooms)
 	_install_run_exit(props, rooms[plan.exit].center)
 	_install_expedition_rest(props, rooms)
@@ -834,8 +899,11 @@ func _install_expedition_rooms(props: Node3D, regions: Node3D, rooms: Array[Dict
 		var edge: Vector2i = passage.edge
 		if plan.exit == edge.y:
 			_exit_gate = _add_corridor_gate(props, passage, "ExpeditionExitGate")
-		if rooms[edge.y].role == "secret" and not _opened_secrets.has(rooms[edge.y].id):
+		elif rooms[edge.y].role == "secret" and not _opened_secrets.has(rooms[edge.y].id):
 			_install_secret(props, passage, rooms[edge.y].id)
+		else:
+			var door := Floor.secret_entry(plan, passage) if rooms[edge.y].role == "secret" else Vector2i(passage.door)
+			_atlas.add_door(door, passage.axis, null)
 
 
 func _expedition_loot(slot: int) -> Array[String]:
@@ -861,10 +929,43 @@ func _install_expedition_reward(slot: int) -> void:
 	if regions.has_node(NodePath(chest.name)):
 		chest.free()
 		return
-	chest.position = _point(Vector2i(room.center.x, room.bounds.end.y - 2))
+	var reserved: Array[Dictionary] = []
+	for passage: Dictionary in plan.passages:
+		var gate := Vector2(passage.door) + Vector2(0.5, 0.5)
+		reserved.append({"point": gate, "radius": 2.0})
+	if slot == plan.exit:
+		reserved.append({"point": Vector2(room.center) + Vector2(0.5, 0.5), "radius": 1.5})
+	if is_instance_valid(_player):
+		for actor: Node3D in _hero_actors().values():
+			var at := to_local(actor.global_position)
+			reserved.append({"point": Vector2(at.x, at.z), "radius": 0.5})
+	var near: Vector2i = room.center
+	var after_battle := is_instance_valid(_player) and _player.is_inside_tree()
+	if after_battle:
+		var at := $Map.to_local(_player.global_position) as Vector3
+		var toward := Vector2(room.center) + Vector2(0.5, 0.5) - Vector2(at.x, at.z)
+		near = Vector2i(Vector2(at.x, at.z) + toward.limit_length(2.0))
+	var cell := FieldLayout.reward_cell(room, plan.floor, $Map/Props, regions, reserved, near)
+	if not (room.bounds as Rect2i).has_point(cell):
+		# A confined or edited room can still grant the chest without adding an obstacle.
+		cell = room.center
+		(chest.get_node("Body") as StaticBody3D).collision_layer = 0
+	chest.position = _point(cell)
 	regions.add_child(chest)
+	_atlas.add_landmark(cell, &"chest", chest)
 	if chest.is_node_ready():
 		chest.refresh_chest_visual(1.0)
+	if after_battle and _resume_run.is_empty():
+		_notice_expedition("Появился сундук с наградой")
+		var glint := OmniLight3D.new()
+		glint.position.y = 0.80
+		glint.light_color = Color("ffc97b")
+		glint.omni_range = 2.8
+		glint.light_energy = 0.82
+		chest.add_child(glint)
+		var pulse := create_tween().bind_node(glint)
+		pulse.tween_property(glint, "light_energy", 0.0, 1.4)
+		pulse.tween_callback(glint.queue_free)
 
 
 func _rest_id() -> String:
@@ -880,6 +981,7 @@ func _install_supply_point(props: Node3D, entry: Vector2i) -> void:
 	supply.interaction_prompt = "Припасы отряда"
 	supply.position = _point(place)
 	props.add_child(supply)
+	_atlas.add_landmark(place, &"supplies", supply)
 	_add_box_mesh(props, _point(place + Vector2i(0, 1), 0.21), Vector3(1.15, 0.42, 0.82), _gate_material)
 
 
@@ -897,9 +999,22 @@ func _install_expedition_rest(props: Node3D, rooms: Array[Dictionary]) -> void:
 	_rest_point.unlocked = true
 	_rest_point.show_summary = _open_expedition_rest
 	props.add_child(_rest_point)
+	_atlas.add_landmark(rest_at, &"rest", _rest_point)
 	var marker := _add_box_mesh(props, _point(rest_at, 0.02), Vector3(1.1, 0.04, 1.1), _mark_material)
 	if _dressing != null:
 		_dressing.ring(marker, 0.69)
+	_rest_beacon = Label3D.new()
+	_rest_beacon.name = "RestAvailable"
+	_rest_beacon.text = "✧"
+	_rest_beacon.modulate = Color("ffe6a9")
+	_rest_beacon.outline_modulate = Color("5e4734")
+	_rest_beacon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_rest_beacon.font_size = 82
+	_rest_beacon.outline_size = 8
+	_rest_beacon.pixel_size = 0.006
+	_rest_beacon.position = Vector3.UP * 0.75
+	_rest_beacon.visible = not used
+	_rest_point.add_child(_rest_beacon)
 
 
 func _open_expedition_rest() -> void:
@@ -921,6 +1036,7 @@ func _recover_expedition_party() -> void:
 		_notice_expedition("Группе сейчас не нужно восстановление.")
 		return
 	progress.set_flag(_rest_id(), true, false)
+	_rest_beacon.hide()
 	_rest_point.caption = "Отдых на этом этаже уже использован"
 	_notice_expedition("Отдых · отряд восстановил %d HP и %d MP" % [restored.x, restored.y])
 	_queue_run_checkpoint()
@@ -931,28 +1047,34 @@ func _notice_expedition(message: String) -> void:
 		_storybook_hud.notice(message)
 
 
-func _add_corridor_gate(props: Node3D, passage: Dictionary, gate_name: String, concealed := false) -> StaticBody3D:
+func _add_corridor_gate(props: Node3D, passage: Dictionary, gate_name: String, secret_id := "") -> StaticBody3D:
 	var gate := StaticBody3D.new()
 	gate.name = gate_name
 	gate.position = _point(passage.door)
 	gate.rotation.y = PI / 2.0 if passage.axis.y != 0 else 0.0
 	props.add_child(gate)
+	var concealed := not secret_id.is_empty()
 	var height := 2.8 if concealed else 1.34
 	var material := _wall_material if concealed else _gate_material
 	_add_box_mesh(gate, Vector3.UP * height * 0.5, Vector3(0.35, height, 3.04), material)
 	_add_shape(gate, Vector3.UP * 1.55, Vector3(0.35, 3.1, 3.04))
+	_atlas.add_door(passage.door, passage.axis, gate, secret_id)
 	return gate
 
 
 func _install_secret(props: Node3D, passage: Dictionary, id: String) -> void:
-	var gate := _add_corridor_gate(props, passage, "Secret_" + id, true)
+	var threshold := Floor.secret_entry(plan, passage)
+	var gate := _add_corridor_gate(props, passage.merged({"door": threshold}, true), "Secret_" + id, id)
 	var spot := RunExitRegion.new()
 	spot.name = "Seam_" + id
-	spot.position = _point(passage.door - passage.axis)
+	spot.position = _point(threshold - Vector2i(passage.axis))
 	spot.caption = "Осмотреть трещину в стене"
 	spot.unlocked = true
 	spot.show_summary = func() -> void:
 		_opened_secrets[id] = true
+		for mesh: MeshInstance3D in _secret_meshes.get(id, []):
+			mesh.show()
+		_secret_meshes.erase(id)
 		if _dressing != null:
 			_dressing.reveal_cache(id)
 		var chest := get_node_or_null("Map/Regions/Chest_" + id) as EmberRegion
@@ -960,6 +1082,7 @@ func _install_secret(props: Node3D, passage: Dictionary, id: String) -> void:
 			chest.show()
 		gate.queue_free()
 		spot.queue_free()
+		_sample_expedition_room(true)
 		_update_status()
 		_queue_run_checkpoint()
 	props.add_child(spot)
@@ -1046,6 +1169,7 @@ func _add_gate(props: Node3D, cell: Vector2i, gate_name: String) -> StaticBody3D
 	props.add_child(gate)
 	_add_box_mesh(gate, Vector3.UP * 0.67, Vector3(0.32, 1.34, 3.04), _gate_material)
 	_add_shape(gate, Vector3.UP * 1.55, Vector3(0.32, 3.1, 3.04))
+	_atlas.add_door(cell, Vector2i.RIGHT, gate)
 	return gate
 
 func _branch_reward(slot: int) -> Array[String]:
@@ -1357,6 +1481,9 @@ func _update_status() -> void:
 
 func _set_exploration_diagnostics(enabled: bool) -> void:
 	super._set_exploration_diagnostics(enabled)
+	for label in _room_markers:
+		if is_instance_valid(label):
+			label.visible = enabled
 	_refresh_run_plate()
 
 
@@ -1440,7 +1567,7 @@ func _restart(seed_to_use: int, mode: int = gallery_mode, abandon_fight := false
 		return
 	next_seed = 0
 	next_gallery_mode = GalleryMode.SEEDED
-	next_expedition = false
+	next_expedition = true
 	_restarting = false
 	_status.text = "Не удалось перезапустить забег"
 
@@ -1504,6 +1631,7 @@ func _resolve_branch(slot: int) -> void:
 	chest.region_id = "branch_reward"
 	chest.position = _point(plan.rooms[slot].reward)
 	get_node("Map/Regions").add_child(chest)
+	_atlas.add_landmark(plan.rooms[slot].reward, &"chest", chest)
 	if chest.is_node_ready():
 		chest.refresh_chest_visual(1.0)
 
@@ -1534,8 +1662,14 @@ func _install_summary() -> void:
 			get_tree().paused = false)
 	$CanvasLayer.add_child(_run_summary)
 	if expedition:
+		_run_summary.theme = StoryArt.theme_resource()
+		_run_summary.theme_type_variation = &"JournalDialog"
+		_run_summary.get_ok_button().theme_type_variation = &"JournalPrimary"
 		_summary_details = RichTextLabel.new()
 		_summary_details.name = "ExpeditionSummaryDetails"
+		_summary_details.bbcode_enabled = true
+		_summary_details.add_theme_color_override("default_color", Color("fff3dc"))
+		_summary_details.add_theme_stylebox_override("normal", StoryArt.surface(Color("352c42"), StoryArt.GOLD, 12, 12))
 		_summary_details.custom_minimum_size = Vector2(560, 340)
 		_summary_details.fit_content = false
 		_summary_details.scroll_active = true
@@ -1579,12 +1713,13 @@ func _open_run_summary() -> void:
 		return
 	if not completed:
 		completed = true
+		_completion_build = _progress().build_description
 		_update_status()
 		_queue_run_checkpoint()
 	var tree := get_tree()
 	_run_summary.get_ok_button().disabled = not EmberMapTransition.has_dungeon_return(tree)
 	if expedition:
-		_summary_details.text = _summary_text()
+		_summary_details.text = _summary_text(true)
 		_run_summary.popup_centered(Vector2i(640, 460))
 		_summary_details.scroll_to_line(0)
 	else:
@@ -1616,6 +1751,7 @@ func _descend() -> void:
 	next._resume_run = {"explore": explore, "leader": progress.exploration_leader_id, "followMode": progress.party_follow_mode,
 		"heroPoses": {}, "victories": _victories.duplicate(true), "chestLoot": _chest_loot.duplicate(true), "completed": false}
 	next.floor_timing["requestAtUs"] = started
+	next._descent_view = _player.camera_rig.exploration_view_snapshot()
 	_leaving = true
 	if tree.change_scene_to_node(next) == OK:
 		tree.paused = false
@@ -1640,11 +1776,12 @@ func _on_chest_rewards(reward_map: String, _region: String, rewards: Dictionary)
 	for id: String in rewards:
 		received.append({"itemId": id, "nameRu": items.get(id, {}).get("nameRu", id), "count": rewards[id]})
 	_chest_loot = CombatResult.merge_rewards(_chest_loot, received)
+	_sample_expedition_room.call_deferred(true)
 	if expedition:
 		_queue_run_checkpoint()
 
 
-func _summary_text() -> String:
+func _summary_text(rich := false) -> String:
 	var turns := 0
 	var defeated := 0
 	var names := PackedStringArray()
@@ -1661,12 +1798,34 @@ func _summary_text() -> String:
 			total["xp"] += int(row.xpGained)
 			party[row.heroId] = total
 	var hero_lines := PackedStringArray()
-	for hero: Dictionary in party.values():
-		hero_lines.append("%s · +%d опыта · ур. %s" % [
+	for id: String in party:
+		var hero: Dictionary = party[id]
+		var texture := StoryArt.portrait(id)
+		var portrait := "[img=25]"+texture.resource_path+"[/img]  " if rich and texture != null and not texture.resource_path.is_empty() else ""
+		hero_lines.append(portrait + "%s · +%d опыта · ур. %s" % [
 			hero.name, hero.xp, str(hero.after) if hero.before == hero.after else "%d → %d" % [hero.before, hero.after]])
-	var item_lines := PackedStringArray()
+	var item_sections := {"Экипировка": [], "Обучение": [], "Расходники": [], "Материалы": [], "Прочая добыча": []}
+	var catalog := _progress().menu_item_catalog()
 	for row: Dictionary in loot:
-		item_lines.append("%s × %d" % [row.nameRu, row.count])
+		var item: Dictionary = catalog.get(row.itemId, {})
+		var category := "Прочая добыча"
+		if not EmberEquipment.slots_for_item(item).is_empty():
+			category = "Экипировка"
+		elif not item.get("teachesAbility", {}).is_empty():
+			category = "Обучение"
+		elif item.get("kind") == "consumable":
+			category = "Расходники"
+		elif item.get("kind") == "material":
+			category = "Материалы"
+		var texture := StoryArt.journey_item_icon(row.itemId, item.get("kind", ""))
+		var icon := "[img=19]"+texture.resource_path+"[/img]  " if rich and texture != null and not texture.resource_path.is_empty() else ""
+		item_sections[category].append(icon + "%s × %d" % [row.nameRu, row.count])
+	var item_lines := PackedStringArray()
+	for heading: String in item_sections:
+		if not item_sections[heading].is_empty():
+			if rich:
+				item_lines.append("[color=#dfbd83][b]%s[/b][/color]" % heading)
+			item_lines.append("\n".join(PackedStringArray(item_sections[heading])))
 	var seconds := int(_progress().playtime_seconds)
 	var possible := Layout.BATTLE_STAGES.size()
 	if expedition:
@@ -1677,15 +1836,23 @@ func _summary_text() -> String:
 	var lines := PackedStringArray([
 		"Сид %d · %d:%02d" % [run_seed, seconds / 60, seconds % 60],
 		"Встречи %d/%d · противники %d · ходы %d" % [_victories.size(), possible, defeated, turns],
+		"",
+		_section_title("Пройденные встречи", rich),
 		"\n".join(names),
 		"",
-		"Опыт и уровни",
+		_section_title("Опыт и уровни", rich),
 		"\n".join(hero_lines) if not hero_lines.is_empty() else "Данных об опыте нет",
 		"",
-		"Добыча",
-		", ".join(item_lines) if not item_lines.is_empty() else "Добычи нет",
+		_section_title("Добыча", rich),
+		"\n".join(item_lines) if not item_lines.is_empty() else "Добычи нет",
 	])
+	if not _completion_build.is_empty():
+		lines.append("\nСборка · " + _completion_build)
 	return "\n".join(lines)
+
+
+func _section_title(title: String, rich: bool) -> String:
+	return "[color=#e4be84][font_size=21][b]%s[/b][/font_size][/color]" % title if rich else title
 
 
 func _leave_completed_run() -> void:
@@ -1710,26 +1877,101 @@ func _exit_ready() -> bool:
 	return plan.required.all(func(slot: int) -> bool: return _defeated_rooms.has(slot))
 
 
+func _exploration_right_top() -> float:
+	return _minimap.get_global_rect().end.y + 12.0 if is_instance_valid(_minimap) else 0.0
+
+
+func _install_cartography() -> void:
+	if not is_instance_valid(_journey):
+		return
+	_journey.build_floor_map = _build_atlas_page
+	_minimap = PanelContainer.new()
+	_minimap.name = "DungeonMinimap"
+	_minimap.theme = StoryArt.theme_resource()
+	_minimap.add_theme_stylebox_override("panel", StoryArt.surface(Color("f4e3c9f5"), StoryArt.GOLD, 14, 8))
+	var column := VBoxContainer.new()
+	_minimap.add_child(column)
+	var title := Button.new()
+	title.text = "Карта этажа · M"
+	title.tooltip_text = "Открыть карту этажа · M / L3"
+	title.theme_type_variation = &"JournalLink"
+	title.focus_mode = Control.FOCUS_NONE
+	title.pressed.connect(_journey.open_page.bind(&"floor_map"))
+	column.add_child(title)
+	var map := AtlasView.new()
+	map.is_mini = true
+	map.atlas = _atlas
+	map.custom_minimum_size = Vector2(188, 144)
+	column.add_child(map)
+	$CanvasLayer.add_child(_minimap)
+	_minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_minimap.offset_left = -228.0
+	_minimap.offset_right = -24.0
+	_minimap.offset_top = 18.0
+	_journey.visibility_changed.connect(func(): _minimap.visible = not _journey.visible and not _progress().combat_party_locked)
+
+
+func _build_atlas_page() -> Dictionary:
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 10)
+	var toolbar := HBoxContainer.new()
+	toolbar.add_theme_constant_override("separation", 7)
+	page.add_child(toolbar)
+	var title := Label.new()
+	title.text = "Этаж %d из %d" % [floor_number, floor_count]
+	if _dressing != null:
+		title.text += " · " + str(_dressing.profile.title)
+	StoryArt.heading(title, 23)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toolbar.add_child(title)
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", StoryArt.surface(StoryArt.PAPER, StoryArt.GOLD, 14, 7))
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page.add_child(frame)
+	var chart := AtlasView.new()
+	chart.name = "DungeonAtlasCanvas"
+	chart.atlas = _atlas
+	chart.custom_minimum_size = Vector2(320, 220)
+	frame.add_child(chart)
+	var center := Button.new()
+	center.text = "К отряду"
+	center.theme_type_variation = &"JournalPrimary"
+	center.pressed.connect(chart.center_on_party)
+	toolbar.add_child(center)
+	for step in [0.84, 1.19]:
+		var zoom := Button.new()
+		zoom.text = "−" if step < 1.0 else "+"
+		zoom.tooltip_text = "Уменьшить карту" if step < 1.0 else "Увеличить карту"
+		zoom.pressed.connect(chart.zoom_by.bind(step))
+		toolbar.add_child(zoom)
+	var legend := Label.new()
+	legend.text = "Посещено · зелёный   /   Обнаружено · песочный   /   ▯ дверь   /   ▰ сундук   /   └ переход   /   ◆ привал, припасы или механизм"
+	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	page.add_child(legend)
+	return {"page": page, "canvas": chart, "focus": center}
+
+
 func _physics_process(dt: float) -> void:
 	super._physics_process(dt)
-	if not expedition or not is_instance_valid(_player) or _progress().combat_party_locked:
+	if not is_instance_valid(_player):
+		return
+	if is_instance_valid(_minimap):
+		_minimap.visible = not _progress().combat_party_locked and not _journey.is_open()
+	if _progress().combat_party_locked:
 		return
 	_location_sample_time += dt
-	if _location_sample_time < 0.2:
+	if _location_sample_time < 0.075:
 		return
 	_location_sample_time = 0.0
 	_sample_expedition_room()
 
 
-func _sample_expedition_room() -> void:
+func _sample_expedition_room(force := false) -> void:
+	if not is_inside_tree() or not is_instance_valid(_player) or not _player.is_inside_tree():
+		return
 	var local: Vector3 = $Map.to_local(_player.global_position)
-	var cell := Vector2i(floori(local.x), floori(local.z))
-	var slot := -1
-	for index in plan.rooms.size():
-		if plan.rooms[index].bounds.has_point(cell):
-			slot = index
-			_discovered_rooms[slot] = true
-			break
+	var forward: Vector3 = $Map.global_basis.inverse() * _player.interaction_forward()
+	var slot := _atlas.observe(Vector2(local.x, local.z), Vector2(forward.x, forward.z).normalized(), force)
 	if slot != _current_room:
 		_current_room = slot
 		_update_status()

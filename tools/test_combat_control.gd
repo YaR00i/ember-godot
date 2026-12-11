@@ -167,12 +167,16 @@ func _movement() -> void:
 	var base := _field("protagonist")
 	base.units.protagonist.moveRange = 3
 	var plain := Grid.movement_field(base, "protagonist")
+	var plain_budget := Status.movement_budget(base.units.protagonist)
 	base.units.protagonist.statuses = {"mobility": 2}
 	var free := Grid.movement_field(base, "protagonist")
+	var free_budget := Status.movement_budget(base.units.protagonist)
 	base.units.protagonist.statuses = {"hobbled": 2}
 	var tight := Grid.movement_field(base, "protagonist")
 	_check(free.costs.size() > plain.costs.size() and plain.costs.size() > tight.costs.size(), "MOVE expands and contracts the field")
-	_check(is_equal_approx(float(plain.costs.get(Vector2i(1, 3), -1)), 1.41), "diagonal remains fractional")
+	_check(plain.costs.get(Vector2i(1, 3), -1) == 3, "diagonal costs three whole points")
+	_check(plain_budget == 6 and free_budget == 10 and Status.movement_budget(base.units.protagonist) == 2,
+		"movement modifiers use the same point scale")
 	base.units.protagonist.statuses = {"rooted": 1}
 	var walk := Grid.action_plan(base, "__move", Vector2i(3, 3))
 	var move_attack := _plan(base, "strike", "warden")

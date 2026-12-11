@@ -12,8 +12,8 @@ const VERTICAL_10X8_FIELD := preload("res://content/combat/battlefields/vertical
 const STRESS_16X12_FIELD := preload("res://content/combat/battlefields/vertical_forge_16x12.tres")
 const WIDTH := 7
 const HEIGHT := 5
-const MOVE_UNIT := 100
-const DIAGONAL_COST := 141
+const MOVE_UNIT := Combat.StatusRules.MOVE_POINTS_PER_STEP
+const DIAGONAL_COST := 3
 
 
 class MovementFrontier:
@@ -274,7 +274,7 @@ static func _navigation_field(
 	frontier.push(start, 0)
 	var batch: Array = []
 	var danger := {start: 0}
-	var limit := max_distance * MOVE_UNIT
+	var limit := max_distance
 	var jump_height := maxi(0, int(unit.get("jumpHeight", Terrain.MAX_STEP_HEIGHT)))
 	# This field is also used for long approach routes on 16x12 arenas. Resolve
 	# dense cell/occupancy lookups once instead of duplicating Resources and unit
@@ -370,10 +370,7 @@ static func _navigation_field(
 		for index in range(segment.size() - 1):
 			if not ice_entries.has(segment[index]) or result[landing] < result[ice_entries[segment[index]]]:
 				ice_entries[segment[index]] = landing
-	var move_costs := {}
-	for cell in result:
-		move_costs[cell] = float(result[cell]) / MOVE_UNIT
-	return {"costs": move_costs, "danger": danger, "previous": previous, "slideSegments": slide_segments, "iceEntries": ice_entries}
+	return {"costs": result, "danger": danger, "previous": previous, "slideSegments": slide_segments, "iceEntries": ice_entries}
 
 
 static func _surface_risk(cell: Dictionary) -> int:
@@ -440,8 +437,6 @@ static func _pursuit_routes(state: Dictionary, actor_id: String) -> Dictionary:
 					if next >= int(distance.get(predecessor, 2147483647)): continue
 					distance[predecessor] = next
 					frontier.push(predecessor, next)
-		for cell in distance:
-			distance[cell] = float(distance[cell]) / MOVE_UNIT
 		result[str(unit.id)] = distance
 	return result
 
@@ -483,7 +478,7 @@ static func _barrier_detour(
 		if after.is_empty():
 			return 0
 		benefit += maxf(0.0, float(after.distance) - float(cache[destination][id].distance))
-	return benefit
+	return benefit / MOVE_UNIT
 
 
 static func _nearest_approach(state: Dictionary, target: Vector2i, costs: Dictionary) -> Dictionary:
@@ -524,22 +519,22 @@ static func _choose_passage_pair(state: Dictionary, pairs: Array[Dictionary]) ->
 			cell_key(pair.openCell): {"blocked": false},
 		})
 		var next := _passage_routes(swapped, heroes, guarded, allies)
-		var hero_delay := 0.0
-		var ally_gain := 0.0
+		var hero_delay := 0
+		var ally_gain := 0
 		var sealed := false
 		for id in base:
 			if base[id] < 0:
 				if next[id] >= 0:
-					if state.units[id].team == "hero": hero_delay -= 3
-					else: ally_gain += 3
+					if state.units[id].team == "hero": hero_delay -= 3 * MOVE_UNIT
+					else: ally_gain += 3 * MOVE_UNIT
 				continue
 			if next[id] < 0:
 				sealed = true
 				break
 			if state.units[id].team == "hero":
-				hero_delay += float(next[id]) - float(base[id])
+				hero_delay += int(next[id]) - int(base[id])
 			else:
-				ally_gain += float(base[id]) - float(next[id])
+				ally_gain += int(base[id]) - int(next[id])
 		if sealed:
 			continue
 		var score := hero_delay * 2 + ally_gain
@@ -626,7 +621,7 @@ static func _enemy_movement_options(state: Dictionary, actor: Dictionary) -> Arr
 		options.append({
 			"state": staged,
 			"destination": cell,
-			"movementCost": float(costs.get(cell, 0)),
+			"movementCost": int(costs.get(cell, 0)),
 			"movementPath": path,
 			"fallDamage": Terrain.path_fall_damage(state, path),
 		})
@@ -770,7 +765,7 @@ static func action_plan(
 		"destination": origin, "movementPath": [origin], "footprint": [],
 		"ok": false, "willExecute": false, "fallbackDefend": false,
 		"commitRule": "unavailable", "reason": "Эта клетка недоступна для выбранного действия.",
-		"movementCost": 0.0, "moveBudget": Combat.StatusRules.movement_budget(actor),
+		"movementCost": 0, "moveBudget": Combat.StatusRules.movement_budget(actor),
 		"mpCost": int(action.get("mpCost", 0)), "itemCost": 1 if Combat.is_item_command(action_id) else 0,
 		"resolved": {},
 	}
@@ -785,7 +780,7 @@ static func action_plan(
 		plan["willExecute"] = plan["ok"]
 		plan["destination"] = stop if plan["ok"] else origin
 		plan["movementPath"] = path
-		plan["movementCost"] = float(field.costs.get(stop, 0.0))
+		plan["movementCost"] = int(field.costs.get(stop, 0))
 		plan["reason"] = "" if plan["ok"] else "Клетка недоступна для перемещения."
 		plan["commitRule"] = "stage_move" if plan["ok"] else "unavailable"
 		plan["resolved"] = {
@@ -833,7 +828,8 @@ static func action_plan(
 	plan["destination"] = (resolved.get("moves", {}) as Dictionary).get(actor_id, stop) if Combat.action_moves_actor(action) else stop
 	plan["movementPath"] = resolved.get("movementPath", approach.get("movementPath", [origin]))
 	plan["ok"] = bool(resolved.get("ok", false))
-	plan["movementCost"] = float(field.costs.get(stop, 0.0))
+	plan["movementCost"] = int(field.costs.get(stop, 0))
+	plan["executionCell"] = stop
 	if plan["ok"]:
 		var applied_from := _state_at_destination(state, actor_id, stop)
 		var subject := str(resolved.get("targetId", "")) if cell_target else target_id
@@ -1047,8 +1043,8 @@ static func _approach_plan_to_cell_with_field(
 	var candidates := [preferred_destination] if manual_destination else costs.keys()
 	var best_cell := Combat.INVALID_CELL
 	var best_path: Array[Vector2i] = []
-	var best_cost := INF
-	var best_score := INF
+	var best_cost := 0
+	var best_score := 2147483647
 	var best_terrain_cost := 2147483647
 	for raw_cell in candidates:
 		if not raw_cell is Vector2i or not costs.has(raw_cell):
@@ -1064,10 +1060,10 @@ static func _approach_plan_to_cell_with_field(
 		var path := _path_from_field(origin, cell, field)
 		if path.is_empty():
 			continue
-		var cost := float(costs[cell])
+		var cost := int(costs[cell])
 		var terrain_cost := int(field.get("danger", {}).get(cell, 0)) + Terrain.path_fall_damage(state, path)
-		var score := cost + terrain_cost
-		if is_equal_approx(score, best_score):
+		var score := cost + terrain_cost * MOVE_UNIT
+		if score == best_score:
 			if terrain_cost >= best_terrain_cost:
 				continue
 		elif score > best_score:

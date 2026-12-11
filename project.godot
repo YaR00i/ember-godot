@@ -29,7 +29,7 @@ window/stretch/mode="canvas_items"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/terrain_3d/plugin.cfg", "res://addons/ember_import/plugin.cfg", "res://addons/ember_animation/plugin.cfg", "res://addons/ember_surface_canvas/plugin.cfg", "res://addons/godot_mcp/plugin.cfg")
+enabled=PackedStringArray("res://addons/cosmo_tree_gen/plugin.cfg", "res://addons/ember_terrain_scatter_authoring/plugin.cfg", "res://addons/terrain_3d/plugin.cfg", "res://addons/ember_import/plugin.cfg", "res://addons/ember_animation/plugin.cfg", "res://addons/ember_surface_canvas/plugin.cfg", "res://addons/godot_mcp/plugin.cfg")
 
 [ember]
 
@@ -83,50 +83,256 @@ camera_zoom_out={
 "script": null
 )]
 }
-
 battle_camera_left={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"physical_keycode":65)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 0,
+"physical_keycode": 65,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_right={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"physical_keycode":68)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 0,
+"physical_keycode": 68,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_forward={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"physical_keycode":87)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 0,
+"physical_keycode": 87,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_back={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"physical_keycode":83)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 0,
+"physical_keycode": 83,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_raise={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":4194323)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 4194323,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_lower={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":4194324)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 4194324,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_follow={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":4194318)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 4194318,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_focus={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":70)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 70,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_target={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":86)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 86,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_overview={
 "deadzone": 0.22,
-"events": [Object(InputEventKey,"keycode":4194317)]
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 4194317,
+"physical_keycode": 0,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+)]
 }
 battle_camera_modifier={
 "deadzone": 0.22,
-"events": [Object(InputEventJoypadButton,"device":-1,"button_index":7)]
+"events": [Object(InputEventJoypadButton,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": -1,
+"button_index": 7,
+"pressure": 0.0,
+"pressed": false,
+"script": null
+)]
+}
+dungeon_map_toggle={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": 16,
+"window_id": 0,
+"alt_pressed": false,
+"shift_pressed": false,
+"ctrl_pressed": false,
+"meta_pressed": false,
+"pressed": false,
+"keycode": 0,
+"physical_keycode": 77,
+"key_label": 0,
+"unicode": 0,
+"location": 0,
+"echo": false,
+"script": null
+), Object(InputEventJoypadButton,
+"resource_local_to_scene": false,
+"resource_name": "",
+"device": -1,
+"button_index": 7,
+"pressure": 0.0,
+"pressed": false,
+"script": null
+)]
 }
 
 [layer_names]
@@ -155,6 +361,38 @@ lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=3
 
 [shader_globals]
 
+ember_act_rim_probe={
+"type": "float",
+"value": 0.0
+}
+ember_nature_preview={
+"type": "bool",
+"value": false
+}
+ember_tree_foliage_detail={
+"type": "float",
+"value": 0.38
+}
+ember_nature_wind={
+"type": "vec4",
+"value": Vector4(0.92, 0.39, 0.63, 0.65)
+}
+ember_nature_wind_clock={
+"type": "vec2",
+"value": Vector2(3.2, -1)
+}
+ember_nature_mirror={
+"type": "sampler2D",
+"value": ""
+}
+ember_nature_mirror_clip={
+"type": "mat4",
+"value": Projection(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+}
+ember_nature_mirror_plane={
+"type": "vec4",
+"value": Vector4(0, 0.4, 0, 45)
+}
 ember_plant_motion_field={
 "type": "sampler2D",
 "value": ""

@@ -3,12 +3,14 @@ extends RefCounted
 const SIZE := 64
 const PADDING := 8.0
 
-static func build(mesh: ArrayMesh, transform: Transform3D, water_y: float, origin: Vector2, angle: float) -> Dictionary:
+static func build(mesh: Mesh, transform: Transform3D, water_y: float, origin: Vector2,
+		angle: float, padding := PADDING) -> Dictionary:
 	var segments := PackedVector2Array()
 	var minimum := Vector2(INF, INF)
 	var maximum := Vector2(-INF, -INF)
+	var array_mesh := mesh as ArrayMesh
 	for surface in mesh.get_surface_count():
-		if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES: continue
+		if array_mesh != null and array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES: continue
 		var arrays := mesh.surface_get_arrays(surface)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
@@ -32,8 +34,8 @@ static func build(mesh: ArrayMesh, transform: Transform3D, water_y: float, origi
 	if segments.is_empty(): return {}
 	var center := (minimum + maximum) * 0.5
 	var half := (maximum - minimum) * 0.5
-	var extent := half * 2.0 + Vector2.ONE * PADDING * 2.0
-	var start := minimum - Vector2.ONE * PADDING
+	var extent := half * 2.0 + Vector2.ONE * padding * 2.0
+	var start := minimum - Vector2.ONE * padding
 	var cell := extent / SIZE
 	var inside := PackedByteArray()
 	inside.resize(SIZE * SIZE)

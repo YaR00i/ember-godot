@@ -140,8 +140,8 @@ func _attach(host: Node) -> bool:
 func _dungeon_cases() -> bool:
 	var original: Dictionary = _hud.state_snapshot()
 	var picker := _hud.find_child("CombatHudTrialPicker", true, false) as OptionButton
-	if not _check(picker.item_count == Style.LABELS.size() and picker.get_selected_id() == Style.Layout.POLISHED
-			and _hud._compass.art == CompassHud.Art.POLISHED, "dungeon opens the illustrated Compass by default"):
+	if not _check(picker.item_count == Style.LABELS.size() and picker.get_selected_id() == Style.Layout.REFINED
+			and _hud._compass.art == CompassHud.Art.REFINED, "dungeon opens the refined Compass by default"):
 		return false
 	if not await _dungeon_wheel_zoom(original):
 		return false
@@ -182,8 +182,9 @@ func _dungeon_cases() -> bool:
 		return false
 	await _capture(_prefix + "dungeon-attack-mouse")
 	await _joy(JOY_BUTTON_B)
-	if not _check(_hud._field_walk_active() and _hud._selected_action.is_empty() and _hud._compass_device == "xbox" and _hud.state_snapshot() == neutral,
-		"B cancels aim to walking"):
+	if not _check(_hud._field_walk_active() and _hud._selected_action.is_empty() and _hud._compass_device in ["xbox", "playstation"] and _hud.state_snapshot() == neutral,
+		"B cancels aim to walking (walk=%s action=%s device=%s state=%s)" % [
+			_hud._field_walk_active(), _hud._selected_action, _hud._compass_device, _hud.state_snapshot() == neutral]):
 		return false
 	await _joy(JOY_BUTTON_RIGHT_SHOULDER)
 	await _joy(JOY_BUTTON_DPAD_RIGHT)
@@ -227,7 +228,7 @@ func _dungeon_cases() -> bool:
 	await _capture(_prefix + "dungeon-staged-aim")
 	await _joy(JOY_BUTTON_B)
 	if not _check(_hud._field_walk_active() and _hud._pending_cell == _case.staged and _hud._selected_action.is_empty()
-			and _world.find_child("CombatStagedPosition", true, false) != null, "aim cancellation restores walking and the staged marker"):
+			and is_instance_valid(_world._action_ghost) and _world._action_ghost.visible, "aim cancellation restores walking and preserves the projection"):
 		return false
 	await _joy(JOY_BUTTON_Y)
 	if not _check(_hud._radial_page == "compass" and _visible_in_bounds(_hud._command_drawer), "Y opens abilities and magic"):
@@ -276,7 +277,9 @@ func _default_walk_cases(neutral: Dictionary) -> bool:
 	await _key(KEY_ENTER)
 	actor = _world.get_node("CombatActors3D").get_node("CombatUnit_" + KAI) as Node3D
 	if not _check(_hud._manual_move_selected and _hud._pending_cell == _case.staged
-			and _world.find_child("CombatStagedPosition", true, false) != null
+			and is_instance_valid(_world._action_ghost) and _world._action_ghost.visible
+			and _world._action_ghost.position.is_equal_approx(_world._world_position(_case.staged, _world.UNIT_Y_OFFSET))
+			and str(_world.projected_occupant_at(_case.staged)).is_empty()
 			and actor.global_position.is_equal_approx(origin) and _hud.state_snapshot() == neutral,
 			"arrows and Enter mark a plan while the hero stays put (plan=%s, cell=%s, visual=%s)" % [
 				_hud._manual_move_selected, _hud._pending_cell, actor.global_position]):
@@ -285,9 +288,14 @@ func _default_walk_cases(neutral: Dictionary) -> bool:
 	await _key(KEY_ESCAPE)
 	if not _check(_hud._field_walk_active() and not _hud._manual_move_selected, "Esc removes the plan and keeps walking active"):
 		return false
+	await create_timer(0.20).timeout
+	if not _check(not _world._action_ghost.visible, "full cancellation fades the projection"):
+		return false
+	var projection: Node3D = _world._action_ghost
 	await _joy(JOY_BUTTON_DPAD_RIGHT)
 	await _joy(JOY_BUTTON_A)
-	if not _check(_hud._manual_move_selected and _hud._pending_cell == _case.staged, "D-pad and A stage a position from the field"):
+	if not _check(_hud._manual_move_selected and _hud._pending_cell == _case.staged
+			and _world._action_ghost == projection, "D-pad and A reuse the existing projection"):
 		return false
 	await _joy(JOY_BUTTON_B)
 	await _joy(JOY_BUTTON_B)
@@ -304,7 +312,7 @@ func _default_walk_cases(neutral: Dictionary) -> bool:
 	await _key(KEY_G)
 	await _settle()
 	var after: Dictionary = _hud.state_snapshot()
-	if not _check(after.units[KAI].cell == _case.staged and after.turn == neutral.turn + 1,
+	if not _check(after.units[KAI].cell == _case.staged and after.turn == neutral.turn + 1 and _world._action_ghost == null,
 			"Guard walks the staged path and spends exactly one turn"):
 		return false
 	await _reset_fixture()
@@ -313,6 +321,8 @@ func _default_walk_cases(neutral: Dictionary) -> bool:
 
 func _dungeon_wheel_zoom(original: Dictionary) -> bool:
 	var rig := _world.get_node("CameraRig") as OrbitCamera
+	await _key(KEY_HOME)
+	await create_timer(rig.focus_smoothing_duration + 0.1).timeout
 	var zoom_key := "orthographicSize" if rig.projection_mode == 0 else "distance"
 	var overview: float = rig.view_snapshot()[zoom_key]
 	var center_cell := Vector2i(original.grid.width / 2, original.grid.height / 2)
@@ -406,7 +416,15 @@ func _reaction_and_heal() -> bool:
 	await _settle()
 	await _key(KEY_2)
 	var costly := _hud.find_child("CombatCommand_kindle", true, false) as Button
-	if not _check(costly != null and costly.disabled and "MP" in costly.tooltip_text, "disabled ability shows the real resource requirement"):
+	if not _check(costly != null and "MP" in costly.tooltip_text, "unavailable ability shows the real resource requirement"):
+		return false
+	costly.grab_focus()
+	await process_frame
+	if not _check(costly.has_focus() and "MP" in _hud._compass._detail.text, "unavailable ability can be inspected with a controller"):
+		return false
+	await _key(KEY_ENTER)
+	if not _check(_hud._selected_action.is_empty() and _hud.state_snapshot() == state,
+			"an unavailable ability cannot spend MP or enter targeting"):
 		return false
 	await _capture(_prefix + "dungeon-disabled-mp")
 	await _reset_fixture()
@@ -432,6 +450,9 @@ func _reaction_and_heal() -> bool:
 	state.units[MIRA].cell = _case.staged
 	state.units[KAI].hp = 3
 	state = Combat.with_inventory(state, {"herb": 1}, EmberItemCatalog.definitions())
+	var heal_plan := Grid.action_plan(state, "mira_mend", state.units[KAI].cell)
+	if not _check(heal_plan.ok, "the fixture puts the wounded ally within legal healing range: " + str(heal_plan.get("reason", ""))):
+		return false
 	_hud._state = state
 	_hud._refresh()
 	await _settle()
@@ -444,11 +465,16 @@ func _reaction_and_heal() -> bool:
 	var mend := _hud.find_child("CombatCommand_mira_mend", true, false) as Button
 	if not _check(mend != null and not mend.disabled, "Mira's real heal is enabled for wounded Kai"):
 		return false
+	var scroll := _hud.find_child("CombatCommandDrawerScroll", true, false) as ScrollContainer
+	scroll.ensure_control_visible(mend)
+	await process_frame
 	await _click(mend.get_global_rect().get_center())
 	var ally := _hud._compass.find_child("CompassAlly_protagonist", true, false) as Button
 	ally.grab_focus()
 	await process_frame
-	if not _check(_hud._selected_target == KAI and _hud._action_plan.ok, "the party card aims the same ActionPlan as the field"):
+	if not _check(_hud._selected_target == KAI and _hud._action_plan.ok,
+			"the party card aims the same ActionPlan as the field (action=%s target=%s reason=%s)" % [
+				_hud._selected_action, _hud._selected_target, _hud._action_plan.get("reason", "")]):
 		return false
 	await _capture(_prefix + "dungeon-heal-card")
 	await _click(ally.get_global_rect().get_center())

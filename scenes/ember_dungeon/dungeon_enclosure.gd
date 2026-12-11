@@ -23,9 +23,14 @@ var _key_energy: Array[float] = []
 var _clock := 0.0
 var _sample_time := 0.0
 var _sealed: Dictionary[String, Node3D] = {}
+var _secret_cells: Dictionary[Vector2i, String] = {}
+var _opened_secrets: Dictionary
 
 
-func build(plan: Dictionary, style: int, wall: Material, trim: Material, roof: Material) -> void:
+func build(plan: Dictionary, style: int, wall: Material, trim: Material, roof: Material,
+		secret_cells: Dictionary[Vector2i, String], opened_secrets: Dictionary) -> void:
+	_secret_cells = secret_cells
+	_opened_secrets = opened_secrets
 	var cells: Dictionary = plan.floor
 	for room: Dictionary in plan.rooms:
 		var box: Rect2i = room.bounds
@@ -64,28 +69,22 @@ func height_at(cell: Vector2i) -> float:
 	return _heights.get(cell, CORRIDOR_HEIGHT)
 
 
-func seal_cache(id: String, room: Rect2i, corridor: Array[Vector2i]) -> void:
-	var concealment := Node3D.new()
-	concealment.name = "ConcealedCache_" + id
-	add_child(concealment)
-	_sealed[id] = concealment
-	var matte := _rock_material()
-	var center := Vector2(room.position) + Vector2(room.size) * 0.5
-	var surround := _box(concealment, Vector3(center.x, 2.6, center.y),
-		Vector3(room.size.x + 0.7, 5.8, room.size.y + 0.7), matte)
-	surround.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for cell in corridor:
-		if room.has_point(cell):
-			continue
-		var cap := _box(concealment, Vector3(cell.x + 0.5, 1.31, cell.y + 0.5), Vector3(1.02, 2.7, 1.02), matte)
-		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+func _geometry_owner(ordinary: Node3D, secret: String) -> Node3D:
+	if secret.is_empty() or _opened_secrets.has(secret):
+		return ordinary
+	if not _sealed.has(secret):
+		var branch := Node3D.new()
+		branch.name = "ConcealedCache_" + secret
+		branch.hide()
+		add_child(branch)
+		_sealed[secret] = branch
+	return _sealed[secret]
 
 
 func reveal_cache(id: String) -> void:
-	var concealment: Node3D = _sealed.get(id)
-	if is_instance_valid(concealment):
-		concealment.hide()
-		concealment.queue_free()
+	var branch: Node3D = _sealed.get(id)
+	if is_instance_valid(branch):
+		branch.show()
 	_sealed.erase(id)
 
 
@@ -162,22 +161,24 @@ func _roofs(material: Material) -> void:
 		if not cells.has(start):
 			continue
 		var height: float = cells[start]
+		var secret := _secret_cells.get(start, "") as String
 		var width := 1
-		while cells.get(start + Vector2i(width, 0), -1.0) == height:
+		while cells.get(start + Vector2i(width, 0), -1.0) == height and _secret_cells.get(start + Vector2i(width, 0), "") == secret:
 			width += 1
 		var depth := 1
-		while _covered_row(cells, start + Vector2i(0, depth), height, width):
+		while _covered_row(cells, start + Vector2i(0, depth), height, width, secret):
 			depth += 1
 		for z in depth:
 			for x in width:
 				cells.erase(start + Vector2i(x, z))
 		var center := Vector3(start.x + width * 0.5, height + 0.13, start.y + depth * 0.5)
-		_ceilings.append(_box(geometry, center, Vector3(width + 0.045, 0.28, depth + 0.045), material))
+		_ceilings.append(_box(_geometry_owner(geometry, secret), center, Vector3(width + 0.045, 0.28, depth + 0.045), material))
 
 
-func _covered_row(cells: Dictionary, start: Vector2i, height: float, width: int) -> bool:
+func _covered_row(cells: Dictionary, start: Vector2i, height: float, width: int, secret: String) -> bool:
 	for x in width:
-		if cells.get(start + Vector2i(x, 0), -1.0) != height:
+		var cell := start + Vector2i(x, 0)
+		if cells.get(cell, -1.0) != height or _secret_cells.get(cell, "") != secret:
 			return false
 	return true
 
@@ -221,12 +222,13 @@ func _walls(cells: Dictionary, material: Material, trim: Material) -> void:
 				rows[cell] = Vector2(adjacent, height)
 		for cell: Vector2i in rows:
 			var band: Vector2 = rows[cell]
-			if rows.get(cell - tangent) == band:
+			var secret := _secret_cells.get(cell, "") as String
+			if rows.get(cell - tangent) == band and _secret_cells.get(cell - tangent, "") == secret:
 				continue
 			var span := 1
-			while rows.get(cell + tangent * span) == band:
+			while rows.get(cell + tangent * span) == band and _secret_cells.get(cell + tangent * span, "") == secret:
 				span += 1
-			_wall_run(geometry, cell, outward, tangent, span, band, material, trim)
+			_wall_run(_geometry_owner(geometry, secret), cell, outward, tangent, span, band, material, trim)
 
 
 func _wall_run(parent: Node3D, cell: Vector2i, outward: Vector2i, tangent: Vector2i,

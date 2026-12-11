@@ -30,6 +30,8 @@ var _context_panel: PanelContainer
 var _context: Button
 var _context_fade: Tween
 var _notices: Array[String] = []
+var _queued_loot := {}
+var _loot_rows: VBoxContainer
 var _toast_panel: PanelContainer
 var _toast: Label
 var _toast_tween: Tween
@@ -74,6 +76,7 @@ func clear_world_transients() -> void:
 	_context_panel.hide()
 	_toast_panel.hide()
 	_notices.clear()
+	_queued_loot.clear()
 	if _toast_tween != null:
 		_toast_tween.kill()
 	_feedback_id = int(player.exploration_feedback().get("id", 0))
@@ -154,6 +157,11 @@ func _build_party() -> void:
 	add_child(_party_cards)
 
 
+const FishingControls := preload("res://scripts/ember_fishing_input.gd")
+var fishing: Node
+var _fishing_command: Button
+
+
 func _build_commands() -> void:
 	var column := VBoxContainer.new()
 	column.name = "ExplorationCommands"
@@ -182,6 +190,18 @@ func _build_commands() -> void:
 	_context.add_theme_font_size_override("font_size", 17)
 	_context_panel.add_child(_context)
 	_context_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	if is_instance_valid(fishing):
+		_fishing_command = Button.new()
+		_fishing_command.name = "ExplorationFishing"
+		_fishing_command.theme_type_variation = &"ExplorationCommand"
+		_fishing_command.size_flags_horizontal = SIZE_SHRINK_END
+		_fishing_command.focus_mode = FOCUS_NONE
+		_fishing_command.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		_fishing_command.pressed.connect(fishing.toggle)
+		_fishing_command.icon = _fishing_icon()
+		_fishing_command.add_theme_constant_override("icon_max_width", 18)
+		_fishing_command.hide()
+		column.add_child(_fishing_command)
 	_legend = HBoxContainer.new()
 	_legend.alignment = BoxContainer.ALIGNMENT_END
 	_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -192,6 +212,15 @@ func _build_commands() -> void:
 	_shortcut("StorybookOpenJournal", open_journal)
 	_shortcut("StorybookOpenPause", open_menu)
 	_update_legend()
+
+
+func _fishing_icon() -> Texture2D:
+	var icon := Image.new()
+	icon.load_svg_from_string("""<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<path d="M25 5c-8 1-13 5-17 11l-4 8M23 7l1 10v5c0 3-2 5-5 5s-4-2-4-4l1-3 2 2" fill="none" stroke="#fff0d6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="24" cy="17" r="2" fill="#d7a860"/>
+</svg>""")
+	return ImageTexture.create_from_image(icon)
 
 
 func _build_notices() -> void:
@@ -210,7 +239,14 @@ func _build_notices() -> void:
 	center.add_child(_toast_panel)
 	_toast = _label("", 16, LIGHT_INK)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_panel.add_child(_toast)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.add_child(column)
+	column.add_child(_toast)
+	_loot_rows = VBoxContainer.new()
+	_loot_rows.name = "StorybookLootRows"
+	_loot_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_loot_rows)
 	_toast_panel.hide()
 
 
@@ -237,6 +273,11 @@ func _process(_delta: float) -> void:
 		_refresh_party()
 	var blocked: bool = progress.combat_party_locked or (menu_is_open.is_valid() and menu_is_open.call())
 	blocked = blocked or (is_instance_valid(player.interaction_ui) and player.interaction_ui.is_open())
+	if is_instance_valid(_fishing_command):
+		_fishing_command.visible = not blocked and fishing.available and not fishing.is_active()
+		if _fishing_command.visible:
+			var key := "↑" if _device == "pad" else FishingControls.key_name(FishingControls.START)
+			_fishing_command.text = "%s   Рыбалка" % key
 	_party_cards.visible = not blocked
 	_legend.visible = not blocked and not player._ui_blocks_movement()
 	_companion_hint.visible = not blocked and player.can_ask_mira_direction()
@@ -250,7 +291,7 @@ func _process(_delta: float) -> void:
 			_feedback_id = id
 			if Engine.get_physics_frames() > _loot_feedback_frame + 1:
 				notice(str(feedback.text))
-		if not _toast_panel.visible and not _notices.is_empty():
+		if not _toast_panel.visible and (not _notices.is_empty() or not _queued_loot.is_empty()):
 			_next_notice()
 	elif _toast_panel.visible:
 		_toast_panel.hide()
@@ -405,13 +446,30 @@ func _label(words: String, point_size: int, color: Color) -> Label:
 
 
 func _loot(rewards: Dictionary) -> void:
-	var received := PackedStringArray()
-	for id in rewards:
-		var item: Dictionary = _items.get(id, {})
-		received.append("%s ×%d" % [item.get("nameRu", id), rewards[id]])
-	if not received.is_empty():
+	for id: String in rewards:
+		if int(rewards[id]) > 0:
+			_queued_loot[id] = int(_queued_loot.get(id, 0)) + int(rewards[id])
+	if not rewards.is_empty():
 		_loot_feedback_frame = Engine.get_physics_frames()
-		notice("Получено · " + ", ".join(received))
+
+
+func _add_loot_row(id: String, count: int) -> void:
+	var item: Dictionary = _items.get(id, {})
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.x = 280
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_loot_rows.add_child(row)
+	var icon := TextureRect.new()
+	icon.texture = Art.journey_item_icon(id, str(item.get("kind", "")))
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(26, 26)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+	var title := _label(str(item.get("nameRu", id)), 16, LIGHT_INK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	row.add_child(_label("×%d" % count, 16, WARM_INK))
 
 
 func _saved(path: String) -> void:
@@ -428,7 +486,17 @@ func notice(message: String) -> void:
 
 
 func _next_notice() -> void:
-	_toast.text = _notices.pop_front()
+	for child in _loot_rows.get_children():
+		_loot_rows.remove_child(child)
+		child.queue_free()
+	if not _queued_loot.is_empty():
+		_toast.text = "Получено"
+		# Keep long reward streams out of the play area and show remaining rows in the next toast.
+		for id: String in _queued_loot.keys().slice(0, 5):
+			_add_loot_row(id, int(_queued_loot[id]))
+			_queued_loot.erase(id)
+	else:
+		_toast.text = _notices.pop_front()
 	_toast_panel.modulate.a = 0.0
 	_toast_panel.show()
 	_toast_tween = create_tween()

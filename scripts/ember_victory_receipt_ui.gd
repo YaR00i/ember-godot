@@ -11,6 +11,8 @@ const STATS := {
 }
 
 var blocked: Callable
+var occupied_top: Callable
+var pad_controls_map := false
 var _box: PanelContainer
 var _summary: Label
 var _scroll: ScrollContainer
@@ -69,8 +71,9 @@ func _ready() -> void:
 	actions.add_theme_constant_override("separation", 6)
 	content.add_child(actions)
 	_detail_button = _button(actions, "Свернуть", _toggle_details)
-	_detail_button.tooltip_text = "L / нажатие левого стика"
+	_detail_button.tooltip_text = "L" if pad_controls_map else "L / нажатие левого стика"
 	_skip_button = _button(actions, "Ускорить", skip_animation)
+	_skip_button.tooltip_text = "L / нажатие левого стика"
 	_button(actions, "Скрыть", dismiss)
 	resized.connect(_layout)
 	var layer := get_parent() as CanvasLayer
@@ -87,6 +90,10 @@ func present(receipt: Dictionary) -> void:
 		_rows.remove_child(child)
 		child.queue_free()
 	_entries.clear()
+	var closing_damage := str(receipt.get("closingDamage", ""))
+	if not closing_damage.is_empty():
+		var explanation := _label(_rows, closing_damage + "\nПосле победы герой возвращается с 1 HP.", 15, Color("783e36"))
+		explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for row: Dictionary in receipt.get("xpRows", []):
 		_add_hero(row)
 	_add_loot(receipt.get("loot", []))
@@ -245,7 +252,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible or _is_blocked() or not event.is_pressed() or event.is_echo():
 		return
 	var key: bool = event is InputEventKey and event.physical_keycode == KEY_L
-	var pad: bool = event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_STICK
+	var pad: bool = not pad_controls_map and event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_STICK
 	if key or pad:
 		if _skip_button.visible:
 			skip_animation()
@@ -256,6 +263,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _is_blocked() -> bool:
 	return blocked.is_valid() and blocked.call()
+
+
+func try_skip_animation() -> bool:
+	if not visible or _is_blocked() or not _skip_button.visible:
+		return false
+	skip_animation()
+	return true
 
 
 func skip_animation() -> void:
@@ -290,7 +304,9 @@ func _set_expanded(expanded: bool) -> void:
 func _layout() -> void:
 	var width := minf(345.0, maxf(260.0, size.x * 0.28))
 	var top := maxf(100.0, size.y * 0.14)
-	_scroll.custom_minimum_size.y = minf(_rows.get_combined_minimum_size().y, maxf(150.0, size.y - top - 160.0))
+	if occupied_top.is_valid():
+		top = maxf(top, float(occupied_top.call()))
+	_scroll.custom_minimum_size.y = minf(_rows.get_combined_minimum_size().y, maxf(68.0, size.y - top - 160.0))
 	_box.reset_size()
 	_box.size.x = maxf(width, _box.get_combined_minimum_size().x)
 	_box.position = Vector2(size.x - _box.size.x - 27.0, top)

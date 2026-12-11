@@ -39,6 +39,34 @@ static func place(
 	return result
 
 
+static func reward_cell(room: Dictionary, floor_cells: Dictionary, props: Node3D,
+		regions: Node3D, reserved: Array[Dictionary], preferred := Vector2i(-2000000, -2000000)) -> Vector2i:
+	var area: Rect2i = room.bounds.grow(-2)
+	var cover: Array[Rect2] = []
+	_collect_cover(props, Transform3D.IDENTITY, cover)
+	_collect_cover(regions, Transform3D.IDENTITY, cover)
+	var pool: Rect2 = room.get("pool", Rect2())
+	if pool.has_area():
+		cover.append(pool)
+	var desired := preferred if (room.bounds as Rect2i).has_point(preferred) else area.get_center()
+	var best := area.position - Vector2i.ONE
+	var distance := INF
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var cell := Vector2i(x, y)
+			var score := float((cell - desired).length_squared())
+			if score >= distance or not _is_clear(cell, 0.53, floor_cells, cover, reserved):
+				continue
+			var neighbours := 0
+			for step in PATROL_DIRECTIONS:
+				if _is_clear(cell + step, 0.38, floor_cells, cover, reserved):
+					neighbours += 1
+			if neighbours >= 2:
+				best = cell
+				distance = score
+	return best
+
+
 static func _nearest_spawn(
 	area: Rect2i, floor_cells: Dictionary, cover: Array[Rect2],
 	reserved: Array[Dictionary], preferred: Vector2i, radius: float

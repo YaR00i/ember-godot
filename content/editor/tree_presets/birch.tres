@@ -1,0 +1,106 @@
+[gd_resource type="Resource" script_class="CosmoTreePreset" format=3]
+
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/branch_level.gd" id="1_j61mf"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/birch_leaves.tres" id="2_tsuly"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/foliage_params.gd" id="3_nowtp"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/preset.gd" id="4_th7fu"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/birch_wood.tres" id="5_tqwqj"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/trunk_params.gd" id="6_0v1dq"]
+
+[sub_resource type="Curve" id="Curve_eia1v"]
+_data = [Vector2(0, 0.5), 0.0, 0.4102565, 1, 1, Vector2(0.39, 0.66), 0.4102565, 2.266666, 1, 1, Vector2(0.54, 1), 2.266666, -0.78260887, 1, 1, Vector2(0.77, 0.82), -0.78260887, -1.9130433, 1, 1, Vector2(1, 0.38), -1.9130433, 0.0, 1, 1]
+point_count = 5
+
+[sub_resource type="Resource" id="Resource_27enm"]
+resource_name = "Крупные ветви"
+script = ExtResource("1_j61mf")
+count = 9
+terminal = true
+start = 0.39
+end = 0.98
+angle = 39.0
+length = 0.45
+length_curve = SubResource("Curve_eia1v")
+radius = 0.51
+segments = 5
+gnarl = 0.16
+up_force = 0.06
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_25xi2"]
+resource_name = "Ответвления"
+script = ExtResource("1_j61mf")
+count = 4
+terminal = true
+start = 0.15
+end = 1.0
+angle = 51.0
+length = 0.48
+gnarl = 0.4
+up_force = -0.25
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_ddnau"]
+resource_name = "Облиственные побеги"
+script = ExtResource("1_j61mf")
+count = 2
+terminal = true
+start = 0.09
+end = 0.94
+angle = 49.0
+length = 0.37
+segments = 2
+up_force = -0.51
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_lmd1g"]
+script = ExtResource("3_nowtp")
+type = 2
+leaf_count = 4
+leaf_tip = true
+leaf_size = 0.62
+leaf_aspect = 0.54
+leaf_length_influence = 0.15
+leaf_size_variance = 0.25
+leaf_start = 0.12
+leaf_angle = 37.0
+leaf_gravity = 0.26
+leaf_canopy_normals = 0.55
+metadata/_custom_type_script = "uid://1tt4by0vsl04"
+
+[sub_resource type="Resource" id="Resource_d7hdq"]
+script = ExtResource("1_j61mf")
+count = 4
+start = 0.0
+end = 0.03
+angle = 90.0
+length = 0.1
+segments = 5
+gnarl = 1.2
+up_force = -1.35
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_mmbvv"]
+script = ExtResource("6_0v1dq")
+quality = 2
+height = 7.15
+radius_bottom = 0.17
+radius_top = 0.025
+lean = 0.24
+wobble = 0.14
+flare = 0.37
+flare_height = 0.16
+flare_lobes = 1.0
+sink_depth = 0.1
+roots = SubResource("Resource_d7hdq")
+metadata/_custom_type_script = "uid://c0ggn4wsaa746"
+
+[resource]
+resource_name = "Берёза · лёгкая крона"
+script = ExtResource("4_th7fu")
+trunk_params = SubResource("Resource_mmbvv")
+branch_levels = Array[ExtResource("1_j61mf")]([SubResource("Resource_27enm"), SubResource("Resource_25xi2"), SubResource("Resource_ddnau")])
+foliage_params = SubResource("Resource_lmd1g")
+trunk_material = ExtResource("5_tqwqj")
+foliage_material = ExtResource("2_tsuly")
+texel_density = 646.3917525773196

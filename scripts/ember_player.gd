@@ -39,6 +39,7 @@ var _prompt_executable := false
 var _hud_interaction_requested := false
 var exploration_diagnostics := true
 var _ground_leaf_steps := GroundLeafSteps.new()
+var shared_ground_contacts := false
 var _magic_push_body: WeakRef
 var _reaching_door: EmberInteract
 var _inserting_socket: Node3D
@@ -75,6 +76,8 @@ var _trial_swim_swell := 0.0
 var interact_hud: Label
 var camera_rig: EmberFollowCamera
 var interaction_ui: EmberInteractionUi
+var fishing_active := false
+var fishing_hands: Array[Dictionary] = []
 var inventory_ui: EmberInventoryUi
 var quest_journal_ui: EmberQuestJournalUi
 var journey_menu_active := false
@@ -280,7 +283,10 @@ func prepare_party_visuals(hero_ids: Array[String]) -> void:
 
 
 func _sync_hoshi_visual() -> void:
+	var previous: Node3D = _hoshi_visual
 	_hoshi_visual = _ensure_hero_visual(controlled_hero_id)
+	if is_instance_valid(previous) and previous != _hoshi_visual:
+		previous.apply_fishing_slot(&"")
 	for visual: Node3D in [_kai_visual, _mira_visual] + _other_hero_visuals.values():
 		if is_instance_valid(visual):
 			visual.visible = visual == _hoshi_visual
@@ -377,6 +383,14 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit and focus.get_parent() is SpinBox:
+			for action in [&"move_west", &"move_east", &"move_north", &"move_south"]:
+				if event.is_action(action):
+					# Commit the number before GUI sees the movement key.
+					focus.release_focus()
+					break
 	# The controlling button can be released over UI after the press started in the field.
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and _primary_series.waits_for_release():
 		_update_primary_series(0.0)
@@ -904,7 +918,8 @@ func _physics_process(dt: float) -> void:
 				report_crate_action(held.get_ref().request_throw(self))
 	if _step_active:
 		_finish_step_if_supported()
-	_ground_leaf_steps.tick(self, dt, tile_size, not input_axis.is_zero_approx() and not _trial_swimming and not _sliding_on_ice and not rolling)
+	if not shared_ground_contacts:
+		_ground_leaf_steps.tick(self, dt, tile_size, not input_axis.is_zero_approx() and not _trial_swimming and not _sliding_on_ice and not rolling)
 	if is_instance_valid(_hoshi_visual) and _hoshi_visual.uses_gait_transitions():
 		_hoshi_visual.update_traversal_pose(is_on_floor() or _step_active, _trial_swimming, descent, dt, swim_surface + _trial_swim_swell, previous_y, not input_axis.is_zero_approx())
 		if not was_grounded and is_on_floor() and (preserve_momentum or _hoshi_visual.moving_landing_speed() < 1.0):
@@ -934,7 +949,7 @@ func _physics_process(dt: float) -> void:
 			quest_journal_ui.toggle()
 	var interact_requested := _hud_interaction_requested
 	_hud_interaction_requested = false
-	if Input.is_action_just_pressed("interact") or interact_requested:
+	if not fishing_active and (Input.is_action_just_pressed("interact") or interact_requested):
 		if is_instance_valid(interaction_ui) and interaction_ui.is_open():
 			interaction_ui.advance()
 		elif is_instance_valid(inventory_ui) and inventory_ui.is_open():
@@ -2262,9 +2277,36 @@ func ask_mira_direction() -> bool:
 	return interaction_ui.show_companion_direction("Мира", quest_tracker_ui.current_direction())
 
 
+func emit_ground_leaf_contact(point: Vector3, speed: float, unit: float) -> bool:
+	return _ground_leaf_steps.contact(self, point, get_real_velocity().slide(Vector3.UP), speed, unit)
+
+
+func can_begin_fishing() -> bool:
+	return is_on_floor() and can_take_over_companion() and not _trial_swimming \
+		and not has_meta("ember_carried_item") and not _ui_blocks_movement() and (not is_instance_valid(_hoshi_visual) or not _hoshi_visual.staff_strike_active())
+
+
+func set_fishing_pose(right: Dictionary, left: Dictionary, slot := &"",
+		duration := 0.0, fallback := &"") -> Dictionary:
+	if right.is_empty():
+		fishing_hands.clear()
+		if is_instance_valid(_hoshi_visual): _hoshi_visual.apply_fishing_slot(&"")
+		return {}
+	if is_instance_valid(_hoshi_visual) and _hoshi_visual.visible:
+		var authored: Dictionary = _hoshi_visual.apply_fishing_slot(slot, duration, fallback)
+		if not authored.is_empty():
+			fishing_hands.clear()
+			return authored
+		fishing_hands = [right, left]
+		return _hoshi_visual.fishing_grip()
+	fishing_hands = [right, left]
+	return right
+
+
 func _ui_blocks_movement() -> bool:
 	return (
 		_defeated
+		or fishing_active
 		or is_instance_valid(zipline)
 		or is_instance_valid(ice_sled)
 		or (is_instance_valid(interaction_ui) and interaction_ui.blocks_movement())

@@ -3,6 +3,7 @@ extends "res://tools/test_combat_defense.gd"
 
 func _run() -> void:
 	_skip_and_cleanse()
+	_closing_poison()
 	_contact_and_responses()
 	_preparation_and_paralysis()
 	_forced_actions()
@@ -35,6 +36,21 @@ func _skip_and_cleanse() -> void:
 	_turn(cleaned, "orik")
 	var guarded := _act(cleaned, "defend", "orik")
 	_check(not guarded.units.orik.get("controlRelief", false), "normal action spends the relief")
+
+
+func _closing_poison() -> void:
+	var state := _field("protagonist")
+	for id: String in state.units:
+		if state.units[id].team == "enemy":
+			state.units[id].hp = 1 if id == "warden" else 0
+	state.units.protagonist.hp = 1
+	state.units.protagonist.statuses.poison = 1
+	var strike := _hit(state, "strike", "warden")
+	var after := Combat.commit(state, strike)
+	var explanation := str(after.get("lastTurnKnockout", ""))
+	_check(Combat.outcome(after) == "victory" and int(after.units.protagonist.hp) == 0
+		and explanation.contains(Combat.status_name("poison")) and explanation.ends_with("без сознания")
+		and str(after.log.back()).contains(explanation), "victory strike commits the lethal poison tick and logs its actual cause")
 
 
 func _contact_and_responses() -> void:

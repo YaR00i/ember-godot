@@ -18,6 +18,64 @@ const JOURNEY_ITEMS := [
 const JOURNEY_ART := ["background", "kai", "mira", "reserve", "atlas", "nav"]
 const JOURNEY_INK := Color("392d40")
 const JOURNEY_WARM := Color("ae7d46")
+const JOURNEY_GOOD := Color("285e47")
+const JOURNEY_BAD := Color("913743")
+const JOURNEY_MUTED := Color("675568")
+const JOURNEY_BAND := preload("res://assets/ui/airy_journey/navigation-band.svg")
+static var _journey_band: StyleBoxTexture
+static var _journey_glyphs: Dictionary[String, Texture2D] = {}
+
+## Shared icon, label, and resource columns. The Button remains the focus and click owner.
+static func fill_list_row(button: Button, texture: Texture2D, caption: String, badge: String, amount: String,
+		ink: Color, accent: Color, icon_size := 27, owner_icon: Texture2D = null, badge_width := 78.0) -> void:
+	button.custom_minimum_size.y = maxf(44.0, icon_size + 12.0)
+	button.icon = null
+	button.text = ""
+	var row := HBoxContainer.new()
+	row.name = "ListColumns"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 7)
+	button.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 10.0
+	row.offset_right = -10.0
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.custom_minimum_size = Vector2.ONE * icon_size
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture = texture
+	row.add_child(icon)
+	var title := _list_label(row, caption, ink)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if owner_icon != null:
+		var owner := TextureRect.new()
+		owner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		owner.custom_minimum_size = Vector2.ONE * 21
+		owner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		owner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		owner.texture = owner_icon
+		row.add_child(owner)
+	if not badge.is_empty():
+		var marker := _list_label(row, badge, accent)
+		marker.add_theme_font_size_override("font_size", 12)
+		marker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		marker.custom_minimum_size.x = badge_width
+	var resource := _list_label(row, amount, accent)
+	resource.custom_minimum_size.x = 57.0
+	resource.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+static func _list_label(parent: Control, caption: String, ink: Color) -> Label:
+	var label := Label.new()
+	label.text = caption
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", ink)
+	parent.add_child(label)
+	return label
+
 
 static var _theme: Theme
 static var _heading: SystemFont
@@ -63,6 +121,14 @@ static func theme_resource() -> Theme:
 	_theme.set_constant(&"h_separation", &"ItemList", 9)
 	_theme.set_constant(&"v_separation", &"PopupMenu", 9)
 	_theme.set_stylebox(&"background", &"ProgressBar", surface(Color("d9c7b6"), Color.TRANSPARENT, 4))
+	_theme.set_type_variation(&"JournalDialog", &"ConfirmationDialog")
+	_theme.set_color(&"title_color", &"JournalDialog", Color("fff3dc"))
+	_theme.set_font_size(&"title_font_size", &"JournalDialog", 21)
+	var dialog_frame := surface(Color("352c42"), GOLD, 13, 0)
+	dialog_frame.expand_margin_top = 34.0
+	_theme.set_stylebox(&"embedded_border", &"JournalDialog", dialog_frame)
+	_theme.set_stylebox(&"embedded_unfocused_border", &"JournalDialog", dialog_frame)
+	_theme.set_stylebox(&"panel", &"JournalDialog", surface(Color("292236"), GOLD, 12, 12))
 	_add_journal_buttons()
 	_theme.set_type_variation(&"JournalSeed", &"LineEdit")
 	_theme.set_color(&"font_placeholder_color", &"JournalSeed", MUTED)
@@ -110,6 +176,69 @@ static func surface(fill: Color, edge: Color, corner: int, padding := 0, border 
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		style.set_content_margin(side, padding)
 	return style
+
+
+static func journey_band() -> StyleBoxTexture:
+	if _journey_band != null:
+		return _journey_band
+	_journey_band = StyleBoxTexture.new()
+	_journey_band.texture = JOURNEY_BAND
+	for side in [SIDE_LEFT, SIDE_RIGHT]:
+		_journey_band.set_texture_margin(side, 78)
+		_journey_band.set_content_margin(side, 30)
+	for side in [SIDE_TOP, SIDE_BOTTOM]:
+		_journey_band.set_texture_margin(side, 34)
+		_journey_band.set_content_margin(side, 10)
+	_journey_band.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	return _journey_band
+
+
+static func journey_panel(parent: Node, gap := 7) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = &"JourneySurface"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", gap)
+	panel.add_child(column)
+	return column
+
+
+static func journey_glyph(id: String) -> Texture2D:
+	if _journey_glyphs.has(id):
+		return _journey_glyphs[id]
+	var shapes := {
+		"journal": "M5 4h15v16H5q-2-2 0-5z M8 4v11 M5 15h15 M11 7h6 M11 10h6",
+		"system": "M6 4v16 M12 4v16 M18 4v16 M3 9h6v4H3z M9 13h6v4H9z M15 6h6v4h-6z",
+		"weapon": "M17 3 21 3 21 7 11 17 7 13z M4 11l9 9 M8 16l-4 4",
+		"armor": "M6 4l4 2h4l4-2 3 5-4 3v8H7v-8L3 9z M10 6l2 5 2-5",
+		"shoes": "M7 4h8v9l5 3v4H4v-5l3-2z M7 11h8 M4 17h15",
+		"accessory": "M12 3 15 7 12 11 9 7z M12 11a5 5 0 1 1-0.01 0",
+	}
+	if not shapes.has(id):
+		return null
+	var art := Image.new()
+	art.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><path d="%s" fill="none" stroke="#8c643e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' % shapes[id])
+	_journey_glyphs[id] = ImageTexture.create_from_image(art)
+	return _journey_glyphs[id]
+
+
+static func stat_line(parent: Node, caption: String, help: String) -> Array[Label]:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.tooltip_text = help
+	parent.add_child(row)
+	var title := _list_label(row, caption, JOURNEY_MUTED)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var current := _list_label(row, "", JOURNEY_INK)
+	var future := _list_label(row, "", JOURNEY_INK)
+	for label in [title, current, future]:
+		label.add_theme_font_size_override("font_size", 13)
+	current.custom_minimum_size.x = 40
+	future.custom_minimum_size.x = 54
+	current.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	future.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return [current, future]
 
 
 static func heading(label: Label, pixels: int, tint := INK) -> void:
@@ -218,8 +347,8 @@ static func journey_item_icon(item_id: String, kind: String = "") -> Texture2D:
 	if existing != null:
 		return existing
 	match kind:
-		"weapon_jrpg", "armor", "shoes", "accessory":
-			return journey_tab_icon(3)
+		"weapon_jrpg", "weapon_arena": return journey_glyph("weapon")
+		"armor", "shoes", "accessory": return journey_glyph(kind)
 		_:
 			return journey_tab_icon(2)
 
@@ -260,6 +389,21 @@ static func _add_journey_theme() -> void:
 		_theme.set_stylebox(&"hover_pressed", type, _theme.get_stylebox(&"pressed", type))
 		_theme.set_stylebox(&"disabled", type, surface(Color("e5d7c6"), Color("b68b534c"), 10, 7))
 	_theme.set_stylebox(&"normal", &"JourneyTab", surface(Color.TRANSPARENT, Color.TRANSPARENT, 10, 7))
+	_theme.set_type_variation(&"JourneyGearSlot", &"JourneyQuiet")
+	for state in [&"normal", &"hover", &"pressed", &"hover_pressed", &"focus", &"disabled"]:
+		var shape := _theme.get_stylebox(state, &"JourneyQuiet").duplicate() as StyleBoxFlat
+		shape.set_content_margin(SIDE_TOP, 3)
+		shape.set_content_margin(SIDE_BOTTOM, 3)
+		_theme.set_stylebox(state, &"JourneyGearSlot", shape)
+	_theme.set_font_size(&"font_size", &"JourneyGearSlot", 15)
+	_theme.set_type_variation(&"JourneySection", &"JourneyTab")
+	_theme.set_stylebox(&"normal", &"JourneySection", surface(Color("fff3db45"), Color("ad86535e"), 10, 6))
+	_theme.set_stylebox(&"hover", &"JourneySection", surface(Color("fff8e9"), Color("a78252"), 10, 6))
+	var selected := surface(Color("dbe9df"), Color("537c7b"), 10, 6, 2)
+	_theme.set_stylebox(&"pressed", &"JourneySection", selected)
+	_theme.set_stylebox(&"hover_pressed", &"JourneySection", selected)
+	_theme.set_stylebox(&"panel", &"JourneySurface", surface(Color("fff5dccc"), Color("ad865380"), 10, 10))
+	_theme.set_type_variation(&"JourneySurface", &"PanelContainer")
 	_theme.set_type_variation(&"ExplorationCommand", &"Button")
 	for key in [&"font_color", &"font_hover_color", &"font_pressed_color"]:
 		_theme.set_color(key, &"ExplorationCommand", Color("fff3db"))
@@ -268,8 +412,6 @@ static func _add_journey_theme() -> void:
 	_theme.set_stylebox(&"hover", &"ExplorationCommand", surface(Color("504153f2"), Color("e6c690"), 14, 5))
 	_theme.set_stylebox(&"pressed", &"ExplorationCommand", surface(Color("416876f5"), Color("a6e2eb"), 14, 5))
 	_theme.set_stylebox(&"disabled", &"ExplorationCommand", surface(Color("3a303ede"), Color("977c61"), 14, 5))
-	_theme.set_stylebox(&"panel", &"JourneySurface", surface(Color("fff3d990"), Color("ae7d464f"), 12, 12))
-	_theme.set_type_variation(&"JourneySurface", &"PanelContainer")
 	_theme.set_type_variation(&"JourneyGrid", &"ItemList")
 	_theme.set_stylebox(&"panel", &"JourneyGrid", surface(Color("fff2d982"), Color("ab80534d"), 8, 8))
 	_theme.set_font_size(&"font_size", &"JourneyGrid", 15)

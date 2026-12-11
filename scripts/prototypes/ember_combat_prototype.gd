@@ -34,7 +34,7 @@ const ZONES := [
 	},
 	{
 		"id": "wet_lowland", "name": "Мокрая низина",
-		"subtitle": "Wet проводит молнию", "tags": ["wet"],
+		"subtitle": "Вода проводит молнию", "tags": ["wet"],
 		"color": Color("245b73"),
 	},
 	{
@@ -64,7 +64,7 @@ static func initial_state(rng_seed: int = 1, roster_ids: PackedStringArray = Pac
 		"itemDefinitions": _carried_item_definitions(units),
 		"holds": {},
 		"zones": ZONES.duplicate(true),
-		"log": ["E1 · Мокрый проводник: подготовьте Wet и используйте реакцию."],
+		"log": ["E1 · Мокрый проводник: намочите цель и используйте реакцию."],
 	}
 
 
@@ -1592,7 +1592,7 @@ static func _contact_application(
 			_remove_status(result, target_id, "frozen")
 			_set_push(state, result, actor, target, int(action.get("force", 0)))
 			if target.has("cell") and EffectRules.thaw_surface(state, result, target.cell):
-				(result["notes"] as Array).append("Пар возвращает связанным панелям Wet.")
+				(result["notes"] as Array).append("Пар возвращает воду на связанные панели.")
 		"lift_throw":
 			var target_origin: Vector2i = target.get("cell", INVALID_CELL)
 			if lift_choice == "lower":
@@ -1792,14 +1792,18 @@ static func _turn_ending(actor: Dictionary, on_burning_surface: bool, retained: 
 	return ending
 
 
-static func _turn_end_copy(actor: Dictionary, ending: Dictionary) -> String:
+static func turn_end_description(actor: Dictionary, ending: Dictionary) -> String:
 	if ending.is_empty() or int(ending.get("beforeHp", 0)) <= 0: return ""
 	var parts := PackedStringArray()
 	if not ending.healingNames.is_empty(): parts.append("%s: +%d HP" % [", ".join(ending.healingNames), ending.healing])
 	if not ending.damageNames.is_empty(): parts.append("%s: −%d HP" % [", ".join(ending.damageNames), ending.damage])
 	if ending.has("surfaceDamage"):
 		parts.append("Горящая поверхность: −%d HP" % ending.surfaceDamage)
-	return "Конец хода · %s · %s · HP %d → %d → %d (лечение, затем урон)." % [actor.get("name", "?"), "; ".join(parts), ending.beforeHp, ending.healedHp, ending.hp] if not parts.is_empty() else ""
+	if parts.is_empty():
+		return ""
+	var result := "Конец хода · %s · %s · HP %d → %d" % [
+		actor.get("name", "?"), " · ".join(parts), ending.beforeHp, ending.hp]
+	return result + " · без сознания" if int(ending.hp) == 0 else result
 
 
 static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
@@ -1910,6 +1914,7 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		else:
 			result["inventory"] = inventory
 	var ending_copy := ""
+	result.erase("lastTurnKnockout")
 	var source_actor := unit_definition(state, actor_id)
 	var timing := TimeRules.action(condition_action, _self_recovery_actor(source_actor, resolved), unit_definition(state, partner_id))
 	if units.has(actor_id):
@@ -1940,7 +1945,9 @@ static func commit(state: Dictionary, resolved: Dictionary) -> Dictionary:
 		if not releases_area and not blocked_release:
 			var ending := _turn_ending(actor, _on_burning_surface(result, actor.get("cell", INVALID_CELL)),
 				StatusRules.fresh_control_statuses(resolved, actor_id))
-			ending_copy = _turn_end_copy(actor, ending)
+			ending_copy = turn_end_description(actor, ending)
+			if actor.get("team") == "hero" and int(ending.beforeHp) > 0 and int(ending.hp) == 0:
+				result["lastTurnKnockout"] = ending_copy
 			actor["hp"] = ending.hp
 			actor["statuses"] = ending.statuses
 			if actor.has("reactionState"):
@@ -2085,7 +2092,7 @@ static func enemy_command(
 			charge["aiDecision"] = {"reason": "charge", "summary": charge.summary}
 			if charge.has("passageChoice"):
 				charge.aiDecision.summary += "
-Подход героев: %+.2f MOVE. Выигрыш союзников: %+.2f MOVE." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
+Подход героев: %+d MOVE. Выигрыш союзников: %+d MOVE." % [charge.passageChoice.heroDelay, charge.passageChoice.allyGain]
 		return charge
 	var low_hp_command := (
 		{}
@@ -2127,7 +2134,7 @@ static func enemy_command(
 			if not _can_chain_spark(positioned_state, primary, positioned_actor, str(primary.id).is_empty()):
 				blocks_ally_chain = false
 				break
-		var position_cost := movement_cost * 10 + int(option.get("fallDamage", 0)) * 1000
+		var position_cost := movement_cost * (10.0 / StatusRules.MOVE_POINTS_PER_STEP) + int(option.get("fallDamage", 0)) * 1000
 		var screen_score := _ai_guard_score(destination, screen)
 		# Keep an open chain when choosing between otherwise comparable attacks.
 		if blocks_ally_chain:
@@ -3629,9 +3636,9 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 		if "activated" in tags:
 			changes.append("узел активирован")
 		elif "frozen" in tags:
-			changes.append("Frozen")
+			changes.append("Лёд")
 		elif "wet" in tags:
-			changes.append("Wet")
+			changes.append("Вода")
 		if patch.has("elevation"):
 			changes.append("высота h%d" % int(patch.get("elevation", 0)))
 		if patch.has("blocked"):
@@ -3643,7 +3650,7 @@ static func describe_preview(state: Dictionary, resolved: Dictionary) -> String:
 		parts.append("Поле: %s" % "; ".join(changed_cells))
 	for note in resolved.get("notes", []):
 		parts.append(str(note))
-	var ending_copy := "" if resolved.get("releaseAuthored", false) else _turn_end_copy(actor, turn_end_preview(state, resolved))
+	var ending_copy := "" if resolved.get("releaseAuthored", false) else turn_end_description(actor, turn_end_preview(state, resolved))
 	if not ending_copy.is_empty(): parts.append(ending_copy)
 	return "\n".join(parts)
 

@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://content/tree_artwork/cosmo/ember_cosmo_leaves_flat.gdshader" id="1_leaf"]
+[ext_resource type="Texture2D" path="res://content/tree_artwork/cosmo/oak_leaf_atlas.res" id="2_art"]
+
+[resource]
+shader = ExtResource("1_leaf")
+shader_parameter/ember_leaf_atlas = true
+shader_parameter/albedo_texture = ExtResource("2_art")
+shader_parameter/albedo = Color(0.44705883, 0.6392157, 0.28235295, 1)
+shader_parameter/leaf_deep_color = Color(0.25482354, 0.36435294, 0.16094118, 1)
+shader_parameter/leaf_base_tone = Color(0.446, 0.598, 0.238, 1)
+shader_parameter/leaf_direct_shadow_strength = 0.23
+shader_parameter/backlight = Color(0.34, 0.37, 0.21, 1)
+shader_parameter/alpha_scissor_threshold = 0.63
+shader_parameter/wind_strength = 0.076

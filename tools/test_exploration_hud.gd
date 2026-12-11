@@ -89,7 +89,7 @@ func _check_exploration() -> void:
 	chest.region_id = "exploration_hud_fixture_chest"
 	chest.map_id = EmberMapTransition.DEFAULT_MAP_ID
 	chest.kind = "chest"
-	chest.loot_ids = ["field_dressing"]
+	chest.loot_ids = ["field_dressing", "herb"]
 	current_scene.add_child(chest)
 	chest.global_position = player.global_position + player.interaction_forward() * (player.tile_size * 0.45)
 	await _settle(12)
@@ -101,12 +101,14 @@ func _check_exploration() -> void:
 	for i in 12:
 		await physics_frame
 	_check(int(_state.inventory.get("field_dressing", 0)) == 1, "mouse prompt uses the original chest transaction")
-	_check(_hud._toast.text.contains("Получено") or _hud._notices.any(func(value: String): return value.contains("Получено")),
+	_check(_hud._toast.text == "Получено" or _hud._queued_loot.has("field_dressing"),
 		"real chest reward enters reusable notices")
 	for step in 6:
 		if _hud._toast_panel.visible and _hud._toast.text.contains("Получено"):
 			break
 		await _hold(0.7)
+	_check(_hud._loot_rows.get_child_count() == 2 and _hud._loot_rows.get_child(0).get_child_count() == 3,
+		"chest shows two separate rows with icon, label and count")
 	await _capture("04-loot")
 	chest.queue_free()
 	await process_frame
@@ -137,7 +139,7 @@ func _check_exploration() -> void:
 	_check(int(_state.inventory.get("apple", 0)) == before + 1, "pickup transfers the item using the world-item owner")
 	var coins := int(_state.inventory.get("coin", 0))
 	if _check(_state.exchange_items({"apple": 1}, {"coin": 3}, false).ok, "native exchange commits"):
-		_check(int(_state.inventory.get("coin", 0)) == coins + 3 and _hud._notices.any(func(value: String): return value.contains("Монета")),
+		_check(int(_state.inventory.get("coin", 0)) == coins + 3 and _hud._queued_loot.has("coin"),
 			"currency receipt comes from the actual transaction")
 
 

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EmberItemIconResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_icon_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+icon_id = "fishing_red_mullet"
+definition = {
+"id": "fishing_red_mullet",
+"nameRu": "Красная барабулька",
+"size": 16,
+"palette": {".": "", "F": "#e88a6b", "H": "#ffb894", "L": "#8e5842", "E": "#392d40"},
+"rows": ["................","................","................","................","................",".LL....HHHH.....",".LLLLFFFFFFFF...",".LLLFFFFFFFFEF..",".LLFFFFFFFFFFFF.",".LLLFFFFFFFFFF..",".LLLLLLLLLLLL...",".LL....LLLL.....","................","................","................","................"]
+}

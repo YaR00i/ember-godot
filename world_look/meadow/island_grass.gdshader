@@ -2,6 +2,11 @@ shader_type spatial;
 render_mode cull_disabled, specular_disabled;
 
 #include "res://world_look/plant_motion.gdshaderinc"
+#include "res://world_look/ember_nature_wind.gdshaderinc"
+
+#ifdef EMBER_GRASS_CARD_COMPARISON
+uniform sampler2D ember_grass_card : filter_linear_mipmap, repeat_disable;
+#endif
 
 uniform vec4 grass_tint : source_color = vec4(0.3898, 0.5515, 0.251, 1.0);
 uniform float tuft_width : hint_range(0.25, 2.0, 0.01) = 1.0;
@@ -74,7 +79,18 @@ void vertex() {
 		blade_normal.y -= dot(blade_normal.xz, local_wind) * (2.0 * bend * tip / tuft_height);
 		sheen_normal_view = MODELVIEW_NORMAL_MATRIX * blade_normal;
 	}
-	VERTEX.xz += local_wind * bend * tip * tip;
+	if (!ember_nature_preview) VERTEX.xz += local_wind * bend * tip * tip;
+	if (ember_nature_preview) {
+		float time = ember_nature_phase(TIME);
+		vec2 breeze = ember_nature_breeze(root, time);
+		vec2 local_breeze = vec2(dot(normalize(MODEL_MATRIX[0].xyz).xz, breeze),
+			dot(normalize(MODEL_MATRIX[2].xyz).xz, breeze));
+		float seed = fract(sin(dot(root, vec2(12.137, 21.319))) * 43758.55);
+		float flutter = sin(time * 4.1 + seed * TAU + tip * 1.4) * 0.012;
+		VERTEX.xz += (local_breeze * (0.10 + 0.045 * seed) + vec2(-local_breeze.y, local_breeze.x) * flutter) * tip * tip;
+		VERTEX.y *= mix(0.92, 1.08, seed);
+		wind_sweep = mix(0.99, 1.03, ember_nature_gust(root, time));
+	}
 	VERTEX = ember_plant_bend(VERTEX, MODEL_MATRIX, tip);
 	// Both mesh LODs sample shadows at canopy height instead of inside the ground.
 	float canopy_height = tuft_height * length(MODEL_MATRIX[1].xyz) * 0.65;
@@ -83,12 +99,19 @@ void vertex() {
 }
 
 void fragment() {
+	#ifdef EMBER_GRASS_CARD_COMPARISON
+	ALPHA = texture(ember_grass_card, vec2(UV.x, 1.0 - UV.y)).r;
+	ALPHA_SCISSOR_THRESHOLD = 0.47;
+	#endif
 	vec3 pigment = root_tint;
 	NORMAL = mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	if (grass_style == 1) {
 		pigment = vec3(0.92);
 	} else if (grass_style == 2) {
 		NORMAL = normalize(mix(NORMAL, tuft_normal_view, 0.55));
+	}
+	if (ember_nature_preview) {
+		NORMAL = normalize(mix(mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0), NORMAL, 0.56));
 	}
 	float lift = smoothstep(0.08, 0.92, blade_height);
 	vec3 depth = mix(vec3(0.82, 0.87, 0.85), vec3(1.06, 1.08, 1.025), lift);

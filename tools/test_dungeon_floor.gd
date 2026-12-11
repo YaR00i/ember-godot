@@ -6,6 +6,7 @@ const Floor := preload("res://scenes/ember_dungeon/dungeon_floor.gd")
 const Layout := preload("res://scenes/ember_dungeon/dungeon_layout.gd")
 const Placements := preload("res://scenes/ember_dungeon/dungeon_field_layout.gd")
 const ItemCatalog := preload("res://scripts/ember_item_catalog.gd")
+const Cartography := preload("res://scenes/ember_dungeon/dungeon_cartography.gd")
 
 var _failures: PackedStringArray = []
 
@@ -19,6 +20,9 @@ func _run() -> void:
 		_test_fallback()
 		return
 	var progress := root.get_node("EmberExploreProgress") as EmberExploreState
+	if "--cartography-only" in OS.get_cmdline_user_args():
+		_test_cartography(progress)
+		return
 	var items := ItemCatalog.definitions()
 	var units := EmberCombatUnitCatalog.definitions()
 	var floor_number := 1
@@ -97,6 +101,56 @@ func _test_fallback() -> void:
 		total += 1
 	print("FLOOR FALLBACK PASS ", total)
 	quit()
+
+
+func _test_cartography(progress: EmberExploreState) -> void:
+	var cases := 0
+	var secrets := 0
+	for seed in [4, 9, 10, 39, 81, 151]:
+		for floor_number in [0, 1, 2, 3]:
+			var dungeon := Scene.instantiate() as Dungeon
+			var reason := dungeon.prepare_dungeon(progress, seed, {}, floor_number > 0, maxi(1, floor_number))
+			if not reason.is_empty():
+				_failures.append(reason)
+				_reclaim(dungeon)
+				continue
+			var plan: Dictionary = dungeon.plan
+			var entry: Vector2i = plan.rooms[0].center
+			var atlas := Cartography.new()
+			var visited := {}
+			var opened := {}
+			atlas.bind_plan(plan, visited, opened, [])
+			atlas.observe(Vector2(entry) + Vector2(0.5, 0.5), Vector2.UP)
+			if visited.keys() != [0] or atlas.ink.size() >= plan.floor.size() or not atlas.ink.has(entry):
+				_failures.append("start reveals only nearby cells on seed %d / %d" % [seed, floor_number])
+			for passage: Dictionary in plan.get("passages", []):
+				var room: Dictionary = plan.rooms[passage.edge.y]
+				if room.role != "secret":
+					continue
+				secrets += 1
+				var threshold := Floor.secret_entry(plan, passage)
+				atlas.observe(Vector2(threshold - Vector2i(passage.axis)) + Vector2(0.5, 0.5), Vector2(passage.axis))
+				if atlas.ink.has(threshold) or atlas.ink.has(room.center) or Floor.secret_corridor(plan, passage).any(
+					func(cell: Vector2i) -> bool: return atlas.ink.has(cell)):
+					_failures.append("hidden coordinates leaked on seed %d / %d" % [seed, floor_number])
+				opened[room.id] = true
+				atlas.observe(Vector2(room.center) + Vector2(0.5, 0.5), Vector2.UP, true)
+				if not atlas.ink.has(room.center) or not visited.has(passage.edge.y):
+					_failures.append("open room was not charted")
+			var rows: Array = JSON.parse_string(JSON.stringify(atlas.records()))
+			var restored := Cartography.new()
+			restored.bind_plan(plan, visited.duplicate(), opened.duplicate(), rows)
+			if not Cartography.valid_records(rows, plan.floor) or restored.ink != atlas.ink:
+				_failures.append("survey failed JSON round trip")
+			if Cartography.valid_records(rows + [rows[0]], plan.floor) or Cartography.valid_records([[9999, 9999, 1]], plan.floor):
+				_failures.append("survey accepted invalid coordinates")
+			_reclaim(dungeon)
+			cases += 1
+	for failure in _failures:
+		printerr("CARTOGRAPHY FAIL ", failure)
+	if _failures.is_empty() and secrets > 0:
+		print("CARTOGRAPHY MODEL PASS cases=", cases, " secretConfigurations=", secrets)
+	quit(0 if _failures.is_empty() and secrets > 0 else 1)
 
 
 func _reclaim(dungeon: Dungeon) -> void:

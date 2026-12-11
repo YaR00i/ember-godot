@@ -256,7 +256,7 @@ static func build_faceted(model: Dictionary,prepared_smooth: ArrayMesh=null,prep
 	var offset:=Vector3(data.pivot.x,0,data.pivot.y)
 	var branches := Geometry.branches(data.structure)
 	var forked := int(data.settings.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM
-	var raw := Geometry.forked_oak_wood(branches, offset, 16.0) if forked else Geometry.wood_mesh(branches, offset, 16.0, 6)
+	var raw := Geometry.forked_oak_wood(branches, offset, 16.0, bool(data.settings.get("oak_root_collar", false))) if forked else Geometry.wood_mesh(branches, offset, 16.0, 6)
 	var faces:=raw.get_faces();var st:=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var a:=raw.surface_get_arrays(0)
 	for i in range(0,faces.size(),3):

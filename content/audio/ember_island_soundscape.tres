@@ -1,0 +1,88 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/ember_audio_soundscape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+placements = Array[Dictionary]([
+  {
+    "name": "Берег у маршрута",
+    "kind": "ambience",
+    "event": "water.shore",
+    "position": [
+      201.25,
+      0.25,
+      97.15
+    ],
+    "radius": 37
+  },
+  {
+    "name": "Берег вдоль склона",
+    "kind": "ambience",
+    "event": "water.shore",
+    "position": [
+      188,
+      0.24,
+      83
+    ],
+    "radius": 22,
+    "gain": -6
+  },
+  {
+    "name": "Кроны возле дома",
+    "kind": "ambience",
+    "event": "ambience.canopy",
+    "position": [
+      189.6,
+      4.45,
+      98.15
+    ],
+    "radius": 29
+  },
+  {
+    "name": "Верхнее озеро",
+    "kind": "ambience",
+    "event": "water.lake",
+    "position": [
+      91,
+      8.8,
+      73
+    ],
+    "radius": 24
+  },
+  {
+    "name": "Канал",
+    "kind": "ambience",
+    "event": "water.river",
+    "position": [
+      139,
+      2.7,
+      136.7
+    ],
+    "radius": 26
+  },
+  {
+    "name": "Куст у берега",
+    "kind": "plant",
+    "event": "plant.brush",
+    "position": [
+      193.95,
+      2.55,
+      97.92
+    ],
+    "radius": 1.25,
+    "density": 0.9
+  },
+  {
+    "name": "Куст со стороны моря",
+    "kind": "plant",
+    "event": "plant.brush",
+    "position": [
+      194.56,
+      2.34,
+      96.5
+    ],
+    "radius": 1.02,
+    "density": 0.74
+  }
+])

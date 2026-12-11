@@ -25,6 +25,8 @@ func _init(terrain: Terrain3D) -> void:
 	for node in props.get_children():
 		if node.has_meta(ROAD) or node.has_meta(SURFACE_ROAD): _add_surface(node)
 		if node.has_meta(LEVEL): _add_surface(node.get_node_or_null("Мощение"))
+		if node.get_meta(&"ember_native_floor_cover", false) == true:
+			_add_surface(node.get_node_or_null("Mesh"))
 		_add_surface(node.get_node_or_null("Подход/Дорожка"))
 		_add_surface(node.get_node_or_null("Берега/КаменнаяКладка/Променад"))
 		var apron := node.get_node_or_null("КаменнаяОтмостка")
@@ -144,6 +146,10 @@ func _matches_textures(at: Vector3, textures: Variant, required: Variant) -> boo
 	if not layers.is_finite(): return false
 	var dominant := int(layers.y if layers.z >= 0.5 else layers.x)
 	return (textures == null or textures.has(dominant)) and (required == null or required.has(dominant))
+
+
+func blocks_surface(at: Vector3) -> bool:
+	return _blocked(at, _surfaces)
 
 
 func _blocked(at: Vector3, targets: Array) -> bool:

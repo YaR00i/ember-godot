@@ -1,0 +1,28 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://b7lx53jc2ivxp"]
+
+[ext_resource type="Shader" uid="uid://iaddyi0g27h7" path="res://world_look/upstream/malido_grass/grass_shader.gdshader" id="1"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_4o0t6"]
+frequency = 0.0043
+fractal_octaves = 2
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_tc6wy"]
+width = 1024
+height = 1024
+noise = SubResource("FastNoiseLite_4o0t6")
+seamless = true
+
+[resource]
+render_priority = 0
+shader = ExtResource("1")
+shader_parameter/top_color = Color(0.627451, 0.803922, 0.282353, 1)
+shader_parameter/bottom_color = Color(0.415686, 0.615686, 0.223529, 1)
+shader_parameter/ambient_occlusion_factor = 0.3
+shader_parameter/specular_strength = 0.4
+shader_parameter/player_displacement_strength = 0.3
+shader_parameter/player_displacement_size = 0.94
+shader_parameter/wind_direction = Vector3(1, -0.7, -0.5)
+shader_parameter/wind_strength = 0.23
+shader_parameter/wind_noise = SubResource("NoiseTexture2D_tc6wy")
+shader_parameter/wind_noise_size = 0.03
+shader_parameter/wind_noise_speed = 0.13

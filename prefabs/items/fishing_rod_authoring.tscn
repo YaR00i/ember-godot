@@ -1,0 +1,40 @@
+[gd_scene load_steps=5 format=3]
+
+[sub_resource type="StandardMaterial3D" id="RodMaterial"]
+albedo_color = Color(0.43, 0.29, 0.17, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="GripMaterial"]
+albedo_color = Color(0.31, 0.25, 0.23, 1)
+roughness = 0.92
+
+[sub_resource type="CylinderMesh" id="Shaft"]
+material = SubResource("RodMaterial")
+top_radius = 0.004
+bottom_radius = 0.022
+height = 1.84
+radial_segments = 8
+
+[sub_resource type="CylinderMesh" id="Handle"]
+material = SubResource("GripMaterial")
+top_radius = 0.027
+bottom_radius = 0.030
+height = 0.35
+radial_segments = 8
+
+[node name="FishingRod" type="Node3D"]
+
+[node name="Shaft" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, -0.92)
+rotation = Vector3(-1.5707963, 0, 0)
+mesh = SubResource("Shaft")
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, -0.005)
+rotation = Vector3(-1.5707963, 0, 0)
+mesh = SubResource("Handle")
+
+[node name="Grip.Primary" type="Marker3D" parent="."]
+
+[node name="Tip" type="Marker3D" parent="."]
+position = Vector3(0, 0, -1.84)

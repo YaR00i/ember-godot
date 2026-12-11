@@ -4,23 +4,33 @@ extends Control
 
 const Art := preload("res://scripts/ember_storybook_ui.gd")
 const Actions := preload("res://scripts/prototypes/ember_combat_action_catalog.gd")
+const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
+const Timing := preload("res://scripts/prototypes/ember_combat_time.gd")
 const AbilityMenu := preload("res://scripts/ember_ability_menu.gd")
 const AbilityIcon := preload("res://assets/ui/compass/command_icons/skills.svg")
 const HudTrial := preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
-const TABS := [&"party", &"hero", &"bag", &"equipment", &"abilities"]
 const TITLES := {
 	&"party": "Отряд", &"hero": "Персонаж", &"bag": "Сумка", &"equipment": "Экипировка",
 	&"abilities": "Техники",
 	&"system": "Пауза", &"save": "Сохранить игру", &"load": "Загрузить игру",
 	&"settings": "Настройки", &"controls": "Управление", &"help": "Справка",
 	&"tools": "Карты и инструменты проверки", &"journal": "Журнал заданий",
+	&"floor_map": "Карта этажа",
 }
-const FILTERS := ["Все", "Еда", "Расходники", "Оружие", "Броня", "Аксессуары", "Материалы", "Важное"]
+const FILTERS := ["Все", "Расходники", "Обучение", "Оружие", "Броня", "Обувь", "Аксессуары", "Материалы", "Ключевые"]
 const RESOURCE_COLORS := [Color("40795a"), Color("3b809d"), Color("a47541")]
+const GEAR_STAT_GROUPS := [
+	["level", "hp", "mp", "str", "mag", "atk", "def", "res"],
+	["speed", "moveRange", "jumpHeight", "luck", "acc", "eva", "crit", "pushResistance"],
+]
+const GEAR_STAT_NAMES := {"level": "Уровень", "hp": "HP", "mp": "MP", "str": "STR · Сила",
+	"mag": "MAG · Магия", "atk": "Сила снаряжения", "def": "DEF · Защита", "res": "RES · Маг. защита",
+	"speed": "SPD · Инициатива", "moveRange": "MOV", "jumpHeight": "Прыжок", "luck": "LUCK · Удача",
+	"acc": "ACC · Точность", "eva": "EVA · Уклонение", "crit": "CRIT · Крит", "pushResistance": "Стойкость"}
 const STAT_LABELS := {
 	"str": "Сила", "mag": "Магия", "def": "Защита", "res": "Сопротивление", "speed": "Скорость",
 	"acc": "Точность", "eva": "Уклонение", "crit": "Критический удар",
-	"moveRange": "MOVE", "jumpHeight": "Прыжок", "pushResistance": "Устойчивость к толчку",
+	"moveRange": "MOV", "jumpHeight": "Прыжок", "pushResistance": "Устойчивость к толчку",
 	"maxHp": "Максимум HP", "maxMp": "Максимум MP", "atk": "Сила оружия",
 }
 const ELEMENTS := {"water": "Вода", "fire": "Огонь", "cold": "Холод", "air": "Воздух", "earth": "Земля", "lightning": "Разряд"}
@@ -31,10 +41,13 @@ var journal: EmberQuestJournalUi
 var can_open: Callable
 var drop_item: Callable
 var run_options: Callable
+var build_floor_map: Callable
+var skip_receipt_with_map_stick: Callable
 signal script_requested(id: String)
 signal input_device_changed(device: String)
 
 var current_page: StringName
+var _navigation: Array[StringName] = []
 var hero_id := ""
 var item_id := ""
 var slot_id := "weapon"
@@ -55,7 +68,11 @@ var _shell: VBoxContainer
 var _tab_row: HBoxContainer
 var _title: Label
 var _location: Label
-var _hero_picker: OptionButton
+var _hero_picker: HBoxContainer
+var _hero_picker_name: Label
+var _hero_picker_portrait: TextureRect
+var _hero_picker_arrows: Array[Button] = []
+var _navigation_band: PanelContainer
 var _body: Control
 var _legend: HBoxContainer
 var _back_button: Button
@@ -73,9 +90,13 @@ var _hero_stats: Array[Label] = []
 var _hero_notes: Label
 var _ability_page: AbilityMenu
 
-var _category: OptionButton
+var _category := 0
+var _category_tabs: Array[Button] = []
+var _bag_items: Dictionary[String, Dictionary] = {}
 var _sort: OptionButton
-var _bag_list: ItemList
+var _bag_scroll: ScrollContainer
+var _bag_rows: VBoxContainer
+var _bag_buttons: Dictionary[String, Button] = {}
 var _bag_signature: Array = []
 var _bag_title: Label
 var _bag_icon: TextureRect
@@ -86,8 +107,18 @@ var _recipient: PopupMenu
 
 var _equipment_art: TextureRect
 var _slots: Dictionary[String, Button] = {}
-var _compatible: OptionButton
+var _compatible: VBoxContainer
+var _equipment_list: VBoxContainer
+var _equipment_slot_hint: Label
+var _equipment_stats: Dictionary[String, Array] = {}
+var _equipment_protection: Label
+var _equipment_stat_caption: Label
+var _equipment_options: Dictionary[String, Dictionary] = {}
+var _candidate_key := ""
+var _gear_owners: Dictionary = {}
+var _compatible_buttons: Dictionary[String, Button] = {}
 var _compatible_ids: Array[String] = []
+var _equipment_list_open := false
 var _worn_art: TextureRect
 var _candidate_art: TextureRect
 var _worn_name: Label
@@ -99,6 +130,9 @@ var _save_rows: Dictionary[StringName, VBoxContainer] = {}
 var _save_signature: Dictionary = {}
 var _quit: Button
 var _hud_preference_picker: OptionButton
+var _floor_map_canvas: Control
+var _scenery: TextureRect
+var _suspended_world_viewport: Viewport
 
 
 func _ready() -> void:
@@ -128,13 +162,19 @@ func open_page(page: StringName = &"party") -> bool:
 		_build()
 	if _catalog.is_empty():
 		_catalog = progress.menu_item_catalog()
-	hero_id = progress.exploration_leader_id
+	if hero_id not in progress.active_hero_ids:
+		hero_id = progress.exploration_leader_id
 	_history.clear()
 	_toast.hide()
 	_vested_pause = true
 	get_tree().paused = true
 	_bindings = Art.bind_modal_pad()
 	show()
+	# The full-viewport RGB scenery is opaque, including during shell transitions.
+	var viewport := get_viewport()
+	if _scenery.texture != null and not viewport.disable_3d:
+		_suspended_world_viewport = viewport
+		viewport.disable_3d = true
 	_show_page(page, false)
 	_shell.modulate.a = 0.6
 	create_tween().tween_property(_shell, "modulate:a", 1.0, 0.13)
@@ -145,6 +185,7 @@ func close() -> void:
 	if not _vested_pause:
 		return
 	_vested_pause = false
+	_equipment_list_open = false
 	if is_instance_valid(_recipient):
 		_recipient.hide()
 	if is_instance_valid(_dialog):
@@ -154,6 +195,9 @@ func close() -> void:
 	_pending_confirm = Callable()
 	Art.release_modal_pad(_bindings)
 	hide()
+	if is_instance_valid(_suspended_world_viewport):
+		_suspended_world_viewport.disable_3d = false
+	_suspended_world_viewport = null
 	if get_tree() != null:
 		get_tree().paused = false
 
@@ -163,6 +207,13 @@ func _exit_tree() -> void:
 
 
 func back() -> void:
+	if current_page == &"equipment" and _equipment_list_open:
+		_equipment_list_open = false
+		candidate_id = ""
+		_candidate_key = ""
+		_refresh_equipment(_hero())
+		_slots[slot_id].grab_focus.call_deferred()
+		return
 	if _history.is_empty():
 		close()
 		return
@@ -171,9 +222,11 @@ func back() -> void:
 	item_id = view.item
 	slot_id = view.slot
 	candidate_id = view.candidate
+	_candidate_key = view.candidateKey
+	_equipment_list_open = view.equipmentList
 	_show_page(view.page, false, false)
 	if current_page == &"bag":
-		_bag_list.get_v_scroll_bar().set_deferred("value", view.scroll)
+		_bag_scroll.get_v_scroll_bar().set_deferred("value", view.scroll)
 	var focus := get_node_or_null(view.focus) as Control
 	if is_instance_valid(focus) and focus.is_visible_in_tree() and not (focus is BaseButton and focus.disabled):
 		focus.grab_focus.call_deferred()
@@ -185,9 +238,51 @@ func _available() -> bool:
 	return is_instance_valid(progress) and not progress.combat_party_locked
 
 
+const FishingControls := preload("res://scripts/ember_fishing_input.gd")
+var fishing_controls_enabled := false
+var keep_fishing_input: Callable
+var _rebinding_fishing := &""
+var _fishing_key_rows := {}
+var _fishing_bind_note: Label
+
+
 func _input(event: InputEvent) -> void:
+	if keep_fishing_input.is_valid() and keep_fishing_input.call(event): return
+	if _capture_fishing_key(event): return
 	if not _available():
 		return
+	if event is InputEventKey and event.pressed and not event.echo and OS.is_debug_build():
+		if pause_owner.world_look_open() and event.keycode in [KEY_ESCAPE, KEY_F9]:
+			pause_owner.close_world_look()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_F9 and _active_popup() == null and (is_open() or (can_open.is_valid() and can_open.call())):
+			_open_world_look()
+			get_viewport().set_input_as_handled()
+			return
+	if pause_owner.world_look_open():
+		return
+	if build_floor_map.is_valid() and event.is_action_pressed(&"dungeon_map_toggle") and not event.is_echo():
+		if _active_popup() != null or (is_open() and get_viewport().gui_get_focus_owner() is LineEdit):
+			return
+		if event is InputEventJoypadButton and not is_open() and skip_receipt_with_map_stick.is_valid():
+			if skip_receipt_with_map_stick.call():
+				get_viewport().set_input_as_handled()
+				return
+		if is_open() and current_page == &"floor_map":
+			close()
+			get_viewport().set_input_as_handled()
+		else:
+			_handle_open_input(&"floor_map")
+		return
+	if is_open() and current_page == &"floor_map" and is_instance_valid(_floor_map_canvas):
+		if bool(_floor_map_canvas.call("handle_navigation", event)):
+			if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+				_set_device("pad")
+			elif event is InputEventKey:
+				_set_device("keyboard")
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventJoypadButton and event.pressed:
 		_set_device("pad")
 		if _handle_popup(event.button_index in [JOY_BUTTON_START, JOY_BUTTON_BACK, JOY_BUTTON_B]):
@@ -206,10 +301,10 @@ func _input(event: InputEvent) -> void:
 					back()
 					get_viewport().set_input_as_handled()
 			JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER:
-				if is_open() and current_page in TABS:
-					var direction := 1 if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -1
-					_show_page(TABS[posmod(TABS.find(current_page) + direction, TABS.size())])
-					get_viewport().set_input_as_handled()
+				_step_menu_context(1 if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -1)
+			JOY_BUTTON_LEFT_STICK:
+				if is_open() and _tab_row.visible:
+					_focus_section()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_set_device("keyboard")
 		if _handle_popup(event.physical_keycode == KEY_ESCAPE):
@@ -217,12 +312,18 @@ func _input(event: InputEvent) -> void:
 		if is_open() and get_viewport().gui_get_focus_owner() is LineEdit and event.physical_keycode != KEY_ESCAPE:
 			return
 		match event.physical_keycode:
+			KEY_A, KEY_D:
+				if is_open() and (_personal_page() or current_page == &"bag"):
+					_step_menu_context(1 if event.physical_keycode == KEY_D else -1)
+			KEY_PAGEUP, KEY_PAGEDOWN:
+				if is_open() and _tab_row.visible:
+					_step_section(1 if event.physical_keycode == KEY_PAGEDOWN else -1)
 			KEY_ESCAPE:
 				_toggle_system()
 			KEY_U:
 				_toggle_adventure()
 			KEY_BACKSPACE:
-				if is_open() and not _history.is_empty():
+				if is_open() and (not _history.is_empty() or (current_page == &"equipment" and _equipment_list_open)):
 					back()
 					get_viewport().set_input_as_handled()
 			KEY_I:
@@ -249,7 +350,7 @@ func _toggle_system() -> void:
 
 
 func _toggle_adventure() -> void:
-	if is_open() and (current_page in TABS or current_page == &"journal"):
+	if is_open() and (current_page in _navigation or current_page == &"hero") and current_page != &"system":
 		close()
 		get_viewport().set_input_as_handled()
 	else:
@@ -285,7 +386,7 @@ func _show_page(page: StringName, push := true, focus := true) -> void:
 		var current_focus := get_viewport().gui_get_focus_owner()
 		_history.append({
 			"page": current_page, "hero": hero_id, "item": item_id, "slot": slot_id, "candidate": candidate_id,
-			"scroll": _bag_list.get_v_scroll_bar().value,
+			"scroll": _bag_scroll.get_v_scroll_bar().value, "equipmentList": _equipment_list_open, "candidateKey": _candidate_key,
 			"focus": get_path_to(current_focus) if is_instance_valid(current_focus) and is_ancestor_of(current_focus) else NodePath(),
 		})
 		if _history.size() > 20:
@@ -297,14 +398,15 @@ func _show_page(page: StringName, push := true, focus := true) -> void:
 	current_page = page
 	for id in _pages:
 		_pages[id].visible = id == page
-	_tab_row.visible = page in TABS or page == &"journal"
 	for id in _tabs:
-		_tabs[id].set_pressed_no_signal(id == page)
-	_hero_picker.visible = page in [&"hero", &"equipment", &"abilities"]
+		_tabs[id].set_pressed_no_signal(id == _section_id())
+	_hero_picker.visible = _personal_page()
 	if page == &"tools":
 		pause_owner.refresh_journey_tools()
 	if page == &"journal":
 		journal.open()
+	if page == &"floor_map":
+		_floor_map_canvas.call_deferred("center_on_party", true)
 	_refresh_page()
 	_rebuild_legend()
 	_pages[page].modulate.a = 0.65
@@ -343,6 +445,7 @@ func _refresh_page() -> void:
 	if hero_id not in progress.active_hero_ids:
 		hero_id = progress.active_hero_ids[0]
 	_rows = EmberEquipment.inventory_views(progress.inventory, _catalog)
+	_gear_owners = _equipped_owners()
 	var member := _hero()
 	_title.text = str(member.nameRu) if current_page == &"hero" else str(TITLES[current_page])
 	if _hero_picker.visible:
@@ -377,6 +480,10 @@ func _select_hero(id: String) -> void:
 	if id not in progress.active_hero_ids or hero_id == id:
 		return
 	hero_id = id
+	if current_page == &"equipment":
+		_candidate_key = ""
+		if not EmberPartyState.equipment_allowed(_catalog.get(candidate_id, {}), hero_id):
+			candidate_id = ""
 	_refresh_page()
 	match current_page:
 		&"hero": _appear(_hero_art)
@@ -384,15 +491,65 @@ func _select_hero(id: String) -> void:
 
 
 func _refresh_hero_picker() -> void:
-	var ids: Array[String] = []
-	for index in _hero_picker.item_count:
-		ids.append(str(_hero_picker.get_item_metadata(index)))
-	if ids != progress.active_hero_ids:
-		_hero_picker.clear()
-		for member in _party:
-			_hero_picker.add_item(str(member.nameRu))
-			_hero_picker.set_item_metadata(_hero_picker.item_count - 1, member.heroId)
-	_hero_picker.select(progress.active_hero_ids.find(hero_id))
+	var member := _hero()
+	_hero_picker_name.text = str(member.get("nameRu", ""))
+	_hero_picker_portrait.texture = Art.portrait(hero_id)
+	for arrow in _hero_picker_arrows:
+		arrow.disabled = _party.size() <= 1
+
+
+func _personal_page() -> bool:
+	return current_page in [&"hero", &"equipment", &"abilities"]
+
+
+func _step_hero(direction: int) -> void:
+	var ids := progress.active_hero_ids
+	if ids.size() > 1:
+		_select_hero(ids[posmod(ids.find(hero_id) + direction, ids.size())])
+
+
+func _step_menu_context(direction: int) -> void:
+	if not is_open() or not _tab_row.visible:
+		return
+	if _personal_page():
+		_step_hero(direction)
+	elif current_page == &"bag":
+		_step_category(direction)
+	else:
+		_step_section(direction)
+	get_viewport().set_input_as_handled()
+
+
+func _section_id() -> StringName:
+	if current_page == &"hero":
+		return &"party"
+	return current_page if current_page in _navigation else &"system"
+
+
+func _step_section(direction: int) -> void:
+	_open_section(_navigation[posmod(_navigation.find(_section_id()) + direction, _navigation.size())])
+	get_viewport().set_input_as_handled()
+
+
+func _open_section(page: StringName) -> void:
+	if page == current_page:
+		_tabs[page].set_pressed_no_signal(true)
+		return
+	_history.clear()
+	_equipment_list_open = false
+	candidate_id = ""
+	_candidate_key = ""
+	_show_page(page, false)
+
+
+func _focus_section() -> void:
+	if _tabs.has(_section_id()):
+		_tabs[_section_id()].grab_focus()
+		get_viewport().set_input_as_handled()
+
+
+func _step_category(direction: int) -> void:
+	_select_category(posmod(_category + direction, FILTERS.size()))
 
 
 func _set_device(device: String) -> void:
@@ -408,12 +565,24 @@ func _rebuild_legend() -> void:
 	_back_button.text = "←" if not _history.is_empty() else "×"
 	_back_button.tooltip_text = "Назад" if not _history.is_empty() else "Продолжить"
 	var confirm := "A" if _device == "pad" else ("ЛКМ" if _device == "mouse" else "Enter")
+	if current_page == &"floor_map":
+		_legend_key("Стик / крестовина" if _device == "pad" else "WASD / ЛКМ", "Панорама")
+		_legend_key("LB / RB" if _device == "pad" else "Колесо / − +", "Масштаб")
+		_legend_key("Y" if _device == "pad" else "Home", "К отряду")
+		_legend_key("L3 / B" if _device == "pad" else "M / Esc", "Закрыть")
+		return
 	_legend_key(confirm, "Открыть героя" if current_page == &"party" else "Выбрать")
 	_legend_key("Menu" if _device == "pad" else "Esc", "Продолжить")
 	if not _history.is_empty():
 		_legend_key("B" if _device == "pad" else "⌫", "Назад")
-	if _device == "pad" and current_page in TABS:
+	if _personal_page():
+		_legend_key("LB · RB" if _device == "pad" else ("‹ · ›" if _device == "mouse" else "A · D"), "Герои")
+	elif current_page == &"bag":
+		_legend_key("LB · RB" if _device == "pad" else "A · D", "Категории")
+	elif _device == "pad" and _tab_row.visible:
 		_legend_key("LB · RB", "Разделы")
+	if _personal_page() or current_page == &"bag":
+		_legend_key("L3" if _device == "pad" else "PgUp · PgDn", "Разделы")
 
 
 func _legend_key(key: String, description: String) -> void:
@@ -467,10 +636,10 @@ func _run_confirmation() -> void:
 
 func _build() -> void:
 	theme = Art.theme_resource()
-	var scenery := _texture(Art.journey_art("background"))
-	add_child(scenery)
-	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scenery.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_scenery = _texture(Art.journey_art("background"))
+	add_child(_scenery)
+	_scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scenery.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var margin := MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -496,21 +665,33 @@ func _build() -> void:
 	_toast.hide()
 	_location = _label(pause_owner.journey_location(), 15)
 	mast.add_child(_location)
+	_navigation_band = PanelContainer.new()
+	_navigation_band.add_theme_stylebox_override("panel", Art.journey_band())
+	_shell.add_child(_navigation_band)
 	_tab_row = HBoxContainer.new()
 	_tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_tab_row.add_theme_constant_override("separation", 13)
-	_shell.add_child(_tab_row)
-	for index in TABS.size():
-		var id: StringName = TABS[index]
-		var tab := _button(_tab_row, str(TITLES[id]), _show_page.bind(id), &"JourneyTab")
+	_tab_row.add_theme_constant_override("separation", 8)
+	_navigation_band.add_child(_tab_row)
+	var map_page := &"floor_map" if build_floor_map.is_valid() else &"tools"
+	_navigation.assign([map_page, &"party", &"equipment", &"abilities", &"bag", &"journal", &"system"])
+	var labels := ["Карта" if map_page == &"floor_map" else "Карты", "Отряд", "Экипировка", "Техники",
+		"Инвентарь", "Журнал", "Система"]
+	var icons: Array[Texture2D] = [preload("res://assets/ui/compass/rose-polished.png"), Art.journey_tab_icon(0),
+		Art.journey_tab_icon(3), AbilityIcon, Art.journey_tab_icon(2), Art.journey_glyph("journal"), Art.journey_glyph("system")]
+	for index in _navigation.size():
+		var id := _navigation[index]
+		var tab := _button(_tab_row, labels[index], _open_section.bind(id), &"JourneySection")
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.custom_minimum_size.y = 38
+		tab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tab.name = "JourneyTab_%s" % id
 		tab.toggle_mode = true
-		tab.icon = Art.journey_tab_icon(index) if id != &"abilities" else AbilityIcon
+		tab.icon = icons[index]
 		if id == &"abilities":
 			for state in ["normal", "pressed", "hover", "focus"]:
 				tab.add_theme_color_override("icon_%s_color" % state, Color("a88553"))
-		tab.add_theme_constant_override("icon_max_width", 45)
-		tab.add_theme_font_size_override("font_size", 21)
+		tab.add_theme_constant_override("icon_max_width", 27)
+		tab.add_theme_font_size_override("font_size", 17)
 		_tabs[id] = tab
 	var header := HBoxContainer.new()
 	_shell.add_child(header)
@@ -518,12 +699,22 @@ func _build() -> void:
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	Art.heading(_title, 34, Art.JOURNEY_INK)
 	header.add_child(_title)
-	_hero_picker = OptionButton.new()
+	var picker_plate := PanelContainer.new()
+	picker_plate.theme_type_variation = &"JourneySurface"
+	header.add_child(picker_plate)
+	_hero_picker = _row(picker_plate, 7)
 	_hero_picker.name = "JourneyHero"
-	_hero_picker.tooltip_text = "Герой для просмотра"
-	_hero_picker.custom_minimum_size.x = 130
-	_hero_picker.item_selected.connect(func(index: int): _select_hero(str(_hero_picker.get_item_metadata(index))))
-	header.add_child(_hero_picker)
+	_hero_picker_arrows.append(_button(_hero_picker, "‹", _step_hero.bind(-1)))
+	_hero_picker_portrait = _texture()
+	_hero_picker_portrait.custom_minimum_size = Vector2(30, 30)
+	_hero_picker.add_child(_hero_picker_portrait)
+	_hero_picker_name = _label("", 19)
+	_hero_picker_name.custom_minimum_size.x = 90
+	_hero_picker.add_child(_hero_picker_name)
+	_hero_picker_arrows.append(_button(_hero_picker, "›", _step_hero.bind(1)))
+	_hero_picker_arrows[0].tooltip_text = "Предыдущий герой"
+	_hero_picker_arrows[1].tooltip_text = "Следующий герой"
+	_hero_picker.visibility_changed.connect(func(): picker_plate.visible = _hero_picker.visible)
 	_body = Control.new()
 	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_shell.add_child(_body)
@@ -539,6 +730,11 @@ func _build() -> void:
 	_build_system()
 	_build_tools()
 	_build_journal()
+	if build_floor_map.is_valid():
+		var map: Dictionary = build_floor_map.call()
+		_floor_map_canvas = map.canvas
+		_register_page(&"floor_map", map.page)
+		_entry_focus[&"floor_map"] = map.focus
 	var lower := CenterContainer.new()
 	_shell.add_child(lower)
 	var footer := _row(lower, 10)
@@ -796,7 +992,8 @@ func _refresh_hero(member: Dictionary) -> void:
 			if member.has(stat):
 				var caption := str(STAT_LABELS.get(stat, "Удача"))
 				var unit := "%" if stat in ["acc", "eva", "crit"] else ""
-				parts.append("%s %d%s" % [caption, int(member[stat]), unit])
+				var value := int(member[stat])
+				parts.append("%s %d%s" % [caption, Status.movement_points(value) if stat == "moveRange" else value, unit])
 		_hero_stats[index].text = "   ·   ".join(parts)
 	var elements: Array[String] = []
 	for element in member.get("resistances", {}):
@@ -835,32 +1032,26 @@ func _item_name(id: String) -> String:
 
 
 func _build_bag() -> void:
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 20)
-	_register_page(&"bag", columns)
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 8)
+	_register_page(&"bag", page)
+	var categories := _row(page, 5)
+	for index in FILTERS.size():
+		var button := _button(categories, FILTERS[index], _select_category.bind(index), &"JourneySection")
+		button.name = "JourneyCategory_%d" % index
+		button.toggle_mode = true
+		_category_tabs.append(button)
+	var columns := _row(page, 20)
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left := _column(columns)
 	left.size_flags_stretch_ratio = 1.65
 	var toolbar := _row(left)
-	_category = _picker(toolbar, "JourneyCategory", FILTERS)
 	_sort = _picker(toolbar, "JourneySort", ["По названию", "По количеству", "По типу"])
-	_category.item_selected.connect(func(_value: int): _refresh_bag())
 	_sort.item_selected.connect(func(_value: int): _refresh_bag())
-	_bag_list = ItemList.new()
-	_bag_list.name = "JourneyItems"
-	_bag_list.theme_type_variation = &"JourneyGrid"
-	_bag_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_bag_list.fixed_icon_size = Vector2i(79, 79)
-	_bag_list.icon_mode = ItemList.ICON_MODE_TOP
-	_bag_list.fixed_column_width = 165
-	_bag_list.max_columns = 4
-	_bag_list.max_text_lines = 2
-	_bag_list.item_selected.connect(_select_bag_item)
-	_bag_list.item_activated.connect(func(index: int):
-		_select_bag_item(index)
-		if not _bag_action.disabled:
-			_activate_bag_item())
-	left.add_child(_bag_list)
-	_entry_focus[&"bag"] = _bag_list
+	_bag_scroll = _scroll(left)
+	_bag_scroll.name = "JourneyItems"
+	_bag_rows = _column(_bag_scroll, 5)
+	_entry_focus[&"bag"] = _category_tabs[_category]
 	var right := _column(columns)
 	var detail_scroll := _scroll(right)
 	var detail := _column(detail_scroll, 8)
@@ -892,65 +1083,110 @@ func _picker(parent: Node, id: String, choices: Array) -> OptionButton:
 	return picker
 
 
+func _select_category(category: int) -> void:
+	_category = category
+	_refresh_bag()
+
+
 func _category_of(row: Dictionary) -> int:
-	var detail: Dictionary = _catalog.get(row.itemId, {})
-	var tags: Array = detail.get("tags", [])
-	if "food" in tags or "fruit" in tags or str(row.itemId) == "nut_flatbread":
-		return 1
+	if not _catalog.get(row.itemId, {}).get("teachesAbility", {}).is_empty():
+		return 2
 	match str(row.kind):
-		"consumable": return 2
+		"consumable": return 1
 		"weapon_jrpg", "weapon_arena": return 3
-		"armor", "shoes": return 4
-		"accessory": return 5
-		"key", "quest": return 7
-	return 6
+		"armor": return 4
+		"shoes": return 5
+		"accessory": return 6
+		"key", "quest": return 8
+	return 7
+
+
+func _lesson_description(lesson: Dictionary) -> String:
+	var active: bool = lesson.kind == "active"
+	var definition := Actions.definition(str(lesson.id)) if active else AbilityMenu.Abilities.passive(str(lesson.id))
+	var lines := PackedStringArray(["%s · %s" % ["Техника" if active else "Мастерство", definition.get("name", "")]])
+	var effect := str(definition.get("hint", definition.get("description", "")))
+	if not effect.is_empty():
+		lines.append(effect)
+	var requirements := str(definition.get("requirements", ""))
+	if not requirements.is_empty():
+		lines.append(requirements)
+	for member: Dictionary in _party:
+		var reason := progress.ability_learning_reason(member.heroId, str(lesson.kind), str(lesson.id))
+		lines.append("%s · %s" % [member.nameRu, "может изучить" if reason.is_empty() else reason])
+	return "\n".join(lines)
 
 
 func _refresh_bag() -> void:
-	var filtered := _rows.filter(func(row: Dictionary) -> bool:
-		return _category.selected <= 0 or _category.selected == _category_of(row))
+	_bag_items.clear()
+	for row: Dictionary in _rows:
+		_bag_items[row.itemId] = row
+	for id: String in _gear_owners:
+		if not id in _bag_items:
+			var item: Dictionary = _catalog.get(id, {})
+			_bag_items[id] = {"itemId": id, "nameRu": _item_name(id), "kind": item.get("kind", "material"),
+				"count": 0, "canEquip": not EmberEquipment.slot_for_item(item).is_empty(), "canUse": false}
+	for index in _category_tabs.size():
+		_category_tabs[index].set_pressed_no_signal(index == _category)
+	var filtered := _bag_items.values().filter(func(row: Dictionary) -> bool:
+		return _category <= 0 or _category == _category_of(row))
 	match _sort.selected:
 		1: filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return a.count > b.count if a.count != b.count else a.nameRu.naturalnocasecmp_to(b.nameRu) < 0)
 		2: filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return _category_of(a) < _category_of(b) if _category_of(a) != _category_of(b) else a.nameRu.naturalnocasecmp_to(b.nameRu) < 0)
-	var signature := filtered.map(func(row: Dictionary): return [row.itemId, row.count])
+	if _sort.selected == 0:
+		filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.nameRu.naturalnocasecmp_to(b.nameRu) < 0)
+	var signature := filtered.map(func(row: Dictionary): return [row.itemId, row.count, _gear_owners.get(row.itemId, [])])
 	if signature != _bag_signature:
-		var scroll := _bag_list.get_v_scroll_bar().value
+		var scroll := _bag_scroll.get_v_scroll_bar().value
+		var focus := get_viewport().gui_get_focus_owner()
+		var restore_focus := is_instance_valid(focus) and _bag_rows.is_ancestor_of(focus)
 		_bag_signature = signature
-		_bag_list.clear()
-		for row in filtered:
-			var index := _bag_list.add_item("%s ×%d" % [row.nameRu, row.count], Art.journey_item_icon(row.itemId, row.kind))
-			_bag_list.set_item_metadata(index, row.itemId)
-			_bag_list.set_item_tooltip(index, "%s · %d" % [row.nameRu, row.count])
-		_bag_list.get_v_scroll_bar().set_deferred("value", scroll)
-	var selected := -1
-	for index in _bag_list.item_count:
-		if str(_bag_list.get_item_metadata(index)) == item_id:
-			selected = index
-			break
-	if selected < 0 and _bag_list.item_count > 0:
-		selected = 0
-	if selected >= 0:
-		_bag_list.select(selected)
-		item_id = str(_bag_list.get_item_metadata(selected))
-	else:
-		item_id = ""
-	_update_item_detail()
+		_clear(_bag_rows)
+		_bag_buttons.clear()
+		for row: Dictionary in filtered:
+			var id := str(row.itemId)
+			var button := _button(_bag_rows, "", _select_bag_item.bind(id))
+			button.name = "JourneyItem_" + id
+			button.toggle_mode = true
+			button.gui_input.connect(func(event: InputEvent) -> void:
+				if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index == MOUSE_BUTTON_LEFT:
+					_select_bag_item(id, false)
+					if not _bag_action.disabled:
+						_activate_bag_item())
+			var owners: Array = _gear_owners.get(id, [])
+			var first: Dictionary = {} if owners.is_empty() else owners.front()
+			var badge: String = "" if first.is_empty() else first.name + (" +%d" % (owners.size() - 1) if owners.size() > 1 else "")
+			var portrait := Art.portrait(first.hero) if not first.is_empty() else null
+			var amount := "×%d" % row.count
+			if not owners.is_empty():
+				amount += " · %d" % owners.size()
+			Art.fill_list_row(button, Art.journey_item_icon(id, row.kind), str(row.nameRu), badge, amount,
+				Art.JOURNEY_INK, Art.JOURNEY_WARM, 32, portrait)
+			_bag_buttons[id] = button
+		_bag_scroll.get_v_scroll_bar().set_deferred("value", scroll)
+		if restore_focus:
+			_focus_page.call_deferred()
+	if not _bag_buttons.has(item_id):
+		item_id = "" if _bag_buttons.is_empty() else str(_bag_buttons.keys().front())
+	_select_bag_item(item_id, false)
 
 
-func _select_bag_item(index: int) -> void:
-	item_id = str(_bag_list.get_item_metadata(index))
+func _select_bag_item(id: String, animate := true) -> void:
+	item_id = id
+	for key in _bag_buttons:
+		_bag_buttons[key].set_pressed_no_signal(key == item_id)
+	_entry_focus[&"bag"] = _bag_buttons.get(item_id, _category_tabs[_category])
 	_update_item_detail()
+	if not animate:
+		return
 	_appear(_bag_icon)
 	_appear(_bag_detail)
 
 
 func _selected_bag_row() -> Dictionary:
-	for row in _rows:
-		if row.itemId == item_id:
-			return row
-	return {}
+	return _bag_items.get(item_id, {})
 
 
 func _update_item_detail() -> void:
@@ -967,6 +1203,9 @@ func _update_item_detail() -> void:
 	_bag_title.text = str(row.nameRu)
 	_bag_icon.texture = Art.journey_item_icon(item_id, row.kind)
 	var lines: Array[String] = ["%s · В сумке %d" % [FILTERS[_category_of(row)], int(row.count)]]
+	for owner: Dictionary in _gear_owners.get(item_id, []):
+		lines.append("Экипировано · %s · %s" % [owner.name, EmberEquipment.SLOT_LABELS[owner.slot]])
+	var lesson: Dictionary = item.get("teachesAbility", {})
 	if not str(item.get("notesRu", "")).is_empty():
 		lines.append(str(item.notesRu))
 	for key in ["hpRestore", "mpRestore", "reviveHp"]:
@@ -975,12 +1214,15 @@ func _update_item_detail() -> void:
 			var label := "HP" if key == "hpRestore" else ("MP" if key == "mpRestore" else "HP при возрождении")
 			lines.append("+%d %s" % [amount, label])
 	var caption := "Нет действия"
-	if bool(row.canEquip):
-		caption = "Сравнить с надетым"
+	if not lesson.is_empty():
+		caption = "Изучить"
+		lines.append(_lesson_description(lesson))
+	elif bool(row.canEquip):
+		caption = "Сравнить с надетым" if row.count > 0 else "Посмотреть экипировку"
 		if not EmberPartyState.equipment_allowed(item, hero_id):
 			lines.append("Этому герою предмет не подходит. В сравнении можно сменить героя.")
 	elif bool(row.canUse):
-		caption = "Выбрать получателя"
+		caption = "Использовать"
 	elif not item.get("openContents", {}).is_empty():
 		caption = "Открыть"
 	elif not str(item.get("useScriptId", "")).is_empty():
@@ -991,7 +1233,7 @@ func _update_item_detail() -> void:
 		lines.append("У предмета нет прямого действия в исследовании.")
 	_bag_action.text = caption
 	_bag_action.disabled = caption == "Нет действия"
-	_bag_drop.visible = drop_item.is_valid() and not str(item.get("worldScene", "")).is_empty()
+	_bag_drop.visible = int(row.count) > 0 and drop_item.is_valid() and not str(item.get("worldScene", "")).is_empty()
 	_bag_detail.text = "\n\n".join(lines)
 
 
@@ -999,7 +1241,16 @@ func _activate_bag_item() -> void:
 	if not _available():
 		return
 	var row := _selected_bag_row()
-	if row.is_empty() or int(progress.inventory.get(item_id, 0)) <= 0:
+	if row.is_empty():
+		return
+	if int(progress.inventory.get(item_id, 0)) <= 0:
+		var owners: Array = _gear_owners.get(item_id, [])
+		for owner: Dictionary in owners:
+			if owner.hero in progress.active_hero_ids:
+				_show_page(&"equipment")
+				_select_hero(owner.hero)
+				_select_slot(owner.slot)
+				return
 		return
 	var item: Dictionary = _catalog.get(item_id, {})
 	if bool(row.canEquip):
@@ -1007,6 +1258,8 @@ func _activate_bag_item() -> void:
 		_show_page(&"equipment")
 		slot_id = slot
 		candidate_id = item_id
+		_candidate_key = item_id
+		_equipment_list_open = true
 		_refresh_equipment(_hero())
 	elif bool(row.canUse):
 		_open_recipients(item)
@@ -1036,16 +1289,18 @@ func _open_recipients(item: Dictionary) -> void:
 		var index := _recipient.item_count
 		if not lesson.is_empty():
 			var reason := progress.ability_learning_reason(member.heroId, str(lesson.kind), str(lesson.id))
-			caption = "%s · %s" % [member.nameRu, "Изучить технику" if reason.is_empty() else reason]
+			caption = "%s · %s" % [member.nameRu, "Изучить" if reason.is_empty() else reason]
 			if useful_target < 0 and reason.is_empty():
 				useful_target = index
-			_recipient.add_item(caption, index)
+			_recipient.add_icon_item(Art.portrait(member.heroId), caption, index)
+			_recipient.set_item_icon_max_width(index, 26)
 			_recipient.set_item_metadata(index, {"hero": member.heroId, "item": item_id})
 			_recipient.set_item_disabled(index, not reason.is_empty())
 			continue
 		if useful_target < 0 and ((not alive if revive > 0 else hp_gain > 0 or mp_gain > 0)):
 			useful_target = index
-		_recipient.add_item(caption, index)
+		_recipient.add_icon_item(Art.portrait(member.heroId), caption, index)
+		_recipient.set_item_icon_max_width(index, 26)
 		_recipient.set_item_metadata(index, {"hero": member.heroId, "item": item_id})
 		_recipient.set_item_disabled(index, revive > 0 and alive)
 	_recipient.popup_centered_clamped(Vector2i(440, 0), 0.9)
@@ -1070,7 +1325,7 @@ func _use_on_recipient(index: int) -> void:
 		message = str(result.get("message", EmberEquipment.failure_ru(str(result.reason))))
 	_notify(message)
 	_refresh_page()
-	_bag_list.grab_focus.call_deferred()
+	_focus_page()
 
 
 func _confirm_drop() -> void:
@@ -1084,115 +1339,197 @@ func _drop_now(id: String) -> void:
 
 
 func _build_equipment() -> void:
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 13)
-	_register_page(&"equipment", columns)
-	var left := _column(columns, 6)
-	left.size_flags_stretch_ratio = 0.79
-	var slot_title := _label("Снаряжение", 23)
-	Art.heading(slot_title, 23, Art.JOURNEY_INK)
-	left.add_child(slot_title)
+	var page := HBoxContainer.new()
+	page.add_theme_constant_override("separation", 13)
+	_register_page(&"equipment", page)
+	var left := _column(page, 4)
+	left.size_flags_stretch_ratio = 1.32
+	var stats := Art.journey_panel(left, 3)
+	_equipment_stat_caption = _prose(stats, "", 17)
+	Art.heading(_equipment_stat_caption, 19, Art.JOURNEY_INK)
+	var measures := _row(stats, 14)
+	for group: Array in GEAR_STAT_GROUPS:
+		var column := _column(measures, 1)
+		for id: String in group:
+			var help: String = "Сила для боевых расчётов с учётом снаряжения" if id == "str" else (
+				"Вклад экипировки и базовая сила без оружия" if id == "atk" else GEAR_STAT_NAMES[id])
+			_equipment_stats[id] = Art.stat_line(column, GEAR_STAT_NAMES[id], help)
+	_equipment_protection = _prose(stats, "", 13)
+	var slot_title := _prose(left, "Снаряжение", 22)
+	Art.heading(slot_title, 22, Art.JOURNEY_INK)
 	for slot in EmberEquipment.SLOTS:
-		var button := _button(left, "", _select_slot.bind(slot))
+		var button := _button(left, "", _select_slot.bind(slot), &"JourneyGearSlot")
 		button.name = "JourneySlot_%s" % slot
 		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.toggle_mode = true
+		button.add_theme_constant_override("icon_max_width", 26)
 		_slots[slot] = button
 	_entry_focus[&"equipment"] = _slots["weapon"]
 	_equipment_art = _texture()
 	_equipment_art.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_equipment_art.custom_minimum_size.x = 130
-	columns.add_child(_equipment_art)
-	var right := _column(columns, 7)
-	right.size_flags_stretch_ratio = 1.32
-	var compare_title := _label("Сравнение снаряжения", 24)
-	Art.heading(compare_title, 24, Art.JOURNEY_INK)
-	right.add_child(compare_title)
-	_compatible = _picker(right, "JourneyCompatible", [])
-	_compatible.item_selected.connect(func(index: int):
-		candidate_id = str(_compatible.get_item_metadata(index))
-		_refresh_equipment(_hero()))
-	var items := _row(right, 15)
-	var worn := _column(items, 2)
-	var next := _column(items, 2)
-	_prose(worn, "Надето", 15)
-	_prose(next, "Из сумки", 15)
-	_worn_art = _texture()
-	_candidate_art = _texture()
-	_worn_art.custom_minimum_size.y = 95
-	_candidate_art.custom_minimum_size.y = 95
-	worn.add_child(_worn_art)
-	next.add_child(_candidate_art)
-	_worn_name = _prose(worn, "", 16)
-	_candidate_name = _prose(next, "", 16)
-	_comparison = RichTextLabel.new()
-	_comparison.name = "JourneyComparison"
-	_comparison.bbcode_enabled = true
-	_comparison.add_theme_color_override("default_color", Art.JOURNEY_INK)
-	_comparison.add_theme_font_size_override("normal_font_size", 16)
-	_comparison.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_comparison.mouse_filter = Control.MOUSE_FILTER_PASS
-	right.add_child(_comparison)
+	_equipment_art.size_flags_stretch_ratio = 0.63
+	_equipment_art.custom_minimum_size.x = 106
+	page.add_child(_equipment_art)
+	var right := _column(page, 6)
+	right.size_flags_stretch_ratio = 1.28
 	var buttons := _row(right, 6)
 	_equip_button = _button(buttons, "Надеть", _apply_equipment, &"JourneyPrimary")
 	_equip_button.name = "JourneyEquip"
 	_remove_button = _button(buttons, "Снять", _take_off)
 	_remove_button.name = "JourneyUnequip"
+	_equipment_list = Art.journey_panel(right, 4)
+	_equipment_slot_hint = _prose(_equipment_list, "", 16)
+	var list := _scroll(_equipment_list)
+	list.custom_minimum_size.y = 118
+	_compatible = _column(list, 4)
+	_compatible.name = "JourneyCompatible"
+	var detail := Art.journey_panel(right, 5)
+	detail.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
+	Art.heading(_prose(detail, "Свойства предметов"), 21, Art.JOURNEY_INK)
+	var items := _row(detail, 8)
+	var worn := _column(items, 2)
+	var next := _column(items, 2)
+	_worn_art = _texture()
+	_candidate_art = _texture()
+	_worn_art.custom_minimum_size.y = 44
+	_candidate_art.custom_minimum_size.y = 44
+	worn.add_child(_worn_art)
+	next.add_child(_candidate_art)
+	_worn_name = _prose(worn, "", 15)
+	_candidate_name = _prose(next, "", 15)
+	_comparison = RichTextLabel.new()
+	_comparison.name = "JourneyComparison"
+	_comparison.bbcode_enabled = true
+	_comparison.add_theme_color_override("default_color", Art.JOURNEY_INK)
+	_comparison.add_theme_font_size_override("normal_font_size", 15)
+	_comparison.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail.add_child(_comparison)
+
+
+func _equipped_owners() -> Dictionary:
+	var owners := {}
+	for member_id in EmberPartyState.HERO_IDS:
+		for slot in EmberEquipment.SLOTS:
+			var id: Variant = progress.party.get(member_id, {}).get("equipment", {}).get(slot)
+			if id == null:
+				continue
+			if not owners.has(id):
+				owners[id] = []
+			owners[id].append({"hero": member_id, "name": EmberPartyState.hero_display_name(member_id), "slot": slot})
+	return owners
 
 
 func _select_slot(slot: String) -> void:
 	slot_id = slot
 	candidate_id = ""
+	_candidate_key = ""
+	_equipment_list_open = true
 	_refresh_equipment(_hero())
+	_focus_page()
+
+
+func _select_candidate(key: String) -> void:
+	_candidate_key = key
+	candidate_id = str(_equipment_options.get(key, {}).get("id", ""))
+	_update_equipment_details(_hero())
 
 
 func _refresh_equipment(member: Dictionary) -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	var keep_list_focus := is_instance_valid(focused) and _compatible.is_ancestor_of(focused)
 	_equipment_art.texture = Art.journey_portrait(hero_id)
-	_entry_focus[&"equipment"] = _slots[slot_id]
+	_equipment_list.get_parent().visible = _equipment_list_open
+	_equipment_list.visible = _equipment_list_open
 	for slot in _slots:
 		var button := _slots[slot]
-		var worn_name := _item_name(str(member.equipment.get(slot, "")))
-		button.text = "%s · %s" % [EmberEquipment.SLOT_LABELS[slot], worn_name if not worn_name.is_empty() else "Пусто"]
+		var worn := str(member.equipment.get(slot)) if member.equipment.get(slot) != null else ""
+		button.text = "%s · %s" % [EmberEquipment.SLOT_LABELS[slot], _item_name(worn) if not worn.is_empty() else "Пусто"]
+		button.icon = _equipment_icon(worn) if not worn.is_empty() else Art.journey_glyph("accessory" if slot.begins_with("accessory") else slot)
 		button.tooltip_text = button.text
 		button.set_pressed_no_signal(slot == slot_id)
-	var ids: Array[String] = []
-	for row in _rows:
-		var item: Dictionary = _catalog.get(row.itemId, {})
-		if slot_id in EmberEquipment.slots_for_item(item) and EmberPartyState.equipment_allowed(item, hero_id):
-			ids.append(str(row.itemId))
-	if candidate_id.is_empty() and not ids.is_empty():
-		candidate_id = ids[0]
-	if not candidate_id.is_empty() and candidate_id not in ids:
+	_equipment_options.clear()
+	if _equipment_list_open:
+		for row in _rows:
+			var id := str(row.itemId)
+			if slot_id in EmberEquipment.slots_for_item(_catalog.get(id, {})) and EmberPartyState.equipment_allowed(_catalog[id], hero_id):
+				_equipment_options[id] = {"id": id, "label": "В сумке", "count": row.count}
+		for id: String in _gear_owners:
+			if slot_id not in EmberEquipment.slots_for_item(_catalog.get(id, {})) or not EmberPartyState.equipment_allowed(_catalog[id], hero_id):
+				continue
+			for source: Dictionary in _gear_owners[id]:
+				if source.hero != hero_id:
+					_equipment_options["%s/%s/%s" % [id, source.hero, source.slot]] = {
+						"id": id, "label": source.name, "source": source, "count": 0}
+	if _candidate_key not in _equipment_options and _equipment_list_open:
 		var requested: Dictionary = _catalog.get(candidate_id, {})
-		if slot_id in EmberEquipment.slots_for_item(requested):
-			ids.push_front(candidate_id)
-		else:
-			candidate_id = ids[0] if not ids.is_empty() else ""
-	if ids != _compatible_ids or _compatible.item_count == 0:
+		var forbidden := candidate_id == _candidate_key and slot_id in EmberEquipment.slots_for_item(requested) and (
+			not EmberPartyState.equipment_allowed(requested, hero_id))
+		if not forbidden:
+			_candidate_key = "" if _equipment_options.is_empty() else str(_equipment_options.keys()[0])
+			candidate_id = str(_equipment_options.get(_candidate_key, {}).get("id", ""))
+	var ids: Array[String] = []
+	for key: String in _equipment_options:
+		ids.append("%s:%s" % [key, _equipment_options[key].count])
+	if ids != _compatible_ids:
 		_compatible_ids = ids
-		_compatible.clear()
-		for id in ids:
-			var allowed := EmberPartyState.equipment_allowed(_catalog[id], hero_id)
-			_compatible.add_item(_item_name(id) + ("" if allowed else " · не подходит"))
-			_compatible.set_item_metadata(_compatible.item_count - 1, id)
-		if ids.is_empty():
-			_compatible.add_item("В сумке нет подходящих вещей")
-	else:
-		for index in ids.size():
-			var id := ids[index]
-			var allowed := EmberPartyState.equipment_allowed(_catalog[id], hero_id)
-			_compatible.set_item_text(index, _item_name(id) + ("" if allowed else " · не подходит"))
-	_compatible.disabled = ids.is_empty()
-	_compatible.select(maxi(0, ids.find(candidate_id)))
-	var worn := str(member.equipment.get(slot_id, "")) if member.equipment.get(slot_id) != null else ""
-	_worn_name.text = "Пусто" if worn.is_empty() else _item_name(worn)
-	_candidate_name.text = _item_name(candidate_id)
+		_clear(_compatible)
+		_compatible_buttons.clear()
+		for key: String in _equipment_options:
+			var option: Dictionary = _equipment_options[key]
+			var button := _button(_compatible, "", _select_candidate.bind(key))
+			button.name = "JourneyCandidate_" + key.replace("/", "_")
+			button.toggle_mode = true
+			button.focus_entered.connect(_candidate_focus.bind(key))
+			var amount := "×%d" % int(option.count) if option.count > 0 else "На герое"
+			Art.fill_list_row(button, _equipment_icon(option.id), _item_name(option.id), option.label, amount,
+				Art.JOURNEY_INK, Art.JOURNEY_MUTED, 27)
+			_compatible_buttons[key] = button
+	_equipment_slot_hint.text = EmberEquipment.SLOT_LABELS[slot_id] + (
+		" · нет совместимых вещей" if ids.is_empty() else " · выбери предмет")
+	_entry_focus[&"equipment"] = _compatible_buttons.get(_candidate_key, _slots[slot_id]) if _equipment_list_open else _slots[slot_id]
+	_update_equipment_details(member)
+	if keep_list_focus and (not is_instance_valid(focused) or not focused.is_inside_tree() or focused.is_queued_for_deletion()):
+		_focus_page()
+
+
+func _candidate_focus(key: String) -> void:
+	if _device != "mouse" and _equipment_list_open and key in _equipment_options:
+		_select_candidate(key)
+
+
+func _update_equipment_details(member: Dictionary) -> void:
+	for key in _compatible_buttons:
+		_compatible_buttons[key].set_pressed_no_signal(key == _candidate_key)
+	var worn := str(member.equipment.get(slot_id)) if member.equipment.get(slot_id) != null else ""
+	_worn_name.text = "Надето · " + ("пусто" if worn.is_empty() else _item_name(worn))
+	_candidate_name.text = "Выбрано · " + _item_name(candidate_id) if not candidate_id.is_empty() else ""
 	_worn_art.texture = _equipment_icon(worn)
 	_candidate_art.texture = _equipment_icon(candidate_id)
-	var preview := _equipment_preview(member)
-	_comparison.text = _equipment_delta(member, preview.after) if preview.ok else preview.reason
-	_equip_button.text = "Надеть" if worn.is_empty() else "Заменить"
+	var preview := _equipment_preview()
+	_refresh_equipment_stats(member, preview.get("after", {}))
+	var lines := PackedStringArray()
+	if preview.ok:
+		lines.append("%s → %s" % [_item_name(worn) if not worn.is_empty() else "Пустой слот", _item_name(candidate_id)])
+	elif not candidate_id.is_empty():
+		lines.append(str(preview.reason))
+	var current_props := _item_properties(worn)
+	var next_props := _item_properties(candidate_id)
+	if not current_props.is_empty():
+		lines.append("Надето · " + current_props)
+	if not next_props.is_empty():
+		lines.append("Выбрано · " + next_props)
+	if preview.ok:
+		var old_effect := _special_equipment(worn)
+		var new_effect := _special_equipment(candidate_id)
+		if old_effect != new_effect:
+			if not old_effect.is_empty():
+				lines.append("[color=#913743]− Потеряешь[/color] · " + old_effect)
+			if not new_effect.is_empty():
+				lines.append("[color=#285e47]+ Получишь[/color] · " + new_effect)
+	_comparison.text = "\n\n".join(lines)
+	_equip_button.text = "Перенести…" if _equipment_options.get(_candidate_key, {}).has("source") else (
+		"Надеть" if worn.is_empty() else "Заменить")
 	_equip_button.disabled = not preview.ok
 	_equip_button.tooltip_text = "" if preview.ok else preview.reason
 	_remove_button.disabled = worn.is_empty()
@@ -1204,49 +1541,129 @@ func _equipment_icon(id: String) -> Texture2D:
 	return Art.journey_item_icon(id, str(_catalog.get(id, {}).get("kind", "")))
 
 
-func _equipment_preview(member: Dictionary) -> Dictionary:
+func _equipment_preview() -> Dictionary:
 	if candidate_id.is_empty():
-		return {"ok": false, "reason": "Выбери вещь для сравнения."}
-	var item: Dictionary = _catalog.get(candidate_id, {})
-	if not EmberPartyState.equipment_allowed(item, hero_id):
-		return {"ok": false, "reason": "Этот предмет не подходит выбранному герою."}
-	var result := EmberEquipment.equip(progress.inventory, member.equipment, candidate_id, _catalog, slot_id)
+		return {"ok": false, "reason": "Выбери предмет для сравнения."}
+	var source: Dictionary = _equipment_options.get(_candidate_key, {}).get("source", {})
+	var result := progress.preview_equipment_for_member(hero_id, candidate_id, slot_id, source.get("hero", ""), source.get("slot", ""))
 	if not result.ok:
-		return {"ok": false, "reason": EmberEquipment.failure_ru(str(result.reason))}
-	var next := member.duplicate(true)
-	next["equipment"] = result.equipment
-	return {"ok": true, "after": EmberPartyState.derived_stats(hero_id, next, _catalog)}
+		result["reason"] = "Этот предмет не подходит выбранному герою." if result.reason == "wrong_hero" else (
+			EmberEquipment.failure_ru(str(result.reason)))
+	return result
 
 
-func _equipment_delta(before: Dictionary, after: Dictionary) -> String:
-	var lines: Array[String] = []
-	for stat in STAT_LABELS:
-		if not before.has(stat) or not after.has(stat):
-			continue
-		var delta := int(after[stat]) - int(before[stat])
-		if not delta == 0:
-			var color := "#2d6948" if delta > 0 else "#993f49"
-			lines.append("%s   %d → %d   [color=%s](%+d)[/color]" % [STAT_LABELS[stat], before[stat], after[stat], color, delta])
-	return "Характеристики не меняются." if lines.is_empty() else "\n".join(lines)
+func _refresh_equipment_stats(member: Dictionary, after: Dictionary) -> void:
+	_equipment_stat_caption.text = "Характеристики · сейчас / после" if not after.is_empty() else "Характеристики"
+	for id: String in _equipment_stats:
+		var row: Array = _equipment_stats[id]
+		var before := _equipment_number(member, id)
+		var next := _equipment_number(after, id) if after.has(id) or id in ["hp", "mp"] and not after.is_empty() else before
+		var delta := next - before
+		var suffix := "%" if id in ["acc", "eva", "crit"] else ""
+		row[0].text = _equipment_text(member, id, before, suffix)
+		row[1].visible = not after.is_empty()
+		row[1].text = _equipment_text(after, id, next, suffix) if not after.is_empty() else ""
+		if not is_zero_approx(delta):
+			row[1].text += " (%s%s)" % ["+" if delta > 0 else "−", _short_stat(absf(delta))]
+		row[1].add_theme_color_override("font_color", Art.JOURNEY_GOOD if delta > 0 else (Art.JOURNEY_BAD if delta < 0 else Art.JOURNEY_INK))
+	var actual := _protections(member)
+	var predicted := _protections(after) if not after.is_empty() else actual
+	_equipment_protection.text = actual if actual == predicted else (actual + "\nПосле · " + predicted)
+
+
+func _equipment_number(member: Dictionary, id: String) -> float:
+	match id:
+		"hp": return float(member.get("maxHp", 0))
+		"mp": return float(member.get("maxMp", 0))
+		"speed": return Timing.speed(member)
+		"moveRange": return float(Status.movement_points(int(member.get(id, 0))))
+	return float(member.get(id, 0))
+
+
+func _equipment_text(member: Dictionary, id: String, value: float, suffix: String) -> String:
+	if id in ["hp", "mp"] and member.has(id):
+		return "%d/%d" % [member[id], int(value)]
+	return _short_stat(value) + suffix
+
+
+func _short_stat(value: float) -> String:
+	return str(int(value)) if is_equal_approx(value, roundf(value)) else "%.1f" % value
+
+
+func _protections(member: Dictionary) -> String:
+	var rows := PackedStringArray()
+	for id: String in member.get("resistances", {}):
+		var value := int(member.resistances[id])
+		if value != 0:
+			rows.append("%s %+d%%" % [ELEMENTS.get(id, id), value])
+	for id: String in member.get("statusResistances", {}):
+		var value := int(member.statusResistances[id])
+		if value != 0:
+			rows.append("%s · %s" % [Status.display_name(id), "иммунитет" if value < 0 else "−%d х." % value])
+	return "Сопротивления · " + ("без особенностей" if rows.is_empty() else " · ".join(rows))
+
+
+func _item_properties(id: String) -> String:
+	var item: Dictionary = _catalog.get(id, {})
+	var labels := {"atk": "Сила", "def": "DEF", "hpBonus": "HP", "mpBonus": "MP",
+		"moveBonus": "MOV", "jumpBonus": "Прыжок", "pushResistanceBonus": "Стойкость"}
+	var parts := PackedStringArray()
+	for key in labels:
+		var value := int(item.get(key, 0))
+		if value != 0:
+			if key == "moveBonus":
+				value *= Status.movement_points(1)
+			parts.append("%s %+d" % [labels[key], value])
+	return " · ".join(parts)
+
+
+func _special_equipment(id: String) -> String:
+	var item: Dictionary = _catalog.get(id, {})
+	var labels: Dictionary = Timing.Modifiers.PARAMETERS
+	var notes := PackedStringArray()
+	var copy := str(item.get("notesRu", "")).strip_edges()
+	if not copy.is_empty():
+		notes.append(copy.replace("[", "[lb]"))
+	for row: Dictionary in item.get("timeModifiers", []):
+		var amounts := PackedStringArray()
+		if int(row.get("flat", 0)) != 0:
+			amounts.append("%+d" % int(row.flat))
+		if int(row.get("percent", 0)) != 0:
+			amounts.append("%+d%%" % int(row.percent))
+		var group: String = {"skill": " · умения", "magic": " · магия", "item": " · предметы",
+			"attack": " · атака"}.get(row.get("filter", ""), "")
+		if not amounts.is_empty():
+			notes.append("%s %s%s" % [labels.get(row.parameter, ""), " ".join(amounts), group])
+	return "\n".join(notes)
 
 
 func _apply_equipment() -> void:
 	if not _available():
 		return
-	var live := progress.party_member_view(hero_id)
-	if live.is_empty():
-		return
-	var preview := _equipment_preview(live)
+	var preview := _equipment_preview()
 	if not preview.ok:
 		_notify(preview.reason)
 		return
-	var result := progress.equip_item_for_member(hero_id, candidate_id, slot_id)
+	var source: Dictionary = _equipment_options.get(_candidate_key, {}).get("source", {})
+	var command := _commit_equipment.bind(hero_id, candidate_id, slot_id, source)
+	if source.is_empty():
+		command.call()
+	else:
+		var caption := "%s снимет «%s» (%s)." % [source.name, _item_name(candidate_id), EmberEquipment.SLOT_LABELS[source.slot]]
+		_confirm_action("Передать экипировку", caption, "Передать", command)
+
+
+func _commit_equipment(target: String, id: String, slot: String, source: Dictionary) -> void:
+	var result := progress.equip_item_for_member(target, id, slot, source.get("hero", ""), source.get("slot", ""))
 	if result.ok:
 		_notify("Экипировка обновлена")
 		candidate_id = ""
+		_candidate_key = ""
+		_equipment_list_open = false
 	else:
 		_notify(EmberEquipment.failure_ru(str(result.reason)))
 	_refresh_page()
+	_focus_page()
 
 
 func _take_off() -> void:
@@ -1274,7 +1691,11 @@ func _build_system() -> void:
 		button.name = "JourneyGo_%s" % id
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(left, "Карты · инструменты проверки", _show_page.bind(&"tools")).name = "JourneyMaps"
+	if build_floor_map.is_valid():
+		_button(left, "Карта этажа", _show_page.bind(&"floor_map")).name = "JourneyFloorMap"
 	_quit = _button(left, "Закрыть игру", _confirm_quit)
+	var build := _prose(left, progress.build_description, 14)
+	build.name = "JourneyBuildVersion"
 	var island_art := load("res://assets/ui/storybook/island-journal.png") as Texture2D
 	var island := _texture(island_art)
 	island.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1286,11 +1707,12 @@ func _build_system() -> void:
 		_save_rows[id] = _column(_scroll(wrapper), 10)
 	_build_settings()
 	_build_reference(&"controls", [
-		["Исследование", "WASD — движение · Tab — смена лидера · F — взаимодействие · ПКМ — камера"],
+		["Исследование", "WASD — движение · Shift — шаг · Ctrl — ускорение · Tab — смена лидера · F — взаимодействие · ПКМ — камера\nF12 — сравнить управление и IK ног"],
 		["Игровые меню", "U — отряд · I — сумка · Q — журнал · Esc — пауза · F8 — инструменты проверки"],
 		["Клавиатура и мышь", "Стрелки и Tab — фокус · Enter или ЛКМ — выбор · Backspace — назад · Esc — вернуться в игру"],
 		["Геймпад", "Menu — пауза / игра · View — отряд · крестовина — фокус · A — выбрать · B — назад · LB/RB — вкладки"],
 	])
+	if fishing_controls_enabled: _add_fishing_controls()
 	_build_reference(&"help", [
 		["Отряд", "Выбранный здесь герой открывает свои характеристики и экипировку. Лидер в мире остаётся прежним."],
 		["Сумка", "Расходник предложит выбрать получателя. Вещи с указанием слота можно сравнить с надетыми."],
@@ -1311,6 +1733,38 @@ func _build_reference(id: StringName, sections: Array) -> void:
 	for section: Array in sections:
 		Art.heading(_prose(copy, section[0], 24), 24, Art.JOURNEY_INK)
 		_prose(copy, section[1], 17)
+
+
+func _add_fishing_controls() -> void:
+	var wrapper: Control = _pages[&"controls"]
+	var copy := wrapper.get_child(0).get_child(0) as VBoxContainer
+	Art.heading(_prose(copy, "Рыбалка", 24), 24, Art.JOURNEY_INK)
+	_prose(copy, "Стрелки и левый стик управляют усилием. На геймпаде крестовина вверх берёт удочку, A забрасывает и подсекает, B отменяет.", 16)
+	_fishing_bind_note = _prose(copy, "", 14)
+	for id: StringName in FishingControls.DEFAULTS:
+		var button := Button.new()
+		button.text = FishingControls.key_name(id)
+		button.pressed.connect(func() -> void:
+			_rebinding_fishing = id
+			_fishing_bind_note.text = "Нажмите новую клавишу. Esc отменяет назначение.")
+		_fishing_key_rows[id] = button
+		_setting_row(copy, FishingControls.LABELS[id], button)
+
+
+func _capture_fishing_key(event: InputEvent) -> bool:
+	if not is_open() or current_page != &"controls":
+		_rebinding_fishing = &""
+		return false
+	if _rebinding_fishing == &"" or not event is InputEventKey or not event.pressed or event.echo: return false
+	var action := _rebinding_fishing
+	_rebinding_fishing = &""
+	if event.physical_keycode != KEY_ESCAPE:
+		_fishing_bind_note.text = FishingControls.set_key(action, event.physical_keycode)
+		_fishing_key_rows[action].text = FishingControls.key_name(action)
+	else:
+		_fishing_bind_note.text = ""
+	get_viewport().set_input_as_handled()
+	return true
 
 
 func _build_settings() -> void:
@@ -1355,6 +1809,17 @@ func _build_settings() -> void:
 			hud.select(hud.get_item_index(HudTrial.selected(progress)))
 			_notify("Не удалось сохранить оформление боя."))
 	_setting_row(page, "Оформление боя", hud)
+	var battle_view := OptionButton.new()
+	battle_view.name = "JourneyBattleCamera"
+	for caption: String in OrbitCamera.TACTICAL_VIEW_NAMES:
+		battle_view.add_item(caption)
+	var preference := OrbitCamera.TACTICAL_VIEW_PREFERENCE
+	battle_view.select(clampi(progress.ui_preference(preference, 0), 0, battle_view.item_count - 1))
+	battle_view.item_selected.connect(func(index: int) -> void:
+		if progress.set_ui_preference(preference, index) != OK:
+			battle_view.select(clampi(progress.ui_preference(preference, 0), 0, battle_view.item_count - 1))
+			_notify("Не удалось сохранить режим камеры."))
+	_setting_row(page, "Камера со следующего боя", battle_view)
 	_prose(page, "Режим экрана и громкость действуют в текущем сеансе.")
 
 
@@ -1458,9 +1923,18 @@ func _build_tools() -> void:
 	Art.heading(_prose(options, "Просмотр и диагностика"), 24, Art.JOURNEY_INK)
 	var party := VBoxContainer.new()
 	_entry_focus[&"tools"] = pause_owner.mount_journey_tools(maps, options, party)
+	var look := options.get_node_or_null("ExploreWorldLook") as Button
+	if look != null:
+		look.pressed.disconnect(pause_owner.open_world_look)
+		look.pressed.connect(_open_world_look)
 	if run_options.is_valid():
 		run_options.call(options)
 	content.add_child(party)
+
+
+func _open_world_look() -> void:
+	close()
+	pause_owner.open_world_look()
 
 
 func _build_journal() -> void:

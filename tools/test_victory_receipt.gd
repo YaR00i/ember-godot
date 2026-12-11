@@ -108,7 +108,14 @@ func _run() -> void:
 	if not _check(panel._skip_button.visible, "presentation can be replayed independently of the checkpoint"):
 		return
 	await _key_or_pad(KEY_UNKNOWN, JOY_BUTTON_LEFT_STICK)
-	if not _check(not panel._skip_button.visible, "L3 accelerates only the presentation"):
+	var journey = _dungeon.get("_journey")
+	if not _check(not panel._skip_button.visible and not journey.is_open(), "L3 accelerates only the presentation"):
+		return
+	await _key_or_pad(KEY_UNKNOWN, JOY_BUTTON_LEFT_STICK)
+	if not _check(journey.current_page == &"floor_map" and not panel.visible, "once XP is revealed L3 opens the floor map"):
+		return
+	await _key_or_pad(KEY_UNKNOWN, JOY_BUTTON_LEFT_STICK)
+	if not _check(not journey.is_open() and panel.visible, "L3 closes the map and restores the receipt"):
 		return
 	await _key_or_pad(KEY_I)
 	if not _check(_dungeon.get("_journey").is_open() and not panel.visible, "bag opens above the receipt"):
@@ -253,20 +260,15 @@ func _win_native(hud: Node, label: String, expect_level: bool, video: bool) -> b
 		var snapshot: Dictionary = hud._state
 		for unit: Dictionary in snapshot.units.values():
 			unit.nextAt = 50.0
-		snapshot.units[KAI].nextAt = -10.0
 		snapshot.units[id].hp = 1
 		var strike := {}
-		for roll in range(1, 25):
-			snapshot.rngSeed = roll
-			for action: String in snapshot.units[KAI].actions:
-				if action == "defend":
-					continue
-				var preview := Grid.approach_command_preview(hud.state_snapshot(), action, id)
-				if int(preview.get("damage", {}).get(id, 0)) > 0:
-					strike = preview
-					break
+		for actor_id: String in _progress.active_hero_ids:
+			var actor: Dictionary = snapshot.units[actor_id]
+			actor.nextAt = -10.0
+			strike = _finishing_command(hud, actor, id)
 			if not strike.is_empty():
 				break
+			actor.nextAt = 50.0
 		if not _check(not strike.is_empty(), "a real finishing command can reach " + id):
 			return false
 		var final_target: bool = id == targets.back()
@@ -362,6 +364,18 @@ func _win_native(hud: Node, label: String, expect_level: bool, video: bool) -> b
 	print("VICTORY_RESULT ", JSON.stringify({"scene": label, "commit_ms": _commit_ms, "control_ms": _ready_ms,
 		"xp": receipt.xpRows, "loot": receipt.loot, "camera": view, "bounds": str(box), "frame_count": _frames}))
 	return true
+
+
+func _finishing_command(hud: Node, actor: Dictionary, target_id: String) -> Dictionary:
+	for roll in range(1, 25):
+		hud._state.rngSeed = roll
+		for action: String in actor.actions:
+			if action == "defend":
+				continue
+			var preview := Grid.approach_command_preview(hud.state_snapshot(), action, target_id)
+			if int(preview.get("damage", {}).get(target_id, 0)) > 0:
+				return preview
+	return {}
 
 
 func _focal_span(camera: Camera3D, focus: Vector3) -> float:

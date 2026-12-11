@@ -1,0 +1,13 @@
+[configuration]
+entry_symbol = "terrain3d_scatter_init"
+compatibility_minimum = 4.7
+reloadable = true
+
+[libraries]
+linux.debug.x86_64 = "res://addons/terrain3d_scatter/bin/libterrain3d_scatter.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/terrain3d_scatter/bin/libterrain3d_scatter.linux.template_release.x86_64.so"
+windows.debug.x86_64 = "res://addons/terrain3d_scatter/bin/libterrain3d_scatter.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/terrain3d_scatter/bin/libterrain3d_scatter.windows.template_release.x86_64.dll"
+
+[dependencies]
+; Terrain3D must be loaded for the TerrainScatter node to find its data.

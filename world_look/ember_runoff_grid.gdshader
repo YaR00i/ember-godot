@@ -40,6 +40,7 @@ uniform bool runoff_show_aeration = false;
 uniform float runoff_aeration_strength = 0.75;
 #include "res://world_look/ember_runoff_shore.gdshaderinc"
 #include "res://world_look/ember_runoff_wind.gdshaderinc"
+#include "res://world_look/ember_nature_water.gdshaderinc"
 #include "res://world_look/ember_runoff_cells.gdshaderinc"
 #ifdef RUNOFF_SCREEN
 uniform sampler2D bottom_depth : hint_depth_texture, repeat_disable, filter_nearest;
@@ -416,7 +417,7 @@ void fragment() {
 					float advection = smoothstep(0.004, 0.027, current_speed) * (1.0 - sea) * (1.0 - lake_weight);
 					vec2 mapped = runoff_map_ripple_slope(point, river_flow / scale, advection);
 					mapped *= runoff_ripple_mix_sign.y * runoff_normal_settings.y;
-					slope += mapped * (wind_strength + current_strength);
+					slope += mapped * ((ember_nature_preview ? wind_strength * 0.58 : wind_strength) + current_strength);
 					river_ripple_light = -dot(mapped, runoff_normal_sun.xz) * current_strength * 2.2;
 				}
 			} else if (wind_strength > 0.0) {
@@ -427,6 +428,10 @@ void fragment() {
 				relief *= runoff_ripple_mix_sign.y;
 				slope += relief.xy * wind_strength * runoff_normal_settings.y;
 				ripple_height = relief.z;
+			}
+			if (ember_nature_preview && wind_strength > 0.0) {
+				slope += ember_nature_ripple(water_xz, ember_nature_phase(TIME), pixel_footprint)
+					* (0.22 + 0.78 * wind_strength) * runoff_normal_settings.y;
 			}
 			if (!texture_ripples && current_strength > 0.0 && normal_view != 5 && footprint * 5.1 < 2.6) {
 				vec2 current = current_ripple_slope(point, river_flow / current_speed, footprint, scale)
@@ -497,7 +502,10 @@ void fragment() {
 			// Beer–Lambert attenuation along the view path. Red is lost first.
 			transmission = exp(-vec3(3.4, 1.8, 1.15) * optical_depth);
 			float wave_tone = clamp(sea_height, -0.25, 0.25) * sea_weight * 0.64;
-			vec3 body_color = vec3(0.027, 0.22, 0.32) * (mix(1.0, surface_light, 0.78) + wave_tone);
+			vec3 pigment = ember_nature_preview
+				? mix(vec3(0.031, 0.215, 0.219), vec3(0.021, 0.135, 0.225), sea_weight)
+				: vec3(0.027, 0.22, 0.32);
+			vec3 body_color = pigment * (mix(1.0, surface_light, 0.78) + wave_tone);
 			vec3 seabed = has_bottom && optical_depth < 4.0
 				? textureLod(bottom_color, bottom_uv, 0.0).rgb : body_color;
 			if (refracted_weight > 0.0) {
@@ -511,7 +519,9 @@ void fragment() {
 		if (show_bottom_light && has_bottom && depth_at_bed > 0.001 && depth_at_bed < 2.5 && distance_to_bed < 5.0) {
 			vec2 caustic_uv = runoff_caustic_uv(bed.xz);
 			float projection_depth = max(0.0, textureLod(runoff_caustic_field, caustic_uv, 0.0).r - bed.y);
-			float focus = runoff_caustic_map(bed, caustic_uv, projection_depth);
+			float focus = ember_nature_preview
+				? ember_nature_caustic(bed.xz, ember_nature_phase(TIME), depth_at_bed, pixel_footprint)
+				: runoff_caustic_map(bed, caustic_uv, projection_depth);
 			float falloff = smoothstep(0.012, 0.12, depth_at_bed) * (1.0 - smoothstep(0.4, 2.5, depth_at_bed));
 			float near_bottom = (1.0 - smoothstep(0.18, 2.5, depth_at_bed))
 				* (1.0 - smoothstep(3.0, 5.0, distance_to_bed));
@@ -546,6 +556,11 @@ void fragment() {
 			vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, NORMAL);
 			vec3 sky = mix(runoff_sky_horizon, runoff_sky_zenith, sqrt(clamp(ray.y, 0.0, 1.0)));
 			float sky_share = min(1.0, fresnel * runoff_reflection_strength.x * wet);
+			if (ember_nature_preview) {
+				vec3 world_normal = mat3(INV_VIEW_MATRIX) * NORMAL;
+				vec4 mirror = ember_nature_reflection(vec3(water_xz.x, sea_height + sea_level, water_xz.y), world_normal, CAMERA_POSITION_WORLD);
+				sky = mix(sky, mirror.rgb, mirror.a);
+			}
 			ALBEDO = mix(ALBEDO, sky, sky_share);
 			if (runoff_reflection_sun_energy * runoff_reflection_strength.y > 0.0) {
 				vec3 dx = dFdx(NORMAL);
@@ -565,6 +580,17 @@ void fragment() {
 				}
 			}
 		}
+	}
+	if (ember_nature_preview && normal_view == 0 && !show_grid && !show_crests
+			&& !runoff_thickness_view && !runoff_show_fresnel && !runoff_show_aeration) {
+		float time = ember_nature_phase(TIME);
+		float phase = dot(water_xz, vec2(3.1, 2.4)) - time * mix(0.61, 2.1, sea_weight);
+		float patches = smoothstep(-0.15, 0.91, sin(phase + sin(water_xz.x * 2.2))
+			* cos(water_xz.y * 5.2 + time * 0.48));
+		float fringe = smoothstep(0.016, 0.047, visible_depth) * (1.0 - smoothstep(0.052, 0.16, visible_depth));
+		float runup = fringe * patches * mix(0.12, 0.52, sea_weight);
+		float whitewater = clamp(bubble_density, 0.0, 1.0) * patches * 0.21;
+		ALBEDO = mix(ALBEDO, vec3(0.72, 0.87, 0.84), max(runup, whitewater));
 	}
 	if (show_grid) {
 		vec2 line_from_edge = abs(fract(grid_point - 0.5) - 0.5);

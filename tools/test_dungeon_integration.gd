@@ -76,7 +76,7 @@ func _run() -> void:
 		return
 	maps.pressed.emit()
 	var selector := current_scene.find_child("ExploreTestLocations", true, false) as OptionButton
-	var visit := current_scene.find_child("ExploreVisitTestLocation", true, false) as Button
+	var visit := current_scene.find_child("ExploreDungeonStartSeed", true, false) as Button
 	var selection := -1
 	for index in range(selector.item_count):
 		if selector.get_item_metadata(index) == MapId:
@@ -86,13 +86,15 @@ func _run() -> void:
 		return
 	selector.select(selection)
 	selector.item_selected.emit(selection)
+	if not _check(visit != null and visit.is_visible_in_tree() and visit.text == "Короткий тест", "short route is a separate Maps action"):
+		return
 	await _capture("menu")
 	visit.pressed.emit()
 	await scene_changed
 	for frame in range(36):
 		await physics_frame
 	var dungeon: Node = current_scene
-	if not _check(dungeon.map_id == MapId and dungeon.run_seed == pressure_seed and not paused, "menu opens the generated dungeon"):
+	if not _check(dungeon.map_id == MapId and not dungeon.expedition and dungeon.run_seed == pressure_seed and not paused, "menu opens the short test explicitly"):
 		return
 	if not _check(EmberMapTransition.test_mode(progress) and not progress.persistence_enabled and not progress.inventory.has("herb"), "run has independent temporary progress"):
 		return

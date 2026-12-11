@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="EmberCompactTerrainPattern" format=4]
+
+[ext_resource type="Texture2D" path="res://content/terrain_materials/textures/rock-painted-calm-v2-runtime.png" id="1_mvjnh"]
+[ext_resource type="Script" path="res://scripts/ember_compact_terrain_pattern.gd" id="2_yxbn6"]
+
+[resource]
+script = ExtResource("2_yxbn6")
+resource_name = "Порода острова"
+role_id = "stone"
+base_color = Color(0.335, 0.300, 0.239, 1)
+light_color = Color(0.354, 0.327, 0.277, 1)
+shadow_color = Color(0.232, 0.206, 0.168, 1)
+pixels = PackedByteArray("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")
+albedo_texture = ExtResource("1_mvjnh")
+albedo_relief_enabled = false
+albedo_periodic = true
+side_pixels = PackedByteArray()
+relief_pixels = PackedByteArray()
+side_relief_pixels = PackedByteArray()
+roughness_pixels = PackedByteArray()
+side_roughness_pixels = PackedByteArray()
+pattern_size_m = 1.7
+style_rim_custom = true
+style_rim_enabled = false
+style_rim_strength = 0.5
+style_rim_width_mm = 10.0
+depth_mm = 7.0
+form_pull_mm = 16.0
+stone_edges_enabled = false
+stone_weathering_enabled = true
+stone_faces_enabled = true

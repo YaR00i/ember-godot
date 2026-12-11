@@ -7,7 +7,7 @@
 script = ExtResource("1")
 action_id = "orik_chill_step"
 display_name = "Тяжёлый иней"
-hint = "Снижает MOVE цели на 2 на два её действия."
+hint = "Снижает MOVE цели на 4 на два её действия."
 requirements_text = "Видимый противник в пределах дальности."
 menu_group = 2
 element = 2

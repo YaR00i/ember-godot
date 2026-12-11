@@ -1,0 +1,8 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://content/tree_artwork/cosmo/oak_bark.res" id="1_l7vrh"]
+
+[resource]
+albedo_texture = ExtResource("1_l7vrh")
+roughness = 0.88
+texture_filter = 5

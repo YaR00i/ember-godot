@@ -61,7 +61,7 @@ static func wood_mesh(layout: Array, offset: Vector3, density: float, sectors:=1
 	return st.commit()
 
 
-static func forked_oak_wood(layout: Array, offset: Vector3, density: float) -> ArrayMesh:
+static func forked_oak_wood(layout: Array, offset: Vector3, density: float, root_collar := false) -> ArrayMesh:
 	# Draw one continuous tube from the roots through the fork. The stored
 	# hierarchy still has two independent leaders for branches and foliage.
 	var trunk: Dictionary = layout[0].duplicate(true)
@@ -76,6 +76,12 @@ static func forked_oak_wood(layout: Array, offset: Vector3, density: float) -> A
 	for order_group in 3:
 		var visible_branches := drawable.filter(func(branch: Dictionary) -> bool:
 			return clampi(int(branch.order) - 1, 0, 2) == order_group)
+		if root_collar and order_group == 0:
+			tool.append_from(wood_mesh([trunk], offset, density, 12), 0, Transform3D.IDENTITY)
+			var roots := visible_branches.filter(func(branch: Dictionary) -> bool: return branch.order < 0)
+			tool.append_from(wood_mesh(roots, offset, density, 9), 0, Transform3D.IDENTITY)
+			visible_branches = visible_branches.filter(func(branch: Dictionary) -> bool:
+				return branch.order == 1)
 		if not visible_branches.is_empty():
 			tool.append_from(wood_mesh(visible_branches, offset, density, 5 - order_group), 0, Transform3D.IDENTITY)
 	return tool.commit()
@@ -163,6 +169,7 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 	var guides := crown_guides(layout, structure, offset, density)
 	var oak_form := int(structure.parameters.get("oak_branch_form", 0))
 	var forked := oak_form == Provider.FORKED_OAK_FORM
+	var grown_oak := forked and bool(structure.parameters.get("oak_crown_growth", false))
 	var oak_leader := bool(options.get("branch_growth", false)) and oak_form in [2, 4]
 	var canopy_low:=Vector3.ONE*INF;var canopy_high:=Vector3.ONE*-INF
 	if bool(options.get("branch_growth",false)):
@@ -260,6 +267,18 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 			if branch.order >= 3:
 				sites = [0.56, 0.86] if branch.order == 3 else [0.82]
 			count = 1 if placement == 1 else (3 if placement == 3 and branch.order <= 2 else 2)
+		if grown_oak:
+			# Treat the cards as leaf sprays rooted on real shoots. Short
+			# secondary wood fills the interior, and the tips make the crown.
+			if branch.order == 1:
+				sites = [0.78, 0.92, 1.0]
+				count = 1 if placement == 1 else 3
+			elif branch.order == terminal:
+				sites = [0.28, 0.61, 0.93]
+				count = 1 if placement == 1 else (4 if placement == 3 else 3)
+			else:
+				sites = [0.43, 0.67, 0.88, 0.99] if branch.order > 2 else [0.53, 0.76, 0.95]
+				count = 1 if placement == 1 else (3 if branch.order > 2 else 2)
 		if leader_tip:
 			# Keep a pair of small tufts on the actual end of the leader.
 			sites = [0.96, 1.0]
@@ -274,6 +293,11 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 			local_rng.seed = hash([random_seed, str(branch.get("edit_key", branch.id)), local_variant])
 		for source_t: float in sites:
 			var t := _edited_leaf_site(source_t, sites, clumping, tip_bias) if moved_sites and not leader_tip else source_t
+			if grown_oak:
+				if branch.order == 1 and source_t == 1.0:
+					t = 1.0
+				else:
+					t = clampf(t + rng.randf_range(-0.05, 0.05), 0.07, 1.0)
 			var original_t := t
 			if local_rng != null:
 				t += local_rng.randf_range(-0.07, 0.07)
@@ -341,6 +365,20 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 								heading = inward.normalized()
 							yaw = sign_side * 0.18
 					forward = (heading.rotated(Vector3.UP, yaw) + Vector3.UP * clampf(growth.y * 0.53, -0.48, 0.52)).normalized()
+				if grown_oak:
+					var axis := (point_at(branch, t + 0.08) - point_at(branch, t - 0.08)).normalized()
+					var heading := Vector3(axis.x, 0.0, axis.z).normalized()
+					if heading.length_squared() < 0.01:
+						heading = Vector3.RIGHT.rotated(Vector3.UP, float(branch_index) * 2.4)
+					var turn := rng.randf_range(0.56, 1.40)
+					if (branch_index + roundi(source_t * 10.0) + i) % 2 == 0:
+						turn = -turn
+					if i == 2:
+						turn = rng.randf_range(-0.34, 0.34)
+					elif i == 3:
+						turn *= 1.35
+					forward = (heading.rotated(Vector3.UP, turn)
+						+ Vector3.UP * clampf(axis.y * 0.18 + elevation * 0.49, -0.46, 0.53)).normalized()
 				if leader_tip:
 					var growth := (point_at(branch, 1.0) - point_at(branch, 0.90)).normalized()
 					var heading := Vector3(growth.x, 0.0, growth.z).normalized()
@@ -359,6 +397,8 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 				if needle_sprays:roll=float(i-4)*PI*0.5 if branch.order==0 and i>=4 else (0.0 if branch.order==0 else (float(i)-float(count-1)*0.5)*0.52)
 				if custom:
 					roll = sin(roll) * 0.49 if placement != 2 else (-0.38 + i * PI * 0.5)
+				if grown_oak:
+					roll = rng.randf_range(-0.78, 0.78)
 				if leader_tip:
 					roll = -0.66 if i == 0 else 0.42
 				var roll_edit := local_rng.randf_range(-0.28, 0.28) if local_rng != null else 0.0
@@ -389,6 +429,8 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 						width *= 1.22
 					if branch.order == 1 and t > 0.9:
 						width *= 0.78
+				if grown_oak:
+					width *= 0.93 if branch.order < terminal else 1.02
 				if custom and not forked:
 					var span: float = (branch.path[-1] as Vector3).distance_to(branch.path[0]) / density
 					width *= clampf(0.79 + span * 0.25, 0.82, 1.29)
@@ -396,6 +438,8 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 				if leader_tip:width*=0.82
 				width *= leaf_scale
 				var height := width * rng.randf_range(0.90,1.10)
+				if grown_oak:
+					height *= rng.randf_range(0.77, 0.98)
 				if needle_sprays and branch.order>0 and t>=0.78:height*=0.60
 				if tip_cover:
 					anchor=(point_at(branch,0.60+float(i-3)*0.20)+offset)/density-forward*height*0.45
@@ -450,7 +494,9 @@ static func crown_cards(layout: Array, structure: Dictionary, offset: Vector3, d
 				roots[-1]["patch"]={"anchor":anchor,"forward":forward,"side":side,"normal":normal,"width":width,"height":height,"tile":tile,"owner":owner}
 				if use_envelope:roots[-1]["attachment"]=attachment
 				var priority_height := ((point_at(branch, original_t) + offset) / density).y
-				if terminal_puff or (forked and (priority_height > canopy_center.y + canopy_radii.y * 0.10 or (branch.order == 1 and original_t > 0.9))):
+				if grown_oak and i == 0 and ((branch.order == 1 and source_t == 1.0) or (branch.order >= terminal - 1 and source_t > 0.9)):
+					roots[-1]["tip_priority"] = true
+				elif terminal_puff or (forked and not grown_oak and (priority_height > canopy_center.y + canopy_radii.y * 0.10 or (branch.order == 1 and original_t > 0.9))):
 					roots[-1]["tip_priority"] = true
 				if tip_cover:roots[-1]["tip_cover"]=true
 				if needle_sprays and is_equal_approx(original_t,1.0):roots[-1]["tip_priority"]=true

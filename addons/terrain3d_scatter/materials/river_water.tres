@@ -1,0 +1,82 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://djhhkvvid624k"]
+
+[ext_resource type="Shader" uid="uid://dh3r1nm24vmkg" path="res://addons/terrain3d_scatter/materials/river_water.gdshader" id="1_shader"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_lace"]
+noise_type = 2
+seed = 12
+frequency = 0.035
+fractal_octaves = 2
+cellular_return_type = 4
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_lace"]
+noise = SubResource("FastNoiseLite_lace")
+seamless = true
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_foam"]
+seed = 41
+frequency = 0.025
+fractal_octaves = 4
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_foam"]
+width = 256
+height = 256
+noise = SubResource("FastNoiseLite_foam")
+seamless = true
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_waves"]
+seed = 7
+frequency = 0.008
+fractal_gain = 0.45
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_waves"]
+noise = SubResource("FastNoiseLite_waves")
+seamless = true
+as_normal_map = true
+bump_strength = 10.0
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_ripples"]
+seed = 23
+frequency = 0.02
+fractal_octaves = 3
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_ripples"]
+noise = SubResource("FastNoiseLite_ripples")
+seamless = true
+as_normal_map = true
+bump_strength = 5.0
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/absorption = Vector3(0.42, 0.11, 0.075)
+shader_parameter/scatter_color = Color(0.035, 0.11, 0.095, 1)
+shader_parameter/turbidity = 4.0
+shader_parameter/normal_a = SubResource("NoiseTexture2D_waves")
+shader_parameter/normal_b = SubResource("NoiseTexture2D_ripples")
+shader_parameter/wave_scale_a = 7.0
+shader_parameter/wave_scale_b = 1.6
+shader_parameter/normal_strength = 0.650000030875
+shader_parameter/flow_speed = 2.065
+shader_parameter/edge_speed = 0.30000001425
+shader_parameter/flow_cycle = 1.6
+shader_parameter/steep_speedup = 1.50000007125
+shader_parameter/max_flow_speed = 8.0
+shader_parameter/roughness = 0.0250000011875
+shader_parameter/refraction = 0.20000000298023
+shader_parameter/shore_fade = 0.12
+shader_parameter/foam_noise = SubResource("NoiseTexture2D_foam")
+shader_parameter/foam_color = Color(0.88, 0.9, 0.88, 1)
+shader_parameter/foam_depth = 0.3
+shader_parameter/foam_amount = 0.6430000305425
+shader_parameter/foam_scale = 2.5
+shader_parameter/rapids_foam = 0.170000008075
+shader_parameter/foam_lace = SubResource("NoiseTexture2D_lace")
+shader_parameter/foam_streak = 0.0630000029925
+shader_parameter/fall_speed = 1.0
+shader_parameter/aeration = 0.8
+shader_parameter/caustics = 0.70000003325
+shader_parameter/caustics_scale = 2.2
+shader_parameter/live_size = 1.0
+shader_parameter/live_reach = Vector2(25, 60)
+shader_parameter/live_rect = Vector4(0, 0, 0, 0)

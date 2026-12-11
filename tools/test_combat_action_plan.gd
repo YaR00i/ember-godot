@@ -43,6 +43,8 @@ func _init() -> void:
 	var b := Grid.action_plan(state, "strike", Vector2i(2, 3), Combat.INVALID_CELL, Combat.INVALID_CELL, "hold", context)
 	if not a.ok or b.ok or b.reason.is_empty() or not b.resolved.is_empty():
 		errors.append("compatible to incompatible hover retained executable preview")
+	if a.get("executionCell") != a.destination or a.movementCost != 6:
+		errors.append("automatic attack publishes its confirmed approach position and point cost")
 	state.units.mira.moveRange = 1
 	var partial := Grid.action_plan(state, "strike", Vector2i(4, 2), Combat.INVALID_CELL, Combat.INVALID_CELL, "hold", context)
 	if partial.ok or not partial.resolved.is_empty() or partial.commitRule != "unavailable":
@@ -106,12 +108,21 @@ func _spatial_checks(errors: Array[String]) -> void:
 	state.units.mira.moveRange = 3
 	state.units.wisp.cell = Vector2i(10, 10)
 	var field := Grid.movement_field(state, "mira")
-	if field.costs.size() != 29 or not is_equal_approx(field.costs.get(diagonal, INF), 1.41):
-		errors.append("MOVE 3 should reach 28 cells; adjacent diagonal must cost 1.41")
+	if field.costs.size() != 29 or not (field.costs.get(diagonal) is int) or field.costs.get(diagonal) != 3 \
+			or field.costs.get(flank) != 2 or field.costs.get(distant) != 6:
+		errors.append("6 MOVE should reach 28 cells with straight/diagonal costs of 2/3")
+	state.units.mira.moveRange = 5
+	field = Grid.movement_field(state, "mira")
+	if field.costs.get(origin + Vector2i(2, 2)) != 6 or field.costs.has(origin + Vector2i(4, 3)) \
+			or field.costs.get(origin + Vector2i(5, 0)) != 10:
+		errors.append("10 MOVE must stop at five straight steps or three diagonals, not a path costing eleven")
+	state.units.mira.moveRange = 3
 	state.grid.cells[Grid.cell_key(flank)].blocked = true
 	var around := Grid.action_plan(state, "__move", diagonal)
 	if around.movementPath != [origin, Vector2i(4, 5), diagonal]:
 		errors.append("movement cut a blocked diagonal corner")
+	if around.movementCost != 4 or around.moveBudget != 6:
+		errors.append("a two-step corner detour must spend four of six points")
 	state.grid.cells[Grid.cell_key(flank)].blocked = false
 	state.units.orik.hp = 1
 	state.units.orik.cell = flank

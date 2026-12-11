@@ -5,8 +5,8 @@
 [resource]
 script = ExtResource("1_effect")
 effect_id = "apply_burning"
-display_name = "Наложить Burning"
-description = "Накладывает Burning на выбранного бойца с учётом его устойчивости."
+display_name = "Наложить горение"
+description = "Накладывает горение на выбранного бойца с учётом его устойчивости."
 status_id = "burning"
 status_duration = 2
 ui_color = Color(1, 0.407843, 0.25098, 1)

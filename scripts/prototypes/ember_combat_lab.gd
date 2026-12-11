@@ -17,6 +17,7 @@ const CombatResult = preload("res://scripts/prototypes/ember_combat_result.gd")
 const ItemCatalog = preload("res://scripts/ember_item_catalog.gd")
 const ItemVisuals = preload("res://scripts/ember_item_visuals.gd")
 const Compass = preload("res://scripts/prototypes/ember_combat_compass.gd")
+const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const HudTrial = preload("res://scripts/prototypes/ember_combat_hud_trial.gd")
 
 const COLOR_BG := Color("111522")
@@ -36,6 +37,7 @@ const CAMERA_MENU_FOLLOW := 6
 const CAMERA_MENU_TARGET := 7
 const CAMERA_MENU_FOLLOW_TURN := 8
 const CAMERA_MENU_ACTION := 9
+const CAMERA_MENU_SMART := 10
 
 var _header_panel: PanelContainer
 var _header_title_box: VBoxContainer
@@ -60,9 +62,11 @@ var _action_plan: Dictionary = {}
 var _locked_lift_plan: Dictionary = {}
 var _plan_contexts: Dictionary = {}
 var _hover_cell := Combat.INVALID_CELL
-var _canceling_lift := false
 var _lift_menu_ready := false
 var _plan_cache_key := ""
+var _selection_cache: Dictionary = {}
+var _selection_cache_hash := 0
+var _selection_cache_cell := Combat.INVALID_CELL
 var _manual_move_selected := false
 var _pending_cell := Vector2i(-1, -1)
 var _pending_actor_id := ""
@@ -259,16 +263,6 @@ func _ready() -> void:
 			_external_3d_world.connect("cell_chosen", _on_grid_cell_chosen)
 		if _external_3d_world != null and not _external_3d_world.is_connected("cell_hovered", _on_grid_cell_hovered):
 			_external_3d_world.connect("cell_hovered", _on_grid_cell_hovered)
-		if (
-			_external_3d_world != null
-			and _external_3d_world.has_signal("lift_presentation_finished")
-			and not _external_3d_world.is_connected(
-				"lift_presentation_finished", _on_lift_presentation_finished
-			)
-		):
-			_external_3d_world.connect(
-				"lift_presentation_finished", _on_lift_presentation_finished
-			)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
 	if _authored_encounter != null:
@@ -324,16 +318,6 @@ func _install_encounter_arena() -> bool:
 		arena.external_actor_ids.assign(in_place_context.get("worldActorIds",[]))
 		arena.external_label_offsets = in_place_context.get("labelOffsets",{})
 		var rig := arena.get_node("CameraRig") as OrbitCamera
-		var field_view := in_place_context.get("fieldView") as Camera3D
-		if field_view != null:
-			var back := field_view.global_basis.z.normalized()
-			rig.yaw_degrees = rad_to_deg(atan2(back.x, back.z))
-			rig.pitch_degrees = rad_to_deg(asin(clampf(back.y, -1.0, 1.0)))
-			rig.projection_mode = 0 if field_view.projection == Camera3D.PROJECTION_ORTHOGONAL else 1
-			rig.camera_near = field_view.near
-			rig.camera_far = field_view.far
-		elif in_place_context.get("continuousEntry", false):
-			rig.projection_mode = 1
 		var world_scale := arena.transform.basis.get_scale().x
 		for property in ["min_distance", "max_distance", "min_orthographic_size", "max_orthographic_size", "keyboard_pan_speed"]:
 			rig.set(property, float(rig.get(property)) * world_scale)
@@ -522,7 +506,7 @@ func _uses_field_dock() -> bool:
 func _field_walk_active() -> bool:
 	if not _uses_field_dock() or not _is_grid_mode() or _deployment_active or _radial_page != "root":
 		return false
-	if _radial_targeting or not _selected_action.is_empty() or _canceling_lift or not _lifted_target_id.is_empty():
+	if _radial_targeting or not _selected_action.is_empty() or not _lifted_target_id.is_empty():
 		return false
 	var actor_id := Combat.current_unit_id(_state)
 	return Combat.outcome(_state) == "active" and Combat.unit_definition(_state, actor_id).get("team") == "hero" \
@@ -834,11 +818,12 @@ func _build_header() -> Control:
 	_camera_menu.text = "Камера ▾"
 	_camera_menu.tooltip_text = "WASD / СКМ — панорама · ПКМ — поворот и наклон · колесо — масштаб\nPgUp/PgDn — высота · F — план · V — цель · End — следовать · Home — весь план\nСтик R — поворот · удерживать L3: стик R — панорама, крестовина — масштаб и высота, A — герой, X — цель, Y — обзор"
 	var camera_popup := _camera_menu.get_popup()
-	camera_popup.add_item("Весь план · Home", CAMERA_MENU_OVERVIEW)
+	camera_popup.add_item("Весь план и автообзор · Home", CAMERA_MENU_OVERVIEW)
 	camera_popup.add_item("Следовать за бойцом · End", CAMERA_MENU_FOLLOW)
 	camera_popup.add_item("К выбранной цели · V", CAMERA_MENU_TARGET)
-	camera_popup.add_check_item("Следовать при смене хода", CAMERA_MENU_FOLLOW_TURN)
-	camera_popup.add_check_item("Камера действий", CAMERA_MENU_ACTION)
+	camera_popup.add_check_item("Умная тактическая камера", CAMERA_MENU_SMART)
+	camera_popup.add_check_item("Помогать при смене хода", CAMERA_MENU_FOLLOW_TURN)
+	camera_popup.add_check_item("Акцент камеры на действиях", CAMERA_MENU_ACTION)
 	if _uses_field_dock():
 		camera_popup.add_check_item("Приближённый обзор · проба", CAMERA_MENU_CLOSE_FIELD)
 	camera_popup.add_separator()
@@ -1409,12 +1394,9 @@ func _build_fade_overlay() -> void:
 func _reset_lab(reopen_deployment: bool = true, retry_confirmed: bool = false) -> void:
 	release_world_presentation()
 	_last_enemy_decision = ""
-	_canceling_lift = false
 	_lift_menu_ready = false
 	if not retry_confirmed:
 		_confirmed_deployment = {}
-	if _external_3d_world != null:
-		_external_3d_world.call("finish_lift_presentation")
 	_refresh_mode_copy()
 	var laboratory_field := _field_for_mode()
 	_battle_seed_serial += 1
@@ -2074,7 +2056,7 @@ func _public_field_preview(field_action: String) -> Dictionary:
 		var path := Grid.movement_path(_state, Combat.current_unit_id(_state), _pending_cell, movement_field)
 		if path.size() > 1:
 			result["stagedMovementPath"] = path
-			result["markStagedMove"] = _uses_field_dock()
+			result["ghostCell"] = _pending_cell
 	var projection_action := field_action if field_action == _selected_action else ""
 	var selection := _selection_state()
 	var action := Combat.command_definition(selection, projection_action)
@@ -2100,6 +2082,9 @@ func _public_field_preview(field_action: String) -> Dictionary:
 			if _current_preview.has(key):
 				result[key] = _current_preview[key]
 		var path: Array = _current_preview.get("approachPath", [])
+		if not walking and _action_plan.get("willExecute", false):
+			result["ghostCell"] = _action_plan.get("executionCell", result.get("ghostCell", Combat.INVALID_CELL))
+			result["ghostAim"] = _action_plan.get("effectCell", Combat.INVALID_CELL)
 		if mobility and _action_plan.get("ok", false):
 			result["specialDestination"] = _action_plan.destination
 		elif path.size() > 1 and (walking or not _manual_move_selected):
@@ -2136,7 +2121,7 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 		if raw_cell is Vector2i:
 			labels.append(Grid.cell_label(raw_cell))
 	var route_copy := "Маршрут: %s" % " → ".join(labels) if labels.size() > 1 else "С места"
-	var costs := "Движение %.2f / %d" % [float(_action_plan.get("movementCost", 0.0)), int(_action_plan.get("moveBudget", 0))]
+	var costs := "Движение %d / %d" % [int(_action_plan.get("movementCost", 0)), int(_action_plan.get("moveBudget", 0))]
 	var mp := int(_action_plan.get("mpCost", 0))
 	if mp > 0:
 		costs += " · %d MP" % mp
@@ -2179,8 +2164,8 @@ func _approach_intent_copy(preview: Dictionary) -> String:
 
 func _staged_position_copy() -> String:
 	var movement: Dictionary = _plan_context("__move").movementField
-	var spent := float(movement.get("costs", {}).get(_pending_cell, 0.0))
-	return "Позиция запланирована · %s · %.2f MOVE" % [Grid.cell_label(_pending_cell), spent]
+	var spent := int(movement.get("costs", {}).get(_pending_cell, 0))
+	return "Позиция запланирована · %s · %d MOVE" % [Grid.cell_label(_pending_cell), spent]
 
 
 func _on_external_field_gui_input(event: InputEvent, surface: Control) -> void:
@@ -2279,15 +2264,17 @@ func _on_grid_cell_hovered(cell: Vector2i, unit_id: String = "") -> void:
 	if _deployment_active:
 		return
 	var walking := _moving_on_field()
-	if _canceling_lift or (not walking and (not _radial_targeting or _selected_action.is_empty())):
+	if (not walking and (not _radial_targeting or _selected_action.is_empty())):
 		return
 	if _self_area(Combat.command_definition(_state, _selected_action)):
 		return
 	var occupant := ""
 	if _targets_unit():
-		occupant = unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+		occupant = unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_state, _selected_action, cell)
 		if Combat.aims_at_cells(Combat.command_definition(_state, _selected_action)) and (unit_id.is_empty() or occupant not in _action_target_ids(_selected_action)) and cell in _action_target_cells(_selected_action):
 			occupant = ""
+	if not occupant.is_empty() and occupant == Combat.current_unit_id(_state):
+		cell = Combat.unit_definition(_selection_state(), occupant).get("cell", cell)
 	if cell == _hover_cell and occupant == _selected_target:
 		return
 	_hover_cell = cell
@@ -2581,14 +2568,14 @@ func _refresh_trial_context() -> void:
 	if _manual_move_selected:
 		var origin: Vector2i = actor.get("cell", Combat.INVALID_CELL)
 		var movement: Dictionary = _plan_context("__move").movementField
-		plan = "План MOVE · %s → %s · %.2f" % [
-			Grid.cell_label(origin), Grid.cell_label(_pending_cell), float(movement.costs.get(_pending_cell, 0.0))]
+		plan = "План MOVE · %s → %s · %d" % [
+			Grid.cell_label(origin), Grid.cell_label(_pending_cell), int(movement.costs.get(_pending_cell, 0))]
 		plan += " · применится с действием"
 	if _moving_on_field():
 		phase = "Движение · выбери остановку"
 		if Grid.is_inside(_state, _hover_cell):
 			invalid = not _action_plan.get("ok", false)
-			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %.2f MOVE" % [
+			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %d MOVE" % [
 				Grid.cell_label(_action_plan.destination), _action_plan.movementCost]
 	elif not _selected_action.is_empty():
 		var selection := _selection_state()
@@ -2597,7 +2584,7 @@ func _refresh_trial_context() -> void:
 		var target := str(Combat.unit_definition(_state, _selected_target).get("name", ""))
 		var center: Vector2i = _action_plan.get("applicationCell", Combat.INVALID_CELL)
 		if _lift_finish_menu_active():
-			detail = "Цель поднята · выбери, чем закончить действие."
+			detail = "Подъём запланирован · выбери, чем закончить действие."
 		elif Grid.is_inside(_state, center) and (Grid.is_inside(_state, _hover_cell) or _self_area(action)):
 			invalid = not _action_plan.get("ok", false)
 			if invalid:
@@ -2979,8 +2966,10 @@ func _refresh_radial_actions() -> void:
 func _refresh_command_drawer(actor: Dictionary) -> void:
 	if _command_drawer == null or _command_drawer_list == null:
 		return
-	if _radial_page == "root" or _radial_targeting or not _lifted_target_id.is_empty():
+	if _radial_page == "root" or _radial_targeting or (not _lifted_target_id.is_empty() and _radial_page != "interaction"):
 		_command_drawer.visible = false
+		if _compass_visible():
+			_compass.drawer_detail_top = -1.0
 		return
 	var opening := not _command_drawer.visible
 	_command_drawer.visible = true
@@ -2995,6 +2984,7 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 		"skill": "УМЕНИЯ",
 		"magic": "МАГИЯ",
 		"item": "ПРЕДМЕТЫ",
+		"interaction": "Взаимодействовать",
 	}.get(_radial_page, "КОМАНДЫ")
 	for child in _command_drawer_list.get_children():
 		_command_drawer_list.remove_child(child)
@@ -3033,14 +3023,26 @@ func _refresh_command_drawer(actor: Dictionary) -> void:
 		button.add_theme_stylebox_override("hover", _panel_style(Color(entry_color.darkened(0.68), 1.0), entry_color))
 		button.add_theme_stylebox_override("pressed", _panel_style(Color(entry_color.darkened(0.58), 1.0), entry_color.lightened(0.18)))
 		button.add_theme_stylebox_override("disabled", _panel_style(Color(0.035, 0.045, 0.065, 0.92), Color(COLOR_MUTED, 0.32)))
-		button.pressed.connect(_select_action.bind(entry_id))
+		button.pressed.connect(_activate_compass_entry.bind(entry) if compass else _select_action.bind(entry_id))
 		button.mouse_entered.connect(_focus_and_browse_entry.bind(button, entry))
 		button.focus_entered.connect(_browse_radial_entry.bind(entry))
 		if compass:
-			button.custom_minimum_size.y = 49 if availability.is_empty() else 59
-			button.add_theme_font_size_override("font_size", 15)
-			button.tooltip_text = availability if not availability.is_empty() else _compass_ability_summary(action)
+			var unavailable := button.disabled
+			var ink := Color(Compass.CREAM, 0.62) if unavailable else Compass.CREAM
+			var badge := str(entry.shortcut) if _compass_device == "keyboard" else ""
+			var icon := _command_icon(action)
+			if icon == null:
+				icon = _compass.command_icon("items" if Combat.is_item_command(entry_id) else "skills")
+			Storybook.fill_list_row(button, icon, str(action.get("name", entry_id)),
+				badge, str(entry.get("cost", "")), ink, Color(Compass.GOLD, ink.a), 27, null, 22.0)
+			button.tooltip_text = str(action.get("name", entry_id)) + "\n" + (
+				availability if not availability.is_empty() else _compass_ability_summary(action))
 			_style_compass_button(button)
+			if unavailable:
+				# Browsing an unavailable action must still reveal the reason on a pad.
+				button.disabled = false
+				for skin in ["normal", "hover", "pressed"]:
+					button.add_theme_stylebox_override(skin, Compass.button_style("disabled"))
 		_command_drawer_list.add_child(button)
 	_position_command_drawer()
 	if compass and opening:
@@ -3073,7 +3075,6 @@ func _lift_finish_menu_active() -> bool:
 		_lift_menu_ready
 		and not _lifted_target_id.is_empty()
 		and _lift_choice.is_empty()
-		and not _canceling_lift
 	)
 
 
@@ -3144,16 +3145,22 @@ func _radial_entries(actor: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+func _interaction_command(id: String) -> bool:
+	return id in ["push_world_item", "break_barrier"] or id.begins_with(Combat.Mechanisms.CHARGE_PREFIX)
+
+
 func _drawer_entries(actor: Dictionary) -> Array[Dictionary]:
 	var action_ids: Array[String] = []
-	if _radial_page == "item":
+	if _radial_page == "interaction":
+		action_ids = Combat.command_ids_for_current_actor(_selection_state(), false).filter(_interaction_command)
+	elif _radial_page == "item":
 		action_ids = Combat.combat_item_ids(_selection_state())
 	else:
 		for raw_id in Combat.command_ids_for_current_actor(_selection_state(), false):
 			var action_id := str(raw_id)
 			var action := Combat.command_definition(_selection_state(), action_id)
 			var group := str(action.get("menuGroup", "basic"))
-			if group == _radial_page or (_radial_page == "compass" and group in ["skill", "magic"]):
+			if group == _radial_page or (_radial_page == "compass" and group in ["skill", "magic"] and not _interaction_command(action_id)):
 				action_ids.append(action_id)
 	var result: Array[Dictionary] = []
 	for index in action_ids.size():
@@ -3174,6 +3181,7 @@ func _radial_action_entry(action_id: String, shortcut: String) -> Dictionary:
 	return {
 		"id": action_id,
 		"shortcut": shortcut,
+		"cost": cost_copy.trim_prefix(" · ").replace("MP", " MP"),
 		"label": "%s%s" % [
 			str(action.get("name", action_id)),
 			cost_copy,
@@ -3214,6 +3222,8 @@ func _activate_radial_entry(entry: Dictionary) -> void:
 			_open_radial_page("magic")
 		"__items":
 			_open_radial_page("item")
+		"__interaction":
+			_open_radial_page("interaction")
 		"__back":
 			_open_radial_page("root")
 		"__lift_finish_throw":
@@ -3231,7 +3241,7 @@ func _open_radial_page(page: String) -> void:
 	if not _radial_targeting:
 		_clear_selected_action_state()
 	_browsed_command_id = ""
-	_radial_page = page if page in ["root", "skill", "magic", "item", "compass"] else "root"
+	_radial_page = page if page in ["root", "skill", "magic", "item", "compass", "interaction"] else "root"
 	_refresh_radial_actions()
 	_refresh_ability_info()
 	_refresh_field()
@@ -3569,7 +3579,7 @@ func _refresh_log() -> void:
 
 
 func _select_action(action_id: String) -> void:
-	if _deployment_active or _canceling_lift or not _lifted_target_id.is_empty():
+	if _deployment_active or not _lifted_target_id.is_empty():
 		return
 	_selection_origin_page = _radial_page
 	_selection_origin_action = action_id
@@ -3591,6 +3601,8 @@ func _select_action(action_id: String) -> void:
 	var self_area := _self_area(action)
 	_radial_targeting = str(action.get("target", "")) != "self" or self_area
 	_refresh()
+	if self_area:
+		_frame_deliberate_aim(_pending_cell)
 	if (
 		str(action.get("target", "")) == "self"
 		and not self_area
@@ -3604,7 +3616,7 @@ func _self_area(action: Dictionary) -> bool:
 
 
 func _select_target(unit_id: String) -> void:
-	if _canceling_lift or not _lifted_target_id.is_empty():
+	if not _lifted_target_id.is_empty():
 		return
 	if unit_id not in _action_target_ids(_selected_action):
 		return
@@ -3621,14 +3633,10 @@ func _select_target(unit_id: String) -> void:
 			return
 		_lifted_target_id = unit_id
 		_radial_targeting = false
-		_refresh()
 		_locked_lift_plan = _action_plan.duplicate(true)
-		if _external_3d_world != null:
-			_external_3d_world.call("begin_lift_presentation", _locked_lift_plan)
-		else:
-			_lift_menu_ready = true
-			_refresh_radial_actions()
-			call_deferred("_focus_first_radial_button")
+		_lift_menu_ready = true
+		_refresh()
+		call_deferred("_focus_first_radial_button")
 		return
 	_radial_targeting = false
 	_refresh()
@@ -3638,10 +3646,8 @@ func _select_target(unit_id: String) -> void:
 
 func _confirm_action() -> void:
 	if entry_transition_active: return
-	if _deployment_active or _lift_input_busy():
+	if _deployment_active:
 		return
-	if _external_3d_world != null:
-		_external_3d_world.call("finish_lift_presentation")
 	if not bool(_current_preview.get("ok", false)) or Combat.outcome(_state) != "active":
 		return
 	if _current_preview.has("stateHash") and _current_preview.stateHash != hash(_state):
@@ -3688,8 +3694,15 @@ func _clear_selected_action_state() -> void:
 func _selection_state() -> Dictionary:
 	if not _is_grid_mode():
 		return _state
-	var staged := Grid.stage_move(_state, _pending_cell)
-	return _state if staged.is_empty() else staged
+	var actor := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	if _pending_cell == Combat.INVALID_CELL or _pending_cell == actor.get("cell"):
+		return _state
+	var snapshot_hash := hash(_state)
+	if _selection_cache_cell != _pending_cell or _selection_cache_hash != snapshot_hash:
+		_selection_cache_cell = _pending_cell
+		_selection_cache_hash = snapshot_hash
+		_selection_cache = Grid.stage_move(_state, _pending_cell)
+	return _state if _selection_cache.is_empty() else _selection_cache
 
 
 func _action_target_ids(action_id: String) -> Array[String]:
@@ -3698,7 +3711,9 @@ func _action_target_ids(action_id: String) -> Array[String]:
 	if _action_target_cache.has(action_id):
 		return (_action_target_cache[action_id] as Array[String]).duplicate()
 	var result: Array[String]
-	if _is_grid_mode():
+	if _is_grid_mode() and _manual_move_selected:
+		result = Combat.valid_target_ids(_selection_state(), action_id)
+	elif _is_grid_mode():
 		result = Grid.approach_target_ids(_state, action_id, _pending_cell)
 	else:
 		result = Combat.valid_target_ids(_state, action_id)
@@ -3738,20 +3753,8 @@ func _can_open_action_targeting(action_id: String) -> bool:
 	return not context.get("eligibleIds", []).is_empty() or not context.get("eligibleCells", []).is_empty()
 
 
-func _lift_input_busy() -> bool:
-	return _canceling_lift or (_external_3d_world != null and bool(_external_3d_world.call("lift_presentation_busy")))
-
-
-func _on_lift_presentation_finished() -> void:
-	if _canceling_lift or _lifted_target_id.is_empty() or _locked_lift_plan.is_empty():
-		return
-	_lift_menu_ready = true
-	_refresh_radial_actions()
-	call_deferred("_focus_first_radial_button")
-
-
 func _choose_lift_throw() -> void:
-	if _selected_target.is_empty() or _lifted_target_id.is_empty() or _lift_input_busy():
+	if _selected_target.is_empty() or _lifted_target_id.is_empty():
 		return
 	_lift_choice = "throw"
 	_lift_menu_ready = false
@@ -3760,7 +3763,7 @@ func _choose_lift_throw() -> void:
 
 
 func _choose_lift_hold() -> void:
-	if _selected_target.is_empty() or _lifted_target_id.is_empty() or _lift_input_busy():
+	if _selected_target.is_empty() or _lifted_target_id.is_empty():
 		return
 	_lift_choice = "hold"
 	_lift_menu_ready = false
@@ -3769,7 +3772,7 @@ func _choose_lift_hold() -> void:
 
 
 func _choose_lift_lower() -> void:
-	if _selected_target.is_empty() or _lifted_target_id.is_empty() or _lift_input_busy():
+	if _selected_target.is_empty() or _lifted_target_id.is_empty():
 		return
 	_lift_choice = "lower"
 	_lift_menu_ready = false
@@ -3820,9 +3823,11 @@ func _on_camera_menu_pressed(item_id: int) -> void:
 		CAMERA_MENU_TARGET:
 			_focus_tactical_target()
 		CAMERA_MENU_FOLLOW_TURN:
-			_external_3d_world.set_camera_preference("battle_follow_turn", not bool(settings.get("followNewTurn", false)))
+			_external_3d_world.set_camera_preference("battle_follow_turn", not bool(settings.get("followNewTurn", true)))
 		CAMERA_MENU_ACTION:
 			_external_3d_world.set_camera_preference("battle_action_camera", not bool(settings.get("actionCamera", false)))
+		CAMERA_MENU_SMART:
+			_external_3d_world.set_camera_preference("battle_smart_camera", not bool(settings.get("smartCamera", true)))
 		CAMERA_MENU_CLOSE_FIELD:
 			_external_3d_world.set_field_closeup(not bool(settings.get("fieldCloseup", false)))
 		CAMERA_MENU_INVERT_VERTICAL:
@@ -3855,7 +3860,8 @@ func _sync_camera_controls() -> void:
 		return
 	var settings := _external_3d_world.call("camera_control_snapshot") as Dictionary
 	var popup := _camera_menu.get_popup()
-	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_FOLLOW_TURN), bool(settings.get("followNewTurn", false)))
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_SMART), bool(settings.get("smartCamera", true)))
+	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_FOLLOW_TURN), bool(settings.get("followNewTurn", true)))
 	popup.set_item_checked(popup.get_item_index(CAMERA_MENU_ACTION), bool(settings.get("actionCamera", false)))
 	var close_index := popup.get_item_index(CAMERA_MENU_CLOSE_FIELD)
 	if close_index >= 0:
@@ -3899,8 +3905,8 @@ func _refresh_mode_copy() -> void:
 	if _encounter_mode == "terrain":
 		_title_label.text = "EMBER COMBAT LAB · E3"
 		_subtitle_label.text = "Хранитель оттепели · высота и атомарное изменение поверхности"
-		_field_heading.text = "ИЗМЕНЯЕМОЕ ПОЛЕ · Frozen/Wet прогнозируются до выбора цели"
-		_source_note.text = "Сначала Орик замораживает связанные мокрые панели; затем Сена может вернуть им Wet огнём. Высота уже ограничивает перемещение и толчок."
+		_field_heading.text = "ИЗМЕНЯЕМОЕ ПОЛЕ · лёд и вода в предпросмотре"
+		_source_note.text = "Сначала Орик замораживает связанные мокрые панели; затем Сена может растопить их огнём. Высота уже ограничивает перемещение и толчок."
 		_footer.text = "ПКМ ракурс · СКМ сдвиг · M движение · цифры: круг/категория · Esc назад"
 		_scope_label.text = "Лабораторный режим: прогресс мира не сохраняется. Здесь проверяются поверхность и тактические решения."
 		return
@@ -3924,7 +3930,7 @@ func _refresh_mode_copy() -> void:
 		_title_label.text = "EMBER COMBAT LAB · E2"
 		_subtitle_label.text = "Цветная переправа · 7×5, предпросмотр движения + действия"
 		_field_heading.text = "ПОЛЕ 7×5 · M: выбрать клетку, затем действие и цель"
-		_source_note.text = "Disgaea: связанные цветные панели несут общее правило  •  синие: Wet/проводимость  •  янтарные + фокус: огонь +2"
+		_source_note.text = "Disgaea: связанные цветные панели несут общее правило  •  синие: вода и проводимость  •  янтарные + фокус: огонь +2"
 		_footer.text = "ПКМ вращать · СКМ двигать · M движение · цифры: круг/категория · G защита · Esc назад/пауза"
 		_scope_label.text = "Лабораторный режим: прогресс мира не сохраняется. Здесь проверяются сетка, движение и действия."
 		return
@@ -3937,7 +3943,7 @@ func _refresh_mode_copy() -> void:
 
 
 func _toggle_move_mode() -> void:
-	if _deployment_active or not _lifted_target_id.is_empty() or _canceling_lift:
+	if _deployment_active or not _lifted_target_id.is_empty():
 		return
 	if not _is_grid_mode() or Combat.outcome(_state) != "active":
 		return
@@ -3973,7 +3979,20 @@ func _cancel_pending_move() -> void:
 	_pending_cell = Combat.unit_definition(_state, actor_id).get("cell", Vector2i.ZERO)
 	_move_mode = false
 	_radial_targeting = false
-	_refresh()
+	_refresh_walk_plan()
+
+
+func _refresh_walk_plan() -> void:
+	if not _compass_visible() or not _selected_action.is_empty():
+		_refresh()
+		return
+	# Staging a cell changes field intent and command availability. The
+	# party, turn queue, log and result panels use the unchanged battle state.
+	_invalidate_plan_cache()
+	_refresh_field()
+	_refresh_radial_actions()
+	_refresh_ability_info()
+	_refresh_compass_context()
 
 
 func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
@@ -3990,7 +4009,7 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		_place_selected_hero(cell)
 		return
 	var walking := _moving_on_field()
-	if _canceling_lift or (not walking and not _radial_targeting):
+	if (not walking and not _radial_targeting):
 		return
 	if walking:
 		var plan := Grid.action_plan(_state, "__move", cell, _pending_cell, Combat.INVALID_CELL, "hold", _plan_context("__move"))
@@ -4007,7 +4026,9 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		var valid_targets := _action_target_ids(_selected_action)
 		if _selected_target not in valid_targets:
 			_selected_target = valid_targets[0] if not valid_targets.is_empty() else ""
-		_refresh()
+		_refresh_walk_plan()
+		if _external_3d_world != null:
+			_external_3d_world.frame_tactical_plan(plan, plan.destination)
 		if _field_walk_active():
 			_focus_walk_field()
 		else:
@@ -4018,7 +4039,7 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		if cell == _pending_cell:
 			_confirm_action()
 		return
-	var clicked_unit := unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_selection_state(), _selected_action, cell)
+	var clicked_unit := unit_id if not unit_id.is_empty() else Grid.action_occupant_id(_state, _selected_action, cell)
 	if Combat.aims_at_cells(clicked_action) and (unit_id.is_empty() or clicked_unit not in _action_target_ids(_selected_action)) and cell in _action_target_cells(_selected_action):
 		_selected_target = ""
 		_selected_target_cell = cell
@@ -4041,17 +4062,13 @@ func _on_grid_cell_chosen(cell: Vector2i, unit_id: String) -> void:
 		if bool(_current_preview.get("ok", false)):
 			_confirm_action()
 		return
-	var occupant := Grid.action_occupant_id(_selection_state(), _selected_action, cell)
-	if _targets_unit() and not unit_id.is_empty() and Combat.unit_definition(_selection_state(), unit_id).get("cell") == cell:
-		occupant = unit_id
+	var occupant := clicked_unit
 	if not occupant.is_empty():
 		_on_grid_cell_hovered(cell, occupant)
 		_select_target(occupant)
 
 
 func _cancel_radial_targeting() -> void:
-	if _canceling_lift:
-		return
 	if not _radial_targeting and _lifted_target_id.is_empty():
 		return
 	if (
@@ -4067,16 +4084,12 @@ func _cancel_radial_targeting() -> void:
 		_refresh()
 		call_deferred("_focus_first_radial_button")
 		return
-	if not _lifted_target_id.is_empty() and _external_3d_world != null:
-		_canceling_lift = true
-		await _external_3d_world.cancel_lift_presentation()
-		_canceling_lift = false
 	var restore_page := _selection_origin_page
 	var restore_action := _selection_origin_action
 	_move_mode = false
 	_clear_selected_action_state()
 	_browsed_command_id = restore_action
-	_radial_page = restore_page if restore_page in ["root", "skill", "magic", "item", "compass"] else "root"
+	_radial_page = restore_page if restore_page in ["root", "skill", "magic", "item", "compass", "interaction"] else "root"
 	_refresh()
 	if not _is_grid_mode() or _field_view_mode != "3d":
 		call_deferred("_focus_action_list_command", restore_action)
@@ -4163,7 +4176,7 @@ func _describe_enemy_decision(actor: Dictionary, decision: Dictionary) -> String
 				var score := "%d баллов" % option.score
 				if option.movementCost > 0:
 					var destination: Vector2i = option.destination
-					score += ", движение: %.2f, до клетки %d,%d" % [option.movementCost, destination.x + 1, destination.y + 1]
+					score += ", движение: %d, до клетки %d,%d" % [option.movementCost, destination.x + 1, destination.y + 1]
 				if option.reactionPreferred: score += ", стихийная реакция"
 				if option.friendlyRisk > 0: score += ", риск для своих: %d" % option.friendlyRisk
 				if decision.get("allyChainAvailable", false):
@@ -4191,14 +4204,8 @@ func _queue_world_animation(before_state: Dictionary, resolved: Dictionary, afte
 			control = _control_presentation(before_state, resolved, after_state)
 		if _compass_visible() and not resolved.get("releaseAuthored", false) and not resolved.get("blockedRelease", false):
 			var ending := Combat.turn_end_preview(before_state, resolved)
-			if int(ending.get("beforeHp", 0)) > 0:
-				var lines := PackedStringArray()
-				for tick: Dictionary in ending.get("damageTicks", []):
-					if tick.element == "fire":
-						lines.append("%s −%d HP" % [tick.name, tick.amount])
-				if ending.has("surfaceDamage"):
-					lines.append("Горящая поверхность −%d HP" % ending.surfaceDamage)
-				notice = " · ".join(lines)
+			var actor := Combat.unit_definition(before_state, str(resolved.get("actorId", "")))
+			notice = Combat.turn_end_description(actor, ending)
 		var counter: Dictionary = resolved.get("counter", {})
 		var main := resolved if control.is_empty() else resolved.merged({"compassControl": control}, true)
 		if counter.is_empty():
@@ -4781,6 +4788,11 @@ func _cell_input_direction(event: InputEvent) -> Vector2i:
 	return Vector2i.ZERO
 
 
+func _frame_deliberate_aim(cell: Vector2i) -> void:
+	if is_instance_valid(_external_3d_world):
+		_external_3d_world.frame_tactical_plan(_action_plan, cell)
+
+
 func _handle_field_walk_input(event: InputEvent) -> bool:
 	if not _field_walk_active() or entry_transition_active or _pause_overlay.visible or _console_input.has_focus() or _action_presenting():
 		return false
@@ -4811,6 +4823,7 @@ func _handle_field_walk_input(event: InputEvent) -> bool:
 		var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else _pending_cell
 		if Grid.is_inside(_state, cursor + direction):
 			_on_grid_cell_hovered(cursor + direction)
+			_frame_deliberate_aim(cursor + direction)
 		return true
 	if event.is_action_pressed("ui_accept"):
 		if Grid.is_inside(_state, _hover_cell):
@@ -4868,7 +4881,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_open_pause_menu()
 		get_viewport().set_input_as_handled()
 		return
-	if _radial_targeting and not _canceling_lift:
+	if _radial_targeting:
 		if event.is_action_pressed("ui_accept") and _self_area(Combat.command_definition(_state, _selected_action)):
 			_confirm_action()
 			get_viewport().set_input_as_handled()
@@ -4878,10 +4891,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			var cursor := _hover_cell if Grid.is_inside(_state, _hover_cell) else (Combat.unit_definition(_state, Combat.current_unit_id(_state)).get("cell", Vector2i.ZERO) as Vector2i)
 			if Grid.is_inside(_state, cursor + direction):
 				_on_grid_cell_hovered(cursor + direction)
+				_frame_deliberate_aim(cursor + direction)
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("ui_accept") and Grid.is_inside(_state, _hover_cell):
-			_on_grid_cell_chosen(_hover_cell, Grid.action_occupant_id(_selection_state(), _selected_action, _hover_cell))
+			_on_grid_cell_chosen(_hover_cell, Grid.action_occupant_id(_state, _selected_action, _hover_cell))
 			get_viewport().set_input_as_handled()
 			return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
@@ -5041,10 +5055,13 @@ func _compass_entries(_actor: Dictionary) -> Array[Dictionary]:
 	var guard := ""
 	var skills := false
 	var extras: Array[Dictionary] = []
+	var interactions := false
 	for command_id in commands:
 		var action := Combat.command_definition(state, command_id)
 		var group := str(action.get("menuGroup", "basic"))
-		if action.get("effect") == "defend" or command_id == Combat.HELD_GUARD_COMMAND:
+		if _interaction_command(command_id):
+			interactions = true
+		elif action.get("effect") == "defend" or command_id == Combat.HELD_GUARD_COMMAND:
 			guard = command_id
 		elif group in ["skill", "magic"]:
 			skills = true
@@ -5064,6 +5081,9 @@ func _compass_entries(_actor: Dictionary) -> Array[Dictionary]:
 			"reason": "" if has_items else "Нельзя использовать предметы в этом состоянии" if not Combat.held_target_id(state, Combat.current_unit_id(state)).is_empty() else "В сумке нет боевых расходников"},
 	]
 	entries.append_array(extras)
+	if interactions:
+		entries.append({"id": "__interaction", "label": "Взаимодействовать", "shortcut": str(extras.size() + 4),
+			"help": "Действия с объектами на поле."})
 	return entries
 
 
@@ -5187,12 +5207,17 @@ func _position_compass_commands() -> void:
 			continue
 		if child.has_meta("compass_slot"):
 			child.position = center + child.command_bounds().position if child is Compass.Petal and child.joined else PETAL_OFFSETS[int(child.get_meta("compass_slot"))]
+		elif str(child.get_meta("combat_command_id", "")) == "__interaction":
+			child.position = Vector2(6, -45)
 		else:
 			child.position = Vector2(6, (244 if not _lift_finish_menu_active() else 0) + extra * 41)
 			extra += 1
-	var drawer_y := y - 8 if art == Compass.Art.ORIGINAL else maxf(107.0, y - 126)
-	_command_drawer.position = Vector2(screen.x - 314, drawer_y)
-	_command_drawer.size = Vector2(290, clampf(screen.y * 0.33, 180, 266))
+	var drawer_height := clampf(screen.y * 0.32, 174, 241)
+	var drawer_width := 344.0
+	_command_drawer.position = Vector2(screen.x - drawer_width - 24.0, maxf(104.0, screen.y * 0.16))
+	_command_drawer.size = Vector2(drawer_width, drawer_height)
+	_compass.drawer_detail_top = _command_drawer.position.y + _command_drawer.size.y + 10 if _command_drawer.visible else -1.0
+	_compass.fit()
 
 
 func _compass_glyph(index: int, keyboard: String) -> String:
@@ -5292,6 +5317,7 @@ func _cycle_compass_target(step: int) -> void:
 	var index := eligible.find(_selected_target)
 	index = (0 if step > 0 else eligible.size() - 1) if index < 0 else posmod(index + step, eligible.size())
 	_compass_unit_browsed(eligible[index])
+	_frame_deliberate_aim(Combat.unit_definition(_state, eligible[index]).get("cell", Combat.INVALID_CELL))
 
 
 func _compass_unit_browsed(id: String) -> void:
@@ -5308,6 +5334,7 @@ func _compass_unit_activated(id: String) -> void:
 	if _targets_unit() and id in _action_target_ids(_selected_action):
 		_timeline_target(id, true)
 	else:
+		_frame_deliberate_aim(Combat.unit_definition(_state, id).get("cell", Combat.INVALID_CELL))
 		_compass.select_party(_selected_target if _targets_unit() else "")
 
 
@@ -5408,7 +5435,7 @@ func _refresh_compass_inspector() -> void:
 	var lines := PackedStringArray(["HP %d / %d    MP %d / %d" % [unit.get("hp", 0), unit.get("maxHp", 0), unit.get("mp", 0), unit.get("maxMp", 0)]])
 	var status := _status_icon_text(unit)
 	if not status.is_empty():
-		lines.append(status)
+		lines.append("Состояния · " + status)
 	for row in Combat.ReactionRules.sources(unit):
 		match row.kind:
 			"barrier": lines.append("%s · осталось %d HP" % [Combat.status_name(row.statusId), row.remaining])
@@ -5421,10 +5448,18 @@ func _refresh_compass_inspector() -> void:
 		lines.append("Прикрывает %s · зарядов %d" % [defender.get("name", "—"), row.remaining])
 	if unit.get("team") == "enemy":
 		var known := Combat.observed_resistances(_state, "hero", id, "damage")
+		var rows := {"Слабости": [], "Сопротивления": [], "Иммунитеты": []}
 		for element in known:
 			var value := int(known[element])
-			if value != 0:
-				lines.append("%s · %s" % [_damage_element_name(str(element)), _observed_damage_copy(value)])
+			if value == 0:
+				continue
+			var category := "Иммунитеты" if value >= 100 else ("Слабости" if value < 0 else "Сопротивления")
+			rows[category].append(_damage_element_name(str(element)))
+		for heading: String in rows:
+			if not rows[heading].is_empty():
+				lines.append("%s · %s" % [heading, ", ".join(PackedStringArray(rows[heading]))])
+		if known.is_empty() and _compass_details:
+			lines.append("Стихийная защита пока не раскрыта")
 		var prepared: Dictionary = _state.get("charges", {}).get(id, {})
 		if not prepared.is_empty():
 			lines.append("Угроза · " + str(prepared.get("name", "")))
@@ -5439,11 +5474,6 @@ func _damage_element_name(element: String) -> String:
 	var names := {"physical": "Без стихии", "fire": "Огонь", "water": "Вода", "cold": "Холод", "lightning": "Молния", "air": "Воздух", "earth": "Земля", "duo": "Парное воздействие"}
 	return str(names.get(element, ""))
 
-
-func _observed_damage_copy(value: int) -> String:
-	if value >= 100:
-		return "иммунитет"
-	return "слабость" if value < 0 else "сопротивление"
 
 
 func _status_details(unit: Dictionary) -> PackedStringArray:
@@ -5478,13 +5508,22 @@ func _compass_ability_summary(action: Dictionary) -> String:
 	var target := str(action.get("target", ""))
 	var label: String = {"enemy": "противник", "ally": "союзник", "self": "на себя", "cell": "клетка"}.get(target, "цель на поле")
 	var line := "%s · дальность %d" % [label.capitalize(), int(action.get("range", 0))]
-	if str(action.get("areaShape", "")) == "radius":
-		line += " · область"
+	var area := str(action.get("areaShape", ""))
+	if area in ["radius", "line", "cone", "cross"]:
+		var shape: String = {"radius": "область", "line": "линия", "cone": "конус", "cross": "крест"}.get(area)
+		line += " · " + shape
 	var traits := _attack_traits(action)
 	var sources: Array = action.get("techniqueSources", [])
 	if not sources.is_empty():
 		line += "\n" + ", ".join(PackedStringArray(sources))
-	return line + ("\n" + traits if not traits.is_empty() else "") + "\n" + str(action.get("hint", ""))
+	var hint := str(action.get("hint", "")).strip_edges()
+	var rows := PackedStringArray()
+	if not hint.is_empty():
+		rows.append(hint)
+	rows.append(line)
+	if not traits.is_empty():
+		rows.append(traits)
+	return "\n".join(rows)
 
 
 func _refresh_compass_context() -> void:
@@ -5501,22 +5540,27 @@ func _refresh_compass_context() -> void:
 	var reaction := ""
 	var invalid := false
 	var action_icon: Texture2D
-	var remaining := float(Combat.StatusRules.movement_budget(actor))
+	var remaining := Combat.StatusRules.movement_budget(actor)
+	var nominal := Combat.StatusRules.movement_points(Combat.StatusRules.stat(actor, "moveRange"))
+	var blocked := maxi(0, nominal - remaining)
+	var planned_cost := 0
 	var move_restriction := Combat.StatusRules.movement_block_reason(actor)
 	if _manual_move_selected:
 		var field: Dictionary = _plan_context("__move").movementField
-		var cost := float(field.costs.get(_pending_cell, 0.0))
-		remaining = maxf(0, remaining - cost)
-		plan = "План · %s → %s  (−%.1f MOVE)\nВступит в силу вместе с действием." % [Grid.cell_label(actor.cell), Grid.cell_label(_pending_cell), cost]
+		planned_cost = int(field.costs.get(_pending_cell, 0))
+		remaining = maxi(0, remaining - planned_cost)
+		plan = "План · %s → %s\nВступит в силу вместе с действием." % [Grid.cell_label(actor.cell), Grid.cell_label(_pending_cell)]
 	if walking:
-		title = "Ходьба · %s MOVE" % str(snappedf(remaining, 0.1))
+		title = "Ходьба"
 		if not move_restriction.is_empty():
 			detail = move_restriction
 		if Grid.is_inside(_state, _hover_cell):
 			invalid = not _action_plan.get("ok", false)
-			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка %s · %.1f MOVE" % [Grid.cell_label(_action_plan.destination), _action_plan.movementCost]
+			detail = str(_action_plan.get("reason", "")) if invalid else "Остановка · " + Grid.cell_label(_action_plan.destination)
+			if not invalid:
+				planned_cost = int(_action_plan.get("movementCost", planned_cost))
 	elif _lift_finish_menu_active():
-		title = "Цель поднята"
+		title = "Подъём запланирован"
 		detail = "Выбери, чем закончить действие."
 	else:
 		var id := _selected_action if not _selected_action.is_empty() else _browsed_command_id
@@ -5545,6 +5589,8 @@ func _refresh_compass_context() -> void:
 						var kind := str(_current_preview.get("actorRelocationKind", "jump"))
 						var travel: String = {"jump": "Прыжок", "dash": "Рывок", "teleport": "Телепортация"}.get(kind, "Перемещение")
 						detail = "%s · %s → %s" % [travel, Grid.cell_label(_current_preview.get("approachAttackPosition", actor.cell)), Grid.cell_label(_action_plan.destination)]
+					if not _manual_move_selected and int(_action_plan.get("movementCost", 0)) > 0:
+						detail += "\nПодход · %d MOV" % int(_action_plan.movementCost)
 					if not labels.is_empty():
 						if _compass_art() == Compass.Art.REFINED:
 							reaction = "Реакция · " + " · ".join(labels)
@@ -5561,7 +5607,7 @@ func _refresh_compass_context() -> void:
 						var estimated: Dictionary = _action_plan.conditionalInitiative[waiting_id]
 						var now := float(actor.get("nextAt", 0.0))
 						detail += "\nЕсли эффект пройдёт · %s %.0f → %.0f" % [unit.name, float(unit.nextAt) - now, float(estimated.at) - now]
-			if _compass_details:
+			if _compass_details or _command_drawer.visible:
 				var conditions := str(action.get("requirements", ""))
 				if not conditions.is_empty():
 					detail += "\n" + conditions
@@ -5601,10 +5647,11 @@ func _refresh_compass_context() -> void:
 			prompt = _compass_glyph(JOY_BUTTON_LEFT_SHOULDER, "Tab") + "  Цель  ·  " + prompt
 	_compass.select_party(_selected_target if _targets_unit() else "")
 	var legend := _compass_legend(user_turn, action_icon != null)
-	var move_caption := "%s  MOVE %s" % [key, str(snappedf(remaining, 0.1))]
-	if _compass_art() >= Compass.Art.POLISHED:
-		move_caption = "%s  ·  Ходьба" % key
+	var move_caption := "%s · Шаг" % key if _compass_art() != Compass.Art.ORIGINAL else "%s · %d MOV" % [key, remaining]
+	if not _manual_move_selected and _radial_targeting and _action_plan.get("ok", false):
+		planned_cost = int(_action_plan.get("movementCost", planned_cost))
 	_compass.present_context(title, action_icon, plan, detail, invalid, {"move": move_caption,
+		"points": Vector3i(nominal, planned_cost, blocked), "showMoveBudget": user_turn,
 		"canMove": user_turn and not walking and move_restriction.is_empty() and _lifted_target_id.is_empty() and Combat.held_target_id(_state, Combat.current_unit_id(_state)).is_empty(),
 		"canUnstage": user_turn and _manual_move_selected and _lifted_target_id.is_empty(),
 		"unstage": _compass_cancel_glyph() + "  ·  Снять план" if field_walk and not _radial_has_focus() else "Снять план",

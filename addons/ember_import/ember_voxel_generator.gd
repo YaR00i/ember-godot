@@ -413,6 +413,10 @@ static func editing_fields(recipe: Resource) -> Array:
 		fields.append({"key": "oak_branch_form", "label": "Ветвление дуба", "group": "Каркас",
 			"options": ["Классическое", "Раскидистое", "Изогнутый ствол", "Две вершины", "Прямой ствол", "Две вершины (прежняя проба)"],
 			"values": [0, 1, 2, LargeTreeProvider.FORKED_OAK_FORM, 4, 3]})
+		if int(recipe.parameters.get("oak_branch_form", 0)) == LargeTreeProvider.FORKED_OAK_FORM:
+			fields.append({"key": "oak_root_collar", "label": "Плавные корневые наплывы", "group": "Каркас", "type": "bool"})
+			fields.append({"key": "oak_crown_growth", "label": "Рост ветвей и кроны", "group": "Каркас", "type": "bool"})
+			fields.append({"key": "root_flare", "label": "Расширение корней · %", "group": "Каркас", "min": 0, "max": 100})
 		fields.append({"key": "branch_curve", "label": "Изгиб ствола и ветвей · %", "group": "Каркас", "min": 0, "max": 100})
 		fields.append({"key": "branch_start", "label": "Начало ветвей · % высоты", "group": "Каркас", "min": 20, "max": 55})
 	if int(recipe.parameters.generation_version) in [21,22,23,24,25]:

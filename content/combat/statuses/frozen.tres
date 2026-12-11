@@ -6,7 +6,7 @@
 script = ExtResource("1_status")
 status_id = "frozen"
 display_name = "Заморозка"
-description = "Замёрзшая цель теряет подготовку Wet и уязвима к нагреву."
+description = "Замёрзшая цель теряет статус «Мокрый» и уязвима к нагреву."
 blocks_reactions = true
 hard_control = true
 interrupts_preparation = true

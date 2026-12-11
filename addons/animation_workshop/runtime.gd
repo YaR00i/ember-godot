@@ -47,6 +47,9 @@ var _item_actions := {}
 var equipment_bound:=false
 var available_equipment:PackedStringArray=PackedStringArray()
 var handoff_angle_deg:=0.0
+var _activity_item := ""
+var _activity_slot: StringName
+var _before_activity := {}
 
 
 func _enter_tree() -> void:
@@ -247,10 +250,79 @@ func cancel(id:StringName=&"")->void:
 func _cancel(layer:Dictionary)->void:
 	if layer.cancel<0.0:layer.cancel=0.0;layer.cancel_weight=layer.weight
 
+## The mechanic supplies the slot and phase duration. The workshop owns the clip and socket.
+func play_activity_slot(id: StringName, duration: float = 0.0) -> bool:
+	if not id.is_empty() and _activity_slot == id: return true
+	if library == null or not library.has_animation(id):
+		clear_activity_slot()
+		return false
+	var clip := library.get_animation(id)
+	var data := Action.settings(clip)
+	var tool := str(data.get("weapon", ""))
+	if not data.get("activity_slot", false) or not profile.items.get(tool, {}).has("activity_binding"):
+		clear_activity_slot()
+		return false
+	if _activity_item != tool:
+		clear_activity_slot()
+		if not _ensure_item(tool, data.grip, data.holster).is_empty(): return false
+		_before_activity = {"active": active_id, "item": item_id, "stance": stance.get("id", &"")}
+		for layer in actions: _cancel(layer)
+		set_stance(&"")
+		_activity_item = tool
+		active_id = tool
+		_sync_selection()
+	var previous := {}
+	for layer in actions:
+		if layer.id == _activity_slot: previous = layer
+	var error := ""
+	if data.role == "stance":
+		if not previous.is_empty(): _cancel(previous)
+		error = set_stance(id)
+	else:
+		error = play(id, previous, 0.10)
+		if error.is_empty():
+			set_stance(&"")
+			var current: Dictionary = actions.back()
+			current.hold_at = current.clip.length
+			if duration > 0.0: current.activity_rate = current.clip.length / duration
+	if not error.is_empty():
+		clear_activity_slot()
+		return false
+	_activity_slot = id
+	_update_item()
+	return true
+
+
+func clear_activity_slot() -> void:
+	if _activity_item.is_empty(): return
+	actions = actions.filter(func(layer: Dictionary) -> bool: return not layer.data.get("activity_slot", false))
+	retiring_stances = retiring_stances.filter(func(layer: Dictionary) -> bool: return not layer.data.get("activity_slot", false))
+	stance = {}
+	_activity_item = ""
+	_activity_slot = &""
+	active_id = str(_before_activity.active)
+	item_id = str(_before_activity.item)
+	_sync_selection()
+	var old_stance: StringName = _before_activity.stance
+	_before_activity = {}
+	if not old_stance.is_empty(): set_stance(old_stance)
+	_update_item()
+
+
+func activity_item_frame() -> Transform3D:
+	return mounts[_activity_item].node.global_transform if not _activity_item.is_empty() else Transform3D.IDENTITY
+
+
+func grip_world(id: String) -> Transform3D:
+	var grip: Dictionary = profile.grips[id]
+	return _socket_world(get_skeleton().find_bone(grip.bone)) * grip.frame
+
+
 func _select_binding(data:Dictionary)->String:
 	var selected:String=data.get("weapon","")
 	if selected.is_empty():return ""
-	if equipment_bound and selected != equipped_visual:return "Этот предмет не экипирован у выбранного героя."
+	if equipment_bound and selected != equipped_visual and selected != _activity_item:
+		return "Этот предмет не экипирован у выбранного героя."
 	if (data.get("authored_slot", false) or data.get("slot","") in ["cast","strike","guard","held","unequip"]) and active_id!=selected:return "Сначала возьми этот предмет движением с маркером «Взять»."
 	if not active_id.is_empty() and active_id!=selected:return "Сначала убери текущий предмет через release."
 	for layer in actions:
@@ -363,6 +435,7 @@ func _sync_selection()->void:
 	attached=not active_id.is_empty()
 
 func clear_items()->void:
+	clear_activity_slot()
 	for mount in mounts.values():
 		if is_instance_valid(mount.node):mount.node.get_parent().remove_child(mount.node);mount.node.queue_free()
 	_preview_item = ""
@@ -400,6 +473,7 @@ func sync_equipment(weapon_id:String,inventory:Dictionary={},animation_item_id: 
 	available.sort()
 	if equipment_bound and equipped_item==weapon_id and available_equipment==available:return
 	available_equipment=available
+	clear_activity_slot()
 	var first_sync := not equipment_bound
 	var previous := equipped_visual
 	equipment_bound=true;equipped_item=weapon_id
@@ -505,7 +579,9 @@ func _process_modification_with_delta(dt:float)->void:
 		elif stance.cancel<0.0:_cancel(stance)
 		else:_sample(stance,dt,true)
 	_apply_held_motion_fit(dt)
-	for layer in actions:_sample(layer,dt,false)
+	for layer in actions:
+		var rate := float(layer.get("activity_rate", 1.0)) if layer.cancel < 0.0 else 1.0
+		_sample(layer, dt * rate, false)
 	for layer in actions:_reach_handoff(layer)
 	if not _preview_handoff.is_empty(): _reach_handoff(_preview_handoff)
 	_apply_item_aim()
@@ -670,7 +746,7 @@ func _socket_world(bone: int) -> Transform3D:
 
 ## Orient the arm toward the object's aim marker while retaining the wrist and finger pose.
 func _apply_item_aim() -> void:
-	if active_id.is_empty() or not aim_target.is_finite() or aim_weight <= 0.0: return
+	if active_id.is_empty() or not _activity_item.is_empty() or not aim_target.is_finite() or aim_weight <= 0.0: return
 	var regrip := _prop_pose(active_id)
 	if not regrip.is_empty() and regrip[1] in ["other","free"]: return
 	var mount: Dictionary = mounts[active_id]
@@ -869,7 +945,8 @@ func _update_item()->void:
 		var carry: Dictionary = profile.get("loadout", {})
 		var accessory: bool = carry.has(id) and carry[id].get("visible", true)
 		var available: bool = not equipment_bound or id == equipped_visual or (accessory and (game_id.is_empty() or game_id in available_equipment))
-		node.visible = (_preview_item.is_empty() or _preview_item == id) and available
+		# The game draws the deforming tackle from this socket. The editor shows the fitted prop.
+		node.visible = id != _activity_item and (_preview_item.is_empty() or _preview_item == id) and available
 		var held:bool=id==active_id
 		if not held and mount.draw_keyed:
 			mount.contacts.draw.position=mount.draw_rest

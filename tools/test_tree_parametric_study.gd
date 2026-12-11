@@ -4,6 +4,8 @@ const Layout=preload("res://addons/ember_import/ember_tree_branch_layout.gd")
 const Generator=preload("res://addons/ember_import/ember_voxel_generator.gd")
 const Recipe=preload("res://addons/ember_import/ember_voxel_generator_recipe.gd")
 const RecipePanel=preload("res://addons/ember_import/ember_voxel_generator_panel.gd")
+const Surface = preload("res://scripts/ember_tree_surface.gd")
+const Geometry = preload("res://scripts/ember_tree_surface_geometry.gd")
 const Creation=preload("res://addons/ember_import/ember_voxel_tree_object_creation.gd")
 var errors: Array[String]=[]
 func check(value: bool,message: String) -> void:
@@ -17,6 +19,7 @@ func recipe_for(main: int,splits: int,levels: int,variation:=0) -> Resource:
 func run() -> void:
 	check(Provider.LATEST_VERSIONS[1]==17 and Provider.normalize({"generation_version":22,"tree_type":1}).generation_version==17,"opt-in21 retains presets")
 	check_forked_oak()
+	check_oak_growth()
 	var counts: Array=[]
 	for input in [[3,1,2],[6,2,3],[10,3,4]]:
 		var recipe:=recipe_for(input[0],input[1],input[2])
@@ -110,6 +113,151 @@ func check_forked_oak() -> void:
 	for id in [1, 2]:
 		var laterals := lines.filter(func(line: Dictionary) -> bool: return line.parent_id == id and line.t0 == 0.0)
 		check(laterals.size() == 3, "each leader carries three branches")
+	var saved_fork: Resource = recipe.duplicate(true)
+	saved_fork.structure = built.structure.duplicate(true)
+	var legacy: Resource = saved_fork.duplicate(true)
+	legacy.parameters.erase("oak_root_collar")
+	legacy.structure.parameters.erase("oak_root_collar")
+	var reopened := Generator.build(legacy, Color.WHITE, {}, "Saved oak", "saved_oak")
+	check(not reopened.has("error") and reopened.geometry.voxels == built.geometry.voxels
+		and reopened.geometry.collision_voxels == built.geometry.collision_voxels,
+		"fork saved before collar control keeps wood and collision")
+	var proposed: Resource = saved_fork.duplicate(true)
+	proposed.parameters.oak_root_collar = true
+	var collared := Generator.build(proposed, Color.WHITE, {}, "Root collar", "root_collar")
+	check(not collared.has("error"), "root collar regenerates a frozen oak")
+	if not collared.has("error"):
+		var combined: Array = collared.structure.lines
+		var roots := combined.filter(func(line: Dictionary) -> bool: return line.order < 0 and line.t1 == 1.0)
+		var upper := combined.filter(func(line: Dictionary) -> bool: return line.order > 0)
+		var previous_upper := lines.filter(func(line: Dictionary) -> bool: return line.order > 0)
+		check(Provider.structure_errors(collared.structure).is_empty() and collared.geometry.validation_errors().is_empty(),
+			"new root collar is a valid Source and hierarchy")
+		check(combined[0].r0 > lines[0].r0 and roots.size() == 4 and roots.all(func(line: Dictionary) -> bool:
+			return line.finish.y < 0.0), "broader bole and four tapered roots enter the soil")
+		check(upper == previous_upper, "root collar preserves the above-ground branch supports")
+		proposed.structure = collared.structure.duplicate(true)
+		var test_dir := "user://tree-root-collar-%d" % Time.get_ticks_usec()
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(test_dir))
+		var test_path := test_dir.path_join("root_collar.tres")
+		check(ResourceSaver.save(proposed, test_path) == OK, "root collar recipe saves")
+		var disk := ResourceLoader.load(test_path, "", ResourceLoader.CACHE_MODE_IGNORE)
+		var again := Generator.build(disk, Color.WHITE, {}, "Root collar", "root_collar")
+		check(not again.has("error"), "root collar recipe reopens")
+		if not again.has("error"):
+			var surface := preload("res://scripts/ember_tree_surface.gd")
+			check(surface.same_values(again.structure.lines, combined), "root collar supports survive recipe text precision")
+			check(again.geometry.collision_voxels == collared.geometry.collision_voxels, "root collar collision survives recipe reopen")
+		var fields := Generator.editing_fields(disk)
+		check(fields.any(func(field: Dictionary) -> bool: return field.key == "oak_root_collar")
+			and fields.any(func(field: Dictionary) -> bool: return field.key == "root_flare"), "author can tune root collar from the existing recipe panel")
+		var panel := RecipePanel.new()
+		root.add_child(panel)
+		panel.recipe_directory = test_dir
+		var field_keys: Array[String] = ["oak_root_collar", "root_flare"]
+		var opened := panel.open_source(collared.geometry, {"field_keys": field_keys})
+		check(opened and panel.controls.has("oak_root_collar"), "recipe panel opens the collar controls")
+		if opened and panel.controls.has("oak_root_collar"):
+			panel.controls.oak_root_collar.button_pressed = false
+			check(not panel.recipe.parameters.oak_root_collar, "collar switch changes the draft")
+			panel.undo_parameters()
+			check(panel.recipe.parameters.oak_root_collar, "collar switch undo restores on")
+			panel.redo_parameters()
+			check(not panel.recipe.parameters.oak_root_collar, "collar switch redo restores off")
+			panel.discard()
+			check(panel.recipe.parameters.oak_root_collar, "discard restores the saved collar")
+		panel.free()
 	var old_as_fork: Dictionary = recipe.structure.duplicate(true)
 	old_as_fork.parameters.oak_branch_form = Provider.FORKED_OAK_FORM
 	check(not Provider.structure_errors(old_as_fork).is_empty(), "ordinary branches cannot be loaded as a two-leader fork")
+
+
+func check_oak_growth() -> void:
+	var recipe: Resource = load("res://content/editor/voxel_generators/vox_painted_oak.tres").duplicate(true)
+	recipe.parameters.merge({"oak_branch_form": Provider.FORKED_OAK_FORM, "main_branch_count": 10,
+		"branch_splits": 3, "branch_levels": 4, "branch_count_variation": 51,
+		"oak_root_collar": true, "tree_leaf_layout": 2, "tree_leaf_density": 76,
+		"tree_bark_texture": "res://content/tree_artwork/bark/339e7860281e25e24f237c511d42fd4560ac8f3814171b3678c0726dcb73a79e.res"}, true)
+	var legacy := Generator.freeze_structure(recipe)
+	check(not legacy.has("error"), "baseline fork freezes")
+	if legacy.has("error"):
+		return
+	recipe = legacy.recipe
+	recipe.parameters.erase("oak_crown_growth")
+	recipe.structure.parameters.erase("oak_crown_growth")
+	var before := Generator.build(recipe, Color.WHITE, {}, "Oak growth", "oak_growth")
+	check(not before.has("error"), "old fork without the growth field opens")
+	if before.has("error"):
+		return
+	recipe.parameters.oak_crown_growth = true
+	var built := Generator.build(recipe, Color.WHITE, {}, "Oak growth", "oak_growth")
+	check(not built.has("error"), "growth setting rebuilds a frozen fork")
+	if built.has("error"):
+		return
+	var model: Dictionary = built.geometry.to_definition().model
+	check(Surface.active(model), "new growth publishes the painted tree surface")
+	if not Surface.active(model):
+		return
+	var branches := Geometry.branches(built.structure)
+	var buds := branches.filter(func(branch: Dictionary) -> bool:
+		return branch.order >= 3 and branch.attachment < 0.9)
+	check(Provider.structure_errors(built.structure).is_empty() and built.geometry.validation_errors().is_empty()
+		and built.structure.lines.size() <= 768 and built.structure.groups.size() <= 128 and buds.size() > 10
+		and built.structure.lines != before.structure.lines and built.geometry.collision_voxels != before.geometry.collision_voxels,
+		"new lateral buds change valid bounded supports and collision")
+	var roots := branches.filter(func(branch: Dictionary) -> bool: return branch.order < 0)
+	var legacy_roots := Geometry.branches(before.structure).filter(func(branch: Dictionary) -> bool: return branch.order < 0)
+	check(roots.map(func(branch: Dictionary) -> Array: return branch.path) ==
+		legacy_roots.map(func(branch: Dictionary) -> Array: return branch.path), "branch growth preserves the root paths")
+	var leaves := Surface.leaf_layout(model)
+	var data: Dictionary = model.treeSurface
+	var offset := Vector3(data.pivot.x, 0, data.pivot.y)
+	check(leaves.cards > 100 and leaves.roots.all(func(leaf: Dictionary) -> bool:
+		return leaf.point.distance_to((Geometry.point_at(branches[leaf.branch], leaf.t) + offset) / data.settings.density) < 0.0001),
+		"all cards stay rooted on the new woody shoots")
+	var mesh := Surface.build(model)
+	var bark := mesh.surface_get_material(0) as ShaderMaterial
+	check(is_equal_approx(float(bark.get_shader_parameter("painted_bark_period_m")), 2.20),
+		"soft oak artwork carries its authored repeat into the actual surface")
+	var repeat := Generator.build(recipe, Color.WHITE, {}, "Oak growth", "oak_growth")
+	check(not repeat.has("error") and repeat.structure.lines == built.structure.lines, "new growth is deterministic")
+	var second: Resource = recipe.duplicate(true)
+	second.seed = 31
+	var another := Generator.build(second, Color.WHITE, {}, "Second oak", "oak_growth_second")
+	check(not another.has("error") and Provider.structure_errors(another.structure).is_empty()
+		and another.structure.lines != built.structure.lines, "a different seed gives a different valid crown")
+
+	var test_dir := "user://tree-crown-growth-%d" % Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(test_dir))
+	var saved_path := test_dir.path_join("oak.tres")
+	recipe.structure = built.structure.duplicate(true)
+	check(ResourceSaver.save(recipe, saved_path) == OK, "growth recipe saves")
+	var disk := ResourceLoader.load(saved_path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	var reopened := Generator.build(disk, Color.WHITE, {}, "Oak growth", "oak_growth")
+	check(not reopened.has("error") and Surface.same_values(reopened.structure.lines, built.structure.lines)
+		and reopened.geometry.collision_voxels == built.geometry.collision_voxels,
+		"growth recipe reopens with the same supports and collision")
+	disk.parameters.oak_crown_growth = false
+	var restored := Generator.build(disk, Color.WHITE, {}, "Oak growth", "oak_growth")
+	check(not restored.has("error") and restored.geometry.voxels == before.geometry.voxels,
+		"turning off new growth restores the previous fork")
+	disk.parameters.erase("oak_crown_growth")
+	disk.structure = before.structure.duplicate(true)
+	disk.structure.parameters.erase("oak_crown_growth")
+	check(ResourceSaver.save(disk, test_dir.path_join("oak_growth.tres")) == OK, "editor fixture has a legacy recipe")
+	var panel := RecipePanel.new()
+	root.add_child(panel)
+	panel.recipe_directory = test_dir
+	var field_keys: Array[String] = ["oak_crown_growth"]
+	var opened := panel.open_source(before.geometry, {"field_keys": field_keys})
+	check(opened and panel.controls.has("oak_crown_growth"), "existing editor opens the growth setting on old forks")
+	if opened and panel.controls.has("oak_crown_growth"):
+		panel.controls.oak_crown_growth.button_pressed = true
+		check(panel.recipe.parameters.oak_crown_growth, "editor enables oak growth")
+		panel.undo_parameters()
+		check(not panel.recipe.parameters.oak_crown_growth, "undo restores the previous crown")
+		panel.redo_parameters()
+		check(panel.recipe.parameters.oak_crown_growth, "redo restores new growth")
+		panel.discard()
+		check(not panel.recipe.parameters.oak_crown_growth, "discard restores the saved fork")
+	panel.free()

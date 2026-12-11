@@ -14,6 +14,11 @@ var _zones: Array[Area3D] = []
 var _zone: Area3D
 var _follow := true
 var _saving := false
+var _live_view := -1
+var _live_fields := {}
+var _live_picker: OptionButton
+var _live_note: Label
+const LIVE_VIEWS := [-1, 0, 1, 2]
 
 
 func setup(camera: Node) -> void:
@@ -22,9 +27,9 @@ func setup(camera: Node) -> void:
 	overlay.layer = 3
 	camera.add_child(overlay)
 	overlay.add_child(self)
-	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	offset_left = -307
-	offset_right = -14
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	offset_left = 14
+	offset_right = 336
 	offset_top = 110
 	var panel := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -37,6 +42,7 @@ func setup(camera: Node) -> void:
 	title.text = "Настройка камеры"
 	layout.add_child(title)
 	if _camera.has_exploration_test_presets():
+		_build_live_controls(layout)
 		var row := HBoxContainer.new()
 		layout.add_child(row)
 		var label := Label.new()
@@ -115,6 +121,7 @@ func toggle() -> void:
 		if not is_instance_valid(_shoulder_value) or not _follow:
 			_camera.set_camera_preview(null)
 		return
+	if is_instance_valid(_live_picker): _sync_live_controls()
 	_picker.clear()
 	_picker.add_item("Текущая зона по триггеру")
 	_zones.clear()
@@ -137,6 +144,7 @@ func _process(_delta: float) -> void:
 	if not visible:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(_live_picker) and not focus is LineEdit: _sync_live_controls()
 	if is_instance_valid(_shoulder_value) and focus != _shoulder_value.get_line_edit():
 		_shoulder_value.set_value_no_signal(_camera.shoulder_offset_metres())
 	if not _follow:
@@ -144,6 +152,62 @@ func _process(_delta: float) -> void:
 	var zone := _camera.current_camera_zone() as Area3D
 	if _zone != zone and not focus is LineEdit:
 		_show_zone(zone)
+
+
+func _build_live_controls(layout: VBoxContainer) -> void:
+	_live_picker = OptionButton.new()
+	for title: String in ["Авто", "Изометрия", "Сзади", "Сбоку"]:
+		_live_picker.add_item(title)
+	_live_picker.item_selected.connect(func(index: int): select_live_view(LIVE_VIEWS[index]))
+	layout.add_child(_live_picker)
+	for field: String in _camera.LIVE_FIELDS:
+		var spec: Array = _camera.LIVE_FIELDS[field]
+		var row := HBoxContainer.new()
+		layout.add_child(row)
+		var title := Label.new()
+		title.text = spec[0]
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(title)
+		var input := SpinBox.new()
+		input.custom_minimum_size.x = 94
+		input.min_value = spec[1]
+		input.max_value = spec[2]
+		input.step = spec[3]
+		input.value_changed.connect(func(value: float): _camera.set_live_camera_value(field, _live_view, value))
+		row.add_child(input)
+		_live_fields[field] = input
+	var buttons := HBoxContainer.new()
+	layout.add_child(buttons)
+	var save := Button.new()
+	save.text = "Записать ракурсы"
+	save.pressed.connect(save_live_camera)
+	buttons.add_child(save)
+	var reset := Button.new()
+	reset.text = "Сбросить ракурс"
+	reset.pressed.connect(func():
+		_camera.reset_live_camera(_live_view)
+		_sync_live_controls())
+	buttons.add_child(reset)
+	_live_note = Label.new()
+	_live_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_live_note.text = "ПКМ вращает и наклоняет. Можно ходить с открытой панелью."
+	layout.add_child(_live_note)
+
+
+func select_live_view(view: int) -> void:
+	_camera.select_tuning_view(view)
+	_sync_live_controls()
+
+
+func save_live_camera() -> void:
+	_live_note.text = "Ракурсы записаны." if _camera.save_live_camera() == OK else "Ошибка записи ракурсов."
+
+
+func _sync_live_controls() -> void:
+	_live_view = _camera.tuning_view()
+	_live_picker.select(LIVE_VIEWS.find(_live_view))
+	for field: String in _live_fields:
+		_live_fields[field].set_value_no_signal(_camera.live_camera_value(field, _live_view))
 
 
 func _select_zone(index: int) -> void:

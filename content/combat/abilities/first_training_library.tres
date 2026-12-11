@@ -23,7 +23,7 @@ passives = {
 "unbreakable": {"name": "Несокрушимый", "cost": 2, "description": "Обычное отбрасывание не сдвигает тебя, если после поглощения удара у твоего барьера остался запас.", "heroes": ["orik"], "conditions": {"anchorWhileShielded": true}},
 "second_wave": {"name": "Вторая волна", "cost": 3, "description": "Первый вражеский удар, исчерпавший барьер, даёт Ускорение на одно собственное действие.", "heroes": ["orik"], "reaction": {"kind": "event", "event": "barrier_broken", "capacity": 1, "priority": 0, "mpCost": 0, "refreshOnTurn": false, "statusIdOnEvent": "haste", "duration": 1}},
 "focused_mind": {"name": "Сосредоточенный разум", "cost": 3, "description": "На 25% короче подготовка приёмов, требующих произнесения.", "timeModifiers": [{"parameter": "windup", "filter": "casting", "percent": -25}]},
-"free_step": {"name": "Свободный шаг", "cost": 3, "description": "+1 MOVE.", "stats": {"moveRange": 1}},
+"free_step": {"name": "Свободный шаг", "cost": 3, "description": "+2 MOVE.", "stats": {"moveRange": 1}},
 "hardened_defender": {"name": "Закалённый защитник", "cost": 2, "description": "+2 DEF.", "stats": {"def": 2}},
 "lightness": {"name": "Лёгкость", "cost": 3, "description": "+2 SPEED.", "timeModifiers": [{"parameter": "speed", "flat": 2}]},
 "poison_habit": {"name": "Привычка к ядам", "cost": 2, "description": "Яд действует на один собственный ход меньше.", "statusResistances": {"poison": 1}},

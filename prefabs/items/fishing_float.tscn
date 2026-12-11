@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="red"]
+albedo_color = Color(0.89, 0.24, 0.14, 1)
+roughness = 0.74
+
+[sub_resource type="SphereMesh" id="hull"]
+material = SubResource("red")
+radius = 0.062
+height = 0.16
+radial_segments = 12
+rings = 6
+
+[sub_resource type="StandardMaterial3D" id="ivory"]
+albedo_color = Color(0.98, 0.91, 0.71, 1)
+
+[sub_resource type="CylinderMesh" id="stem"]
+material = SubResource("ivory")
+top_radius = 0.012
+bottom_radius = 0.012
+height = 0.17
+radial_segments = 8
+
+[node name="FishingFloat" type="Node3D"]
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("hull")
+
+[node name="Stem" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.112, 0)
+mesh = SubResource("stem")

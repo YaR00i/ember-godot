@@ -13,6 +13,10 @@ var _margin: MarginContainer
 var _dim: ColorRect
 var _heading: Label
 var _close_hint: Label
+var _journey_detail: VBoxContainer
+var _quest_buttons: Dictionary[String, Button] = {}
+var _selected_id := ""
+const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const STATUS_FILTERS := ["", "available", "active", "done"]
 const STATUS_TITLES := {"available": "Доступно", "active": "В работе", "done": "Завершено"}
 
@@ -62,6 +66,26 @@ func mount_journey(parent: Control) -> Control:
 	_close_hint.hide()
 	for side in ["top", "bottom", "left", "right"]:
 		_margin.add_theme_constant_override("margin_" + side, 4)
+	var scroll := _list.get_parent() as ScrollContainer
+	var body := scroll.get_parent()
+	var columns := HBoxContainer.new()
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation", 14)
+	body.add_child(columns)
+	scroll.reparent(columns)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_stretch_ratio = 0.72
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var details := ScrollContainer.new()
+	details.name = "JourneyQuestDetails"
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	columns.add_child(details)
+	_journey_detail = VBoxContainer.new()
+	_journey_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_child(_journey_detail)
+	_empty.modulate = Color.WHITE
+	_feedback.modulate = Color.WHITE
 	set_process_unhandled_input(false)
 	return _status_filter
 
@@ -133,6 +157,10 @@ func _refresh() -> void:
 	var flags := progress_state.flags if progress_state != null else {}
 	var entries := EmberQuestCatalog.visible_projections(flags, progress_state.inventory if progress_state != null else {}, true)
 	var status_filter: String = STATUS_FILTERS[_status_filter.selected]
+	if is_instance_valid(_journey_detail):
+		_test_tools.visible = show_debug_progress or EmberMapTransition.test_mode(progress_state)
+		_refresh_journey(entries.filter(func(entry: Dictionary) -> bool: return status_filter.is_empty() or entry.get("status") == status_filter))
+		return
 	_empty.visible = true
 	for entry in entries:
 		if not status_filter.is_empty() and entry.get("status") != status_filter:
@@ -141,12 +169,51 @@ func _refresh() -> void:
 		_empty.visible = false
 
 
+func _refresh_journey(entries: Array[Dictionary]) -> void:
+	_quest_buttons.clear()
+	_empty.visible = entries.is_empty()
+	if entries.all(func(entry: Dictionary) -> bool: return entry.id != _selected_id):
+		_selected_id = "" if entries.is_empty() else str(entries.front().id)
+	for entry: Dictionary in entries:
+		var button := Button.new()
+		var id := str(entry.id)
+		button.name = "JourneyQuest_" + id
+		button.theme_type_variation = &"JourneyQuiet"
+		button.toggle_mode = true
+		button.text = "%s  %s" % [EmberQuestState.glyph(entry.status), entry.titleRu]
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.pressed.connect(_show_journey_quest.bind(entry))
+		_list.add_child(button)
+		_quest_buttons[id] = button
+	for entry: Dictionary in entries:
+		if entry.id == _selected_id:
+			_show_journey_quest(entry)
+			return
+	_clear_journey_detail()
+
+
+func _clear_journey_detail() -> void:
+	for child in _journey_detail.get_children():
+		_journey_detail.remove_child(child)
+		child.queue_free()
+
+
+func _show_journey_quest(entry: Dictionary) -> void:
+	_selected_id = str(entry.id)
+	for id in _quest_buttons:
+		_quest_buttons[id].set_pressed_no_signal(id == _selected_id)
+	_clear_journey_detail()
+	_journey_detail.add_child(_quest_card(entry))
+
+
 func _quest_card(entry: Dictionary) -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "Quest_%s" % str(entry.get("id", ""))
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.085, 0.08, 0.14, 0.96)
-	style.border_color = EmberQuestState.color(str(entry.get("status", "available")))
+	var paper := is_instance_valid(_journey_detail)
+	style.bg_color = Storybook.PANEL if paper else Color(0.085, 0.08, 0.14, 0.96)
+	style.border_color = Storybook.GOLD if paper else EmberQuestState.color(str(entry.get("status", "available")))
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(6)
 	style.content_margin_left = 14.0
@@ -161,16 +228,20 @@ func _quest_card(entry: Dictionary) -> Control:
 	heading.name = "QuestJournalTitle"
 	heading.text = "%s  %s" % [EmberQuestState.glyph(status), str(entry.get("titleRu", entry.get("id", "")))]
 	heading.add_theme_font_size_override("font_size", 20)
-	heading.modulate = EmberQuestState.color(status)
+	heading.add_theme_color_override("font_color", Storybook.JOURNEY_INK if paper else EmberQuestState.color(status))
+	if paper:
+		Storybook.heading(heading, 26, Storybook.JOURNEY_INK)
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(heading)
 	var state_label := Label.new()
 	state_label.text = STATUS_TITLES.get(status, status)
-	state_label.modulate = EmberQuestState.color(status)
+	state_label.add_theme_color_override("font_color", Storybook.JOURNEY_GOOD if paper else EmberQuestState.color(status))
 	body.add_child(state_label)
 	var summary := str(entry.get("summaryRu", "")).strip_edges()
 	if not summary.is_empty():
 		var summary_label := Label.new()
 		summary_label.text = summary
+		summary_label.add_theme_color_override("font_color", Storybook.INK if paper else Storybook.PANEL)
 		summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.add_child(summary_label)
 	var objectives: Array = entry.get("objectives", [])
@@ -196,13 +267,15 @@ func _quest_card(entry: Dictionary) -> Control:
 			str(objective.get("textRu", "")),
 			suffix,
 		]
-		line.modulate = (
+		line.add_theme_color_override("font_color", (
 			Color(0.56, 0.88, 0.62)
 			if done
-			else Color(0.50, 0.56, 0.66)
+			else Color("a7b3c7")
 			if locked
 			else Color(0.46, 0.76, 1.0)
-		)
+		))
+		if paper:
+			line.add_theme_color_override("font_color", Storybook.JOURNEY_MUTED if locked else (Storybook.JOURNEY_GOOD if done else Color("28564d")))
 		line.tooltip_text = (
 			"Цель откроется после выполнения указанных предыдущих целей."
 			if locked
@@ -215,7 +288,7 @@ func _quest_card(entry: Dictionary) -> Control:
 			var note := Label.new()
 			note.name = "QuestDirection_%s" % str(objective.get("id", ""))
 			note.text = direction
-			note.modulate = Color(0.82, 0.81, 0.69)
+			note.add_theme_color_override("font_color", Storybook.JOURNEY_MUTED if paper else Color("e2d9be"))
 			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.add_child(note)
 	var flag_ids := EmberQuestCatalog.progress_flag_ids(EmberQuestCatalog.definition(str(entry.get("id", ""))))
@@ -232,7 +305,7 @@ func _quest_card(entry: Dictionary) -> Control:
 		else "Сохранение: флаги этого задания ещё не записаны"
 	)
 	source.tooltip_text = "Именно эти typed flags определяют статус и галочки целей."
-	source.modulate = Color(0.52, 0.60, 0.72)
+	source.add_theme_color_override("font_color", Storybook.JOURNEY_MUTED if paper else Color("a7b3c7"))
 	source.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if show_debug_progress:
 		body.add_child(source)

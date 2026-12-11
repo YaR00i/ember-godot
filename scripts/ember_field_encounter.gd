@@ -10,6 +10,7 @@ const MAX_WADING_DEPTH_M := 0.45
 
 signal battle_returned(victory: bool)
 var victory_receipt := {}
+var _closing_damage := ""
 
 @export var encounter_id := "shore_boar"
 @export var field_corner := Vector3(-304, 12, 256)
@@ -60,6 +61,7 @@ var _entry_running := false
 var _entry_camera: Camera3D
 var _camera_from := Transform3D.IDENTITY
 var _camera_fov_from := 45.0
+var _entry_lens := Vector2.ZERO
 var _entry_weight := 0.0
 var _arena: EmberCombatGrid3DWorld
 var _hud: Control
@@ -457,6 +459,7 @@ func begin_in_place(encounter: EmberEncounterResource) -> Error:
 	_entry_camera.name = "BattleEntryCamera"
 	_entry_camera.fov = _camera.fov
 	_entry_camera.projection = _camera.projection
+	_entry_camera.keep_aspect = _camera.keep_aspect
 	_entry_camera.size = _camera.size
 	_entry_camera.near = _camera.near
 	_entry_camera.far = _camera.far
@@ -502,6 +505,9 @@ func _settle_into_battle() -> void:
 				_held.append({"node":label,"mode":label.process_mode,"visible":label.visible})
 				label.hide()
 	_entry_weight = 0
+	var combat_rig := _arena.get_node("CameraRig") as OrbitCamera
+	var destination_view := combat_rig.get_node("CombatCamera3D") as Camera3D
+	_entry_lens = _matched_camera_lens(_entry_camera, destination_view, combat_rig.target)
 	if _live_deployment:
 		_arena.play_field_entry_wave()
 		for id in _reinforcements:
@@ -547,9 +553,9 @@ func _process(_dt: float) -> void:
 			var camera := _arena.get_node("CameraRig/CombatCamera3D") as Camera3D
 			var rotation := _camera_from.basis.orthonormalized().get_rotation_quaternion().slerp(camera.global_basis.orthonormalized().get_rotation_quaternion(),_entry_weight)
 			_entry_camera.global_transform = Transform3D(Basis(rotation),_camera_from.origin.lerp(camera.global_position,_entry_weight))
-			_entry_camera.fov = lerpf(_camera_fov_from,camera.fov,_entry_weight)
+			_entry_camera.fov = lerpf(_camera_fov_from, _entry_lens.x, _entry_weight)
 			if _entry_camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
-				_entry_camera.size = lerpf(_camera_size_from, camera.size, _entry_weight)
+				_entry_camera.size = lerpf(_camera_size_from, _entry_lens.y, _entry_weight)
 		_entry_camera.make_current()
 	elif _bindings_ready: _sync_world_actors()
 
@@ -623,6 +629,7 @@ func _present_field_victory() -> void:
 
 func prepare_return(combat_state: Dictionary, victory: bool) -> void:
 	_battle_won = victory
+	_closing_damage = str(combat_state.get("lastTurnKnockout", "")) if victory else ""
 	if victory:
 		for id in _mechanism_circuits:
 			var circuit: Node = _mechanism_circuits[id]
@@ -742,7 +749,10 @@ func finish_in_place() -> void:
 		_bind_authored_terrain_camera(_camera)
 	if is_instance_valid(world) and world.has_method("_resume_combat_return_action"):
 		if continuous:
-			world._resume_combat_return_action(victory_receipt)
+			var presentation := victory_receipt.duplicate()
+			if not _closing_damage.is_empty():
+				presentation["closingDamage"] = _closing_damage
+			world._resume_combat_return_action(presentation)
 		else:
 			world._resume_combat_return_action()
 	if not continuous:
@@ -776,31 +786,29 @@ func _blend_return_camera(focus: Vector3) -> void:
 	var pose := _exit_camera.global_transform
 	var from_fov := _exit_camera.fov
 	var from_size := _exit_camera.size
-	var to_fov := _camera.fov
-	var to_size := _camera.size
-	var depth := maxf((_camera.global_position - focus).dot(_camera.global_basis.z.normalized()), _camera.near)
-	var view_size := get_viewport().get_visible_rect().size
-	var aspect := view_size.x / maxf(1.0, view_size.y)
-	var span_factor := 1.0
-	if _exit_camera.keep_aspect != _camera.keep_aspect:
-		span_factor = aspect if _exit_camera.keep_aspect == Camera3D.KEEP_WIDTH else 1.0 / aspect
-	# Match the span at the hero before switching lens types. The inactive
-	# fov/size property of the destination camera is unrelated to its framing.
-	if _camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
-		to_size *= span_factor
-		to_fov = rad_to_deg(2.0 * atan(to_size / (2.0 * depth)))
-	else:
-		to_size = 2.0 * depth * tan(deg_to_rad(to_fov * 0.5)) * span_factor
-		to_fov = rad_to_deg(2.0 * atan(to_size / (2.0 * depth)))
+	var lens := _matched_camera_lens(_exit_camera, _camera, focus)
 	var blend := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	blend.tween_method(func(weight: float):
 		_exit_camera.global_transform = pose.interpolate_with(_camera.global_transform, weight)
-		_exit_camera.fov = lerpf(from_fov, to_fov, weight)
-		_exit_camera.size = lerpf(from_size, to_size, weight)
+		_exit_camera.fov = lerpf(from_fov, lens.x, weight)
+		_exit_camera.size = lerpf(from_size, lens.y, weight)
 	, 0.0, 1.0, 0.55)
 	await blend.finished
 	_exit_camera.queue_free()
 	_exit_camera = null
+
+
+func _matched_camera_lens(from: Camera3D, to: Camera3D, focus: Vector3) -> Vector2:
+	var depth := maxf((to.global_position - focus).dot(to.global_basis.z.normalized()), to.near)
+	var view_size := get_viewport().get_visible_rect().size
+	var aspect := view_size.x / maxf(1.0, view_size.y)
+	var span_factor := 1.0
+	if from.keep_aspect != to.keep_aspect:
+		span_factor = aspect if from.keep_aspect == Camera3D.KEEP_WIDTH else 1.0 / aspect
+	# Match the framing at the focus plane before the final projection switch.
+	var span := to.size if to.projection == Camera3D.PROJECTION_ORTHOGONAL else 2.0 * depth * tan(deg_to_rad(to.fov * 0.5))
+	span *= span_factor
+	return Vector2(rad_to_deg(2.0 * atan(span / (2.0 * depth))), span)
 
 
 func _release_bound_visuals() -> void:

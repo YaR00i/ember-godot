@@ -19,7 +19,7 @@ vec2 runoff_caustic_uv(vec2 ground_xz) {
 	return (ground_xz - runoff_caustic_frame.xy) * runoff_caustic_frame.zw;
 }
 
-vec2 runoff_caustic_point(vec3 bed, vec2 uv, float depth) {
+vec2 runoff_caustic_projection(vec3 bed, vec2 uv, float depth) {
 	vec2 texel = 1.0 / vec2(textureSize(runoff_caustic_field, 0));
 	vec2 slope = vec2(
 		textureLod(runoff_caustic_field, uv + vec2(texel.x, 0.0), 0.0).r
@@ -29,15 +29,14 @@ vec2 runoff_caustic_point(vec3 bed, vec2 uv, float depth) {
 	) / (2.0 * runoff_caustic_cell);
 	vec2 sun_shift = runoff_sun_direction.xz / max(runoff_sun_direction.y + 0.45, 0.45);
 	vec2 offset = (sun_shift * 0.38 - slope * 0.85) * min(depth, 1.25);
-	// Keep the refraction displacement smaller than a cell in world space.
-	offset *= 0.11 / max(0.11, length(offset));
-	vec2 projected = (bed.xz + offset) * (3.15 / max(runoff_caustic_pattern_size, 0.5));
+	return bed.xz + offset * (0.11 / max(0.11, length(offset)));
+}
+
+vec2 runoff_caustic_point(vec2 projected, float time) {
 	vec2 point = vec2(dot(projected, vec2(0.93, -0.37)), dot(projected, vec2(0.37, 0.93)));
-	float time = runoff_caustic_time;
 	point += vec2(sin(point.y * 1.2 + time * 0.93), sin(point.x * 1.05 - time * 0.87)) * 0.20;
 	point += vec2(sin(dot(projected, vec2(1.42, 0.66)) - time * 1.13),
 		sin(dot(projected, vec2(-0.58, 1.56)) + time * 1.26)) * 0.075;
-	point += vec2(0.10, -0.07) * time;
 	return point;
 }
 
@@ -100,8 +99,7 @@ float runoff_caustic_grid(vec2 tile, vec2 local) {
 	return 1.0 - darkness * runoff_caustic_contrast * (1.0 - highlight);
 }
 
-float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
-	vec2 point = runoff_caustic_point(bed, uv, depth);
+float runoff_caustic_pattern(vec2 point) {
 	vec2 tile = floor(point);
 	vec2 local = fract(point);
 	if (runoff_caustic_grid_blend <= 0.0) {
@@ -112,4 +110,66 @@ float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
 		return grid;
 	}
 	return mix(runoff_caustic_pools(tile, local), grid, runoff_caustic_grid_blend);
+}
+
+float runoff_caustic_map(vec3 bed, vec2 uv, float depth, vec2 moving_focus) {
+	vec2 projected = (runoff_caustic_projection(bed, uv, depth) + moving_focus)
+		* (3.15 / max(runoff_caustic_pattern_size, 0.5));
+	vec2 point = runoff_caustic_point(projected, runoff_caustic_time)
+		+ vec2(0.10, -0.07) * runoff_caustic_time;
+	return runoff_caustic_pattern(point);
+}
+
+float runoff_caustic_flowing_map(vec3 bed, vec2 uv, float depth, vec2 velocity, vec2 refraction, float clock) {
+	vec2 projected = runoff_caustic_projection(bed, uv, depth) + refraction;
+	float scale = 2.64 / max(runoff_caustic_pattern_size, 0.5);
+	float evolution = clock * mix(0.72, 0.37, smoothstep(0.025, 0.42, length(velocity)));
+	if (dot(velocity, velocity) < 0.0025) {
+		return runoff_caustic_pattern(runoff_caustic_point(projected * scale, evolution));
+	}
+	// The phase with a hidden reset fades out completely before wrapping.
+	// Keep distinct patterns in the two phases so their drift doesn't cancel.
+	const float period = 3.2;
+	float first = fract(clock / period);
+	float second = fract(first + 0.5);
+	float blend = smoothstep(0.0, 1.0, abs(2.0 * first - 1.0));
+	vec2 a = runoff_caustic_point((projected - velocity * first * period) * scale, evolution);
+	vec2 dither = vec2(2.7, -4.1) * smoothstep(0.05, 0.12, length(velocity));
+	vec2 b = runoff_caustic_point((projected - velocity * second * period) * scale + dither, evolution);
+	return mix(runoff_caustic_pattern(a), runoff_caustic_pattern(b), blend);
+}
+
+vec2 runoff_sun_ray_slope(vec3 water_normal) {
+	vec3 bent = refract(-normalize(runoff_sun_direction), water_normal, 0.750);
+	return bent.xz / max(0.38, -bent.y);
+}
+
+vec2 runoff_caustic_rotate(vec2 point, vec2 basis) {
+	return vec2(dot(point, basis), dot(point, vec2(-basis.y, basis.x)));
+}
+
+vec2 runoff_crossing_caustics(vec2 projected, vec2 flow, float clock) {
+	float scale = 2.64 / max(runoff_caustic_pattern_size, 0.5);
+	float drift = smoothstep(0.026, 0.105, length(flow));
+	const float period = 3.2;
+	float first = fract(clock / period);
+	float second = fract(first + 0.5);
+	float blend = smoothstep(0.0, 1.0, abs(2.0 * first - 1.0));
+	float age = clock * mix(0.72, 0.37, drift);
+
+	// Independently shaped light ridges cross diagonally in the refracted
+	// projection. The flowing reach adds the same downstream velocity to both.
+	// In calm water only the local refraction and bounded shape changes
+	// animate these ridges. An actual current translates both layers.
+	vec2 advection = flow * (period * drift);
+	vec2 a = runoff_caustic_rotate(projected - advection * first, vec2(0.84, 0.543)) * scale;
+	vec2 b = runoff_caustic_rotate(projected - advection * second, vec2(0.58, -0.815)) * (scale * 1.34);
+	float broad = runoff_caustic_pattern(runoff_caustic_point(a, age));
+	float fine = runoff_caustic_pattern(runoff_caustic_point(b + vec2(2.7, -4.1), age * 0.83));
+	vec2 light = smoothstep(vec2(0.71, 0.75), vec2(0.993, 0.998), vec2(broad, fine));
+	return light * mix(vec2(1.0, 0.83), vec2(1.0 - blend, blend) * 1.54, drift);
+}
+
+float runoff_caustic_map(vec3 bed, vec2 uv, float depth) {
+	return runoff_caustic_map(bed, uv, depth, vec2(0.0));
 }

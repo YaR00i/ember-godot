@@ -106,6 +106,7 @@ class WallHand:
 	var ik: TwoBoneIK3D
 	var rotation: CopyTransformModifier3D
 	var shoulder: int
+	var upper_arm_length: float
 	var arm_length: float
 	var side: float
 	var contact_id := 0
@@ -161,6 +162,7 @@ var _gait_support := 0
 var _gait_ankles: Array[Marker3D] = []
 var _gait_leg_ik: Array[TwoBoneIK3D] = []
 var _gait_foot_bones: Array[int] = []
+var _readback_foot_bones: Array[int] = []
 var _gait_rendered_feet: Array[Transform3D] = []
 var _gait_rendered_frame := -1
 var _gait_rendered_origin := Vector3.ZERO
@@ -527,6 +529,7 @@ func setup(owner_actor: Node3D, units_per_metre: float, trial_clips: AnimationLi
 	motion.add_animation_library("",selected_library)
 	if motion.has_animation(&"idle_stowed") or actor.has_method("carried_crate"):
 		_install_stop_ik()
+	_install_rendered_foot_readback()
 	if is_instance_valid(_back_weapon) or actor.has_method("cable_hand_targets"):
 		_install_wall_hand()
 	set_process_unhandled_key_input(trial_clips != null)
@@ -977,8 +980,8 @@ func _install_wall_hand() -> void:
 					var bend := deg_to_rad(55.0 if joint < 3 else 40.0)
 					var local_rest := skeleton.get_bone_rest(finger).basis.get_rotation_quaternion()
 					hand.grip_rotations.append(local_rest * Quaternion(axis.normalized(), bend))
-		hand.arm_length = skeleton.get_bone_rest(bones[prefix + "LowerArm"]).origin.length()
-		hand.arm_length += skeleton.get_bone_rest(wrist_bone).origin.length()
+		hand.upper_arm_length = skeleton.get_bone_rest(bones[prefix + "LowerArm"]).origin.length()
+		hand.arm_length = hand.upper_arm_length + skeleton.get_bone_rest(wrist_bone).origin.length()
 		hand.wrist = Marker3D.new()
 		hand.wrist.name = side + "WallWrist"
 		avatar.add_child(hand.wrist)
@@ -1328,7 +1331,8 @@ func _set_hand_pose(hand: WallHand, shoulder: Vector3, forward: Vector3, across:
 	hand.ik.influence = weight
 	hand.rotation.influence = weight
 
-func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward: Vector3, opening: float) -> void:
+func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward: Vector3, opening: float,
+		grasp_weight := -1.0) -> void:
 	var normal := outward.slide(tangent).normalized()
 	var across := normal.cross(tangent).normalized()
 	var local_basis := Basis(across, normal, across.cross(normal))
@@ -1336,7 +1340,11 @@ func _pose_climb_hand(hand: WallHand, point: Vector3, tangent: Vector3, outward:
 	var palm_contact := Vector3(0.061 * hand.side, -0.013, 0.003)
 	var palm := point + outward * (unit * lerpf(0.014, 0.12, opening))
 	hand.pose = Transform3D(local_basis, palm - local_basis * palm_contact * unit)
-	var grasp := _cable_weight * (1.0 - 0.90 * opening)
+	var grasp := (_cable_weight if grasp_weight < 0.0 else grasp_weight) * (1.0 - 0.90 * opening)
+	_curl_support_fingers(hand, grasp)
+
+
+func _curl_support_fingers(hand: WallHand, grasp: float) -> void:
 	for index in hand.support_fingers.size():
 		var finger := hand.support_fingers[index]
 		var base := skeleton.get_bone_pose_rotation(finger)
@@ -1423,6 +1431,85 @@ func socket_item_hand_pose() -> Transform3D:
 	var pose := skeleton.global_transform * skeleton.get_bone_global_pose(int(bones.rightHand))
 	pose.basis = pose.basis.orthonormalized()
 	return pose
+
+
+var _fishing_grip_point := Vector3.INF
+var _fishing_left_point := Vector3.INF
+
+
+func fishing_grip() -> Dictionary:
+	var contacts := {}
+	if _fishing_grip_point.is_finite(): contacts.position = _fishing_grip_point
+	if _fishing_left_point.is_finite(): contacts.left_position = _fishing_left_point
+	return contacts
+
+
+func apply_fishing_slot(slot: StringName, duration := 0.0, fallback := &"") -> Dictionary:
+	if not is_instance_valid(animation_runtime) or animation_runtime.library == null: return {}
+	if not fallback.is_empty() and not animation_runtime.library.has_animation(slot):
+		slot = fallback
+		duration = 0.0
+	if animation_runtime.library.has_animation(slot):
+		animation_runtime.set_context(animation_context(), animation_action_occupied())
+	if not animation_runtime.play_activity_slot(slot, duration): return {}
+	var rod := animation_runtime.activity_item_frame()
+	var catch_socket := animation_runtime.grip_world("fishing_left")
+	return {"position": rod.origin, "direction": -rod.basis.z.normalized(), "left_position": catch_socket.origin}
+
+
+func _apply_fishing_hands(dt: float) -> bool:
+	var player := actor as EmberPlayer
+	if player == null or not player.fishing_active or _wall_hands.size() < 2:
+		_fishing_grip_point = Vector3.INF
+		_fishing_left_point = Vector3.INF
+		return false
+	var facing := player.interaction_forward()
+	var heading := ActorFacing.local_yaw(self, facing)
+	rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-10.0 * dt))
+	if player.fishing_hands.is_empty():
+		for hand in _wall_hands:
+			hand.ik.influence = 0.0
+			hand.rotation.influence = 0.0
+		_fishing_grip_point = Vector3.INF
+		_fishing_left_point = Vector3.INF
+		return true
+	var across := Vector3.UP.cross(facing).normalized()
+	_fishing_grip_point = _pose_fishing_hand(_wall_hands[0], player.fishing_hands[0], facing, across)
+	_fishing_left_point = _pose_fishing_hand(_wall_hands[1], player.fishing_hands[1], facing, across)
+	return true
+
+
+func _pose_fishing_hand(hand: WallHand, grip: Dictionary, facing: Vector3, across: Vector3) -> Vector3:
+	var weight := float(grip.get("weight", 1.0))
+	if grip.is_empty() or weight <= 0.0:
+		hand.ik.influence = 0.0
+		hand.rotation.influence = 0.0
+		return Vector3.INF
+
+	var shoulder := skeleton.to_global(skeleton.get_bone_global_pose(hand.shoulder).origin)
+	var point: Vector3 = grip.position
+	var reach_axis := shoulder.direction_to(point)
+	var upper := hand.upper_arm_length * unit
+	var lower := hand.arm_length * unit - upper
+	var reach := clampf(shoulder.distance_to(point) - 0.048 * unit,
+		absf(upper - lower) + 0.01 * unit, (upper + lower) * 0.93)
+	hand.pose.origin = shoulder + reach_axis * reach
+	_set_hand_pose(hand, shoulder, facing, across, weight)
+	# Reconstruct the elbow from the same lengths and pole as the arm IK so the
+	# wrist follows the forearm even when a steep rod angle changes the grip.
+	var along := (upper * upper + reach * reach - lower * lower) / (2.0 * reach)
+	var bend := (hand.elbow.global_position - shoulder).slide(reach_axis).normalized()
+	var elbow := shoulder + reach_axis * along + bend * sqrt(maxf(0.0, upper * upper - along * along))
+	var fingers := elbow.direction_to(hand.pose.origin)
+	var back := (across * hand.side + Vector3.UP * 0.48).slide(fingers)
+	if back.length_squared() < 0.04:
+		back = facing.slide(fingers)
+	back = back.normalized()
+	var hand_x := fingers * hand.side
+	hand.pose.basis = Basis(hand_x, back, hand_x.cross(back))
+	hand.wrist.global_basis = hand.pose.basis
+	_curl_support_fingers(hand, float(grip.get("curl", 0.92)) * weight)
+	return hand.pose * (Vector3(0.061 * hand.side, -0.016, 0.0) * unit)
 
 
 func _apply_socket_hand() -> bool:
@@ -1520,16 +1607,33 @@ func _install_stop_ik() -> void:
 		_stance_toe_bones.append(toe_bone)
 		_stance_rotations.append(_install_bone_rotation(side + "StanceFoot", foot, ankle))
 		_stance_rotations.append(_install_bone_rotation(side + "StanceToe", toe_bone, toe))
+func _install_rendered_foot_readback() -> void:
+	var bones: Dictionary = avatar.get_meta("hoshi_bones", {})
+	if _gait_foot_bones.size() == 2:
+		_readback_foot_bones.assign(_gait_foot_bones)
+	elif bones.has("leftFoot") and bones.has("rightFoot"):
+		_readback_foot_bones.assign([int(bones.leftFoot), int(bones.rightFoot)])
+	else:
+		return
 	_gait_rendered_feet.resize(2)
 	skeleton.skeleton_updated.connect(_record_rendered_feet)
+
+
+func _audio_gait() -> String:
+	var gait := _gait_band(current_motion)
+	if gait in ["walk", "jog", "run"] or animation_profile.is_empty(): return gait
+	for context: String in ["walk", "jog", "run"]:
+		if str(animation_profile.contexts.get(context, "")) == current_motion: return context
+	return ""
+
 
 func _record_rendered_feet() -> void:
 	if not is_inside_tree() or not is_instance_valid(actor) or not actor.is_inside_tree():
 		return
 	if not is_instance_valid(skeleton) or not skeleton.is_inside_tree():
 		return
-	var review_pose := _mixamo_start_enabled and (current_motion.begins_with("idle") or current_motion == MIXAMO_START)
-	if not review_pose and _gait_stop_elapsed < 0.0 and _gait_band(current_motion) not in ["walk", "jog", "run"]:
+	var review_pose := _stance_toe_bones.size() == 2 and _mixamo_start_enabled and (current_motion.begins_with("idle") or current_motion == MIXAMO_START)
+	if not review_pose and _gait_stop_elapsed < 0.0 and _audio_gait() not in ["walk", "jog", "run"]:
 		return
 	var frame := Engine.get_process_frames()
 	if frame == _gait_pose_frame: return
@@ -1538,7 +1642,7 @@ func _record_rendered_feet() -> void:
 		and actor.global_position.distance_to(_gait_rendered_origin) <= unit * 0.16)
 	var step := get_process_delta_time()
 	for side in 2:
-		var pose := skeleton.global_transform * skeleton.get_bone_global_pose(_gait_foot_bones[side])
+		var pose := skeleton.global_transform * skeleton.get_bone_global_pose(_readback_foot_bones[side])
 		_gait_rendered_velocity[side] = (pose.origin - _gait_rendered_feet[side].origin) / step if fresh and step > 0.0 else Vector3.ZERO
 		_gait_rendered_feet[side] = pose
 	_gait_pose_frame = frame
@@ -1547,6 +1651,30 @@ func _record_rendered_feet() -> void:
 		for side in 2:
 			_mixamo_rendered_toes[side] = skeleton.to_global(skeleton.get_bone_global_pose(_stance_toe_bones[side]).origin)
 	_gait_rendered_frame = Engine.get_physics_frames()
+
+func audio_contact_pose() -> Dictionary:
+	if _gait_rendered_frame < 0 or _gait_rendered_feet.size() < 2 or motion == null or not motion.has_animation(current_motion):
+		return {}
+	var length := motion.current_animation_length
+	var gait := _audio_gait()
+	if length <= 0.0 or gait not in ["walk", "jog", "run"]: return {}
+	var animation := motion.get_animation(current_motion)
+	var contacts := [-1.0, -1.0]
+	var releases := [0.0, 0.0]
+	var markers := [false, false]
+	var feet: Array[Vector3] = []
+	for side in 2:
+		var marker := &"left_contact" if side == 0 else &"right_contact"
+		markers[side] = animation.has_marker(marker)
+		if markers[side] or _gait_band(current_motion) in ["walk", "jog", "run"]:
+			contacts[side] = _gait_contact_phase(current_motion, side)
+		if contacts[side] >= 0.0:
+			releases[side] = fposmod(float(contacts[side]) + _gait_stance_length(current_motion, side), 1.0)
+		feet.append(_gait_rendered_feet[side].origin)
+	return {"clip": current_motion, "phase": fposmod(motion.current_animation_position / length, 1.0),
+		"gait": gait, "feet": feet, "velocities": _gait_rendered_velocity, "contacts": contacts, "markers": markers,
+		"releases": releases, "frame": _gait_pose_frame, "physics": _gait_rendered_frame}
+
 
 func _update_animation_importance()->void:
 	var full_rate:=important_character or AnimationDistanceLod.is_party_visual(actor)
@@ -3474,6 +3602,8 @@ func animation_action_context() -> StringName:
 	return &""
 
 func animation_action_occupied() -> PackedStringArray:
+	# Fishing fallback IK yields its hands to an authored clip on the next phase.
+	if actor is EmberPlayer and actor.fishing_active: return PackedStringArray()
 	var occupied := PackedStringArray()
 	if is_instance_valid(actor) and actor.has_meta("ember_carried_item") and not (
 			has_shared_staff() and actor.has_method("uses_crate_magic") and actor.uses_crate_magic() and actor.carried_crate() != null):
@@ -3729,7 +3859,7 @@ func _process(dt:float)->void:
 		_apply_tempo_plant(dt)
 		_apply_mixamo_stop_pose(dt)
 		_apply_gait_stop(dt)
-		if not _apply_mantle_hands() and not _apply_cable_grip(dt) and not _apply_socket_hand() and not _apply_door_reach() and not _apply_crate_pose(dt):
+		if not _apply_mantle_hands() and not _apply_cable_grip(dt) and not _apply_fishing_hands(dt) and not _apply_socket_hand() and not _apply_door_reach() and not _apply_crate_pose(dt):
 			_update_wall_hand(dt)
 		_stage_staff_palm()
 		_draw_step_debug()

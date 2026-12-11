@@ -44,7 +44,7 @@ uniform float shore_foam_width_voxels : hint_range(0.4, 8.0) = 1.8;
 uniform float shore_foam_sharpness : hint_range(0.0, 1.0) = 0.7;
 uniform float shore_foam_motion_voxels : hint_range(0.0, 4.0) = 1.25;
 uniform float river_crest_whiteness : hint_range(0.0, 1.0) = 0.10;
-uniform sampler2D object_contact_distance_map : repeat_disable, filter_linear;
+#include "res://shaders/ember_water_object_distance.gdshaderinc"
 uniform float object_contact_available = 0.0;
 uniform float object_wave_interaction = 0.0;
 uniform float object_foam_strength : hint_range(0.0, 1.0) = 0.50;
@@ -69,9 +69,6 @@ uniform float foam_trail_strength = 0.38;
 uniform float foam_trail_lifetime = 2.2;
 uniform float shore_foam_breakup = 0.40;
 uniform float foam_width_pulse = 0.45;
-uniform vec4 object_shapes[8];
-uniform vec2 object_shape_meta[8];
-uniform int object_shape_count = 0;
 uniform vec4 reaction_samples[12];
 uniform vec4 reaction_details[12];
 uniform int reaction_count = 0;
@@ -536,34 +533,7 @@ float study_shore_foam(vec2 point, float seconds, float wave_height) {
 }
 
 float study_object_distance(vec2 point) {
-	float closest = 1000.0;
-	for (int i = 0; i < 8; i++) {
-		if (i >= object_shape_count) { break; }
-		vec4 shape = object_shapes[i];
-		vec2 local = point - shape.xy;
-		vec2 meta = object_shape_meta[i];
-		float distance;
-		if (meta.x > 1.5) {
-			float c = cos(meta.y);
-			float s = sin(meta.y);
-			local = vec2(local.x * c + local.y * s, -local.x * s + local.y * c);
-			vec2 uv = clamp(local / (shape.zw * 2.0) + vec2(0.5), vec2(0.5 / 64.0), vec2(63.5 / 64.0));
-			distance = textureLod(object_contact_distance_map, vec2(uv.x, (float(i) + uv.y) / 8.0), 0.0).r;
-			distance += length(max(abs(local) - shape.zw, vec2(0.0))) * world_units_per_metre;
-			closest = min(closest, distance);
-			continue;
-		} else if (meta.x > 0.5) {
-			distance = length(local) - shape.z;
-		} else {
-			float c = cos(meta.y);
-			float s = sin(meta.y);
-			local = vec2(local.x * c + local.y * s, -local.x * s + local.y * c);
-			vec2 outside = abs(local) - shape.zw;
-			distance = length(max(outside, vec2(0.0))) + min(max(outside.x, outside.y), 0.0);
-		}
-		closest = min(closest, distance * world_units_per_metre);
-	}
-	return closest;
+	return ember_water_object_distance(point, world_units_per_metre, 0.0);
 }
 
 float study_object_foam(vec2 point, float seconds, float wave_height) {

@@ -96,7 +96,7 @@ func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int,
 	_enclosure = Enclosure.new()
 	_enclosure.name = "Enclosure"
 	decoration.add_child(_enclosure)
-	_enclosure.build(plan, style, wall_material, trim_material, base_material)
+	_enclosure.build(plan, style, wall_material, trim_material, base_material, Floor.secret_footprint(plan), opened_secrets)
 	for child in walls.get_children():
 		if child is MeshInstance3D:
 			child.hide()
@@ -104,16 +104,6 @@ func build(parent: Node3D, walls: StaticBody3D, plan: Dictionary, run_seed: int,
 	for passage: Dictionary in plan.passages:
 		var edge: Vector2i = passage.edge
 		if plan.rooms[edge.y].role == "secret":
-			var secret: Dictionary = plan.rooms[edge.y]
-			if not opened_secrets.has(secret.id):
-				var axis: Vector2i = passage.axis
-				var start: Vector2i = Floor._door(plan.rooms[edge.x], axis)
-				var finish: Vector2i = Floor._door(secret, -axis)
-				var hidden: Array[Vector2i] = []
-				for cell: Vector2i in Floor._corridor(start, finish, axis):
-					if Vector2(cell - (passage.door as Vector2i)).dot(Vector2(axis)) > 0.0:
-						hidden.append(cell)
-				_enclosure.seal_cache(secret.id, secret.bounds, hidden)
 			continue
 		_threshold(decoration, plan.floor, passage, edge.y == int(plan.exit))
 

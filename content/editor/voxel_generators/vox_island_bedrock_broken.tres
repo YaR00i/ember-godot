@@ -1,0 +1,49 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/ember_import/ember_voxel_generator_recipe.gd" id="1_axuys"]
+
+[resource]
+resource_name = "Порода · расколотый пласт"
+script = ExtResource("1_axuys")
+generator_id = "rock"
+seed = 3011
+parameters = {
+"chips": 26,
+"crystal_base_enabled": true,
+"crystal_base_size": 35,
+"crystal_count": 4,
+"crystal_lean": 45,
+"crystal_tip": 1,
+"crystal_variation": 65,
+"crystal_width": 7,
+"density": 16,
+"dimensions": Vector3i(32, 7, 21),
+"generation_version": 2,
+"low_outcrop": true,
+"mineral_angle": 25,
+"mineral_branching": 55,
+"mineral_color": Color(0.6666667, 0.627451, 0.54509807, 1),
+"mineral_direction": 0,
+"mineral_irregularity": 65,
+"mineral_pattern": 1,
+"mineral_spacing": 4,
+"mineral_strength": 46,
+"mineral_vein_style": 0,
+"mineral_width": 2,
+"moss_color": Color(0.3254902, 0.36078432, 0.22745098, 1),
+"moss_coverage": 13,
+"moss_drape": 27,
+"moss_highlight_color": Color(0.44313726, 0.46666667, 0.32156864, 1),
+"moss_highlight_strength": 100,
+"moss_patch_size": 14,
+"rock_type": 1,
+"roughness": 30,
+"size_variation": 0,
+"stone_color": Color(0.4392157, 0.4509804, 0.41960785, 1),
+"surface_patch_size": 22,
+"surface_seed": 3090,
+"surface_strength": 43,
+"variant_count": 1
+}
+family_id = "vox_island_bedrock_broken"
+family_title = "Порода · расколотый пласт"

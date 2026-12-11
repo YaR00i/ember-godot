@@ -1,0 +1,105 @@
+[gd_resource type="Resource" script_class="CosmoTreePreset" format=3]
+
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/branch_level.gd" id="1_oy7hl"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/oak_leaves.tres" id="2_4kx0i"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/foliage_params.gd" id="3_2p86c"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/preset.gd" id="4_eccw4"]
+[ext_resource type="Material" path="res://content/tree_artwork/cosmo/oak_wood.tres" id="5_mujo6"]
+[ext_resource type="Script" path="res://addons/cosmo_tree_gen/resources/trunk_params.gd" id="6_bk6fs"]
+
+[sub_resource type="Curve" id="Curve_ovror"]
+_data = [Vector2(0, 0.5), 0.0, 0.4102565, 1, 1, Vector2(0.39, 0.66), 0.4102565, 2.266666, 1, 1, Vector2(0.54, 1), 2.266666, -0.78260887, 1, 1, Vector2(0.77, 0.82), -0.78260887, -1.9130433, 1, 1, Vector2(1, 0.38), -1.9130433, 0.0, 1, 1]
+point_count = 5
+
+[sub_resource type="Resource" id="Resource_luytu"]
+resource_name = "Крупные ветви"
+script = ExtResource("1_oy7hl")
+count = 7
+terminal = true
+start = 0.31
+end = 0.96
+angle = 60.0
+length = 0.74
+length_curve = SubResource("Curve_ovror")
+radius = 0.73
+segments = 5
+gnarl = 0.35
+up_force = 0.38
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_3frpu"]
+resource_name = "Ответвления"
+script = ExtResource("1_oy7hl")
+count = 4
+terminal = true
+start = 0.06
+end = 1.0
+length = 0.53
+gnarl = 0.4
+up_force = 0.18
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_j82n3"]
+resource_name = "Облиственные побеги"
+script = ExtResource("1_oy7hl")
+count = 3
+terminal = true
+start = 0.14
+end = 0.94
+angle = 56.0
+length = 0.48
+segments = 2
+up_force = 0.24
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_3py54"]
+script = ExtResource("3_2p86c")
+type = 2
+leaf_count = 4
+leaf_tip = true
+leaf_size = 0.72
+leaf_aspect = 0.72
+leaf_length_influence = 0.2
+leaf_size_variance = 0.25
+leaf_start = 0.18
+leaf_angle = 48.0
+leaf_gravity = 0.09
+leaf_canopy_normals = 0.72
+metadata/_custom_type_script = "uid://1tt4by0vsl04"
+
+[sub_resource type="Resource" id="Resource_qfeaw"]
+script = ExtResource("1_oy7hl")
+count = 5
+start = 0.0
+end = 0.03
+angle = 90.0
+length = 0.19
+segments = 5
+gnarl = 1.2
+up_force = -1.2
+metadata/_custom_type_script = "uid://ceh6ii6tlpph4"
+
+[sub_resource type="Resource" id="Resource_vyuh6"]
+script = ExtResource("6_bk6fs")
+quality = 2
+height = 4.95
+radius_bottom = 0.4
+radius_top = 0.05
+lean = 0.57
+wobble = 0.22
+flare = 0.68
+flare_height = 0.24
+flare_lobes = 1.0
+sink_depth = 0.15
+roots = SubResource("Resource_qfeaw")
+metadata/_custom_type_script = "uid://c0ggn4wsaa746"
+
+[resource]
+resource_name = "Дуб · широкий"
+script = ExtResource("4_eccw4")
+trunk_params = SubResource("Resource_vyuh6")
+branch_levels = Array[ExtResource("1_oy7hl")]([SubResource("Resource_luytu"), SubResource("Resource_3frpu"), SubResource("Resource_j82n3")])
+foliage_params = SubResource("Resource_3py54")
+trunk_material = ExtResource("5_mujo6")
+foliage_material = ExtResource("2_4kx0i")
+texel_density = 570.0

@@ -1,9 +1,39 @@
 [gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
 [ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
 [resource]
 script = ExtResource("1")
 item_id = "chapter1_perch"
 definition = {
-"id": "chapter1_perch", "nameRu": "Полосатый окунь", "kind": "material",
-"rarity": "common", "slot": "none", "stackMax": 10, "useIn": "explore"
+"id": "chapter1_perch",
+"nameRu": "Полосатый окунь",
+"iconId": "chapter1_perch",
+"descriptionRu": "Тёмные полосы скрывают окуня у камыша. Подсечённый окунь рвётся в стороны.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 10,
+"useIn": "explore",
+"sellPrice": 5,
+"fishing": {
+"habitats": ["lake","river"],
+"depth": Vector2(0.35, 12),
+"weight": Vector2(0.3, 1.48),
+"length": Vector2(0.23, 0.43),
+"chance": 3.3,
+"baits": {"fishing_bread": 0.6, "fishing_worm": 1.8, "fishing_insect": 1.05, "fishing_fry": 1.25},
+"strength": 1.04,
+"endurance": 1.28,
+"burst_interval": Vector2(1.9, 3.8),
+"burst_duration": 0.75,
+"turn_rate": 1.03,
+"hook": 0.95,
+"speed": 1.12,
+"color": Color(0.7, 0.57, 0.3, 1),
+"shape": Vector2(1, 0.25),
+"pattern": "bars",
+"bonus_item": "chapter1_perch_scale",
+"bonus_chance": 0.45
+}
 }

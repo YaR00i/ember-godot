@@ -1,0 +1,27 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_island_audio.gd" id="1"]
+
+[ext_resource type="Resource" path="res://content/audio/ember_island_soundscape.tres" id="3"]
+
+[sub_resource type="BoxShape3D" id="WoodRoomVolume"]
+size = Vector3(3.43, 2.40, 2.55)
+
+[node name="IslandAudio" type="Node3D"]
+script = ExtResource("1")
+soundscape = ExtResource("3")
+
+[node name="RouteStart" type="Marker3D" parent="."]
+position = Vector3(199.0, 0.74, 97.15)
+rotation = Vector3(0, 1.57, 0)
+
+[node name="WoodRoom" type="Area3D" parent="."]
+position = Vector3(178, 4.39, 87.08)
+collision_layer = 262144
+collision_mask = 2
+reverb_bus_enabled = true
+reverb_bus_name = &"IslandWoodRoom"
+reverb_bus_amount = 0.66
+
+[node name="Shape" type="CollisionShape3D" parent="WoodRoom"]
+shape = SubResource("WoodRoomVolume")

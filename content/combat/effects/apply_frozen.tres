@@ -5,8 +5,8 @@
 [resource]
 script = ExtResource("1_effect")
 effect_id = "apply_frozen"
-display_name = "Наложить Frozen"
-description = "Накладывает Frozen на выбранного бойца с учётом его устойчивости."
+display_name = "Наложить заморозку"
+description = "Накладывает заморозку на выбранного бойца с учётом его устойчивости."
 status_id = "frozen"
 status_duration = 1
 ui_color = Color(0.662745, 0.933333, 1, 1)

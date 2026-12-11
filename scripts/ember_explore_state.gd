@@ -69,9 +69,12 @@ var _saved_elev: Variant = null
 var _saved_tile := {"tx": 0, "ty": 0}
 var _item_definitions_cache: Dictionary = {}
 var _item_definitions_cache_ready := false
+var build_description := "Версия сборки неизвестна"
 
 
 func _ready() -> void:
+	build_description = _local_build_description()
+	print("Ember build: ", build_description)
 	if not Engine.is_editor_hint() and (
 		EmberCombatTransition.isolated_editor_process_requested()
 		or "--actor-animation-review" in OS.get_cmdline_user_args()
@@ -86,6 +89,35 @@ func _ready() -> void:
 	active_slot = _manual_slot(ProjectSettings.get_setting("ember/save_slot", DEFAULT_SLOT))
 	if not load_latest_available():
 		_boot_new_game()
+
+
+## Capture the source snapshot once per game process, before any map can open.
+func _local_build_description() -> String:
+	var project := ProjectSettings.globalize_path("res://")
+	if not FileAccess.file_exists("res://.git") and not DirAccess.dir_exists_absolute("res://.git"):
+		return "Версия сборки неизвестна · нет данных Git"
+	var output: Array = []
+	var status := OS.execute("git", ["--no-optional-locks", "-C", project, "status",
+		"--porcelain=v2", "--branch", "--untracked-files=normal"], output)
+	if status != 0 or output.is_empty():
+		return "Версия сборки неизвестна · Git недоступен"
+	var commit := ""
+	var branch := ""
+	var dirty := false
+	for line in str(output[0]).split("\n", false):
+		line = line.strip_edges()
+		if line.begins_with("# branch.oid "):
+			commit = line.trim_prefix("# branch.oid ")
+		elif line.begins_with("# branch.head "):
+			branch = line.trim_prefix("# branch.head ")
+		elif not line.is_empty() and not line.begins_with("#"):
+			dirty = true
+	if not commit.is_valid_hex_number() or branch.is_empty():
+		return "Версия сборки неизвестна · коммит не определён"
+	if branch == "(detached)":
+		branch = "без ветки"
+	return "%s · %s · %s" % [branch, commit.left(8),
+		"есть локальные изменения" if dirty else "чистый снимок"]
 
 
 func _process(delta: float) -> void:
@@ -491,6 +523,40 @@ func exchange_items(costs: Dictionary, rewards: Dictionary, autosave := true, _h
 	return _commit_item_exchange(preview, _handover_flag, [], autosave)
 
 
+func ensure_fishing_starter(rod: String, bread: String, count: int) -> bool:
+	const FLAG := "fishing_starter_received"
+	if flags.get(FLAG, false): return int(inventory.get(rod, 0)) > 0
+	var rewards := {}
+	if int(inventory.get(rod, 0)) == 0: rewards[rod] = 1
+	var missing := count - int(inventory.get(bread, 0))
+	if missing > 0: rewards[bread] = missing
+	if rewards.is_empty():
+		set_flag(FLAG, true)
+		return true
+	return bool(exchange_items({}, rewards, true, FLAG).ok)
+
+
+func commit_fishing_catch(item: String, weight: float, length: float, bonus: String, fishing_flag: String) -> Dictionary:
+	if not is_finite(weight) or not is_finite(length) or weight <= 0.0 or length <= 0.0:
+		return {"ok": false, "reason": "invalid_fish"}
+	var rewards := {item: 1}
+	if not bonus.is_empty(): rewards[bonus] = 1
+	var preview := preview_exchange({}, rewards)
+	if not preview.ok and preview.reason == "stack_full" and not bonus.is_empty():
+		preview = preview_exchange({}, {item: 1})
+	if not preview.ok: return preview
+	var record_key := "fishing_record_" + item
+	var length_key := record_key + "_length_m"
+	var heaviest := float(flags.get(record_key, 0.0))
+	var longest := float(flags.get(length_key, 0.0))
+	var first := not flags.has(record_key)
+	var record := weight > heaviest or length > longest
+	if not fishing_flag.is_empty(): flags[fishing_flag] = true
+	flags[length_key] = maxf(length, longest)
+	_commit_item_exchange(preview, record_key, [], true, maxf(weight, heaviest))
+	return {"ok": true, "new": first, "record": record and not first}
+
+
 func install_socket_item(flag: String, item_id: String) -> bool:
 	if not flag.begins_with("mechanism_socket_") or flags.has(flag) or combat_party_locked:
 		return false
@@ -824,25 +890,49 @@ func equip_item(item_id: String, slot := "") -> Dictionary:
 	return equip_item_for_member(PartyState.LEADER_ID, item_id, slot)
 
 
-func equip_item_for_member(hero_id: String, item_id: String, slot := "") -> Dictionary:
-	if hero_id not in active_hero_ids:
-		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
+func equip_item_for_member(hero_id: String, item_id: String, slot := "", source_hero := "", source_slot := "") -> Dictionary:
 	_sync_party_from_compatibility()
-	if hero_id not in PartyState.HERO_IDS:
+	var result := _equipment_proposal(hero_id, item_id, slot, source_hero, source_slot)
+	if result.ok and not source_hero.is_empty():
+		# Apply both loadouts before signals/autosave can observe them.
+		party[source_hero]["equipment"] = result.source_equipment
+	_apply_equipment_result(hero_id, result)
+	return result
+
+
+func preview_equipment_for_member(hero_id: String, item_id: String, slot: String, source_hero := "", source_slot := "") -> Dictionary:
+	var result := _equipment_proposal(hero_id, item_id, slot, source_hero, source_slot)
+	if not result.ok:
+		return result
+	var member: Dictionary = party[hero_id].duplicate()
+	member["equipment"] = result.equipment
+	var after := PartyState.derived_stats(hero_id, member, _items())
+	after["hp"] = clampi(int(member.get("hp", 0)), 0, after.maxHp)
+	after["mp"] = clampi(int(member.get("mp", 0)), 0, after.maxMp)
+	result["after"] = after
+	return result
+
+
+func _equipment_proposal(hero_id: String, item_id: String, slot: String, source_hero: String, source_slot: String) -> Dictionary:
+	if hero_id not in active_hero_ids or hero_id not in PartyState.HERO_IDS:
 		return {"ok": false, "reason": "missing_hero", "inventory": inventory.duplicate(true)}
+	item_id = item_id.strip_edges()
 	var items := _items()
-	var item: Dictionary = items.get(item_id.strip_edges(), {})
+	var item: Dictionary = items.get(item_id, {})
 	if not item.is_empty() and not PartyState.equipment_allowed(item, hero_id):
 		return {"ok": false, "reason": "wrong_hero", "inventory": inventory.duplicate(true)}
 	var member: Dictionary = party.get(hero_id, {})
-	var result := EmberEquipment.equip(
-		inventory,
-		member.get("equipment", {}),
-		item_id.strip_edges(),
-		items,
-		slot,
-	)
-	_apply_equipment_result(hero_id, result)
+	if source_hero.is_empty():
+		return EmberEquipment.equip(inventory, member.get("equipment", {}), item_id, items, slot)
+	if (combat_party_locked or source_hero not in PartyState.HERO_IDS or source_hero == hero_id
+			or party.get(source_hero, {}).get("equipment", {}).get(source_slot) != item_id):
+		return {"ok": false, "reason": "not_in_bag", "inventory": inventory.duplicate(true)}
+	var removed := EmberEquipment.unequip(inventory, party[source_hero].equipment, source_slot, items)
+	if not removed.ok:
+		return removed
+	var result := EmberEquipment.equip(removed.inventory, member.get("equipment", {}), item_id, items, slot)
+	if result.ok:
+		result["source_equipment"] = removed.equipment
 	return result
 
 

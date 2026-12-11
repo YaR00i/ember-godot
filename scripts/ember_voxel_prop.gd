@@ -408,12 +408,15 @@ func _ready() -> void:
 	var map:=_owning_map()
 	var queued:=map!=null and map.editor_object_detail_enabled()
 	var mesh := get_node_or_null("Mesh") as MeshInstance3D
-	if get_meta("ember_solid_source",false) or (mesh != null and mesh.mesh is ArrayMesh and mesh.mesh.get_surface_count()>0 and mesh.mesh.surface_get_name(0)=="solid_surface"):
+	var solid: bool = get_meta("ember_solid_source", false) == true or (
+		mesh != null and mesh.mesh is ArrayMesh and mesh.mesh.get_surface_count() > 0
+		and mesh.mesh.surface_get_name(0) == "solid_surface")
+	if solid or get_meta(&"ember_native_floor_cover", false) == true:
 		_apply_voxel_scale()
-		if not queued:refresh_solid_material()
+		if solid and not queued: refresh_solid_material()
 		if has_node("Collision/Shape"):
 			add_to_group(&"ember_solid_surface")
-			if map!=null:map._update_solid_floor_prop(self)
+			if map != null: map._update_solid_floor_prop(self)
 	if not queued and _world_look<0 and get_meta("ember_external_source",false):
 		var source:=_solid_source()
 		if source!=null and not source.external_surface.is_empty():set_world_look(0)

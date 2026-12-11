@@ -6,7 +6,7 @@
 script = ExtResource("1")
 status_id = "mobility"
 display_name = "Подвижность"
-description = "Даёт +2 MOVE на два следующих действия. SPEED остаётся прежней."
+description = "Даёт +4 MOVE на два следующих действия. SPEED остаётся прежней."
 kind = 0
 keep_self_application_turn = true
 stat_modifiers = Dictionary[String, int]({"moveRange": 2})

@@ -180,11 +180,19 @@ func _play_staged_detour() -> void:
 	var corner: Vector3 = _world.call("_world_position", Vector2i(1, 3), World.UNIT_Y_OFFSET)
 	var origin: Vector3 = _world.call("_world_position", ORIGIN, World.UNIT_Y_OFFSET)
 	var stop: Vector3 = _world.call("_world_position", goal, World.UNIT_Y_OFFSET)
+	await create_timer(0.20).timeout
+	var projected := _world.get("_action_ghost") as Node3D
+	_check(is_instance_valid(projected) and projected.position.distance_to(stop) < 0.02
+		and _world._presentation_root("mira").position.distance_to(origin) < 0.02
+		and _hud.state_snapshot() == state, "staging shows a ghost without moving the real actor")
+	_hud._select_action("defend")
+	if _hud.state_snapshot().turn == state.turn:
+		_hud._confirm_action()
 	var reached_corner := false
 	var max_error := 0.0
 	var last_position := origin
 	for frame in 48:
-		await process_frame
+		await physics_frame
 		var roots: Dictionary = _world.get("_unit_roots")
 		var actor := roots.get("mira") as Node3D
 		if not is_instance_valid(actor):
@@ -196,8 +204,9 @@ func _play_staged_detour() -> void:
 		var second := Geometry3D.get_closest_point_to_segment(position, corner, stop)
 		max_error = maxf(max_error, minf(position.distance_to(first), position.distance_to(second)))
 	print("SPATIAL_PREVIEW staged detour path error=", max_error)
-	_check(reached_corner and max_error <= 0.03 and last_position.distance_to(stop) < 0.02, "actual staged motion followed both physical segments")
-	_check(_hud.state_snapshot() == state, "staged movement remains uncommitted")
+	_check(reached_corner and max_error <= 0.03 and last_position.distance_to(stop) < 0.02, "confirmed movement follows both physical segments")
+	_check(_hud.state_snapshot().turn == state.turn + 1 and _world._action_ghost == null,
+		"the route commits with the action and dismisses the projection")
 
 
 func _overlapping_units() -> void:

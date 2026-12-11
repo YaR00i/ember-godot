@@ -100,10 +100,8 @@ func _rebuild() -> void:
 			var display_occupant := (
 				Grid.occupant_id(_state, cell)
 				if _deployment_active
-				else (active_id if staged_destination else Grid.action_occupant_id(_state, _selected_action, cell))
+				else Grid.action_occupant_id(_state, _selected_action, cell)
 			)
-			if staged_origin:
-				display_occupant = ""
 			var button := Button.new()
 			button.name = "CombatCell_%d_%d" % [x, y]
 			button.custom_minimum_size = Vector2(105, 69)
@@ -236,18 +234,16 @@ func _cell_text(
 		lines.append("◆ Жар-фокус")
 	if not occupant_id.is_empty():
 		var unit := Combat.unit_definition(_state, occupant_id)
-		lines.append("▶ %s · план" % str(unit.get("name", occupant_id)) if staged_destination else str(unit.get("name", occupant_id)))
-		lines.append("HP %d/%d%s" % [
-			int(unit.get("hp", 0)), int(unit.get("maxHp", 0)), " · ждёт F" if staged_destination else "",
-		])
+		lines.append(str(unit.get("name", occupant_id)))
+		lines.append("HP %d/%d" % [int(unit.get("hp", 0)), int(unit.get("maxHp", 0))])
 		var held_id := Combat.held_target_id(_state, occupant_id)
 		if not held_id.is_empty():
 			lines.append("↑ удерживает: %s" % str(Combat.unit_definition(_state, held_id).get("name", held_id)))
 	else:
 		if "frozen" in cell_def.get("tags", []):
-			lines.append("Frozen%s" % (" · прогноз" if _is_changed_cell(cell) else ""))
+			lines.append("Лёд%s" % (" · прогноз" if _is_changed_cell(cell) else ""))
 		elif "wet" in cell_def.get("tags", []):
-			lines.append("Wet")
+			lines.append("Вода")
 		elif str(cell_def.get("group", "")) == Grid.active_focus_group(_state):
 			lines.append("Жар +2")
 	if staged_origin:
@@ -255,6 +251,8 @@ func _cell_text(
 		lines.append("↗ %s → %s" % [
 			str(active.get("name", active_id)), Grid.cell_label(_pending_cell),
 		])
+	if staged_destination:
+		lines.append("◇ Проекция · %s" % str(Combat.unit_definition(_state, active_id).get("name", active_id)))
 	return "\n".join(lines)
 
 
@@ -271,7 +269,7 @@ func _cell_tooltip(
 		parts.append("Непроходимая")
 	var group := str(cell_def.get("group", ""))
 	if group == "tide":
-		parts.append("Связанная синяя панель: Wet проводит молнию")
+		parts.append("Связанная синяя панель проводит молнию через воду")
 	elif group == "ember":
 		parts.append("Связанная янтарная панель: Жар-фокус усиливает огонь")
 	if Grid.is_focus_cell(_state, cell):

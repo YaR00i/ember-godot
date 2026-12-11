@@ -6,6 +6,7 @@ extends Control
 const MODE_BAG := "bag"
 const MODE_EQUIPMENT := "equipment"
 const PartyState := preload("res://scripts/ember_party_state.gd")
+const Status := preload("res://scripts/prototypes/ember_combat_status_rules.gd")
 const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const STORY_CATEGORIES := ["Всё", "Оружие", "Броня и обувь", "Аксессуары", "Расходники", "Прочее"]
 const SATCHEL_ART := "res://assets/ui/satchel/"
@@ -368,7 +369,7 @@ func _refresh_equipment() -> void:
 	]
 	var wet_resistance := int(_view.get("statusResistances", {}).get("wet", 0))
 	var wet_copy := "иммунитет" if wet_resistance == -1 else "−%d хода" % wet_resistance
-	_equipment.text += "\n\nВ бою: MOVE %d · JUMP %d\nСтойкость к толчку %d · Мокрый: %s" % [int(_view.get("moveRange", 0)), int(_view.get("jumpHeight", 0)), int(_view.get("pushResistance", 0)), wet_copy]
+	_equipment.text += "\n\nВ бою: MOVE %d · JUMP %d\nСтойкость к толчку %d · Мокрый: %s" % [Status.movement_points(int(_view.get("moveRange", 0))), int(_view.get("jumpHeight", 0)), int(_view.get("pushResistance", 0)), wet_copy]
 
 
 func _refresh_bag(rows: Array) -> void:
@@ -418,6 +419,7 @@ func _refresh_detail(rows: Array) -> void:
 			var shoe: Dictionary = _item_definitions.get(str(row.get("itemId", "")), {})
 			for spec in [["moveBonus", "MOVE"], ["jumpBonus", "JUMP"], ["pushResistanceBonus", "Стойкость к толчку"], ["wetResistanceBonus", "Защита от Мокрого (ходы)"]]:
 				var value := int(shoe.get(spec[0], 0))
+				if spec[0] == "moveBonus": value = Status.movement_points(value)
 				if value != 0: stats.append("%s %+d" % [spec[1], value])
 		if int(row.get("atk", 0)) != 0:
 			stats.append("atk %d" % int(row.get("atk", 0)))
@@ -1095,6 +1097,7 @@ func _compare_storybook_item(row: Dictionary, equipment: Dictionary, item: Dicti
 	var deltas: Array[String] = []
 	for spec in [["str", "Сила"], ["mag", "Магия"], ["def", "Защита"], ["res", "Сопротивление"], ["maxHp", "Макс. HP"], ["maxMp", "Макс. MP"], ["speed", "Скорость"], ["acc", "Точность"], ["luck", "Удача"], ["eva", "Уклонение"], ["crit", "Крит"], ["moveRange", "MOVE"], ["jumpHeight", "JUMP"], ["pushResistance", "Стойкость к толчку"]]:
 		var delta := int(after.get(spec[0], 0)) - int(_view.get(spec[0], 0))
+		if spec[0] == "moveRange": delta = Status.movement_points(delta)
 		if delta != 0:
 			deltas.append("%s %+d" % [spec[1], delta])
 	var wet_delta := int(after.statusResistances.get("wet", 0)) - int(_view.statusResistances.get("wet", 0))

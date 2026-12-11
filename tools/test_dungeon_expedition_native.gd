@@ -26,6 +26,7 @@ func _run() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.size = Vector2i(2560, 1440)
+	root.content_scale_factor = 1.25 if "--hud-125" in OS.get_cmdline_user_args() else 1.0
 	create_timer(900.0, true).timeout.connect(func(): _check(false, "native expedition timeout"))
 	_progress = root.get_node("EmberExploreProgress") as EmberExploreState
 	for arg in OS.get_cmdline_user_args():
@@ -51,6 +52,10 @@ func _run() -> void:
 		if await _play_expedition(dungeon, record, retry):
 			quit()
 		return
+	if "--camera-floor" in OS.get_cmdline_user_args():
+		if await _camera_floor_fixture(dungeon):
+			quit()
+		return
 	var player: EmberPlayer = dungeon._player
 	if not _check(player.is_on_floor() and Floor.valid(dungeon.plan, 1)
 			and dungeon.hosts.all(func(host: Node) -> bool: return host.field_enabled and host.battle == null),
@@ -68,6 +73,46 @@ func _run() -> void:
 	if "--secret-fixture" in OS.get_cmdline_user_args() and not await _secret_fixture(dungeon):
 		return
 	quit()
+
+
+func _camera_floor_fixture(dungeon: Dungeon) -> bool:
+	await _key(KEY_7)
+	await create_timer(0.5).timeout
+	var rig := dungeon._player.camera_rig
+	var before := rig.view_camera().global_basis.z
+	var event := InputEventMouseMotion.new()
+	event.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	event.relative = Vector2(42, -60)
+	event.position = Vector2(root.size) / 2.0
+	Input.parse_input_event(event)
+	await create_timer(0.5).timeout
+	var after := rig.view_camera().global_basis.z
+	if not _check(absf(before.y - after.y) > 0.1, "rear RMB drag changes vertical orbit"):
+		return false
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.position = event.position
+	wheel.pressed = true
+	Input.parse_input_event(wheel)
+	wheel = wheel.duplicate()
+	wheel.pressed = false
+	Input.parse_input_event(wheel)
+	await create_timer(0.5).timeout
+	# Fixture skips fights to isolate the real floor handoff and checkpoint.
+	for slot in dungeon.plan.required:
+		dungeon._defeated_rooms[slot] = true
+	var direction := rig.view_camera().global_basis.z
+	var view := rig.current_camera_view()
+	var zoom := rig._preset_zoom_targets[view] as float
+	dungeon._descend()
+	await scene_changed
+	var next := (current_scene as Dungeon)._player.camera_rig
+	await create_timer(0.5).timeout
+	var passed := _check(next.current_camera_view() == view and is_equal_approx(next._preset_zoom_targets[view], zoom)
+		and next.view_camera().global_basis.z.dot(direction) > 0.97, "rear orbit and zoom survive the real floor transition")
+	if passed:
+		print("EXPEDITION CAMERA FLOOR PASS")
+	return passed
 
 
 func _summary_fixture(dungeon: Dungeon) -> bool:
@@ -90,22 +135,41 @@ func _summary_fixture(dungeon: Dungeon) -> bool:
 
 
 func _secret_fixture(dungeon: Dungeon) -> bool:
-	var secret: Dictionary = dungeon.plan.rooms.filter(func(room: Dictionary) -> bool: return room.role == "secret").front()
+	var secrets: Array = dungeon.plan.rooms.filter(func(room: Dictionary) -> bool: return room.role == "secret")
+	if not _check(not secrets.is_empty(), "selected seed contains a secret room"):
+		return false
+	var secret: Dictionary = secrets.front()
 	var chest := dungeon.get_node("Map/Regions/Chest_" + str(secret.id)) as EmberRegion
 	var seam := dungeon.get_node("Map/Props/Seam_" + str(secret.id)) as EmberRegion
 	var cover_path := NodePath("Map/Props/DungeonDressing/Enclosure/ConcealedCache_" + str(secret.id))
 	var art := dungeon.get_node_or_null("Map/Props/DungeonDressing/Enclosure")
-	if art != null and not _check(dungeon.get_node_or_null(cover_path) is Node3D,
-			"closed secret has a cover independent of the architectural cutaway"):
+	if art != null and not _check(dungeon.get_node_or_null(cover_path) is Node3D and not dungeon.get_node(cover_path).visible,
+			"closed secret shell stays hidden independent of the architectural cutaway"):
 		return false
 	if not _check(not chest.visible and not dungeon._opened_secrets.has(secret.id), "secret chest starts concealed"):
 		return false
 	var at := seam.global_position
+	if not _check(dungeon._secret_meshes[secret.id].all(func(mesh: MeshInstance3D) -> bool: return not mesh.visible)
+			and not dungeon._atlas.ink.has(secret.center), "secret floor and atlas are blank before discovery"):
+		return false
+	if not _check(dungeon.save_run_and_leave() == OK, "closed seam is saved"):
+		return false
+	await scene_changed
+	if not await _open_expedition(_expedition_seed, true):
+		return false
+	dungeon = current_scene as Dungeon
+	chest = dungeon.get_node("Map/Regions/Chest_" + str(secret.id)) as EmberRegion
+	if not _check(not chest.visible and not dungeon._atlas.ink.has(secret.center), "cold resume keeps the whole branch hidden"):
+		return false
+	await _capture("secret-closed")
 	if not await _walk_plan(dungeon, Vector2i(floori(at.x), floori(at.z))):
 		return _check(false, "physical path to hidden seam")
 	await _interact()
-	if not _check(chest.visible and dungeon._opened_secrets.has(secret.id) and dungeon.save_run_and_leave() == OK,
-		"F reveals the physically concealed chest and saves the open passage"):
+	if not _check(chest.visible and dungeon._opened_secrets.has(secret.id) and not dungeon._secret_meshes.has(secret.id),
+		"F reveals the chamber and its floor"):
+		return false
+	await _capture("secret-open")
+	if not _check(dungeon.save_run_and_leave() == OK, "save the open passage"):
 		return false
 	await scene_changed
 	if not await _open_expedition(_expedition_seed, true):
@@ -207,8 +271,10 @@ func _open_expedition(seed: int, continuing := false) -> bool:
 			picker.select(index)
 			picker.item_selected.emit(index)
 			break
-	var button := current_scene.find_child("ExploreDungeonContinue" if continuing else "ExploreDungeonStartExpedition", true, false) as Button
+	var button := current_scene.find_child("ExploreDungeonContinue" if continuing else "ExploreVisitTestLocation", true, false) as Button
 	if not _check(button != null and button.is_visible_in_tree() and not button.disabled, "expedition action in Maps"):
+		return false
+	if not continuing and not _check(button.text == "Новый этажный забег", "ordinary Maps entry is the expedition"):
 		return false
 	(current_scene.find_child("ExploreDungeonSeed", true, false) as LineEdit).text = str(seed)
 	await process_frame
@@ -255,10 +321,8 @@ func _play_expedition(dungeon: Dungeon, record: bool, retry: bool) -> bool:
 		return false
 	if not record and not _check(saved.version == ExpeditionSlot.EXPEDITION_VERSION
 			and dungeon._floor_geometry == saved.floors[1].geometry
-			and JSON.parse_string(JSON.stringify(_progress.capture_save().party)) == saved.explore.party
-			and _progress.party_member_view("mira").abilities.ready_active.has("chill")
-			and _progress.party_member_view("protagonist").equipment.weapon == "river_guard_sword",
-			"cold resume preserves exact floor, learned skill and weapon"):
+			and JSON.parse_string(JSON.stringify(_progress.capture_save().party)) == saved.explore.party,
+			"cold resume preserves exact floor, learned skills and equipped items from this seed's save"):
 		return false
 	_full_party = true
 	_seed = _expedition_seed
@@ -266,6 +330,11 @@ func _play_expedition(dungeon: Dungeon, record: bool, retry: bool) -> bool:
 	for number in range(dungeon.floor_number, dungeon.floor_count + 1):
 		for slot: int in dungeon.plan.required:
 			if dungeon._defeated_rooms.has(slot):
+				var reward_path := "Map/Regions/Reward_" + str(dungeon.plan.rooms[slot].id)
+				var reward := dungeon.get_node_or_null(reward_path) as EmberRegion
+				if reward != null and not "%s:%s" % [MapId, reward.region_id] in _progress.opened_chests:
+					if not await _loot_room(dungeon, slot, false) or not _apply_discovered_loadout():
+						return false
 				continue
 			var host := dungeon.hosts[dungeon._fight_slots.find(slot)]
 			if not await _walk_into_encounter(dungeon, host, slot):
@@ -290,7 +359,7 @@ func _play_expedition(dungeon: Dungeon, record: bool, retry: bool) -> bool:
 			print("EXPEDITION_PROGRESS ", JSON.stringify({"floor": number, "slot": slot, "party": _party_resources()}))
 		if number == 1 and not await _rest_once(dungeon):
 			return false
-		if not await _walk_plan(dungeon, dungeon.plan.rooms[dungeon.plan.exit].center):
+		if not await _walk_between_encounters(dungeon, dungeon.plan.rooms[dungeon.plan.exit].center):
 			return _check(false, "walk to floor exit")
 		await _interact()
 		if number == dungeon.floor_count:
@@ -321,6 +390,35 @@ func _play_expedition(dungeon: Dungeon, record: bool, retry: bool) -> bool:
 	return false
 
 
+func _walk_between_encounters(dungeon: Dungeon, destination: Vector2i) -> bool:
+	for attempt in dungeon.hosts.size() + 1:
+		if await _walk_plan(dungeon, destination):
+			return true
+		if not await _finish_incidental_encounter(dungeon):
+			return false
+	return false
+
+
+func _finish_incidental_encounter(dungeon: Dungeon) -> bool:
+	for index in dungeon.hosts.size():
+		var host: Node = dungeon.hosts[index]
+		if host.battle == null:
+			continue
+		var slot: int = dungeon._fight_slots[index]
+		if slot in dungeon.plan.required or not await _attach(host):
+			return false
+		_rounds.clear()
+		_metrics = Economy.new_metrics()
+		_strategy = "economy-mixed"
+		if not await _win_and_return(host, "floor-%d-optional-%d" % [dungeon.floor_number, slot]):
+			return false
+		if not await _loot_room(dungeon, slot, false) or not _apply_discovered_loadout():
+			return false
+		print("EXPEDITION OPTIONAL ", dungeon.floor_number, " ", slot)
+		return true
+	return false
+
+
 func _walk_into_encounter(dungeon: Dungeon, host: Node, slot: int) -> bool:
 	var player := dungeon._player
 	var center: Vector2i = dungeon.plan.rooms[slot].center
@@ -344,6 +442,12 @@ func _walk_plan(dungeon: Dungeon, goal: Vector2i, radius := 0) -> bool:
 	var previous := {cell: cell}
 	var cursor := 0
 	var space := player.get_world_3d().direct_space_state
+	var capsule := player.get_node("Shape") as CollisionShape3D
+	var sweep := PhysicsShapeQueryParameters3D.new()
+	sweep.shape = capsule.shape
+	sweep.collision_mask = 1
+	sweep.exclude = [player.get_rid()]
+	var offset_y := capsule.position.y + 0.05
 	var reachable := false
 	while cursor < open.size():
 		var current := open[cursor]
@@ -356,8 +460,10 @@ func _walk_plan(dungeon: Dungeon, goal: Vector2i, radius := 0) -> bool:
 			var next := current + offset
 			if previous.has(next) or not dungeon.plan.floor.has(next):
 				continue
-			var query := PhysicsRayQueryParameters3D.create(dungeon._point(current, 0.25), dungeon._point(next, 0.25), 1)
-			if not space.intersect_ray(query).is_empty():
+			sweep.transform = Transform3D(Basis.IDENTITY, dungeon._point(current, offset_y))
+			sweep.motion = Vector3(offset.x, 0, offset.y)
+			var result := space.cast_motion(sweep)
+			if result.size() == 2 and result[0] < 0.999:
 				continue
 			previous[next] = current
 			open.append(next)
@@ -383,17 +489,37 @@ func _walk_plan(dungeon: Dungeon, goal: Vector2i, radius := 0) -> bool:
 	return true
 
 
-func _loot_room(dungeon: Dungeon, slot: int) -> bool:
+func _loot_room(dungeon: Dungeon, slot: int, check_receipt := true) -> bool:
 	var room: Dictionary = dungeon.plan.rooms[slot]
 	var chest := dungeon.get_node_or_null("Map/Regions/Reward_" + str(room.id)) as EmberRegion
 	if not _check(chest != null, "normal victory creates a real reward chest"):
 		return false
+	if check_receipt:
+		for frame in 100:
+			if is_instance_valid(dungeon._victory_receipt_ui) and dungeon._victory_receipt_ui.visible:
+				break
+			await physics_frame
+		await RenderingServer.frame_post_draw
+		var panel := dungeon._victory_receipt_ui
+		if not _check(panel != null and panel.visible and not panel._box.get_global_rect().intersects(dungeon._minimap.get_global_rect()),
+			"victory receipt reserves the full height of the minimap"):
+			return false
 	var pos := chest.global_position
-	var approach := Vector2i(floori(pos.x), floori(pos.z)) + Vector2i.UP
-	if not await _walk_plan(dungeon, approach) or not await _walk_to(dungeon._player, pos - Vector3.BACK * 0.82, 120, 0.09):
-		return _check(false, "walk to reward chest")
-	await _interact()
+	var chest_cell := Vector2i(floori(pos.x), floori(pos.z))
+	if not _check((room.bounds as Rect2i).grow(-2).has_point(chest_cell)
+		and dungeon.plan.passages.all(func(passage: Dictionary): return Vector2(passage.door - chest_cell).length() > 2.0),
+		"room reward avoids all passage doors"):
+		return false
 	var opened := "%s:%s" % [MapId, chest.region_id]
+	for side: Vector2i in [Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN, Vector2i.RIGHT]:
+		if not await _walk_plan(dungeon, chest_cell + side):
+			continue
+		var direction := Vector3(side.x, 0.0, side.y)
+		await _walk_to(dungeon._player, pos + direction * 0.83, 50, 0.08)
+		if dungeon._player.global_position.distance_to(pos) <= 1.24:
+			await _interact()
+			if opened in _progress.opened_chests:
+				break
 	if not _check(opened in _progress.opened_chests, "F opens reward through shared interaction"):
 		return false
 	var inventory := _progress.inventory.duplicate()
@@ -439,7 +565,7 @@ func _pick(state: Dictionary) -> Dictionary:
 
 func _rest_once(dungeon: Dungeon) -> bool:
 	var pos := dungeon._rest_point.global_position
-	if not await _walk_plan(dungeon, Vector2i(floori(pos.x), floori(pos.z))):
+	if not await _walk_between_encounters(dungeon, Vector2i(floori(pos.x), floori(pos.z))):
 		return _check(false, "walk to safe rest")
 	await _interact()
 	if not _check(dungeon._rest_confirmation.visible, "rest offers a single explicit recovery"):

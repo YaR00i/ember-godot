@@ -8452,6 +8452,16 @@ metadata/animation_profile = {
 "walk": "walk"
 },
 "grips": {
+"fishing_left": {
+"bone": "J_Bip_L_Hand",
+"frame": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.061, -0.016, 0),
+"title": "Рыбалка · ладонь для улова"
+},
+"fishing_right": {
+"bone": "J_Bip_R_Hand",
+"frame": Transform3D(0, 1, 0, 1, 0, 0, 0, 0, -1, -0.061, -0.016, 0),
+"title": "Рыбалка · правая ладонь"
+},
 "right": {
 "bone": "J_Bip_R_Hand",
 "frame": Transform3D(0.5849004, 0.7908554, -0.18010977, -0.8108919, 0.57524306, -0.10747119, 0.018612798, 0.20890936, 0.9777581, -0.053323306, -0.024605941, 0.0035455963),
@@ -8513,6 +8523,16 @@ metadata/animation_profile = {
 "scene": "res://content/animation_workshop/dagger.tscn",
 "template": "DAGGER",
 "title": "Кинжал"
+},
+"fishing_rod": {
+"activity_binding": {
+"grip": "fishing_right",
+"holster": "back"
+},
+"equipment_item": "fishing_rod",
+"primary": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
+"scene": "res://prefabs/items/fishing_rod_authoring.tscn",
+"title": "Удочка"
 },
 "staff": {
 "equipment_item": "staff",

@@ -17,6 +17,7 @@ const MODE_REWARD := "reward"
 const MODE_NOTICE := "notice"
 const MODE_WAIT := "wait"
 const MODE_PRESENTATION := "presentation"
+const StoryArt := preload("res://scripts/ember_storybook_ui.gd")
 const StoryBinding = preload("res://scripts/ember_story_binding.gd")
 const SHOP_BUY := "buy"
 const SHOP_SELL := "sell"
@@ -52,7 +53,8 @@ var _fishing_spot: WeakRef
 var _fishing_round: FishingRound
 var _fishing_meter: ProgressBar
 var _fishing_release_required := false
-var _panel: ColorRect
+var _panel: PanelContainer
+var _speaker_portrait: TextureRect
 var _title: Label
 var _body: RichTextLabel
 var _choices: Label
@@ -909,6 +911,12 @@ func _move_shop_selection(delta: int) -> void:
 
 func _refresh_dialogue() -> void:
 	_title.text = _dialogue.current_title()
+	_speaker_portrait.texture = null
+	for hero: String in EmberPartyState.HERO_IDS:
+		if _title.text == EmberPartyState.hero_display_name(hero):
+			_speaker_portrait.texture = StoryArt.portrait(hero)
+			break
+	_speaker_portrait.visible = _speaker_portrait.texture != null
 	_body.text = _dialogue.current_text()
 	_body.call_deferred("scroll_to_line", 0)
 	var labels := _dialogue.choice_labels()
@@ -925,12 +933,15 @@ func _refresh_dialogue() -> void:
 		var button := Button.new()
 		button.name = "DialogueChoice_%d" % index
 		button.text = ("▶ " if index == _selected_choice else "") + labels[index]
+		button.theme_type_variation = &"JourneyQuiet"
+		button.toggle_mode = true
+		button.set_pressed_no_signal(index == _selected_choice)
 		button.focus_mode = Control.FOCUS_NONE
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.pressed.connect(choose.bind(index))
 		_choice_buttons.add_child(button)
-	_help.text = "W/S — выбор · F / Enter — продолжить · H — история · Esc — закрыть" if not labels.is_empty() else "F / Enter — продолжить · H — история · Esc — закрыть"
+	_help.text = "W/S / ✚ — выбор · Enter / A — ответ · H — история · Esc / B — закрыть" if not labels.is_empty() else "F / Enter / A — продолжить · H — история · Esc / B — закрыть"
 
 
 func history_entries() -> Array[Dictionary]:
@@ -1007,7 +1018,7 @@ func _build_history_panel() -> void:
 
 
 func _build_panel() -> void:
-	_panel = ColorRect.new()
+	_panel = PanelContainer.new()
 	_panel.name = "Panel"
 	_panel.anchor_left = 0.08
 	_panel.anchor_top = 0.62
@@ -1030,7 +1041,15 @@ func _build_panel() -> void:
 	_title = Label.new()
 	_title.add_theme_font_size_override("font_size", 25)
 	_title.add_theme_color_override("font_color", Color(1.0, 0.78, 0.34))
-	column.add_child(_title)
+	var heading := HBoxContainer.new()
+	column.add_child(heading)
+	_speaker_portrait = TextureRect.new()
+	_speaker_portrait.custom_minimum_size = Vector2(42, 42)
+	_speaker_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_speaker_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_speaker_portrait.hide()
+	heading.add_child(_speaker_portrait)
+	heading.add_child(_title)
 
 	_body = RichTextLabel.new()
 	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1048,6 +1067,8 @@ func _build_panel() -> void:
 	_choice_buttons = VBoxContainer.new()
 	column.add_child(_choice_buttons)
 	_dialogue_controls = HBoxContainer.new()
+	_dialogue_controls.theme = StoryArt.theme_resource()
+	_dialogue_controls.add_theme_constant_override("separation", 6)
 	column.add_child(_dialogue_controls)
 	for spec in [["Продолжить · Enter", advance], ["История · H", toggle_history], ["Закрыть", close]]:
 		var button := Button.new()
@@ -1087,24 +1108,59 @@ func _set_panel_visual(mode: String) -> void:
 	_history_panel.hide()
 	_panel.show()
 	_dialogue_controls.visible = talking
+	_speaker_portrait.hide()
+	_choice_buttons.theme = StoryArt.theme_resource()
 	_choice_buttons.visible = talking
+	_help.add_theme_color_override("font_color", StoryArt.JOURNEY_MUTED if talking else Color(0.68, 0.66, 0.72))
 	_choices.visible = not talking
 	_panel.anchor_top = 0.25 if mode == MODE_CRAFT else (0.50 if talking else 0.62)
 	_body.scroll_to_line(0)
 	match mode:
+		MODE_DIALOGUE:
+			_panel.add_theme_stylebox_override("panel", StoryArt.journey_band())
+			StoryArt.heading(_title, 25, StoryArt.INK)
+			_body.add_theme_color_override("default_color", StoryArt.INK)
 		MODE_REWARD:
-			_panel.color = Color(0.13, 0.075, 0.015, 0.97)
+			_panel.add_theme_stylebox_override("panel", StoryArt.surface(Color(0.13, 0.075, 0.015, 0.97), StoryArt.GOLD, 10))
 			_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.32))
 		MODE_WAIT:
-			_panel.color = Color(0.025, 0.055, 0.095, 0.95)
+			_panel.add_theme_stylebox_override("panel", StoryArt.surface(Color(0.025, 0.055, 0.095, 0.95), StoryArt.GOLD, 10))
 			_title.add_theme_color_override("font_color", Color(0.56, 0.8, 1.0))
 		_:
-			_panel.color = Color(0.055, 0.03, 0.085, 0.94)
+			_panel.add_theme_stylebox_override("panel", StoryArt.surface(Color(0.055, 0.03, 0.085, 0.94), StoryArt.GOLD, 10))
 			_title.add_theme_color_override("font_color", Color(1.0, 0.78, 0.34))
 
 
+func _dialogue_pad(button: JoyButton) -> bool:
+	if button == JOY_BUTTON_B:
+		if is_history_open():
+			toggle_history()
+		else:
+			close()
+		return true
+	if is_history_open():
+		return false
+	if button == JOY_BUTTON_A:
+		advance()
+		return true
+	if button not in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN]:
+		return false
+	var labels := _dialogue.choice_labels()
+	if labels.is_empty():
+		return false
+	_selected_choice = posmod(_selected_choice + (1 if button == JOY_BUTTON_DPAD_DOWN else -1), labels.size())
+	_refresh_dialogue()
+	return true
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_open() or not (event is InputEventKey):
+	if not is_open():
+		return
+	if event is InputEventJoypadButton and event.pressed and _mode == MODE_DIALOGUE:
+		if _dialogue_pad(event.button_index):
+			get_viewport().set_input_as_handled()
+		return
+	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
 	if not key.pressed or key.echo:

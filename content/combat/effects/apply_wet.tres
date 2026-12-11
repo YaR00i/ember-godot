@@ -5,8 +5,8 @@
 [resource]
 script = ExtResource("1_effect")
 effect_id = "apply_wet"
-display_name = "Наложить Wet"
-description = "Накладывает Wet на выбранного бойца с учётом его устойчивости."
+display_name = "Наложить статус «Мокрый»"
+description = "Накладывает статус «Мокрый» на выбранного бойца с учётом его устойчивости."
 status_id = "wet"
 status_duration = 2
 ui_color = Color(0.396078, 0.811765, 0.882353, 1)

@@ -55,6 +55,7 @@ var color_list: VBoxContainer
 var collision_list: VBoxContainer
 var settings: Dictionary = {}
 var plant_style: HBoxContainer
+var meadow_mix_button: Button
 var plant_width_label: Label
 var plant_width: EditorSpinSlider
 var plant_color_label: Label
@@ -192,11 +193,18 @@ func _ready() -> void:
 							"tooltip":"Проведи по земле, чтобы стереть выбранные виды. Ctrl работает как быстрый ластик." })
 	add_setting({ "name":"avoid_construction", "label":"Исключать дороги и площадки", "type":SettingType.CHECKBOX,
 							"list":main_list, "default":true,
-							"tooltip":"Пропускает дороги, мощёные площадки и подходы Ember при добавлении растений." })
+							"tooltip":"Пропускает дороги, мощёные площадки и подходы Ember. Для луговых растений это правило действует всегда." })
 	add_setting({ "name":"plant_texture_ids", "type":SettingType.PLANT_TEXTURES, "list":main_list,
 							"flags":NO_LABEL|NO_SAVE,
 							"tooltip":"Выбери, на каких текстурах грунта кисть может добавлять растения." })
 	_setup_plant_style()
+	meadow_mix_button = Button.new()
+	meadow_mix_button.name = "MeadowMix"
+	meadow_mix_button.text = "Разнотравье"
+	meadow_mix_button.tooltip_text = "Выбрать луговые травы разных форм и мох для одного мазка."
+	meadow_mix_button.pressed.connect(_select_meadow_mix)
+	main_list.add_child(meadow_mix_button)
+	meadow_mix_button.hide()
 
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -816,7 +824,27 @@ func set_setting(p_setting: String, p_value: Variant) -> void:
 	_on_setting_changed(object)
 
 
+func meadow_mix_ids() -> Array[int]:
+	var ids: Array[int] = []
+	if not plugin.is_terrain_valid() or plugin.terrain.assets == null:
+		return ids
+	for asset: Terrain3DMeshAsset in plugin.terrain.assets.get_mesh_list():
+		if asset != null and asset.get_meta(&"ember_meadow_mix", false):
+			ids.append(asset.id)
+	return ids
+
+
+func _select_meadow_mix() -> void:
+	var ids := meadow_mix_ids()
+	if ids.is_empty(): return
+	var list = plugin.asset_dock.mesh_list
+	list.selected_list = ids
+	list.update_selection()
+
+
 func show_settings(p_settings: PackedStringArray) -> void:
+	if meadow_mix_button != null:
+		meadow_mix_button.visible = "meadow_mix" in p_settings and not meadow_mix_ids().is_empty()
 	for setting in settings.keys():
 		var object: Object = settings[setting]
 		if object is Control:

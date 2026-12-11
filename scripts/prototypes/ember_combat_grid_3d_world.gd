@@ -6,7 +6,6 @@ extends Node3D
 
 signal cell_chosen(cell: Vector2i, unit_id: String)
 signal cell_hovered(cell: Vector2i, unit_id: String)
-signal lift_presentation_finished
 signal action_phase(phase: StringName, resolved: Dictionary)
 signal action_presentation_finished
 signal projected_actor_moved(unit_id: String)
@@ -49,7 +48,8 @@ const TILE_HEIGHT := 0.18
 const BLOCKED_HEIGHT := 0.78
 const UNIT_Y_OFFSET := 0.42
 const MOVE_DURATION_PER_CELL := 0.13
-const STAGED_MOVE_DURATION := 0.28
+const ActionGhost := preload("res://scripts/prototypes/ember_combat_action_ghost.gd")
+const FIELD_REPOSITION_DURATION := 0.28
 const LIFT_DURATION := 0.22
 const THROW_DURATION := 0.38
 
@@ -60,7 +60,10 @@ const THROW_DURATION := 0.38
 @export var battlefield: EmberBattlefieldResource
 
 var _state: Dictionary = {}
-var _previous_staged_path: Array = []
+var _action_ghost: Node3D
+var _ghost_turn := -1
+var _ghost_actor := ""
+var _ghost_source_heading := 0.0
 var authoring_replay := false
 ## Presentation only: the existing world's physics remains the sole floor.
 var existing_world_surface := false
@@ -80,10 +83,8 @@ var _surface_preview_changes: Dictionary = {}
 var unit_visual_scenes: Dictionary = {}
 var external_actor_ids: Array[String] = []
 var external_label_offsets: Dictionary = {}
-var _lift_presentation: Dictionary = {}
 var _overlay_cells: Dictionary = {}
 var _overlay_materials: Dictionary = {}
-var _lift_preview_tween: Tween
 var _selected_action := ""
 var _selected_target := ""
 var _pending_cell := Vector2i(-1, -1)
@@ -92,7 +93,6 @@ var _move_mode := false
 var _preview: Dictionary = {}
 var _secondary_cell := Combat.INVALID_CELL
 var _target_cell := Combat.INVALID_CELL
-var _lifted_target_id := ""
 var _pair_context_action := ""
 var _editor_preview_signature := ""
 var _visual_surface_projection: Node3D
@@ -105,6 +105,7 @@ var _queued_action_animations: Array[Dictionary] = []
 var _unit_roots: Dictionary = {}
 var _unit_target_positions: Dictionary = {}
 var _projection_field_id := ""
+var _projection_state_hash := 0
 var _animation_generation := 0
 var _deployment_active := false
 var _prebattle_active := false
@@ -124,9 +125,12 @@ var _deployment_hover_cell := Combat.INVALID_CELL
 func _ready() -> void:
 	if not Engine.is_editor_hint() and not authoring_replay and _camera_rig != null:
 		_camera_rig.tactical = true
+		_camera_rig.projection_mode = 0
 		var preferences := get_node_or_null("/root/EmberExploreProgress") as EmberExploreState
+		_camera_rig.set_tactical_view(preferences.ui_preference(OrbitCamera.TACTICAL_VIEW_PREFERENCE, 0) if preferences != null else 0)
 		if preferences != null:
-			_camera_rig.follow_new_turn = preferences.ui_preference("battle_follow_turn", false)
+			_camera_rig.smart_camera_enabled = preferences.ui_preference("battle_smart_camera", true)
+			_camera_rig.follow_new_turn = preferences.ui_preference("battle_follow_turn", true)
 			_camera_rig.action_camera_enabled = preferences.ui_preference("battle_action_camera", false)
 	if _grid_map.mesh_library == null:
 		_grid_map.mesh_library = TileLibrary.default_library()
@@ -233,22 +237,26 @@ func configure(
 	move_mode: bool,
 	preview: Dictionary = {},
 	secondary_cell: Vector2i = Combat.INVALID_CELL,
-	lifted_target_id: String = "",
+	_lifted_target_id: String = "",
 	target_cell: Vector2i = Combat.INVALID_CELL,
 	deployment: Dictionary = {},
 ) -> void:
 	if _presentation_busy and _queued_action_animations.is_empty() and hash(state) == hash(_presentation_final):
 		return
-	_previous_staged_path = _preview.get("stagedMovementPath", []) if hash(_state) == hash(state) else []
+	var updating_intent := (
+		not Engine.is_editor_hint() and not authoring_replay
+		and not _presentation_busy and _queued_action_animations.is_empty()
+		and not _prebattle_active and not bool(deployment.get("prebattleActive", deployment.get("active", false)))
+		and (_pending_cell != pending_cell or _selected_action != selected_action or _move_mode != move_mode)
+	)
 	_state = state
 	_selected_action = selected_action
 	_selected_target = selected_target
 	_pending_cell = pending_cell
-	_pending_focus_valid = _is_pending_focus_valid()
 	_move_mode = move_mode
 	_preview = preview
+	_pending_focus_valid = not preview.get("stagedMovementPath", []).is_empty()
 	_secondary_cell = secondary_cell
-	_lifted_target_id = lifted_target_id
 	_target_cell = target_cell
 	_deployment_active = bool(deployment.get("active", false))
 	_prebattle_active = bool(deployment.get("prebattleActive", _deployment_active))
@@ -258,7 +266,12 @@ func configure(
 	_deployment_hover_cell = deployment.get("hoverCell", Combat.INVALID_CELL)
 	if is_inside_tree() and _grid_map != null:
 		_update_camera_context()
-		_rebuild_projection()
+		if (updating_intent and not _unit_roots.is_empty() and hash(state) == _projection_state_hash
+				and _current_field_identity() == _projection_field_id):
+			_refresh_action_projection()
+			_refresh_target_nameplates()
+		else:
+			_rebuild_projection()
 
 
 func projected_item_at(cell: Vector2i) -> int:
@@ -288,6 +301,11 @@ func update_action_preview(preview: Dictionary, target: String, cell: Vector2i, 
 	_selected_target = target
 	_target_cell = cell
 	_secondary_cell = secondary
+	_refresh_action_projection()
+
+
+func _refresh_action_projection() -> void:
+	_sync_action_ghost()
 	_refresh_field_overlays()
 	var surface_changes: Dictionary = _preview.get("cellChanges", {})
 	if surface_changes != _surface_preview_changes:
@@ -354,8 +372,6 @@ func target_at(screen_position: Vector2, pick_units: bool) -> Dictionary:
 			best_distance = depth
 		if not best_id.is_empty():
 			var cell: Vector2i = Combat.unit_definition(_state, best_id).get("cell", Combat.INVALID_CELL)
-			if _shows_staged_position() and best_id == Combat.current_unit_id(_state):
-				cell = _pending_cell
 			return {"cell": cell, "unitId": best_id, "onUnit": true}
 	var cell := _pick_cell(screen_position)
 	return {"cell": cell, "unitId": _display_occupant(cell), "onUnit": false}
@@ -418,6 +434,7 @@ func request_camera_overview() -> void:
 func queue_action_animation(before_state: Dictionary, resolved: Dictionary, after_state: Dictionary = {}) -> void:
 	if (Engine.is_editor_hint() and not authoring_replay) or not bool(resolved.get("ok", false)):
 		return
+	_clear_action_ghost()
 	_queued_action_animations.append({
 		"before": before_state.duplicate(true),
 		"resolved": resolved.duplicate(true),
@@ -438,6 +455,7 @@ func projected_state() -> Dictionary:
 
 
 func cancel_action_presentation() -> void:
+	_clear_action_ghost()
 	_animation_generation += 1
 	_queued_action_animations.clear()
 	if _presentation_busy:
@@ -492,7 +510,9 @@ func set_tactical_input_enabled(enabled: bool) -> void:
 
 
 func set_camera_preference(key: String, enabled: bool) -> void:
-	if key == "battle_follow_turn":
+	if key == "battle_smart_camera":
+		_camera_rig.set_smart_camera_enabled(enabled)
+	elif key == "battle_follow_turn":
 		_camera_rig.follow_new_turn = enabled
 	elif key == "battle_action_camera":
 		_camera_rig.action_camera_enabled = enabled
@@ -520,6 +540,7 @@ func set_field_closeup(enabled: bool) -> void:
 	_camera_overview_requested = true
 	if not _state.is_empty():
 		_update_camera_context()
+		show_battlefield_overview()
 
 
 func set_camera_invert_vertical(enabled: bool) -> void:
@@ -594,8 +615,6 @@ func focus_active_unit(smooth: bool = true) -> bool:
 	return _focus_active_unit(smooth)
 
 func _rebuild_projection() -> void:
-	if _lift_preview_tween != null:
-		_lift_preview_tween.kill()
 	if _grid_map == null:
 		return
 	var previous_positions := _capture_unit_positions()
@@ -633,6 +652,7 @@ func _rebuild_projection() -> void:
 	_unit_roots.clear()
 	_unit_target_positions.clear()
 	if _state.is_empty() or not _state.has("grid"):
+		_clear_action_ghost()
 		SurfaceCover.set_thawed_ice(_painted_ice_map, {})
 		_painted_ice_map = null
 		_projection_field_id = field_id
@@ -662,6 +682,7 @@ func _rebuild_projection() -> void:
 	_add_focus()
 	_add_passage_barriers()
 	_add_units(previous_positions if can_animate else {})
+	_sync_action_ghost()
 	if Engine.is_editor_hint() and not authoring_replay:
 		_add_deployment_markers()
 	elif _deployment_active:
@@ -671,6 +692,7 @@ func _rebuild_projection() -> void:
 	_refresh_pair_context()
 	_update_occlusion(true)
 	_projection_field_id = field_id
+	_projection_state_hash = hash(_state)
 	if can_animate and not animations.is_empty():
 		_play_action_animations.call_deferred(animations, generation)
 	elif can_animate:
@@ -1034,19 +1056,6 @@ func _item_for(cell: Vector2i) -> int:
 
 
 func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
-	var active_id := Combat.current_unit_id(_state)
-	var active := Combat.unit_definition(_state, active_id)
-	var active_cell: Vector2i = active.get("cell", Vector2i(-1, -1))
-	var reachable: Array = _preview.get("movementCells", [])
-	if not _preview.has("movementCells"):
-		reachable = Grid.reachable_cells(_state, active_id)
-	var staged := (
-		not _prebattle_active and not _presentation_busy
-		and not _shows_staged_position()
-		and _pending_cell != Vector2i(-1, -1)
-		and _pending_cell != active_cell
-		and _pending_cell in reachable
-	)
 	for raw_id in _state.get("units", {}):
 		var unit_id := str(raw_id)
 		if only_new and _presentation_root(unit_id) != null:
@@ -1055,11 +1064,6 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 		if int(unit.get("hp", 0)) <= 0:
 			continue
 		var cell: Vector2i = unit.get("cell", Vector2i.ZERO)
-		var planned := staged and unit_id == active_id
-		if planned:
-			cell = _pending_cell
-		if unit_id == active_id and _is_lift_selection_active():
-			cell = _lift_presentation.get("destination", cell)
 		var root := Node3D.new()
 		root.name = "CombatUnit_%s" % unit_id
 		root.set_meta("combatUnitId", unit_id)
@@ -1070,9 +1074,6 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 			final_position = _world_position(
 				carrier.get("cell", Vector2i.ZERO), UNIT_Y_OFFSET
 			) + Vector3.UP * 1.45
-		if unit_id == _lifted_target_id and _is_lift_selection_active():
-			var carrier_cell: Vector2i = _lift_presentation.get("destination", active_cell)
-			final_position = _world_position(carrier_cell, UNIT_Y_OFFSET) + Vector3.UP * 1.45
 		root.position = previous_positions.get(unit_id, final_position)
 		_dynamic_root.add_child(root)
 		_unit_roots[unit_id] = root
@@ -1086,7 +1087,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 			Color("65cfe1") if str(unit.get("team", "")) == "hero" else Color("f07883"),
 		)
 		body.mesh = capsule
-		body.material_override = _material(team_color.lightened(0.18) if planned else team_color, planned)
+		body.material_override = _material(team_color, false)
 		root.add_child(body)
 		var outline := MeshInstance3D.new()
 		outline.name = "CombatUnitOutline_%s" % unit_id
@@ -1120,7 +1121,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 		label.name = "TargetName"
 		label.text = "%s%s\n%d/%d" % [
 			str(unit.get("name", unit_id)),
-			(" · удерживается" if not carrier_id.is_empty() else (" · план" if planned else "")),
+			" · удерживается" if not carrier_id.is_empty() else "",
 			int(unit.get("hp", 0)), int(unit.get("maxHp", 0)),
 		]
 		label.position.y = 0.7
@@ -1129,8 +1130,7 @@ func _add_units(previous_positions: Dictionary = {}, only_new := false) -> void:
 		label.outline_size = 7
 		label.pixel_size = 0.0043
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.modulate = Color("ffe6a6") if planned else Color.WHITE
-		label.visible = _show_target_nameplate(unit, planned or not carrier_id.is_empty())
+		label.visible = _show_target_nameplate(unit, not carrier_id.is_empty())
 		root.add_child(label)
 		if unit_id in external_actor_ids:
 			for child in root.get_children():
@@ -1166,90 +1166,6 @@ func _formation_heading(formation: Dictionary, id: String) -> Vector3:
 	if not warning.get("cells", []).is_empty():
 		target = warning.cells[-1]
 	return to_global(_world_position(target, UNIT_Y_OFFSET)) - to_global(_world_position(origin, UNIT_Y_OFFSET))
-
-
-func _is_lift_selection_active() -> bool:
-	return not _lift_presentation.is_empty() and not _lifted_target_id.is_empty()
-
-
-func begin_lift_presentation(plan: Dictionary) -> void:
-	if not bool(plan.get("willExecute", false)):
-		return
-	_lift_presentation = plan.duplicate(true)
-	var actor := _unit_roots.get(str(plan.get("actorId", ""))) as Node3D
-	var target := _unit_roots.get(str(plan.get("occupantId", ""))) as Node3D
-	if not is_instance_valid(actor) or not is_instance_valid(target):
-		_lift_presentation = {}
-		lift_presentation_finished.emit()
-		return
-	_lift_preview_tween = create_tween()
-	var previous := actor.position
-	var path: Array = plan.get("movementPath", []).duplicate()
-	var start_index := 0
-	for index in path.size():
-		if actor.position.distance_to(_world_position(path[index], UNIT_Y_OFFSET)) < 0.02:
-			start_index = index
-	path = path.slice(start_index)
-	_lift_presentation["presentationPath"] = path
-	for raw_cell in path:
-		var position := _world_position(raw_cell, UNIT_Y_OFFSET)
-		if previous.distance_to(position) > 0.01:
-			_lift_preview_tween.tween_method(_set_arc_position.bind(actor, previous, position, 0.16), 0.0, 1.0, MOVE_DURATION_PER_CELL)
-		previous = position
-	var lifted := previous + Vector3.UP * 1.45
-	_lift_preview_tween.tween_method(_set_arc_position.bind(target, target.position, lifted, 0.18), 0.0, 1.0, LIFT_DURATION)
-	_unit_target_positions[str(plan.get("actorId", ""))] = previous
-	_unit_target_positions[str(plan.get("occupantId", ""))] = lifted
-	_lift_preview_tween.finished.connect(_emit_lift_presentation_finished)
-
-
-func _emit_lift_presentation_finished() -> void:
-	if not _lift_presentation.is_empty():
-		lift_presentation_finished.emit()
-
-
-func lift_presentation_busy() -> bool:
-	return _lift_preview_tween != null and _lift_preview_tween.is_running()
-
-
-func cancel_lift_presentation() -> void:
-	if _lift_presentation.is_empty():
-		return
-	if _lift_preview_tween != null:
-		_lift_preview_tween.kill()
-	var actor := _unit_roots.get(str(_lift_presentation.get("actorId", ""))) as Node3D
-	var target := _unit_roots.get(str(_lift_presentation.get("occupantId", ""))) as Node3D
-	_lift_preview_tween = create_tween()
-	if is_instance_valid(target):
-		var origin := _world_position(_lift_presentation.get("applicationCell"), UNIT_Y_OFFSET)
-		_lift_preview_tween.tween_method(_set_arc_position.bind(target, target.position, origin, 0.18), 0.0, 1.0, LIFT_DURATION)
-	if is_instance_valid(actor):
-		var path: Array = _lift_presentation.get("presentationPath", []).duplicate()
-		# Find the reached segment so cancellation halfway through approach never
-		# walks the still-unvisited tail. Start at the actual interpolated position.
-		var nearest := 0
-		var distance := INF
-		for index in path.size():
-			var candidate := actor.position.distance_to(_world_position(path[index], UNIT_Y_OFFSET))
-			if candidate < distance:
-				distance = candidate
-				nearest = index
-		path = path.slice(0, nearest + 1)
-		path.reverse()
-		var previous := actor.position
-		for raw_cell in path:
-			var position := _world_position(raw_cell, UNIT_Y_OFFSET)
-			if previous.distance_to(position) > 0.01:
-				_lift_preview_tween.tween_method(_set_arc_position.bind(actor, previous, position, 0.16), 0.0, 1.0, MOVE_DURATION_PER_CELL)
-			previous = position
-	await _lift_preview_tween.finished
-	_lift_presentation = {}
-
-
-func finish_lift_presentation() -> void:
-	if _lift_preview_tween != null:
-		_lift_preview_tween.kill()
-	_lift_presentation = {}
 
 
 func _add_status_badges(root: Node3D, unit_id: String, unit: Dictionary) -> void:
@@ -1302,22 +1218,12 @@ func _current_field_identity() -> String:
 func _animate_changed_units(generation: int) -> void:
 	if generation != _animation_generation:
 		return
-	var active_id := Combat.current_unit_id(_state)
-	var staged_path: Array = _preview.get("stagedMovementPath", [])
-	var travel := staged_path
-	if not _previous_staged_path.is_empty() and _previous_staged_path != staged_path:
-		travel = _previous_staged_path.duplicate()
-		travel.reverse()
-		travel.append_array(staged_path.slice(1))
 	for raw_id in _unit_roots:
 		var unit_id := str(raw_id)
 		var root := _unit_roots[raw_id] as Node3D
 		var destination: Vector3 = _unit_target_positions.get(unit_id, root.position)
 		if is_instance_valid(root) and root.position.distance_to(destination) > 0.01:
-			if unit_id == active_id and not travel.is_empty():
-				_path_tween(root, travel)
-			else:
-				_arc_tween_to(root, destination, STAGED_MOVE_DURATION, 0.18)
+			_arc_tween_to(root, destination, FIELD_REPOSITION_DURATION, 0.18)
 
 
 func _play_action_animations(animations: Array, generation: int) -> void:
@@ -1337,9 +1243,13 @@ func _play_action_animations(animations: Array, generation: int) -> void:
 		var style := ActionEffects.style_for(action, resolved)
 		var control_wait := bool(resolved.get("blockedRelease", false)) \
 			or (resolved.has("automaticControl") and str(resolved.get("actionId", "")).is_empty())
-		if _camera_rig != null and _camera_rig.tactical and not control_wait and is_instance_valid(actor_root):
+		if _camera_rig != null and _camera_rig.smart_view_active() and not control_wait and is_instance_valid(actor_root):
 			var destination := _action_aim(before, resolved, actor_root)
-			_camera_rig.begin_action_view(to_global(actor_root.position.lerp(destination, 0.57)))
+			var points := PackedVector3Array([actor_root.global_position + Vector3.UP * 0.52, to_global(destination)])
+			var preparation_area: Array = (resolved.get("prepareCharge", {}) as Dictionary).get("cells", resolved.get("areaCells", []))
+			_append_camera_cells(points, preparation_area)
+			_append_camera_cells(points, resolved.get("movementPath", []))
+			_camera_rig.frame_tactical(points, _camera_safe_area(), true)
 		action_phase.emit(&"prepare", resolved)
 		var movement := _path_tween(actor_root, resolved.get("movementPath", []),
 			bool(resolved.get("releaseCharge", false)), before, resolved.get("actorRelocationKind", "") == "teleport")
@@ -1668,8 +1578,6 @@ func _path_tween(root: Node3D, raw_path: Variant, charge := false, before: Dicti
 		return null
 	if not raw_path.is_empty() and raw_path[-1] is Vector2i:
 		var final_position := _world_position(raw_path[-1], UNIT_Y_OFFSET)
-		# The player already saw staged movement. Do not rewind that actor to the
-		# canonical origin when the action is finally committed.
 		if root.position.distance_to(final_position) <= 0.01:
 			return null
 	var tween := root.create_tween()
@@ -2061,6 +1969,8 @@ func _add_overlays() -> void:
 	for raw_cell in preview.get("approachPath", []):
 		if raw_cell is Vector2i:
 			approach_path.append(raw_cell)
+	if approach_path.is_empty():
+		approach_path.assign(preview.get("stagedMovementPath", []))
 	var ice_move_preview := _move_mode and Terrain.path_slides(_state, approach_path)
 	var elemental_intent: Dictionary = preview.get("elementalIntent", {})
 	var reactions: Dictionary = elemental_intent.get("cellKinds", {})
@@ -2153,7 +2063,7 @@ func _add_overlays() -> void:
 				_add_overlay(cell, Color(0.13, 0.94, 0.78, 0.80))
 			elif color.a > 0.0 and (not shows_surface or (polished and reactive)):
 				_add_overlay(cell, color)
-	if Grid.is_inside(_state, approach_destination) and not (_shows_staged_position() and approach_destination == _pending_cell):
+	if Grid.is_inside(_state, approach_destination) and approach_destination != preview.get("ghostCell", Combat.INVALID_CELL):
 		_add_approach_stop_marker(approach_destination, approach_fallback)
 	if Grid.is_inside(_state, special_stop):
 		_add_approach_stop_marker(special_stop, false, true)
@@ -2184,8 +2094,6 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 		footing.position = _world_position(active.cell, 0.055)
 		footing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		markers.add_child(footing)
-	if _shows_staged_position():
-		_add_staged_position_marker(markers)
 	var route_color := Color("67eedb")
 	if _storybook_art > 0 and path.size() > 1:
 		var points := PackedVector3Array()
@@ -2246,17 +2154,51 @@ func _refresh_action_markers(path: Array[Vector2i], valid_targets: Array[String]
 	_add_preview_segment(markers, tip - direction * 0.25 - side, tip, target_color, 0.035)
 
 
-func _shows_staged_position() -> bool:
-	return _pending_focus_valid and bool(_preview.get("markStagedMove", false))
+func _sync_action_ghost() -> void:
+	var id := Combat.current_unit_id(_state)
+	var unit := Combat.unit_definition(_state, id)
+	var turn := int(_state.get("turn", -1))
+	if _prebattle_active or _presentation_busy or unit.get("team") != "hero" or Combat.outcome(_state) != "active":
+		_clear_action_ghost()
+		return
+	if _ghost_actor != id or _ghost_turn != turn:
+		_clear_action_ghost()
+	var cell: Vector2i = _preview.get("ghostCell", Combat.INVALID_CELL)
+	if not Grid.is_inside(_state, cell) or cell == unit.get("cell"):
+		if is_instance_valid(_action_ghost):
+			_action_ghost.dismiss(false)
+		return
+	var actor := _presentation_root(id)
+	if not is_instance_valid(actor):
+		return
+	if not is_instance_valid(_action_ghost):
+		var visual := _combat_actor_visual(id) as Node3D
+		var source := visual if is_instance_valid(visual) else actor
+		_action_ghost = ActionGhost.new()
+		_action_ghost.name = "CombatActionGhost"
+		_action_ghost.hide()
+		add_child(_action_ghost)
+		_action_ghost.snapshot(source, actor.global_transform)
+		var forward: Vector3 = visual.combat_forward() if is_instance_valid(visual) and visual.has_method("combat_forward") else source.global_basis.z
+		var local_forward := global_basis.inverse() * forward
+		_ghost_source_heading = atan2(local_forward.x, local_forward.z)
+		_ghost_actor = id
+		_ghost_turn = turn
+	var heading := 0.0
+	var aim: Vector2i = _preview.get("ghostAim", Combat.INVALID_CELL)
+	if aim != cell and Grid.is_inside(_state, aim):
+		var delta := aim - cell
+		heading = atan2(delta.x, delta.y) - _ghost_source_heading
+	_action_ghost.show_intent(_world_position(cell, UNIT_Y_OFFSET), heading)
 
 
-func _add_staged_position_marker(parent: Node3D) -> void:
-	var marker := Node3D.new()
-	marker.name = "CombatStagedPosition"
-	parent.add_child(marker)
-	var gold := Color("f5cb88")
-	_storybook_glyph(marker, _world_position(_pending_cell, 0.16), gold, CELL_SIZE * 0.23)
-	_add_threat_label(marker, _pending_cell, "ПЛАН · " + Grid.cell_label(_pending_cell), gold)
+func _clear_action_ghost() -> void:
+	if is_instance_valid(_action_ghost):
+		_action_ghost.dismiss(true)
+		_action_ghost.queue_free()
+	_action_ghost = null
+	_ghost_actor = ""
+	_ghost_turn = -1
 
 
 func _rounded_route(points: PackedVector3Array) -> PackedVector3Array:
@@ -2725,21 +2667,7 @@ func _cell_surface_offset(cell: Vector2i) -> float:
 
 
 func _display_occupant(cell: Vector2i) -> String:
-	var actual := Grid.occupant_id(_state, cell)
-	var active_id := Combat.current_unit_id(_state)
-	var active := Combat.unit_definition(_state, active_id)
-	var origin: Vector2i = active.get("cell", Vector2i(-1, -1))
-	if (
-		not _prebattle_active
-		and _pending_cell != Vector2i(-1, -1)
-		and _pending_cell != origin
-		and _pending_focus_valid
-	):
-		if cell == origin:
-			return ""
-		if cell == _pending_cell:
-			return active_id
-	return actual
+	return Grid.occupant_id(_state, cell)
 
 
 func _clear_children(root: Node, preserved: Node = null) -> void:
@@ -2803,7 +2731,8 @@ func _update_camera_context() -> void:
 		_last_field_size = field_size
 		if camera_rig is OrbitCamera and camera_rig.tactical and field_size.x > 0 and field_size.y > 0:
 			_fit_tactical_bounds(camera_rig, field_size)
-		if existing_world_surface or field_size.x > Grid.WIDTH or field_size.y > Grid.HEIGHT:
+			_fit_tactical_home(camera_rig, field_size, field_changed)
+		elif existing_world_surface or field_size.x > Grid.WIDTH or field_size.y > Grid.HEIGHT:
 			var first := _world_position(Vector2i.ZERO, 0.0)
 			var last := _world_position(
 				Vector2i(maxi(0, field_size.x - 1), maxi(0, field_size.y - 1)), 0.0
@@ -2846,10 +2775,7 @@ func _update_camera_context() -> void:
 		return
 	if _camera_rig != null and _camera_rig.tactical:
 		if active_changed and _camera_rig.follow_new_turn:
-			if _presentation_busy:
-				_camera_rig.following = true
-			else:
-				follow_active_unit(true)
+			frame_tactical_plan({}, active_focus_cell)
 	elif field_hud_margin == Vector2.ZERO and (active_changed or focus_cell_changed):
 		_focus_active_unit(true)
 
@@ -2864,6 +2790,67 @@ func _fit_tactical_bounds(rig: OrbitCamera, field_size: Vector2i) -> void:
 	bounds.position.y += unit * 1.20
 	bounds.size.y = maxf(unit * 2.65, bounds.size.y + unit * 1.25)
 	rig.set_focus_bounds(bounds)
+
+
+func _camera_safe_area() -> Vector2:
+	var viewport := get_viewport().get_visible_rect().size.max(Vector2.ONE)
+	return (Vector2.ONE - (field_hud_margin * 2.0 + Vector2(30.0, 42.0)) / viewport).clamp(Vector2(0.35, 0.44), Vector2(0.91, 0.86))
+
+
+func _fit_tactical_home(rig: OrbitCamera, field_size: Vector2i, apply_now: bool) -> void:
+	var first := _world_position(Vector2i.ZERO)
+	var last := _world_position(field_size - Vector2i.ONE)
+	var middle := (first + last) * 0.5
+	var actors := Vector3.ZERO
+	var living := 0
+	for unit: Dictionary in _state.units.values():
+		if int(unit.get("hp", 0)) > 0 and unit.has("cell"):
+			actors += _world_position(unit.cell, CELL_SIZE * 0.55)
+			living += 1
+	var center := to_global(middle.lerp(actors / living, 0.16) if living > 0 else middle)
+	var pitch := 54.0 + clampf((float(maxi(field_size.x, field_size.y)) - 8.0) * 0.53, 0.0, 8.0)
+	var yaw := 31.4 if field_size.x >= field_size.y else 44.0
+	var ray := Vector3(sin(deg_to_rad(yaw)), tan(deg_to_rad(pitch)), cos(deg_to_rad(yaw)))
+	var world_to_view := Basis.looking_at(-ray).inverse()
+	var safe := _camera_safe_area()
+	var viewport := get_viewport().get_visible_rect().size
+	var aspect := viewport.x / maxf(1.0, viewport.y)
+	var world_unit := CELL_SIZE * global_basis.x.length()
+	var half_size := 0.0
+	var perspective_away := 0.0
+	var perspective_slope := tan(deg_to_rad(rig.fov * 0.5))
+	for x in [0, field_size.x - 1]:
+		for y in [0, field_size.y - 1]:
+			for height in [0.0, CELL_SIZE * 0.85]:
+				var edge := _world_position(Vector2i(x, y), height)
+				edge += Vector3(-0.5 if x == 0 else 0.5, 0.0, -0.5 if y == 0 else 0.5) * CELL_SIZE
+				var local := world_to_view * (to_global(edge) - center)
+				var span := maxf(absf(local.x) / (safe.x * aspect), absf(local.y) / safe.y)
+				half_size = maxf(half_size, span)
+				perspective_away = maxf(perspective_away, local.z + 1.055 * span / perspective_slope)
+	var size := 2.0 * half_size * (1.0 if _field_closeup else 1.055)
+	var away := maxf(size, maxf(field_size.x, field_size.y) * world_unit + world_unit * 2.5)
+	if rig.projection_mode == 1:
+		away = maxf(away, perspective_away)
+	rig.set_tactical_home(center, size, away, yaw, pitch, apply_now)
+
+
+func frame_tactical_plan(plan: Dictionary, pointed: Vector2i) -> void:
+	if _camera_rig == null or not _camera_rig.smart_view_active() or _presentation_busy or _deployment_active:
+		return
+	var points := PackedVector3Array()
+	var active := Combat.unit_definition(_state, Combat.current_unit_id(_state))
+	_append_camera_cells(points, [active.get("cell", Combat.INVALID_CELL),
+		_preview.get("ghostCell", Combat.INVALID_CELL), plan.get("executionCell", Combat.INVALID_CELL), pointed])
+	_append_camera_cells(points, plan.get("movementPath", []))
+	_append_camera_cells(points, plan.get("footprint", []))
+	_camera_rig.frame_tactical(points, _camera_safe_area())
+
+
+func _append_camera_cells(points: PackedVector3Array, cells: Array) -> void:
+	for cell: Vector2i in cells:
+		if Grid.is_inside(_state, cell):
+			points.append(to_global(_world_position(cell, CELL_SIZE * 0.7)))
 
 
 func _focus_active_unit(smooth: bool = true) -> bool:
@@ -2890,19 +2877,6 @@ func _active_focus_cell() -> Vector2i:
 	if _pending_focus_valid:
 		return _pending_cell
 	return active_cell
-
-
-func _is_pending_focus_valid() -> bool:
-	var active_id := Combat.current_unit_id(_state)
-	var active := Combat.unit_definition(_state, active_id)
-	if active_id.is_empty() or not active.has("cell"):
-		return false
-	var active_cell: Vector2i = active.get("cell", Vector2i.ZERO)
-	return (
-		_pending_cell != Vector2i(-1, -1)
-		and _pending_cell != active_cell
-		and _pending_cell in Grid.reachable_cells(_state, active_id)
-	)
 
 
 func _set_camera_control(method: String, enabled: bool) -> void:

@@ -11,6 +11,8 @@ signal details_requested
 
 enum Art { ORIGINAL, FAITHFUL, AIRY, POLISHED, REFINED }
 
+const Story := preload("res://scripts/ember_storybook_ui.gd")
+
 const GOLD := Color("dfbd83")
 const CREAM := Color("fff0d6")
 const BLUE := Color("a6e2eb")
@@ -83,6 +85,8 @@ var _detail: Label
 var _reaction_panel: PanelContainer
 var _reaction: Label
 var _move: Button
+var _mov_meter: HBoxContainer
+var _mov_signature := Vector3i(-1, -1, -1)
 var _unstage: Button
 var _prompt: Label
 var _toast: Label
@@ -159,8 +163,10 @@ func _ready() -> void:
 	_inspection.add_child(identity)
 	_inspect_icon = _image(identity, Vector2(36, 36))
 	_inspect_title = _label(identity, 18, CREAM, true)
+	_inspect_title.custom_minimum_size.x = 168
+	_inspect_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inspect_health = _label(_inspection, 13, CREAM)
-	_inspect_hp = _bar(_inspection, Color("f48080"), 5)
+	_inspect_hp = _bar(_inspection, Color("d48177"), 7)
 	_inspect_text = _label(_inspection, 14, CREAM)
 	_inspect_text.custom_minimum_size.x = 244
 	_inspect_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -217,6 +223,13 @@ func _ready() -> void:
 	_legend.alignment = BoxContainer.ALIGNMENT_END
 	_legend.add_theme_constant_override("separation", 6)
 	_art_footer.add_child(_legend)
+	var movement := PanelContainer.new()
+	movement.name = "CompassMovement"
+	movement.add_theme_stylebox_override("panel", _legend_plate("normal"))
+	_art_footer.add_child(movement)
+	_mov_meter = HBoxContainer.new()
+	_mov_meter.add_theme_constant_override("separation", 3)
+	movement.add_child(_mov_meter)
 	_other_sprig = _image(self, Vector2(85, 61))
 	_other_sprig.flip_h = true
 	_toast = _label(self, 16, GOLD, true)
@@ -296,6 +309,9 @@ func _sprig() -> Texture2D:
 	return _portraits[path]
 
 
+var drawer_detail_top := -1.0
+
+
 func fit() -> void:
 	if _heading == null:
 		return
@@ -323,6 +339,8 @@ func fit() -> void:
 	_toast.position = Vector2((screen.x - 490) * 0.5, 110)
 	_toast.size.x = 490
 	if art == Art.ORIGINAL:
+		if drawer_detail_top >= 0.0:
+			_context.position.y = drawer_detail_top
 		_ornament.position = Vector2(20, 17)
 		_ornament.size = Vector2(32, 32)
 		return
@@ -353,7 +371,8 @@ func fit() -> void:
 	_inspector.position = Vector2(26, 104)
 	_party.position = Vector2(24, screen.y - (124 if refined else 119 if polished else 111))
 	var context_height := _context.get_combined_minimum_size().y
-	_context.position = Vector2(screen.x - 340, minf(screen.y - context_height - 82, _command_top - context_height - 12))
+	_context.position = Vector2(screen.x - 340, drawer_detail_top if drawer_detail_top >= 0.0
+		else minf(screen.y - context_height - 82, _command_top - context_height - 12))
 	_art_footer.reset_size()
 	_art_footer.position = Vector2(screen.x - _art_footer.get_combined_minimum_size().x - 26, screen.y - 36)
 	_other_sprig.position = Vector2(screen.x - 98, screen.y - 146)
@@ -384,6 +403,7 @@ func present_context(title: String, icon: Texture2D, plan: String, detail: Strin
 	_reaction.text = str(hints.get("reaction", ""))
 	_reaction_panel.visible = art == Art.REFINED and not _reaction.text.is_empty()
 	_move.text = str(hints.get("move", ""))
+	_update_move_meter(hints.get("points", Vector3i.ZERO), bool(hints.get("showMoveBudget", false)))
 	_move.visible = bool(hints.get("canMove", false))
 	_unstage.visible = bool(hints.get("canUnstage", false))
 	_unstage.text = str(hints.get("unstage", "Снять план"))
@@ -393,6 +413,34 @@ func present_context(title: String, icon: Texture2D, plan: String, detail: Strin
 	if was_closed and _context.visible and art != Art.ORIGINAL:
 		_appear(_context)
 	fit()
+
+
+func _update_move_meter(points: Vector3i, shown: bool) -> void:
+	var panel := _mov_meter.get_parent() as PanelContainer
+	panel.visible = art != Art.ORIGINAL and shown and points.x > 0
+	if not panel.visible or _mov_signature == points:
+		return
+	_mov_signature = points
+	_clear(_mov_meter)
+	var total := points.x
+	var blocked := clampi(points.z, 0, total)
+	var planned := clampi(points.y, 0, total - blocked)
+	var remaining := total - planned - blocked
+	panel.tooltip_text = "MOV %d · план %d · доступно %d" % [total, planned, remaining]
+	var caption := _label(_mov_meter, 12, CREAM)
+	caption.text = "MOV"
+	var unit := 1 if total <= 12 else ceili(float(total) / 12.0)
+	for start in range(0, total, unit):
+		var pip := Panel.new()
+		pip.custom_minimum_size = Vector2(9, 9)
+		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var fill := Color("45445b") if start >= total - blocked else (Color("e1ac67") if start >= remaining else Color("83cbc0"))
+		var border := Color("817a91") if start >= total - blocked else fill.lightened(0.39)
+		pip.add_theme_stylebox_override("panel", Story.surface(fill, border, 5))
+		_mov_meter.add_child(pip)
+	if unit > 1:
+		_label(_mov_meter, 12, CREAM).text = "%d/%d" % [remaining, total]
 
 
 func _update_legend(entries: Array) -> void:

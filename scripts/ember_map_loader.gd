@@ -24,6 +24,7 @@ signal anomaly_materials_changed
 signal quality_changed
 signal surface_object_changed(bounds: AABB)
 signal detail_scatter_changed(patch: Node) # Derived publication/release;no authored state.
+signal world_light_will_change
 signal world_light_changed
 
 # Derived editor presentation only. Scene nodes, authored bindings and physical
@@ -950,11 +951,19 @@ func set_editor_surface_preview(source: EmberVoxelModelResource, origin := Vecto
 @export var fog_color_mix := 0.2
 
 @export_subgroup("Объёмный свет и вид из дома")
+@export var day_cycle_enabled := false
+@export_range(0.0, 23.99, 0.01) var day_cycle_hour := 12.0
+@export_range(0.5, 120.0, 0.1) var day_cycle_minutes := 6.0
+@export_range(5.0, 85.0, 1.0) var day_cycle_elevation := 64.0
+@export_range(-180.0, 180.0, 1.0) var day_cycle_heading := -32.0
+var _world_clock: Node
 @export var volumetric_fog_enabled := true
+@export var canopy_light_sources: Array[NodePath] = []
 @export var volumetric_fog_albedo := Color.WHITE
 @export_range(0.0, 0.04, 0.0005) var volumetric_fog_density_m := 0.0015
 @export_range(12.0, 240.0, 1.0) var volumetric_fog_range_m := 115.0
 @export_range(0.0, 1.0, 0.01) var volumetric_sky_affect := 0.70
+@export_range(-0.9, 0.9, 0.01) var volumetric_anisotropy := 0.2
 @export_range(0.0, 2.0, 0.05) var sky_sunbeam_strength := 1.0
 @export_range(2.0, 14.0, 0.25) var exterior_view_distance_m := 6.5
 @export_range(0.0, 100.0, 1.0, "suffix:%") var exterior_blur_percent := 36.0
@@ -1126,6 +1135,7 @@ func uses_world_light_profile() -> bool:
 func apply_world_light(override: int = EmberLights.MAP_LIGHT) -> void:
 	if not supports_world_light():
 		return
+	world_light_will_change.emit()
 	var index := world_light_profile if override == EmberLights.MAP_LIGHT else override
 	var sun := world_sun_node()
 	var world := world_environment_node()
@@ -1191,9 +1201,15 @@ func apply_authored_atmosphere() -> void:
 	environment.volumetric_fog_density = volumetric_fog_density_m / unit
 	environment.volumetric_fog_length = volumetric_fog_range_m * unit
 	environment.volumetric_fog_sky_affect = volumetric_sky_affect
+	environment.volumetric_fog_anisotropy = volumetric_anisotropy
 	var night := environment.sky == EmberLights.world_light_sky(EmberLights.NIGHT_LIGHT)
 	environment.fog_sky_affect = minf(fog_sky_affect, 0.08) if night else fog_sky_affect
 	_refresh_sky_clouds(environment, unit)
+
+
+func bind_water_sky(material: ShaderMaterial) -> void:
+	if is_instance_valid(_sky_beams):
+		_sky_beams.bind_water_material(material)
 
 
 func _refresh_sky_clouds(environment: Environment, unit: float) -> void:
@@ -1336,6 +1352,10 @@ func _ready() -> void:
 	refresh_style_rim.call_deferred()
 	_refresh_world_look.call_deferred()
 	apply_authored_lighting()
+	if not Engine.is_editor_hint():
+		apply_world_clock.call_deferred()
+		if not canopy_light_sources.is_empty():
+			_install_canopy_light.call_deferred()
 	_refresh_visual_surface_projection()
 	_apply_native_plant_defaults.call_deferred()
 	queue_native_road_finish()
@@ -1353,6 +1373,31 @@ func _ready() -> void:
 			load("res://addons/ember_import/ember_plot_construction.gd").install_saved_rampart_gates(props)
 
 	preload("res://scripts/ember_startup_diagnostics.gd").span("map_ready",begin)
+
+func _install_canopy_light() -> void:
+	if not is_inside_tree() or RenderingServer.get_current_rendering_method() != "forward_plus":
+		return
+	var light: Node3D = load("res://scripts/ember_canopy_light.gd").new()
+	light.name = "EmberCanopyLight"
+	add_child(light, false, Node.INTERNAL_MODE_BACK)
+	light.setup(self, canopy_light_sources)
+
+
+func apply_world_clock() -> void:
+	if not is_inside_tree() or not day_cycle_enabled:
+		if is_instance_valid(_world_clock): _world_clock.stop()
+		return
+	if world_environment_node() == null or world_sun_node() == null: return
+	if not is_instance_valid(_world_clock):
+		_world_clock = preload("res://scripts/ember_world_day_cycle.gd").new()
+		add_child(_world_clock, false, Node.INTERNAL_MODE_BACK)
+		_world_clock.setup(self)
+	_world_clock.minutes_per_day = day_cycle_minutes
+	_world_clock.noon_elevation = day_cycle_elevation
+	_world_clock.path_rotation = day_cycle_heading
+	_world_clock.seek(day_cycle_hour)
+	_world_clock.play(not Engine.is_editor_hint())
+
 
 func apply_authored_lighting() -> void:
 	if _voxel_mat == null:
@@ -1751,6 +1796,13 @@ func surface_floor_sample(global_point: Vector3) -> Dictionary:
 func surface_floor_sample_with_candidates(global_point: Vector3, candidates: Variant) -> Dictionary:
 	if native_terrain == null and is_instance_valid(authored_terrain3d):
 		var height: float = authored_terrain3d.data.get_surface_height(global_point)
+		if not _native_floor_cover_ids.is_empty():
+			var cover_candidates: Variant = candidates
+			if cover_candidates == null:
+				cover_candidates = _solid_floor_candidates(AABB(global_point, Vector3.ZERO))
+			var cover := _solid_floor_sample(global_point, cover_candidates, NATIVE_FLOOR_COVER_META)
+			if cover.get("solid", false) and (not is_finite(height) or cover.position.y > height):
+				return cover
 		if is_finite(height):
 			var at := Vector3(global_point.x, height, global_point.z)
 			return {"solid": true, "position": at}
@@ -1771,6 +1823,8 @@ func surface_floor_sample_with_candidates(global_point: Vector3, candidates: Var
 
 
 const SOLID_FLOOR_BUCKET := 128.0 # World units. Bounds tests retain the exact query.
+const NATIVE_FLOOR_COVER_META := &"ember_native_floor_cover"
+var _native_floor_cover_ids: Dictionary = {}
 var _solid_floor_started := false
 var _solid_floor_entries: Dictionary = {}
 var _solid_floor_buckets: Dictionary = {}
@@ -1784,8 +1838,13 @@ func _solid_floor_tiles(bounds: AABB) -> Rect2i:
 
 
 func _update_solid_floor_prop(prop: Node3D, active := true) -> void:
-	if not _solid_floor_started: return
 	var id := prop.get_instance_id()
+	# The native terrain fast path only needs an index when walkable cover is authored.
+	if active and prop.get_meta(NATIVE_FLOOR_COVER_META, false) == true:
+		_native_floor_cover_ids[id] = true
+	elif not _native_floor_cover_ids.is_empty():
+		_native_floor_cover_ids.erase(id)
+	if not _solid_floor_started: return
 	var previous: Dictionary = _solid_floor_entries.get(id,{})
 	_solid_floor_entries.erase(id)
 	_solid_floor_wide.erase(id)
@@ -1846,11 +1905,12 @@ func _solid_floor_candidates(bounds:AABB)->Array:
 	candidates.sort_custom(func(a:Node,b:Node)->bool:return b.is_greater_than(a))
 	return candidates
 
-func _solid_floor_sample(global_point: Vector3, candidates:Variant=null) -> Dictionary:
+func _solid_floor_sample(global_point: Vector3, candidates: Variant = null, required_meta: StringName = &"") -> Dictionary:
 	var result: Dictionary={"solid":false}
 	if not is_inside_tree():return result
 	for prop in get_tree().get_nodes_in_group(&"ember_solid_surface") if candidates==null else candidates:
 		if not is_instance_valid(prop) or not is_ancestor_of(prop):continue
+		if required_meta != &"" and prop.get_meta(required_meta, false) != true: continue
 		var sample: Dictionary=prop.surface_floor_sample(global_point)
 		if sample.get("solid",false) and (not result.get("solid",false) or sample.position.y>result.position.y):result=sample
 	return result
@@ -2012,6 +2072,7 @@ func _get_configuration_warnings() -> PackedStringArray:
 func _exit_tree() -> void:
 	_native_grass_colors = null
 	_solid_floor_started=false
+	_native_floor_cover_ids.clear()
 	_solid_floor_entries.clear();_solid_floor_buckets.clear();_solid_floor_wide.clear()
 	_finish_packed_detail(true)
 	_packed_object_index.clear()

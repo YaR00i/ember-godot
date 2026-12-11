@@ -169,6 +169,12 @@ func refresh_now() -> void:
 		_set_contact_visible(false)
 		return
 	global_position = water_position + Vector3.UP * block_world_size * 0.002
+	if _uses_integrated_surface():
+		_wake_samples.clear()
+		_wake_origin_initialized = false
+		_set_contact_visible(true)
+		_wake_visual.hide()
+		return
 	global_rotation = Vector3(0.0, _motion_yaw, 0.0)
 	_resize_visual(block_world_size)
 	_update_contact_mask(block_world_size)
@@ -201,57 +207,40 @@ func _invalidate_mesh_section() -> void:
 	_mesh_sections.clear()
 
 
-func foam_footprint_shape(water_y: float) -> Dictionary:
+func foam_footprint_shape(water_y: float, precise := false) -> Dictionary:
 	# Prop meshes expose their waterline section; radius remains the fallback
 	# for actors/other visual types, not a replacement for a known mesh outline.
 	if not is_instance_valid(_target):
 		_target = get_parent() as Node3D
 	if not is_instance_valid(_target):
 		return {}
-	# The controller's reference level can belong to a different water region.
-	# A resolved contact already follows this object's actual local surface.
-	if _contact_active and is_instance_valid(_projection):
+	# Keep the resolved surface for legacy callers. On the island the caller
+	# supplies the visual wave level rather than the solver's base height.
+	if not precise and _contact_active and is_instance_valid(_projection):
 		water_y = global_position.y - _motion_block_world_size * 0.002
 	for child in _target.get_children():
 		var visual := child as MeshInstance3D
-		if visual == null or visual.mesh == null:
+		if visual == null or visual.mesh == null or precise and not visual.is_visible_in_tree():
 			continue
-		var mesh_scale := visual.global_transform.basis.get_scale()
+		var mesh_basis := visual.global_basis
+		var mesh_scale := mesh_basis.get_scale()
 		var center := visual.global_position
-		if visual.mesh is ArrayMesh:
-			if _section_mesh != visual.mesh:
-				if _section_mesh != null and _section_mesh.changed.is_connected(_invalidate_mesh_section):
-					_section_mesh.changed.disconnect(_invalidate_mesh_section)
-				_section_mesh = visual.mesh
-				_section_mesh.changed.connect(_invalidate_mesh_section)
-				_invalidate_mesh_section()
-			var axis := _target.global_transform.basis.x
-			var angle := atan2(axis.z, axis.x)
-			var section_y := _target.global_position.y + snappedf(water_y - _target.global_position.y, 0.25)
-			var signature := hash([visual.mesh.get_rid(), visual.transform, _target.global_basis.get_scale(),
-				_target.global_rotation.x, _target.global_rotation.z, section_y - _target.global_position.y])
-			if signature != _mesh_section_signature:
-				_mesh_section_signature = signature
-				if not _mesh_sections.has(signature):
-					if _mesh_sections.size() >= 32: _mesh_sections.erase(_mesh_sections.keys()[0])
-					_mesh_sections[signature] = MeshSection.build(visual.mesh, visual.global_transform, section_y,
-						Vector2(_target.global_position.x, _target.global_position.z), angle)
-				_mesh_section = _mesh_sections[signature]
-			if _mesh_section.is_empty(): return {}
-			var result := _mesh_section.duplicate()
-			result.kind = "mesh"
-			result.center = Vector2(_target.global_position.x, _target.global_position.z) + Vector2(result.center_offset).rotated(angle)
-			result.angle = angle
-			return result
+		var tilted_box := visual.mesh is BoxMesh and (absf(mesh_basis.x.y) > 0.0001
+			or absf(mesh_basis.z.y) > 0.0001 or absf(mesh_basis.x.normalized().dot(mesh_basis.z.normalized())) > 0.0001)
+		if visual.mesh is ArrayMesh or precise and (visual.mesh is CylinderMesh or tilted_box):
+			var section := _mesh_footprint_shape(visual, water_y, precise)
+			if not section.is_empty() or not precise:
+				return section
+			continue
 		if visual.mesh is BoxMesh:
 			var box := visual.mesh as BoxMesh
 			var half := box.size * mesh_scale * 0.5
-			if water_y < center.y - half.y - 0.1 or water_y > center.y + half.y + 0.1:
+			var tolerance := 0.0 if precise else 0.1
+			if absf(water_y - center.y) > half.y + tolerance:
 				continue
-			var axis := visual.global_transform.basis.x
+			var axis := mesh_basis.x
 			return {"kind": "box", "center": Vector2(center.x, center.z),
-				"half": Vector2(half.x, half.z),
-				"angle": atan2(axis.z, axis.x)}
+				"half": Vector2(half.x, half.z), "angle": atan2(axis.z, axis.x)}
 		if visual.mesh is CylinderMesh:
 			var cylinder := visual.mesh as CylinderMesh
 			var half_height := cylinder.height * mesh_scale.y * 0.5
@@ -262,7 +251,58 @@ func foam_footprint_shape(water_y: float) -> Dictionary:
 	return {}
 
 
-func water_interaction_shape(water_y: float) -> Dictionary:
+func _mesh_footprint_shape(visual: MeshInstance3D, water_y: float, precise: bool) -> Dictionary:
+	var origin := _target.global_position
+	var transform := visual.global_transform
+	var axis := _target.global_basis.x
+	var angle := atan2(axis.z, axis.x)
+	var section_y := snappedf(water_y - origin.y, 0.08 if precise else 0.25)
+	if precise:
+		var range_y := _waterline_height_bounds(visual, transform)
+		if water_y <= range_y.x or water_y >= range_y.y:
+			return {}
+		var inside := minf(0.01, (range_y.y - range_y.x) * 0.15)
+		section_y = clampf(section_y, range_y.x - origin.y + inside, range_y.y - origin.y - inside)
+	if _section_mesh != visual.mesh:
+		if _section_mesh != null and _section_mesh.changed.is_connected(_invalidate_mesh_section):
+			_section_mesh.changed.disconnect(_invalidate_mesh_section)
+		_section_mesh = visual.mesh
+		_section_mesh.changed.connect(_invalidate_mesh_section)
+		_invalidate_mesh_section()
+	var tilt := Vector2(_target.global_rotation.x, _target.global_rotation.z)
+	if precise:
+		tilt = tilt.snapped(Vector2.ONE * 0.055)
+	var signature := hash([visual.mesh.get_rid(), visual.transform, _target.global_basis.get_scale(),
+		tilt, section_y, precise])
+	if signature != _mesh_section_signature:
+		_mesh_section_signature = signature
+		if not _mesh_sections.has(signature):
+			if _mesh_sections.size() >= 32: _mesh_sections.erase(_mesh_sections.keys()[0])
+			var padding := 1.5 if precise else MeshSection.PADDING
+			_mesh_sections[signature] = MeshSection.build(visual.mesh, transform, origin.y + section_y,
+				Vector2(origin.x, origin.z), angle, padding)
+		_mesh_section = _mesh_sections[signature]
+	if _mesh_section.is_empty(): return {}
+	var result := _mesh_section.duplicate()
+	result.kind = "mesh"
+	result.center = Vector2(origin.x, origin.z) + Vector2(result.center_offset).rotated(angle)
+	result.angle = angle
+	return result
+
+
+func _waterline_height_bounds(visual: MeshInstance3D, transform: Transform3D) -> Vector2:
+	if visual.mesh is CylinderMesh:
+		var cylinder := visual.mesh as CylinderMesh
+		var radial := Vector2(transform.basis.x.y, transform.basis.z.y).length()
+		var vertical := cylinder.height * transform.basis.y.y * 0.5
+		var top := cylinder.top_radius * radial
+		var bottom := cylinder.bottom_radius * radial
+		return Vector2(minf(vertical - top, -vertical - bottom), maxf(vertical + top, -vertical + bottom)) + Vector2.ONE * transform.origin.y
+	var bounds := transform * visual.mesh.get_aabb()
+	return Vector2(bounds.position.y, bounds.end.y)
+
+
+func water_interaction_shape(water_y: float, precise := false) -> Dictionary:
 	# One contact for stationary/moving bodies. Primitive and ArrayMesh sections
 	# retain their outline; other visuals use the authored radius.
 	if not is_instance_valid(_target) or not _target.is_visible_in_tree(): return {}
@@ -271,11 +311,13 @@ func water_interaction_shape(water_y: float) -> Dictionary:
 			if visual is Node3D and visual.visible and visual.has_method("waterline_rig_segments"):
 				return _rig_interaction_shape(visual)
 	_rig_section_visual = null
-	var shape := foam_footprint_shape(water_y)
+	var shape := foam_footprint_shape(water_y, precise)
 	if shape.is_empty():
-		# An exact mesh section with no intersection must not turn back into a disc.
+		# A known shape without a waterline must not turn back into a disc.
 		for child in _target.get_children():
-			if child is MeshInstance3D and child.mesh is ArrayMesh: return {}
+			if child is MeshInstance3D and (child.mesh is ArrayMesh
+					or precise and (child.mesh is BoxMesh or child.mesh is CylinderMesh)):
+				return {}
 		if not _contact_active: return {}
 		shape = {"kind": "circle", "center": Vector2(global_position.x, global_position.z),
 			"radius": radius_blocks * _motion_block_world_size}
@@ -324,6 +366,14 @@ static func footprint_signed_distance(point: Vector2, footprint: Dictionary) -> 
 
 func motion_strength() -> float:
 	return _motion_strength
+
+
+func surface_motion_speed() -> float:
+	return _surface_velocity.length()
+
+
+func surface_motion_velocity() -> Vector2:
+	return _surface_velocity
 
 
 func _resolve_projection() -> void:

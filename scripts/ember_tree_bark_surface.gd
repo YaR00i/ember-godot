@@ -118,7 +118,12 @@ static func material(structure: Dictionary, pivot: Vector2i, art_path: String=AR
 		table.set_pixel(2,i,Color(f.u.x,f.u.y,f.u.z,f.r1/16.0))
 		table.set_pixel(3,i,Color(f.v.x,f.v.y,f.v.z,f.origin/16.0))
 	result.set_shader_parameter("painted_bark_supports",ImageTexture.create_from_image(table))
-	result.set_shader_parameter("painted_bark_period_m",3.0)
+	var period := 3.0
+	if texture != null and texture.has_meta("ember_bark_period_m"):
+		var authored_period: Variant = texture.get_meta("ember_bark_period_m")
+		if authored_period is float and is_finite(authored_period) and authored_period > 0.0:
+			period = authored_period
+	result.set_shader_parameter("painted_bark_period_m", period)
 	result.set_shader_parameter("surface_grain_scale",0.0)
 	return result
 

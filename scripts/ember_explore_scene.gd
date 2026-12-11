@@ -9,6 +9,11 @@ const StorybookHud := preload("res://scripts/ember_explore_storybook_hud.gd")
 const Storybook := preload("res://scripts/ember_storybook_ui.gd")
 const JourneyMenu := preload("res://scripts/ember_airy_journey_menu.gd")
 const InteractionFocus := preload("res://scripts/ember_interaction_focus.gd")
+const FishingSession := preload("res://scripts/ember_fishing_session.gd")
+const FishingHud := preload("res://scripts/ember_fishing_hud.gd")
+const FishingTools := preload("res://scripts/ember_fishing_tools.gd")
+const AudioRuntime := preload("res://scripts/audio/ember_audio_runtime.gd")
+const AudioWorkshop := preload("res://scripts/audio/ember_audio_workshop.gd")
 
 static var _storybook_enabled := false
 static var _last_hud_map := ""
@@ -19,11 +24,14 @@ static var _last_hud_map := ""
 @export var camera_test_keys := true
 @export var player_debug_damage := 0.0
 @export var recovery_floor_y := -256.0
+@export var fishing_requires_zone := false
 
 @onready var _hud: Label = $CanvasLayer/Gate
 @onready var _map: EmberMapLoader = $Map
 
 var _player: EmberPlayer
+var _audio_service: Node3D
+var _fishing: FishingSession
 var _interaction_ui: EmberInteractionUi
 var _inventory_ui: EmberInventoryUi
 var _quest_journal_ui: EmberQuestJournalUi
@@ -83,6 +91,9 @@ func _prepare_world() -> void:
 		progress.progress_changed.connect(_refresh_world_items)
 		_refresh_world_items()
 	_add_party_followers(ts)
+	_audio_service = AudioRuntime.install(self)
+	if not has_node("IslandAudio"): _audio_service.track(_player, _player.camera_rig.view_camera())
+	_install_fishing()
 	if "--legacy-menu" not in OS.get_cmdline_user_args():
 		_add_journey_menu()
 	if progress: progress.exploration_leader_changed.connect(_rebind_carried_world_items)
@@ -136,6 +147,8 @@ func _install_mira_trial_visual() -> void:
 func _physics_process(dt: float) -> void:
 	if _player == null:
 		return
+	if is_instance_valid(_audio_service) and not has_node("IslandAudio"):
+		_audio_service.track(_player, _player.camera_rig.view_camera())
 	_shadow_acc += dt
 	if _shadow_acc < 0.35:
 		return
@@ -158,8 +171,9 @@ func _input(event: InputEvent) -> void:
 		key.pressed
 		and not key.echo
 		and key.physical_keycode == KEY_TAB
-		and not _player._ui_blocks_movement()
 	):
+		if is_instance_valid(_fishing) and _fishing.is_active(): _fishing.stop()
+		if _player._ui_blocks_movement(): return
 		_player.cycle_controlled_hero()
 		get_viewport().set_input_as_handled()
 
@@ -295,12 +309,20 @@ func _resume_combat_return_action(receipt := {}) -> void:
 			_victory_receipt_ui = VictoryReceiptUI.new()
 			_victory_receipt_ui.name = "VictoryReceipt"
 			_victory_receipt_ui.blocked = _victory_receipt_blocked
+			_victory_receipt_ui.occupied_top = _exploration_right_top
+			if is_instance_valid(_journey) and _journey.build_floor_map.is_valid():
+				_journey.skip_receipt_with_map_stick = _victory_receipt_ui.try_skip_animation
+				_victory_receipt_ui.pad_controls_map = true
 			$CanvasLayer.add_child(_victory_receipt_ui)
 		_victory_receipt_ui.present(receipt)
 	elif not loot.is_empty():
 		_player.quest_tracker_ui.show_combat_rewards(loot)
 	if not action_id.is_empty():
 		_interaction_ui.call_deferred("activate_script", action_id, true)
+
+
+func _exploration_right_top() -> float:
+	return 0.0
 
 
 func _victory_receipt_blocked() -> bool:
@@ -436,6 +458,28 @@ func _add_pause_ui() -> void:
 	ui.storybook_toggled.connect(_apply_storybook_ui)
 
 
+func _install_fishing() -> void:
+	var water := get_node_or_null("ConnectedWater")
+	if water == null or not water.get("nature_water_enabled"): return
+	_fishing = FishingSession.new()
+	_fishing.name = "FishingSession"
+	_fishing.player = _player
+	_fishing.progress = _progress()
+	_fishing.water = water
+	_fishing.require_zone = fishing_requires_zone
+	_fishing.can_open = func() -> bool:
+		return not _interaction_ui.is_open() and not _pause_ui.is_open() \
+			and not _inventory_ui.is_open() and not _quest_journal_ui.is_open() \
+			and (not is_instance_valid(_journey) or not _journey.is_open())
+	_fishing.phase_changed.connect(func(phase: String): _player.fishing_active = not phase.is_empty())
+	_fishing.progress.exploration_leader_changed.connect(func(_id: String): _fishing.stop())
+	add_child(_fishing)
+	var hud := FishingHud.new()
+	hud.name = "FishingHUD"
+	hud.session = _fishing
+	$CanvasLayer.add_child(hud)
+
+
 func _add_journey_menu() -> void:
 	_journey = JourneyMenu.new()
 	_journey.name = "AiryJourney"
@@ -443,7 +487,12 @@ func _add_journey_menu() -> void:
 	_journey.pause_owner = _pause_ui
 	_journey.journal = _quest_journal_ui
 	_journey.can_open = func() -> bool:
+		if is_instance_valid(_fishing) and _fishing.is_active(): _fishing.stop()
 		return is_instance_valid(_player) and not _player._ui_blocks_movement()
+	_journey.fishing_controls_enabled = is_instance_valid(_fishing)
+	_journey.keep_fishing_input = func(event: InputEvent) -> bool:
+		return is_instance_valid(_fishing) and _fishing.is_active() and event is InputEventKey \
+			and event.physical_keycode == KEY_ESCAPE
 	_journey.drop_item = _drop_inventory_item
 	_journey.run_options = _mount_exploration_tools
 	_journey.script_requested.connect(func(id: String) -> void: _interaction_ui.activate_script(id))
@@ -462,6 +511,8 @@ func _mount_exploration_tools(parent: VBoxContainer) -> void:
 	diagnostics.button_pressed = _exploration_diagnostics
 	diagnostics.toggled.connect(_set_exploration_diagnostics)
 	parent.add_child(diagnostics)
+	if OS.is_debug_build() and is_instance_valid(_fishing): FishingTools.mount(parent, _fishing)
+	if OS.is_debug_build(): AudioWorkshop.mount(parent, self)
 	if has_method("mount_journey_run_options"):
 		call("mount_journey_run_options", parent)
 
@@ -490,6 +541,7 @@ func _install_storybook_hud() -> void:
 	_storybook_hud.name = "ExploreStorybookHUD"
 	_storybook_hud.progress = _progress()
 	_storybook_hud.player = _player
+	_storybook_hud.fishing = _fishing
 	_storybook_hud.location_title = _pause_ui.journey_location()
 	_storybook_hud.show_arrival = _last_hud_map != map_id
 	_last_hud_map = map_id

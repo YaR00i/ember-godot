@@ -32,6 +32,23 @@ const HUMAN_SLOTS := {
 	"roll": ["Перекат", &"roll"],
 }
 
+# Activity slots use the same per-actor assignments as authored combat and field slots.
+const FISHING_TOOL := "fishing_rod"
+const FISHING_SLOTS := {
+	"fishing_ready": ["Держать удочку", "stance"],
+	"fishing_cast": ["Заброс", "action"],
+	"fishing_wait": ["Ожидание поплавка", "stance"],
+	"fishing_bite": ["Поклёвка", "action"],
+	"fishing_hook": ["Подсечка", "action"],
+	"fishing_fight": ["Вываживание", "stance"],
+	"fishing_fight_left": ["Вываживание влево", "stance"],
+	"fishing_fight_right": ["Вываживание вправо", "stance"],
+	"fishing_landing": ["Достать рыбу", "action"],
+	"fishing_result": ["Показать улов", "stance"],
+	"fishing_missed": ["Рыба сорвалась", "action"],
+	"fishing_broken": ["Леска оборвалась", "action"],
+}
+
 @export var actors: Dictionary = {}
 ## Per-actor slot definitions. Clip references stay in actors so reassignment and undo share one owner.
 @export var custom_slots: Dictionary = {}
@@ -175,6 +192,11 @@ func set_primary_slot(actor: String, weapon: String, id: Variant) -> void:
 func authored_slots(actor: String) -> Dictionary:
 	var slots: Dictionary = custom_slots.get("civilian", {}).duplicate() if actor.begins_with("civilian/") else {}
 	slots.merge(custom_slots.get(actor, {}), true)
+	if actor in ["protagonist", "mira"]:
+		for id: String in FISHING_SLOTS:
+			var row: Array = FISHING_SLOTS[id]
+			slots[id] = {"title": row[0], "section": "field", "weapon": FISHING_TOOL,
+				"role": row[1], "activity": true}
 	return slots
 
 
@@ -209,6 +231,9 @@ static func configure_authored_clip(clip: Animation, def: Dictionary, profile: D
 			if clip.track_is_enabled(track) and path.get_subname_count() == 1 and rig.find_bone(path.get_subname(0)) >= 0 and path.get_subname(0) not in mask:
 				mask.append(path.get_subname(0))
 	var carry: Dictionary = profile.get("loadout", {}).get(item, {}).duplicate()
+	var activity := bool(def.get("activity", false))
+	if activity:
+		carry = profile.items[item].get("activity_binding", {})
 	if not item.is_empty() and (source_item.is_empty() or not data.has("grip") or not data.has("holster") or not data.has("bones")):
 		var shared := preload(EQUIPMENT_LIBRARY)
 		for key in shared.get_animation_list():
@@ -226,15 +251,16 @@ static func configure_authored_clip(clip: Animation, def: Dictionary, profile: D
 	elif def.section != "combat": slot = "action"
 	elif slot not in ["cast", "strike", "guard"]: slot = "strike" if clip.has_marker(&"impact") else "action"
 	data.merge({"version": 2, "title": def.title, "role": def.role, "slot": slot, "weapon": item,
-		"bones": mask, "authored_slot": true, "next_stance": "", "section": def.section}, true)
+		"bones": mask, "authored_slot": true, "next_stance": "", "section": def.section,
+		"activity_slot": activity}, true)
 	var contexts := PackedStringArray()
 	for context in data.get("contexts", ["stand", "walk"]):
 		if profile.get("contexts", {}).has(context): contexts.append(context)
 	if contexts.is_empty(): return "Для этого движения в профиле нет подходящей основы."
 	data.contexts = contexts
 	if not data.has("priority"): data.priority = 10
-	if source_item.is_empty() or not data.has("grip"): data.grip = carry.get("grip", "right")
-	if source_item.is_empty() or not data.has("holster"): data.holster = carry.get("holster", "back")
+	if activity or source_item.is_empty() or not data.has("grip"): data.grip = carry.get("grip", "right")
+	if activity or source_item.is_empty() or not data.has("holster"): data.holster = carry.get("holster", "back")
 	if not item.is_empty() and (not profile.grips.has(data.grip) or not profile.holsters.has(data.holster)):
 		return "Для предмета не найдено крепление из клипа."
 	data.fade_in = minf(data.get("fade_in", 0.15), clip.length * 0.5)
@@ -577,7 +603,9 @@ static func equipment_clip_error(clip: Animation, stock: Animation, rig: Skeleto
 
 
 func has_equipment_choices(actor: String) -> bool:
-	if not starting_action_for(actor).is_empty() or not authored_slots(actor).is_empty(): return true
+	if not starting_action_for(actor).is_empty() or not custom_slots.get(actor, {}).is_empty() \
+			or (actor.begins_with("civilian/") and not custom_slots.get("civilian", {}).is_empty()):
+		return true
 	for binding in primary_slots_for(actor).values():
 		if not str(binding).is_empty(): return true
 	var base := preload(EQUIPMENT_LIBRARY)

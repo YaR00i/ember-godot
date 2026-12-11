@@ -78,7 +78,8 @@ func _ready() -> void:
 	slot_group.set_item_metadata(1, "@body")
 	var items: Dictionary = Profile.read(preload(Assignments.EQUIPMENT_LIBRARY)).items
 	for item in items:
-		slot_group.add_item("Оружие · " + str(items[item].title))
+		var prefix := "Снасти · " if items[item].has("activity_binding") else "Оружие · "
+		slot_group.add_item(prefix + str(items[item].title))
 		slot_group.set_item_metadata(slot_group.item_count - 1, item)
 	add_child(slot_group)
 	slot_group.item_selected.connect(_filter_slots)
@@ -176,7 +177,8 @@ func _build_slot_dialog() -> void:
 	slot_role = _options(form, [["Действие · один раз", "action"], ["Стойка · повторять", "stance"]])
 	var items: Dictionary = Profile.read(preload(Assignments.EQUIPMENT_LIBRARY)).items
 	var options := [["Пустые руки", ""]]
-	for id in items: options.append([items[id].title, id])
+	for id in items:
+		if not items[id].has("activity_binding"): options.append([items[id].title, id])
 	slot_item = _options(form, options)
 	slot_notice = Label.new()
 	form.add_child(slot_notice)
@@ -522,7 +524,7 @@ func _refresh_slots() -> void:
 
 
 func _refresh_primary(items: Dictionary) -> void:
-	primary_row.visible = entity.family == "vroid"
+	primary_row.visible = entity.family == "vroid" and not items.get(primary_weapon, {}).has("activity_binding")
 	primary_scroll.visible = false
 	preview_primary.visible = primary_row.visible
 	add_primary_step.visible = primary_row.visible

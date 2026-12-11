@@ -8,6 +8,12 @@ float ember_vegetation_diffuse(float facing, float attenuation) {
 	return mix(boundary, min(boundary + cut, 1.0), blend);
 }
 
+vec3 ember_vegetation_soft_shade(float facing, float visibility, float bands, vec3 shade, vec3 sun) {
+	float soft = smoothstep(-0.48, 0.78, facing + visibility - 1.0);
+	float accents = ember_vegetation_diffuse(facing, visibility);
+	return mix(shade, sun, mix(soft, accents, bands));
+}
+
 #ifndef EMBER_VEGETATION_CUSTOM_LIGHT
 void light() {
 	float diffuse = ember_vegetation_diffuse(dot(NORMAL, LIGHT), ATTENUATION);

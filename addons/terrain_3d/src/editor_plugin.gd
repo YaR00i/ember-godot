@@ -299,8 +299,9 @@ func _start_viewport_stroke(direction: float) -> void:
 func _operate_viewport(direction: float) -> void:
 	if editor.get_tool() == Terrain3DEditor.INSTANCER and editor.get_operation() == Terrain3DEditor.ADD:
 		var textures: Variant = ui.brush_data.get("plant_texture_ids")
-		var avoid_construction: bool = ui.brush_data.get("avoid_construction", true) and supports_planting_mask()
 		var meadow := PlantingMask.meadow_filters(terrain, ui.brush_data.get("mesh_asset_ids", []))
+		var avoid_construction: bool = supports_planting_mask() and (
+			ui.brush_data.get("avoid_construction", true) or not meadow.is_empty())
 		if textures != null or avoid_construction or not meadow.is_empty():
 			if _planting_mask == null: _planting_mask = PlantingMask.new(terrain)
 			_planting_mask.operate(editor, mouse_global_position, direction, ui.brush_data, textures, avoid_construction, meadow)

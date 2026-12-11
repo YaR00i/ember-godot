@@ -21,6 +21,7 @@ const WorkshopTheme = preload("res://addons/ember_import/ember_voxel_workshop_th
 const ToolDock = preload("res://addons/ember_import/ember_workshop_tool_dock.gd")
 const TraversalRoute = preload("res://scripts/ember_traversal_route.gd")
 const SurfaceCursor = preload("res://addons/ember_import/ember_construction_cursor.gd")
+const DirtLane = preload("res://addons/ember_import/ember_native_dirt_lane.gd")
 const TRAVERSAL_TYPES := ["route_cable", "route_vine", "route_pipe", "route_ice"]
 const ROAD_TOOLS := ["road", "curve", "parallel", "road_points", "branch", "ring"]
 const PATH_TOOLS := ["road", "curve", "parallel", "branch", "ring"]
@@ -31,14 +32,14 @@ const ROW_TITLES := ["Изгородь", "Фонари", "Деревья", "Из
 const ROW_FREE_LINE := 3
 const ROW_AREA := 4
 const MAP_TOOL_GROUPS := [
-	["Дороги", "Path3D", ["curve", "road_points", "branch", "ring", "parallel"]],
+	["Дороги", "Path3D", ["curve", "road_points", "branch", "ring", "parallel", "dirt_lane"]],
 	["Участки", "GridMap", ["lot", "quarter", "lot_fence"]],
 	["Рельеф и проходы", "PlaneMesh", ["level", "retaining_wall", "stairs", "bridge", "wall_road", "rampart"]],
 	["Оформление", "MeshInstance3D", ["roadside"]],
 	["Вода", "MeshInstance3D", ["river", "water_level"]],
 	["Локации", "PackedScene", ["map_passage", "new_map"]],
 ]
-const FREE_MAP_TOOLS := ["road", "curve", "branch", "ring", "parallel", "road_points",
+const FREE_MAP_TOOLS := ["dirt_lane", "road", "curve", "branch", "ring", "parallel", "road_points",
 	"river", "stairs", "retaining_wall", "rampart"]
 const QUAY_POINTER_TOOLS := ["level", "bridge", "road", "curve", "road_points", "branch",
 	"stairs", "lot", "quarter", "house", "contour", "open_contour", "lot_fence", "approach", "map_passage"]
@@ -52,6 +53,7 @@ const TOOLS := {
 	"traversal": ["Трассы", "Path3D"],
 	"select": ["Выбор", "ToolSelect"],
 	"select_inside": ["Выбрать дом", "ToolSelect"],
+	"dirt_lane": ["Грунтовая дорога", "Curve3D"],
 	"road": ["Прямая", "Path3D"],
 	"curve": ["Дороги", "Curve3D"],
 	"ring": ["Кольцо", "Curve3D"],
@@ -153,6 +155,7 @@ const INSTRUCTIONS := {
 	"traversal": "Укажите начало и конец на поверхности. Shift + щелчок выбирает готовую трассу.",
 	"select": "Щёлкните по объекту застройки. Варианты и действия появятся справа.",
 	"select_inside": "Щёлкните по фасаду дома, у которого комнаты находятся в этой сцене.",
+	"dirt_lane": "Поставьте точки на сухой земле. Enter применяет, Backspace убирает точку, Esc отменяет.",
 	"road": "Начните на земле или на свободном конце улицы, затем поставьте вторую точку.",
 	"curve": "Щёлкните по земле или свободному концу, чтобы провести дорогу. Щелчок по полотну открывает правку.",
 	"ring": "Укажите центр площади и край кольца. Свободный конец улицы можно выбрать как точку стыка.",
@@ -1105,7 +1108,7 @@ func _add_tool_groups(groups: Array, keep_single_groups := false) -> void:
 
 
 func _select_tool_group(button: Button, tools: Array) -> void:
-	if tools[0] == "curve" and _tool == "road_points":
+	if tools[0] == "curve" and _tool in ["road_points", "dirt_lane"]:
 		_set_tool("curve")
 		return
 	if _tool in tools:
@@ -1389,6 +1392,11 @@ func _refresh_cards() -> void:
 	if _tool == "level" and not _level_quay.is_empty(): name = "Набережная"
 	if _tool == "bridge" and _bridge_is_pier: name = "Причал"
 	_tool_dock.set_target(name, selected_name)
+	if _tool == "dirt_lane":
+		_road_geometry.hide()
+		_quarter_actions.hide()
+		_dirt_lane_cards()
+		return
 	var new_structure: String = {"level": "Новая площадка", "retaining_wall": "Новая подпорная стена",
 		"stairs": "Новая лестница", "bridge": "Новый мост"}.get(_tool, "")
 	if not new_structure.is_empty() and (not _level_id.is_empty() or is_instance_valid(_terrace_selected)
@@ -3278,6 +3286,15 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 				and not event.is_command_or_control_pressed() and not event.alt_pressed:
 			_road_lift_toggle.button_pressed = not _road_lift_toggle.button_pressed
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if _tool == "dirt_lane" and not event.is_command_or_control_pressed() and not event.alt_pressed:
+			if event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+				_commit_dirt_lane()
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
+			if event.keycode == KEY_BACKSPACE and not _path_points.is_empty():
+				_path_points.remove_at(_path_points.size() - 1)
+				_refresh_cards()
+				_plugin.update_overlays()
+				return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if _tool == "curve" and event.keycode == KEY_BACKSPACE and not _path_points.is_empty() \
 				and (_path_existing.is_empty() or _path_points.size() > _selected_path_size()):
 			_path_points.remove_at(_path_points.size() - 1)
@@ -3429,7 +3446,7 @@ func forward_input(camera: Camera3D, event: InputEvent) -> int:
 			_message(INSTRUCTIONS[_tool])
 			_plugin.update_overlays()
 		elif _mode == 0:
-			_set_tool("curve" if _tool in ROAD_TOOLS and _tool != "curve" else "select")
+			_set_tool("curve" if (_tool in ROAD_TOOLS or _tool == "dirt_lane") and _tool != "curve" else "select")
 		else:
 			close()
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -4468,6 +4485,9 @@ func _click(point: Vector2) -> void:
 		return
 	if _tool == "quarter":
 		_quarter_click(point)
+		return
+	if _tool == "dirt_lane":
+		_dirt_lane_click(point)
 		return
 	if _tool in PATH_TOOLS:
 		_road_click(point)
@@ -12470,6 +12490,97 @@ func _open_road_edit(id: String) -> void:
 	_set_tool("road_points")
 
 
+func _dirt_lane_cards() -> void:
+	var profiles: Array = DirtLane.PROFILES.map(func(profile: Dictionary) -> String: return profile.name)
+	var pick := _choice_card("Профиль", profiles, int(_choices.get("dirt_lane", 0)))
+	pick.name = "DirtLaneProfile"
+	pick.item_selected.connect(func(index: int):
+		_choices.dirt_lane = index
+		_plugin.update_overlays())
+	var apply := _button("Уложить в Terrain3D · Enter", "WorkshopPrimaryButton", "CheckBox")
+	apply.name = "ApplyDirtLane"
+	apply.disabled = _path_points.size() < 2
+	apply.pressed.connect(_commit_dirt_lane)
+	_cards.add_child(apply)
+	if _path_points.size() >= 2:
+		_tool_dock.actions.text = "Оформление обочины"
+		_tool_dock.add_action("Уложить и оформить слева", _commit_dirt_lane.bind(1))
+		_tool_dock.add_action("Уложить и оформить справа", _commit_dirt_lane.bind(-1))
+
+
+func _dirt_lane_click(point: Vector2) -> void:
+	if not _site.crossing_floor(point).is_finite():
+		_message("Поставьте точку на сухой земле.")
+		return
+	if _path_points.size() >= 32 or (not _path_points.is_empty() and _path_points[-1].distance_to(point) < 1.0):
+		_message("Между точками нужен 1 м. На линии может быть до 32 точек.")
+		return
+	_path_points.append(point)
+	_refresh_cards()
+
+
+func _draw_dirt_lane(overlay: Control, camera: Camera3D) -> void:
+	var points := _path_points.duplicate()
+	if not points.is_empty() and _pointer.is_finite() and points[-1].distance_to(_pointer) >= 1.0:
+		points.append(_pointer)
+	_draw_ground_handles(overlay, camera, _path_points, SELECTED)
+	if points.size() < 2: return
+	var profile: Dictionary = DirtLane.PROFILES[int(_choices.get("dirt_lane", 0))]
+	var curve := DirtLane.Surface.make_curve(points)
+	for offset: float in [0.0, -float(profile.edge), float(profile.edge)]:
+		var edge := DirtLane.offset_line(curve, offset, 0.5)
+		for index in range(1, edge.size()):
+			_segment(overlay, camera, edge[index - 1], edge[index], SELECTED if offset == 0.0 else OUTLINE)
+
+
+func _commit_dirt_lane(side := 0) -> void:
+	if _path_points.size() < 2 or _site == null: return
+	var profile := int(_choices.get("dirt_lane", 0))
+	var world := PackedVector2Array()
+	for point in _path_points: world.append(point + _site.origin)
+	var dry := func(point: Vector2) -> bool: return _site.crossing_floor(point - _site.origin).is_finite()
+	var patch := DirtLane.stage(_site.terrain, world, profile, dry)
+	if patch.has("error"):
+		_message(patch.error)
+		return
+	var shape: Dictionary = DirtLane.PROFILES[profile]
+	var line := DirtLane.Surface.make_path(_site.terrain, world, _site.props, shape.edge, shape.offset)
+	var history := _plugin.get_undo_redo()
+	history.create_action("Проложить грунтовую дорогу", UndoRedo.MERGE_DISABLE, _scene)
+	history.add_do_method(self, "_apply_dirt_lane", _site.terrain, patch, true)
+	history.add_undo_method(self, "_apply_dirt_lane", _site.terrain, patch, false)
+	history.add_do_method(self, "_swap_facade_node", _scene, _site.props, null, line)
+	history.add_undo_method(self, "_swap_facade_node", _scene, _site.props, line, null)
+	history.add_do_reference(line)
+	history.commit_action()
+	var points := _path_points.duplicate()
+	_reset_pointer()
+	if side != 0:
+		_open_dirt_lane_side(points, profile, side)
+	else:
+		_refresh_cards()
+		_message("Линия дороги в Map/Props. Ctrl + S сохраняет. Точки правятся инструментом Path3D.")
+		_plugin.update_overlays()
+
+
+func _apply_dirt_lane(terrain: Terrain3D, patch: Dictionary, forward: bool) -> void:
+	DirtLane.apply(terrain, patch, forward)
+	if _active: _plugin.update_overlays()
+
+
+func _open_dirt_lane_side(points: PackedVector2Array, profile: int, side: int) -> void:
+	var offset: float = DirtLane.PROFILES[profile].edge + 0.8
+	var curve := DirtLane.Surface.make_curve(points)
+	var edge := DirtLane.offset_line(curve, offset * side, maxf(2.0, curve.get_baked_length() / 30.0))
+	_open_roadside_tool(ROW_FREE_LINE)
+	_row_settings = {"id": "", "host": "", "edge": -1, "side": 1, "kind": "asset", "path_m": edge,
+		"offset": 0.0, "start": 0.0, "end": 1.0, "spacing": 5.0, "asset_id": _choices.get("roadside_asset_id", ""),
+		"variant": 0, "skipped": PackedInt32Array(), "gaps": []}
+	_refresh_cards()
+	_preview_roadside()
+	_plugin.update_overlays()
+
+
 func _road_click(point: Vector2) -> void:
 	var plan := _site.read_plan()
 	var gate := Levels.quay_gate(_site, point) if _tool in ["road", "curve"] else {}
@@ -17976,6 +18087,9 @@ func draw(overlay: Control) -> void:
 		_outline(overlay, camera, Site.Math.plan_controls(_lot_preview), SELECTED)
 	if _tool == "parallel":
 		_draw_parallel(overlay, camera)
+		return
+	if _tool == "dirt_lane":
+		_draw_dirt_lane(overlay, camera)
 		return
 	var plan := Site.Plan.read(_site.map) if _tool in ["curve", "branch"] else null
 	var hint := _join_hint(plan)

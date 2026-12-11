@@ -1212,7 +1212,7 @@ func _test_ice_walk(errors: Array[String]) -> void:
 	var before := state.duplicate(true)
 	var field := Grid.movement_field(state, "mira")
 	var aim := Grid.action_plan(state, "__move", entry)
-	if field.costs.get(stop) != 1 or field.costs.has(entry) or not aim.ok \
+	if field.costs.get(stop) != 2 or field.costs.has(entry) or not aim.ok \
 			or aim.destination != stop or aim.movementPath != route:
 		errors.append("a click on ice should preview a full one-step slide to the reachable exit")
 	var staged := Grid.stage_move(state, stop)
@@ -1318,7 +1318,7 @@ func _test_field_mutation(errors: Array[String]) -> void:
 			wet_count += 1
 	if frozen_changes.size() != wet_count:
 		errors.append("cold did not preview every panel in the linked wet group")
-	if not str(freeze.get("summary", "")).contains("Frozen"):
+	if not str(freeze.get("summary", "")).contains("Лёд"):
 		errors.append("field mutation is absent from the consequence preview")
 	state = Combat.commit(state, freeze)
 	var frozen_cell := Grid.cell_definition(state, Vector2i(3, 2))
@@ -1328,7 +1328,7 @@ func _test_field_mutation(errors: Array[String]) -> void:
 	_set_cell(state, "protagonist", Vector2i(3, 3))
 	_lock_hit_seed(state, "kindle", "warden")
 	var thaw := Combat.preview(state, "kindle", "warden")
-	if not str(thaw.get("summary", "")).contains("Wet"):
+	if not str(thaw.get("summary", "")).contains("Вода"):
 		errors.append("fire did not preview thawing the linked Frozen panels")
 	state = Combat.commit(state, thaw)
 	var thawed_cell := Grid.cell_definition(state, Vector2i(3, 2))

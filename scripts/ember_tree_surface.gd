@@ -124,6 +124,10 @@ static func settings_errors(p: Dictionary) -> Array[String]:
 			errors.append("invalid individual branch revision")
 	if p.has("oak_branch_form") and (not p.oak_branch_form is int or p.oak_branch_form != normalized.get("oak_branch_form")):
 		errors.append("invalid oak branch form")
+	if p.has("oak_root_collar") and not p.oak_root_collar is bool:
+		errors.append("invalid oak root collar setting")
+	if p.has("oak_crown_growth") and (not p.oak_crown_growth is bool or p.oak_crown_growth != normalized.get("oak_crown_growth", false)):
+		errors.append("invalid oak crown growth setting")
 	for key in ["height","trunk_width","crown_shape","crown_spread","branch_curve","branch_thickness","branch_taper","branch_start","root_flare","main_branch_count","branch_splits","branch_levels","branch_count_variation"]:
 		var value: Variant=p.get(key)
 		if not value is int or value!=normalized.get(key):errors.append("invalid tree geometry control "+key)
@@ -157,6 +161,10 @@ static func validation_errors(data: Dictionary) -> Array[String]:
 	var saved_parameters: Variant = data.structure.get("parameters", {})
 	if saved_parameters is Dictionary and data.settings.get("oak_branch_form", 0) != saved_parameters.get("oak_branch_form", 0):
 		errors.append("tree surface branch form differs from its structure")
+	if saved_parameters is Dictionary and data.settings.get("oak_root_collar", false) != saved_parameters.get("oak_root_collar", false):
+		errors.append("tree surface root collar differs from its structure")
+	if saved_parameters is Dictionary and data.settings.get("oak_crown_growth", false) != saved_parameters.get("oak_crown_growth", false):
+		errors.append("tree surface crown growth differs from its structure")
 	if not data.get("pivot") is Vector2i or data.pivot!=data.structure.get("pivot_bias") or not data.get("seed") is int or int(data.get("seed",-1))<0:errors.append("invalid tree surface pivot/seed")
 	for key in ["occupancy","paint_hash"]:
 		if not data.get(key) is String or not str(data[key]).is_valid_hex_number() or str(data[key]).length()!=64:errors.append("invalid tree surface "+key)
@@ -223,7 +231,7 @@ static func build(model: Dictionary) -> ArrayMesh:
 	var wood_mesh: ArrayMesh
 	var forked := int(p.get("oak_branch_form", 0)) == Provider.FORKED_OAK_FORM
 	if forked:
-		wood_mesh = Geometry.forked_oak_wood(layout, offset, density)
+		wood_mesh = Geometry.forked_oak_wood(layout, offset, density, bool(p.get("oak_root_collar", false)))
 	elif int(p.get("oak_branch_form", 0)) > 0:
 		wood_mesh = Geometry.wood_mesh(layout, offset, density, 5)
 	else:

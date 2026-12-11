@@ -6,7 +6,7 @@
 script = ExtResource("1_effect")
 effect_id = "wind_spread_elements"
 display_name = "Раздуть стихию"
-description = "Распространяет Wet или Burning с выбранной клетки на соседние клетки и бойцов."
+description = "Распространяет влагу или огонь с выбранной клетки на соседние клетки и бойцов."
 operation = 4
 spread_radius = 1
 spread_status_ids = PackedStringArray("wet", "burning")

@@ -1,0 +1,13 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://content/terrain_materials/textures/rock-painted-calm-v2-runtime.png" id="1_stone"]
+
+[resource]
+resource_name = "Порода острова · матовая"
+albedo_color = Color(0.73, 0.665, 0.58, 1)
+albedo_texture = ExtResource("1_stone")
+metallic_specular = 0.15
+roughness = 0.98
+uv1_scale = Vector3(0.66, 0.66, 0.66)
+uv1_triplanar = true
+uv1_triplanar_sharpness = 12.0

@@ -6,7 +6,7 @@
 script = ExtResource("1_effect")
 effect_id = "ice_barrier_cell"
 display_name = "Ледяная преграда"
-description = "До конца боя делает пустую клетку непроходимой и помечает её Frozen."
+description = "До конца боя делает пустую клетку непроходимой и покрывает льдом."
 operation = 3
 block_mode = 2
 add_cell_tags = PackedStringArray("frozen")

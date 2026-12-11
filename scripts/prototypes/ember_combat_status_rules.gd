@@ -4,6 +4,7 @@ extends RefCounted
 
 const StatusCatalog := preload("res://scripts/prototypes/ember_combat_status_catalog.gd")
 const IMMUNE := -1
+const MOVE_POINTS_PER_STEP := 2
 
 
 static func definition(status_id: String) -> Dictionary:
@@ -199,8 +200,13 @@ static func movement_block_reason(unit: Dictionary) -> String:
 	return "%s: добровольное движение недоступно." % display_name(status) if not status.is_empty() else ""
 
 
+## Authored moveRange and its modifiers retain their original scale.
+static func movement_points(authored_value: int) -> int:
+	return authored_value * MOVE_POINTS_PER_STEP
+
+
 static func movement_budget(unit: Dictionary) -> int:
-	return stat(unit, "moveRange") if movement_block_reason(unit).is_empty() else 0
+	return movement_points(stat(unit, "moveRange")) if movement_block_reason(unit).is_empty() else 0
 
 
 static func _blocking_status(unit: Dictionary, property: String) -> String:

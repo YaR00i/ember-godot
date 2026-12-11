@@ -20,6 +20,9 @@ const VIEW_NAMES := {View.AUTO: "Авто", View.ISO: "Изометрия", View
 var camera_test_keys := false
 var _manual_view := View.AUTO
 var _close_test_yaw := 0.0
+var _rear_pitch := 0.0
+const MIN_REAR_PITCH := -0.62
+const MAX_REAR_PITCH := 0.58
 var _camera_zones: Array[Area3D] = []
 var _camera_zone: Area3D
 var _camera_heading := Vector3.FORWARD
@@ -33,6 +36,15 @@ var _replay_camera_transition := false
 var _camera_test_label: Label
 var _tuning_panel: Control
 var _preview_zone: Area3D
+const LIVE_TUNING_PATH := "user://ember_camera_tuning.cfg"
+const LIVE_FIELDS := {
+	"fov": ["FOV · 0 по умолчанию", 0.0, 100.0, 1.0, 0.0],
+	"distance": ["Дистанция · 0 штатная", 0.0, 36.0, 0.1, 0.0],
+	"height": ["Сдвиг по высоте, м", -2.0, 4.0, 0.05, 0.0],
+	"pitch": ["Наклон кадра, °", -35.0, 35.0, 0.5, 0.0],
+	"sensitivity": ["Скорость поворота", 0.2, 2.5, 0.05, 1.0],
+}
+var _live_profiles := {}
 
 @export var fov := 40.0
 @export var follow_distance := 120.0
@@ -184,6 +196,7 @@ func set_interior_view(distance: float, polar: float) -> void:
 
 
 func _ready() -> void:
+	_load_live_camera()
 	if is_instance_valid(authored_camera):
 		_cam = authored_camera
 		_authored_fov = _cam.fov
@@ -230,25 +243,38 @@ func _install_camera_test_label() -> void:
 		_update_camera_test_label()
 
 
+var _fishing_point := Vector3.INF
+var _fishing_weight := 0.0
+var _fishing_pose := Transform3D.IDENTITY
+var _fishing_needs_frame := false
+var _fishing_lift_framing := 0.0
+var _fishing_lift_tip := Vector3.INF
+
+
+func set_fishing_view(point: Vector3) -> void:
+	if point.is_finite() and (not _fishing_point.is_finite() or point.distance_squared_to(_fishing_point) > 0.09):
+		_fishing_needs_frame = true
+	_fishing_point = point
+	if not point.is_finite(): _fishing_lift_framing = 0.0
+
+
+func set_fishing_lift_framing(weight: float, rod_tip: Vector3) -> void:
+	_fishing_lift_framing = clampf(weight, 0.0, 1.0)
+	_fishing_lift_tip = rod_tip
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _fishing_point.is_finite(): return
 	if camera_test_keys and event is InputEventKey and event.pressed and not event.echo:
 		var focus_control := get_viewport().gui_get_focus_owner()
 		if focus_control is LineEdit:
 			return
 		if event.physical_keycode == KEY_9 and _can_use_camera_keys():
-			if not is_instance_valid(_tuning_panel):
-				_tuning_panel = CameraTuning.new()
-				_tuning_panel.setup(self)
-			_tuning_panel.toggle()
+			toggle_tuning()
 			get_viewport().set_input_as_handled()
 			return
 		if CAMERA_KEYS.has(event.physical_keycode) and _can_use_camera_keys():
-			_preview_zone = null
-			_manual_view = CAMERA_KEYS[event.physical_keycode]
-			if _close_test_view():
-				var behind := -(target as EmberPlayer).view_facing()
-				_close_test_yaw = atan2(behind.x, behind.z)
-			_update_camera_test_label()
+			select_tuning_view(CAMERA_KEYS[event.physical_keycode])
 			get_viewport().set_input_as_handled()
 			return
 		if has_exploration_test_presets() and _manual_view == View.REAR and _can_use_camera_keys() \
@@ -286,13 +312,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom_step = clampi(_zoom_step + (1 if zoom_in else -1), -3, 3)
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
-		var turn: float = event.relative.x * 0.005 * mouse_sensitivity
+	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0 and _can_use_camera_keys():
+		var sensitivity := mouse_sensitivity * live_camera_value("sensitivity", _manual_view)
+		var turn: float = event.relative.x * 0.005 * sensitivity
+		var tuning_pitch := is_instance_valid(_tuning_panel) and _tuning_panel.visible and has_exploration_test_presets()
+		if tuning_pitch:
+			var pitch: float = live_camera_value("pitch", _manual_view) + event.relative.y * sensitivity * 0.22
+			set_live_camera_value("pitch", _manual_view, pitch)
 		if _close_test_view():
 			_close_test_yaw -= turn
+			if _manual_view == View.REAR and not tuning_pitch:
+				_rear_pitch = clampf(_rear_pitch + event.relative.y * 0.005 * sensitivity,
+					MIN_REAR_PITCH, MAX_REAR_PITCH)
+			get_viewport().set_input_as_handled()
 			return
 		yaw -= turn
-		if not pitch_lock and not is_instance_valid(authored_camera):
+		if not tuning_pitch and not pitch_lock and not is_instance_valid(authored_camera):
 			polar_angle = clampf(
 				polar_angle + event.relative.y * 0.005 * mouse_sensitivity,
 				polar_min,
@@ -373,6 +408,35 @@ func reset_follow_height() -> void:
 	_flight_initialized = false
 	_leader_change_pending = false
 	_leader_blend_duration = 0.0
+
+
+func exploration_view_snapshot() -> Dictionary:
+	return {
+		"view": _manual_view, "yaw": yaw, "polar": polar_angle,
+		"rearYaw": _close_test_yaw, "rearPitch": _rear_pitch, "lookOffset": look_offset,
+		"zoom": _exploration_zoom, "zoomStep": _zoom_step, "presetZoom": _preset_zoom_targets.duplicate(),
+	}
+
+
+func restore_exploration_view(snapshot: Dictionary) -> void:
+	if snapshot.is_empty():
+		return
+	_manual_view = snapshot.view
+	yaw = snapshot.yaw
+	polar_angle = snapshot.polar
+	_close_test_yaw = snapshot.rearYaw
+	_rear_pitch = snapshot.rearPitch
+	look_offset = snapshot.lookOffset
+	_exploration_zoom = snapshot.zoom
+	_zoom_step = snapshot.zoomStep
+	_zoom_scale = pow(0.86, _zoom_step)
+	_preset_zoom_targets = snapshot.presetZoom
+	_preset_zoom = _preset_zoom_targets.get(_manual_view, 1.0)
+	_update_camera_test_label()
+	reset_follow_height()
+	_process(0.0)
+	_camera_blend_clock = _camera_blend_duration
+	_process(0.0)
 
 
 func prepare_battle_return_view() -> void:
@@ -472,13 +536,99 @@ func current_camera_view() -> int:
 	return int(zone.view_mode) if zone != null else View.AUTO
 
 
+func toggle_tuning() -> void:
+	if not camera_test_keys or not _can_use_camera_keys(): return
+	if not is_instance_valid(_tuning_panel):
+		_tuning_panel = CameraTuning.new()
+		_tuning_panel.setup(self)
+	_tuning_panel.toggle()
+
+
+func tuning_view() -> int:
+	return _manual_view
+
+
+func select_tuning_view(view: int) -> void:
+	if view not in [View.AUTO, View.ISO, View.REAR, View.SIDE] or not _can_use_camera_keys(): return
+	if view == _manual_view:
+		if view == View.AUTO: _preview_zone = null
+		return
+	_preview_zone = null
+	_manual_view = view
+	if _close_test_view():
+		var behind := -(target as EmberPlayer).view_facing()
+		_close_test_yaw = atan2(behind.x, behind.z)
+	_update_camera_test_label()
+
+
+func live_camera_value(field: String, view: int) -> float:
+	return float(_live_profiles.get(view, {}).get(field, LIVE_FIELDS[field][4]))
+
+
+func set_live_camera_value(field: String, view: int, value: float) -> void:
+	if not LIVE_FIELDS.has(field) or not is_finite(value): return
+	var spec: Array = LIVE_FIELDS[field]
+	value = clampf(value, spec[1], spec[2])
+	if field == "fov" and value > 0.0: value = maxf(20.0, value)
+	if field == "distance" and value > 0.0: value = maxf(0.65, value)
+	var profile: Dictionary = _live_profiles.get(view, {})
+	if is_equal_approx(value, float(spec[4])):
+		profile.erase(field)
+	else:
+		profile[field] = value
+	if profile.is_empty(): _live_profiles.erase(view)
+	else: _live_profiles[view] = profile
+
+
+func reset_live_camera(view: int) -> void:
+	_live_profiles.erase(view)
+
+
+func _load_live_camera() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(LIVE_TUNING_PATH) != OK: return
+	for view in [View.AUTO, View.ISO, View.REAR, View.SIDE]:
+		for field: String in LIVE_FIELDS:
+			var value: Variant = cfg.get_value(str(view), field, LIVE_FIELDS[field][4])
+			if value is float or value is int: set_live_camera_value(field, view, float(value))
+
+
+func save_live_camera() -> Error:
+	var cfg := ConfigFile.new()
+	for view in _live_profiles:
+		for field in _live_profiles[view]:
+			cfg.set_value(str(view), field, _live_profiles[view][field])
+	return cfg.save(LIVE_TUNING_PATH)
+
+
+func _apply_live_framing(desired: Transform3D, view: int, preset: bool) -> Transform3D:
+	var height := live_camera_value("height", _manual_view) * _exploration_units_per_metre
+	var pitch := live_camera_value("pitch", _manual_view)
+	var distance := 0.0 if preset else live_camera_value("distance", _manual_view)
+	if is_zero_approx(height) and is_zero_approx(pitch) and is_zero_approx(distance): return desired
+	var back := desired.basis.z
+	var focus := target.global_position + Vector3.UP * look_height
+	var radius := maxf(0.26 * _exploration_units_per_metre, (desired.origin - focus).dot(back))
+	if preset: radius = minf(radius, _preset_distance(view))
+	var aim := desired.origin - back * radius + Vector3.UP * height
+	if distance > 0.0: radius = distance * _exploration_units_per_metre
+	var angle := clampf(asin(clampf(-back.y, -1.0, 1.0)) + deg_to_rad(pitch), -1.42, 1.42)
+	var delta := angle - asin(clampf(-back.y, -1.0, 1.0))
+	var new_back := back.rotated(desired.basis.x, delta)
+	var origin := _clear_camera_origin(aim, aim + new_back * radius)
+	return Transform3D(Basis.looking_at(-new_back), origin)
+
+
 func _can_use_camera_keys() -> bool:
 	if not target is EmberPlayer or target.is_defeated():
 		return false
 	var progress := target.progress_state as EmberExploreState
 	if progress != null and progress.combat_party_locked:
 		return false
-	for ui in [target.pause_ui, target.interaction_ui, target.inventory_ui, target.quest_journal_ui]:
+	var pause := target.pause_ui as EmberExplorePauseMenu
+	if is_instance_valid(pause) and pause.is_open():
+		return false
+	for ui in [target.interaction_ui, target.inventory_ui, target.quest_journal_ui]:
 		if is_instance_valid(ui) and ui.blocks_movement():
 			return false
 	return true
@@ -559,13 +709,26 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		lens = 58.0 if view == View.REAR else 48.0
 	if zone != null and zone.view_fov >= 1.0:
 		lens = zone.view_fov
+	var custom_lens := live_camera_value("fov", _manual_view) if has_exploration_test_presets() and view != View.SHOT else 0.0
+	if custom_lens > 0.0: lens = custom_lens
 	var preset := zone == null and _pipe_weight < 0.001 and _uses_preset_zoom(view)
 	var level := 0.0
 	if preset:
 		var distance := _preset_distance(view)
 		level = 1.0 - smoothstep(CLOSE_ZOOM_DISTANCE_M, CLOSE_ZOOM_START_M, distance / _exploration_units_per_metre)
 		if level > 0.0:
-			desired = _level_zoom_pose(desired, distance, level)
+			desired = _level_zoom_pose(desired, distance, level, view != View.REAR)
+	if view == View.REAR and zone == null and _pipe_weight < 0.001:
+		# Apply the manual tilt to the final orbit, then shorten it at walls.
+		var back := desired.basis.z
+		var distance := _preset_distance(view)
+		if level <= 0.0:
+			distance = Vector2(distance, 0.72 * _exploration_units_per_metre * _preset_zoom).length()
+		var aim := desired.origin - back * distance
+		back = back.rotated(desired.basis.x, -_rear_pitch)
+		desired = Transform3D(Basis.looking_at(-back), _clear_camera_origin(aim, aim + back * distance))
+	if has_exploration_test_presets() and view != View.SHOT:
+		desired = _apply_live_framing(desired, view, preset)
 	if _camera_blend_clock < _camera_blend_duration:
 		_camera_blend_clock += dt
 		var blend := smoothstep(0.0, _camera_blend_duration, _camera_blend_clock)
@@ -577,7 +740,7 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 	var zoom := _zoom_scale if view == View.AUTO and _pipe_weight < 0.001 else 1.0
 	var near_limit := 0.10 * _exploration_units_per_metre
 	if is_instance_valid(authored_camera) and has_exploration_test_presets():
-		var keep_projection := _manual_view == View.AUTO and _interior_weight < 0.001 and level <= 0.0
+		var keep_projection := _manual_view == View.AUTO and _interior_weight < 0.001 and level <= 0.0 and custom_lens <= 0.0
 		var projection := _authored_projection if keep_projection else Camera3D.PROJECTION_PERSPECTIVE
 		var near := minf(_authored_near, near_limit) if level > 0.0 else _authored_near
 		if _cam.projection != projection: _cam.projection = projection
@@ -586,6 +749,15 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		lens = rad_to_deg(2.0 * atan(tan(deg_to_rad(lens) * 0.5) * zoom))
 	elif is_instance_valid(authored_camera) and _cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		_cam.size = _authored_size * zoom * (_preset_zoom if preset else 1.0)
+	_fishing_weight = move_toward(_fishing_weight, 1.0 if _fishing_point.is_finite() else 0.0, dt * 2.4)
+	if _fishing_weight > 0.0:
+		if _fishing_point.is_finite() and _fishing_needs_frame:
+			_fishing_pose = _frame_fishing(focus, desired)
+			_fishing_needs_frame = false
+		var blend := smoothstep(0.0, 1.0, _fishing_weight)
+		var fishing_lens := 53.0 + 10.0 * _fishing_lift_framing
+		desired = desired.interpolate_with(_frame_fishing_lift(fishing_lens), blend)
+		lens = lerpf(lens, fishing_lens, blend)
 	# Presets and zones can replace the walk pose, so blend the pose we actually render.
 	_cam.global_transform = _blend_leader_change(desired, dt)
 	if is_instance_valid(authored_camera):
@@ -595,7 +767,84 @@ func _render_camera_view(walk_pose: Transform3D, default_fov: float, dt: float,
 		_apply_lens(lens, minf(cam_near, near_limit) if level > 0.0 else cam_near)
 	if target is EmberPlayer:
 		var walking := view in [View.AUTO, View.ISO] and _pipe_weight < 0.001 and _interior_weight < 0.001
-		_occlusion.update(_cam, target, occlusion_map, dt, walking and _cam.is_current() and not target.is_defeated())
+		var may_fade: bool = (walking or _fishing_weight > 0.0) and _cam.is_current() and not target.is_defeated()
+		_occlusion.update(_cam, target, occlusion_map, dt, may_fade, _fishing_point)
+
+
+func _frame_fishing_lift(lens: float) -> Transform3D:
+	var frame := _fishing_pose
+	var weight := _fishing_lift_framing
+	if weight <= 0.0 or not _fishing_lift_tip.is_finite(): return frame
+	var rear := frame.basis.z.slide(Vector3.UP).normalized()
+	var shifted := frame.origin + (rear * 0.27 + Vector3.UP * 0.16) * _exploration_units_per_metre * weight
+	frame.origin = _clear_camera_origin(frame.origin, shifted)
+	var tip := frame.affine_inverse() * _fishing_lift_tip
+	var tilt := atan2(tip.y, maxf(-tip.z, 0.05)) - deg_to_rad(lens * 0.5 - 11.0)
+	frame.basis = frame.basis.rotated(frame.basis.x, clampf(tilt, 0.0, deg_to_rad(26.0)) * weight)
+	return frame
+
+
+func _fishing_shoulder_pose(feet: Vector3, point: Vector3) -> Transform3D:
+	var direction := (point - feet).slide(Vector3.UP).normalized()
+	if direction.is_zero_approx(): return Transform3D.IDENTITY
+	var side := direction.cross(Vector3.UP)
+	var scale := _exploration_units_per_metre
+	var chest := feet + Vector3.UP * scale * 1.16
+	var float_focus := point + Vector3.UP * scale * 0.18
+	for height: float in [1.71, 1.90, 2.12, 2.38, 2.77]:
+		for offset: Vector2 in [
+				Vector2(1.43, 0.79), Vector2(1.18, 0.61), Vector2(1.43, 0.44),
+				Vector2(1.13, 0.31), Vector2(1.30, 0.23), Vector2(1.20, 0.16),
+				Vector2(0.96, 0.48), Vector2(1.66, 0.57)]:
+			var eye := feet + (side * offset.y - direction * offset.x + Vector3.UP * height) * scale
+			if _clear_camera_origin(chest, eye).distance_squared_to(eye) > 0.029 * scale * scale: continue
+			if not _fishing_sight_clear(eye, float_focus): continue
+			var look := eye.direction_to(chest) * 0.33 + eye.direction_to(float_focus) * 0.67
+			return Transform3D(Basis.looking_at(look), eye)
+	return Transform3D.IDENTITY
+
+
+func _fishing_sight_clear(eye: Vector3, focus: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(eye, focus, 1)
+	var excluded: Array[RID] = []
+	var space := get_world_3d().direct_space_state
+	var hit := space.intersect_ray(ray)
+	while not hit.is_empty():
+		var prop := hit.collider as Node3D
+		if not is_instance_valid(occlusion_map) or not is_instance_valid(prop) \
+				or not occlusion_map.is_ancestor_of(prop) or not prop.is_in_group(CameraOcclusion.GROUP):
+			return false
+		excluded.append(hit.rid)
+		ray.exclude = excluded
+		hit = space.intersect_ray(ray)
+	return true
+
+
+func _frame_fishing(feet: Vector3, walk: Transform3D) -> Transform3D:
+	var shoulder := _fishing_shoulder_pose(feet, _fishing_point)
+	if shoulder != Transform3D.IDENTITY: return shoulder
+	var cast := (_fishing_point - feet).slide(Vector3.UP)
+	if cast.is_zero_approx(): return walk
+	var direction := cast.normalized()
+	var side := direction.cross(Vector3.UP)
+	var scale := _exploration_units_per_metre
+	var span := cast.length()
+	var focus := feet.lerp(_fishing_point, 0.55) + (Vector3.UP * 0.69 + side * 0.16) * scale
+	var altitude := Vector3.UP * maxf(scale * 2.5, span * 0.46)
+	# Search from a low shoulder view upward so a bluff cannot push the
+	# camera onto the rod. Prefer a wider, slightly nearer shoulder on slopes.
+	for rise: float in [0.0, 0.78, 1.56, 2.4, 3.5, 4.8, 6.15]:
+		for offset: Vector2 in [Vector2(2.75, 1.78), Vector2(2.12, 2.65), Vector2(1.66, 3.58)]:
+			var rear := -direction * maxf(scale * offset.x, span * offset.x * 0.16)
+			var lateral := side * maxf(scale * offset.y, span * 0.29)
+			var candidate := feet + rear + lateral + altitude + Vector3.UP * scale * rise
+			var origin := _clear_camera_origin(focus, candidate)
+			if origin.distance_squared_to(candidate) < 0.30 * scale * scale:
+				return Transform3D(Basis.IDENTITY, origin).looking_at(focus)
+	var side_focus := feet.lerp(_fishing_point, 0.50) + Vector3.UP * scale * 0.95
+	var high_side := feet - direction * scale * 1.4 + side * maxf(scale * 4.2, span * 0.65) + Vector3.UP * scale * 4.2
+	var fallback := _clear_camera_origin(side_focus, high_side)
+	return Transform3D(Basis.IDENTITY, fallback).looking_at(side_focus)
 
 
 func _exit_tree() -> void:
@@ -608,6 +857,8 @@ func _uses_preset_zoom(view: int) -> bool:
 
 
 func _preset_base_distance(view: int) -> float:
+	var chosen := live_camera_value("distance", view)
+	if chosen > 0.0: return chosen * _exploration_units_per_metre
 	match view:
 		View.REAR: return 4.2 * _exploration_units_per_metre
 		View.SIDE: return 5.2 * _exploration_units_per_metre
@@ -620,7 +871,7 @@ func _preset_distance(view: int) -> float:
 	return maxf(CLOSE_ZOOM_DISTANCE_M * _exploration_units_per_metre, _preset_base_distance(view) * _preset_zoom)
 
 
-func _level_zoom_pose(pose: Transform3D, distance: float, weight: float) -> Transform3D:
+func _level_zoom_pose(pose: Transform3D, distance: float, weight: float, check_collision := true) -> Transform3D:
 	# Level the camera in its current vertical plane so movement and RMB use the same yaw at every zoom.
 	var back := pose.basis.z
 	var horizontal_back := Vector3(back.x, 0.0, back.z).normalized()
@@ -631,7 +882,9 @@ func _level_zoom_pose(pose: Transform3D, distance: float, weight: float) -> Tran
 	if target is EmberPlayer:
 		center.y += target.view_height() * 0.89 - look_height
 	var focus := aim.lerp(center, weight)
-	var origin := _clear_camera_origin(focus, focus + level_back * distance)
+	var origin := focus + level_back * distance
+	if check_collision:
+		origin = _clear_camera_origin(focus, origin)
 	return Transform3D(Basis.looking_at(-level_back), origin)
 
 
@@ -659,7 +912,7 @@ func _exploration_test_pose(view: int) -> Transform3D:
 	var shoulder := Vector3.UP.cross(back) * look_offset.x if rear else Vector3.ZERO
 	var distance := _preset_distance(view)
 	var origin := focus + shoulder + back * distance + Vector3.UP * (0.72 if rear else 0.45) * unit * _preset_zoom
-	if distance >= CLOSE_ZOOM_START_M * unit:
+	if not rear and distance >= CLOSE_ZOOM_START_M * unit:
 		origin = _clear_camera_origin(focus, origin)
 	return Transform3D(Basis.IDENTITY, origin).looking_at(focus + shoulder)
 

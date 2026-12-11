@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="EmberItemResource" format=3]
+
+[ext_resource type="Script" path="res://scripts/ember_item_resource.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+item_id = "fishing_herring"
+definition = {
+"id": "fishing_herring",
+"nameRu": "Серебряная сельдь",
+"iconId": "fishing_herring",
+"descriptionRu": "Стройная морская рыба с синей спиной. Она быстро меняет направление, но рано устаёт.",
+"kind": "material",
+"rarity": "common",
+"slot": "none",
+"stackMax": 30,
+"useIn": "explore",
+"sellPrice": 4,
+"fishing": {
+"habitats": ["sea"],
+"depth": Vector2(0.36, 20),
+"weight": Vector2(0.29, 0.94),
+"length": Vector2(0.24, 0.39),
+"chance": 3.7,
+"baits": {"fishing_bread": 0.8, "fishing_worm": 0.7, "fishing_insect": 1.65, "fishing_fry": 1},
+"strength": 0.84,
+"endurance": 1.16,
+"burst_interval": Vector2(2.1, 4),
+"burst_duration": 0.52,
+"turn_rate": 1.22,
+"hook": 1.05,
+"speed": 1.24,
+"color": Color(0.51, 0.8, 0.88, 1),
+"shape": Vector2(1, 0.15),
+"pattern": "plain"
+}
+}
