@@ -367,6 +367,12 @@ func _has_nature_water() -> bool:
 	return is_instance_valid(_connected_water) and _connected_water.get("nature_water_enabled") == true
 
 
+func _water_dictionary(target: Object, property: StringName, fallback: Dictionary = {}) -> Dictionary:
+	# Runtime-only properties are absent before the water node runs in the game.
+	var value: Variant = target.get(property)
+	return value if value is Dictionary else fallback
+
+
 func _nature_water_fields() -> Dictionary:
 	return UpstreamLook.fields(true)
 
@@ -384,7 +390,7 @@ func _water_default(key: String) -> Variant:
 		if key == "sea_wind_period": return _connected_water.get("runoff_wave_period")
 	if field.size() > 4: return field[4]
 	if _has_nature_water():
-		var defaults: Dictionary = _connected_water.get("nature_material_defaults")
+		var defaults := _water_dictionary(_connected_water, &"nature_material_defaults")
 		if defaults.has(key): return defaults[key]
 	var shader := UpstreamLook.ISLAND_SSR
 	var value: Variant = RenderingServer.shader_get_parameter_default(shader.get_rid(), key)
@@ -458,7 +464,7 @@ func _add_nature_water_controls() -> void:
 
 func _refresh_water_regions() -> void:
 	if not _has_nature_water(): return
-	var labels: Dictionary = _connected_water.get("nature_region_labels")
+	var labels := _water_dictionary(_connected_water, &"nature_region_labels", UpstreamLook.REGION_LIST)
 	if _region_picker.item_count == labels.size() and _region_picker.get_item_metadata(0) == UpstreamLook.COMMON_REGION: return
 	_region_picker.clear()
 	for key: String in labels:
@@ -474,8 +480,8 @@ func _select_water_region(index: int) -> void:
 
 func _water_region_state(target: Object) -> Dictionary:
 	return {
-		"nature_water_values": target.get("nature_water_values").duplicate(),
-		"nature_region_overrides": target.get("nature_region_overrides").duplicate(true),
+		"nature_water_values": _water_dictionary(target, &"nature_water_values").duplicate(),
+		"nature_region_overrides": _water_dictionary(target, &"nature_region_overrides").duplicate(true),
 	}
 
 
@@ -1122,9 +1128,10 @@ func _shadow_world_unit(target: Object) -> float:
 func _value(target: Object, property: String) -> Variant:
 	if property.begins_with(NATURE_WATER_PREFIX):
 		var key := property.trim_prefix(NATURE_WATER_PREFIX)
-		var values: Dictionary = target.get("nature_water_values")
+		var values := _water_dictionary(target, &"nature_water_values")
 		return UpstreamLook.resolve_field(_region, key, values.get(key, _water_default(key)),
-			target.get("nature_region_overrides"), target.get("nature_region_labels"))
+			_water_dictionary(target, &"nature_region_overrides"),
+			_water_dictionary(target, &"nature_region_labels", UpstreamLook.REGION_LIST))
 	if property in ["directional_shadow_max_distance", "directional_shadow_pancake_size"]:
 		return float(target.get(property)) / _shadow_world_unit(target)
 	if property == "directional_shadow_fade_start": return float(target.get(property)) * 100.0
@@ -1322,7 +1329,11 @@ func refresh() -> void:
 		var target := _target(key)
 		picker.disabled = target == null if WATER_COLORS.has(key) or key in ATMOSPHERE_COLORS else not available
 		if target != null and key != _color_editing:
-			picker.color = _value(target, _property(key))
+			var current: Variant = _value(target, _property(key))
+			if current is Color:
+				picker.color = current
+			else:
+				picker.disabled = true
 		if key == "fog_light_color":
 			var preset_is_active := is_instance_valid(_map) and _map.weather_preset != null
 			picker.tooltip_text = "Выберите «Пресеты → Погода → Настройка карты», чтобы задать свой цвет." if preset_is_active else ""
